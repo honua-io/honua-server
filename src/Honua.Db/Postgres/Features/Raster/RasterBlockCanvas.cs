@@ -18,7 +18,7 @@ internal sealed class RasterBlockCanvas
 
     // GDAL and this sampler can pick different cells for a centre on a source cell edge.
     private const double CellEdgeTolerance = 1e-6;
-    private const int MaximumCellIndex = 1_000_000_000;
+    internal const int MaximumCellIndex = 1_000_000_000;
     private const byte OutDbFlag = 0x80;
     private const byte HasNoDataFlag = 0x40;
     private const byte AllNoDataFlag = 0x20;
@@ -30,27 +30,36 @@ internal sealed class RasterBlockCanvas
     private readonly int[] _sourceColumns;
     private readonly int[] _sourceRows;
     private readonly bool _contiguousColumns;
+    private readonly BilinearRasterWindow? _display;
     private byte[]? _pixels;
     private int _sampleType = -1;
     private int _sampleBytes;
     private long _noData;
 
-    private RasterBlockCanvas(NativeBlockWindow window, DbDataReader reader, (int[] Columns, int[] Rows) cells)
+    private readonly record struct Grid(int[] Columns, int[] Rows, BilinearRasterWindow? Display = null);
+
+    private RasterBlockCanvas(NativeBlockWindow window, DbDataReader reader, Grid cells)
     {
         _window = window;
         _source = (reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), -reader.GetDouble(3));
         _crs = new NativeTiffCrs { EpsgCode = (ushort)reader.GetInt32(4), IsProjected = reader.GetBoolean(5) };
-        (_sourceColumns, _sourceRows) = cells;
+        (_sourceColumns, _sourceRows, _display) = cells;
         _contiguousColumns = _sourceColumns[^1] - _sourceColumns[0] == _sourceColumns.Length - 1;
     }
 
     public static RasterBlockCanvas? TryCreate(DbDataReader reader, NativeBlockWindow window)
     {
+        if (window.Format == RasterFormat.PNG)
+        {
+            var display = BilinearRasterWindow.TryCreate(reader, window);
+            return display is null ? null : new RasterBlockCanvas(window, reader, new Grid(display.Columns, display.Rows, display));
+        }
+
         var columns = TryMapCells(
             (window.West - reader.GetDouble(0)) / reader.GetDouble(2), window.CellWidth / reader.GetDouble(2), window.Columns);
         var rows = TryMapCells(
             (reader.GetDouble(1) - window.North) / -reader.GetDouble(3), window.CellHeight / -reader.GetDouble(3), window.Rows);
-        return columns is null || rows is null ? null : new RasterBlockCanvas(window, reader, (columns, rows));
+        return columns is null || rows is null ? null : new RasterBlockCanvas(window, reader, new Grid(columns, rows));
     }
 
     public bool TryPlace(ReadOnlySpan<byte> wkb, double?[] bandNoData)
@@ -93,20 +102,37 @@ internal sealed class RasterBlockCanvas
         return true;
     }
 
-    public RasterResult? ToResult()
+    public RasterResult ToResult(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (_pixels is null)
         {
-            return null;
+            throw new InvalidOperationException("A raster block must be placed before encoding.");
         }
 
-        var tiff = NativeGeoTiffWriter.Write(new NativeTiffImage
+        var data = _display is null
+            ? EncodeTiff(_pixels)
+            : _display.Encode(_pixels, (_sampleType, _noData), cancellationToken);
+        return new RasterResult
+        {
+            Data = data,
+            ContentType = _window.Format.ToContentType(),
+            Width = _window.Columns,
+            Height = _window.Rows,
+            Srid = _window.Srid,
+            BandCount = _display is null ? 1 : 2,
+            Extent = WindowExtent(),
+        };
+    }
+
+    private byte[] EncodeTiff(byte[] pixels)
+        => NativeGeoTiffWriter.Write(new NativeTiffImage
         {
             Columns = _window.Columns,
             Rows = _window.Rows,
             SampleBytes = _sampleBytes,
             Signed = _sampleType is 3 or 5 or 7,
-            LittleEndianPixels = _pixels,
+            LittleEndianPixels = pixels,
             Grid = new NativeTiffGrid
             {
                 West = _window.West,
@@ -117,17 +143,6 @@ internal sealed class RasterBlockCanvas
             Crs = _crs,
             NoData = _noData.ToString(CultureInfo.InvariantCulture),
         });
-        return new RasterResult
-        {
-            Data = tiff,
-            ContentType = RasterFormat.TIFF.ToContentType(),
-            Width = _window.Columns,
-            Height = _window.Rows,
-            Srid = _window.Srid,
-            BandCount = 1,
-            Extent = WindowExtent(),
-        };
-    }
 
     private RasterExtent WindowExtent()
         => new()
@@ -170,7 +185,7 @@ internal sealed class RasterBlockCanvas
         _sampleType = sampleType;
         _sampleBytes = sampleBytes;
         _noData = noData;
-        _pixels = new byte[checked(_window.Columns * _window.Rows * sampleBytes)];
+        _pixels = new byte[checked(_sourceColumns.Length * _sourceRows.Length * sampleBytes)];
         if (noData != 0)
         {
             Span<byte> sample = stackalloc byte[sizeof(long)];
@@ -200,7 +215,7 @@ internal sealed class RasterBlockCanvas
             blockColumns[index] = _sourceColumns[firstColumn + index] - (int)origin.Column;
         }
 
-        var rowBytes = _window.Columns * _sampleBytes;
+        var rowBytes = _sourceColumns.Length * _sampleBytes;
         var segment = (endColumn - firstColumn) * _sampleBytes;
         for (var row = firstRow; row < endRow; row++)
         {

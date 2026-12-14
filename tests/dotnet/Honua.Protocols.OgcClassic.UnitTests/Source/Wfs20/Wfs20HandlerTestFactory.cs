@@ -27,7 +27,6 @@ internal static class Wfs20HandlerTestFactory
     {
         var queryServices = new Wfs20QueryServices(
             reader,
-            Substitute.For<IGmlFeatureStore>(),
             Substitute.For<IMetadataV2GraphProvider>(),
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
@@ -54,6 +53,6 @@ internal static class Wfs20HandlerTestFactory
                 Options.Create(new LimitsOptions())),
             coordinateTransform,
             Substitute.For<ICrsRegistry>());
-        return new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, editServices, spatialServices);
+        return new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
     }
 }

@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -110,7 +111,7 @@ public sealed class FeatureProviderQueryRouter
         return null;
     }
 
-    public async Task<FeatureProviderBinding> ResolveBindingAsync(
+    public Task<FeatureProviderBinding> ResolveBindingAsync(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service,
         MetadataV2Object resource,
@@ -124,6 +125,55 @@ public sealed class FeatureProviderQueryRouter
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(publication);
 
+        var layer = new MetadataV2ServiceLayerTriple(service, publication, resource)
+        {
+            Snapshot = snapshot,
+            StorageLayerId = storageLayerId
+        };
+        return ResolveBindingCoreAsync(layer, new BindingRequest(operation, null), cancellationToken);
+    }
+
+    // Resolve the caller-visible schema and the registration from the same authorized publication.
+    // Relationships need a separate visibility check for the related resource's keys.
+    public async Task<FeatureProviderBinding?> TryResolveMaskedQueryBindingAsync(
+        MetadataV2ServiceLayerTriple layer,
+        IRegisteredLayerMaskSource masks,
+        CancellationToken cancellationToken)
+    {
+        if (layer.Resource.Relationships.Count != 0 || layer.Snapshot is not { } snapshot ||
+            layer.StorageLayerId is null || layer.Publication.ResourceId != layer.Resource.Metadata.Id ||
+            string.IsNullOrWhiteSpace(layer.Publication.StorageBindingId) ||
+            !snapshot.Index.StorageBindingsById.TryGetValue(layer.Publication.StorageBindingId, out var binding) ||
+            binding.ResourceId != layer.Resource.Metadata.Id || snapshot.ResolveConnection(binding) is not { } metadata)
+        {
+            return null;
+        }
+
+        var registration = new LayerRegistration(_connectionRegistry, metadata.Metadata.Id);
+        var resolved = await masks.TryResolveRegisteredMasksAsync(layer.Resource, registration, cancellationToken)
+            .ConfigureAwait(false);
+        if (resolved is null)
+        {
+            return null;
+        }
+
+        var visible = layer.Resource.WithSchemaFieldsHidden(resolved.Fields);
+        var request = new BindingRequest(FeatureProviderReadOperation.Query, resolved);
+        return await ResolveBindingCoreAsync(layer with { Resource = visible }, request, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private readonly record struct BindingRequest(FeatureProviderReadOperation Operation, RegisteredLayerMasks? Masks);
+
+    private async Task<FeatureProviderBinding> ResolveBindingCoreAsync(
+        MetadataV2ServiceLayerTriple layer,
+        BindingRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (service, publication, resource) = layer;
+        var snapshot = layer.Snapshot!;
+        var storageLayerId = layer.StorageLayerId!.Value;
+        var operation = request.Operation;
         using var activity = _activitySource.StartActivity("featurestore.resolve_reader");
         activity?.SetTag("service.id", service.Metadata.Id);
         activity?.SetTag("resource.id", resource.Metadata.Id);
@@ -135,10 +185,10 @@ public sealed class FeatureProviderQueryRouter
             var resolvedStorageLayerId = storageBinding.StorageLayerId ?? storageLayerId;
             var storageMapping = FeatureStorageMapping.FromMetadata(resource, storageBinding);
 
-            var (connection, providerName, missingConnectionId) = await ResolveProviderNameAsync(
-                snapshot,
-                storageBinding,
-                cancellationToken).ConfigureAwait(false);
+            var (connection, providerName, missingConnectionId) =
+                request.Masks is { } masks && snapshot.ResolveConnection(storageBinding) is { } metadata
+                    ? ResolveRegistration(metadata, masks.Connection)
+                    : await ResolveProviderNameAsync(snapshot, storageBinding, cancellationToken).ConfigureAwait(false);
             if (providerName is null)
             {
                 throw new InvalidOperationException(
@@ -236,6 +286,12 @@ public sealed class FeatureProviderQueryRouter
         var connection = await _connectionRegistry
             .GetConnectionAsync(v2Connection.Metadata.Id, cancellationToken)
             .ConfigureAwait(false);
+        return ResolveRegistration(v2Connection, connection);
+    }
+
+    private static (DataConnection? Connection, string? ProviderName, string? MissingConnectionId) ResolveRegistration(
+        MetadataV2Connection v2Connection, DataConnection? connection)
+    {
         if (connection != null)
         {
             return (connection, connection.NormalizedProvider, null);
@@ -250,6 +306,13 @@ public sealed class FeatureProviderQueryRouter
         IFeatureDataProvider provider,
         FeatureProviderReadOperation operation)
     {
+        if (operation == FeatureProviderReadOperation.ExtentAndCount)
+        {
+            EnsureOperationSupported(provider, FeatureProviderReadOperation.Extent);
+            EnsureOperationSupported(provider, FeatureProviderReadOperation.Count);
+            return;
+        }
+
         var capabilities = provider.Capabilities;
         var supported = operation switch
         {

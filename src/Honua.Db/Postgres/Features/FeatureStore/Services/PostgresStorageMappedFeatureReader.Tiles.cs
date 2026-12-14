@@ -484,7 +484,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             new(tile.Geom.TileEnvelope, tile.Select.ExtentParam, tile.Select.BufferParam));
         var rawColumns = tile.Geom.Step.OmitAttributes
             ? BuildTileGeometrySourceProjection()
-            : BuildTileFullSourceProjection(spec.EffectiveQuery);
+            : BuildTileFullSourceProjection(sql, spec.EffectiveQuery);
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT ST_AsMVT(tile, 'layer', {tile.Select.ExtentParam}, 'geom')
             FROM (
@@ -540,7 +540,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             ? _primaryKeyColumn
             : $"{_primaryKeyColumn}, {_geometryColumn}";
 
-    private string BuildTileFullSourceProjection(FeatureQuery query)
+    private string BuildTileFullSourceProjection(SqlBuilder sql, FeatureQuery query)
     {
         var columns = new List<string> { _primaryKeyColumn };
         var names = new HashSet<string>(columns, StringComparer.Ordinal);
@@ -559,7 +559,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
 
         if (!query.ExcludeAttributes)
         {
-            var fields = ResolveAttributeFields(query);
+            var fields = GetStatementAttributeFields(sql, query);
             if (string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
             {
                 foreach (var field in fields)

@@ -17,6 +17,43 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed class Wfs20BboxParsingTests
 {
     [UnitTest]
+    public void CreateBboxFilter_OrdinaryGeographicBox_AllocatesLessThanOneKiB()
+    {
+        var parts = Wfs20Handler.SplitBbox("21.30,-158.12,21.55,-157.67");
+        var crs = Wfs20Handler.ResolveBboxCrs(parts, 4326);
+        _ = Wfs20Handler.CreateBboxFilter(parts, crs, wfsVersion: null);
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var filter = Wfs20Handler.CreateBboxFilter(parts, crs, wfsVersion: null);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        filter.Geometry.Should().HaveCount(93);
+        allocated.Should().BeLessThan(1024);
+    }
+
+    [UnitTheory]
+    [InlineData("21.30,-158.12,21.55,-157.67,urn:ogc:def:crs:EPSG::4326", "2.0.0")]
+    [InlineData("-158.12,21.30,-157.67,21.55", "1.1.0")]
+    [InlineData("-158.12,21.30,-157.67,21.55,EPSG:4326", "1.0.0")]
+    [InlineData("-158.12,21.30,-157.67,21.55,CRS84", "2.0.0")]
+    [InlineData("-158.12,21.30,-157.67,21.55,EPSG:3857", "2.0.0")]
+    public void CreateBboxFilter_MatchesOriginalPolygonBytes(string bbox, string version)
+    {
+        var parts = Wfs20Handler.SplitBbox(bbox);
+        var crs = Wfs20Handler.ResolveBboxCrs(parts, 4326);
+        var polygon = new GeometryFactory().CreatePolygon(
+        [
+            new Coordinate(-158.12, 21.30), new Coordinate(-157.67, 21.30),
+            new Coordinate(-157.67, 21.55), new Coordinate(-158.12, 21.55),
+            new Coordinate(-158.12, 21.30)
+        ]);
+
+        var filter = Wfs20Handler.CreateBboxFilter(parts, crs, version);
+
+        filter.Geometry.Should().Equal(new WKBWriter().Write(polygon));
+    }
+
+    [UnitTest]
     public void ParseBboxFilter_WithExplicitCrs_ParsesFiveTokenForm()
     {
         var resource = CreateResource();
@@ -37,7 +74,44 @@ public sealed class Wfs20BboxParsingTests
 
         spatialFilter.Srid.Should().Be(4326);
         spatialFilter.SpatialRelationship.Should().Be(SpatialRelationship.Intersects);
-        new WKBReader().Read(spatialFilter.Geometry).Should().BeOfType<MultiPolygon>();
+        var factory = new GeometryFactory();
+        var expected = factory.CreateMultiPolygon(
+        [
+            factory.CreatePolygon(
+            [
+                new Coordinate(170, -10), new Coordinate(180, -10), new Coordinate(180, 10),
+                new Coordinate(170, 10), new Coordinate(170, -10)
+            ]),
+            factory.CreatePolygon(
+            [
+                new Coordinate(-180, -10), new Coordinate(-170, -10), new Coordinate(-170, 10),
+                new Coordinate(-180, 10), new Coordinate(-180, -10)
+            ])
+        ]);
+        spatialFilter.Geometry.Should().Equal(new WKBWriter().Write(expected));
+        spatialFilter.AntimeridianSplit.Should().BeTrue();
+        spatialFilter.IsSimpleEnvelope.Should().BeFalse();
+        spatialFilter.EnvelopeMinX.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ParseBboxFilter_AtProjectedCoordinateLengthLimit_ExcludesCrsFromLimit()
+    {
+        const string suffix = ",0,1000,1000";
+        var coordinates = new string('0', 1024 - suffix.Length) + suffix;
+
+        var filter = InvokeParseBboxFilter($"{coordinates},EPSG:3857", CreateResource());
+
+        filter.EnvelopeMaxX.Should().Be(1000);
+    }
+
+    [UnitTest]
+    public void ParseBboxFilter_OverlongProjectedCoordinates_RejectsBeforeParsing()
+    {
+        var zeros = new string('0', 1024);
+        var act = () => InvokeParseBboxFilter($"{zeros},0,1000,1000,EPSG:3857", CreateResource());
+
+        act.Should().Throw<Wfs20Handler.WfsQueryException>().WithMessage("*BBOX*");
     }
 
     [UnitTheory]

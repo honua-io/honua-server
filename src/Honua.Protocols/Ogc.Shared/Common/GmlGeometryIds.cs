@@ -11,13 +11,15 @@ namespace Honua.Protocols.Ogc.Common;
 // Feature ids end in a number after a dot or underscore, so a hyphenated suffix never collides with one.
 internal static partial class GmlGeometryIds
 {
+    public static string ForOrdinal(string baseId, int ordinal)
+        => ordinal == 0 ? baseId : string.Concat(baseId, "-", ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     public static string Assign(string geometryMarkup, string baseId)
     {
         var ordinal = 0;
         return GeometryStartTag().Replace(geometryMarkup, match =>
         {
-            var id = ordinal == 0 ? baseId : string.Concat(baseId, "-", ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            ordinal++;
+            var id = ForOrdinal(baseId, ordinal++);
             var attributes = ExistingId().Replace(match.Groups["attributes"].Value, string.Empty);
             return $"<gml:{match.Groups["name"].Value} gml:id=\"{id}\"{attributes}{match.Groups["close"].Value}>";
         });

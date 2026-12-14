@@ -38,11 +38,11 @@ internal static class WkbToSkiaConverter
         }
     }
 
-    public static bool TryConvertPoint(byte[]? wkb, Func<double, double, SKPoint> transform, out SKPoint point)
+    public static bool TryConvertPoint(ReadOnlySpan<byte> wkb, Func<double, double, SKPoint> transform, out SKPoint point)
     {
         point = default;
 
-        if (wkb == null || wkb.Length < 21)
+        if (wkb.Length < 21)
         {
             return false;
         }

@@ -1557,7 +1557,7 @@ internal sealed class CapabilityManifestService(
         => RbacRoleClaims.IsAdmin(
             principal,
             options.Rbac,
-            entitlementService.GetSnapshot().HasEntitlement(FeatureCatalog.OidcAuthenticationKey));
+            entitlementService.GetSnapshot());
 
     private static bool HasPolicyCapability(CapabilityPolicyContext context, string capability)
     {

@@ -236,7 +236,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
                 .Invoke(store, [SmallintQuery("=", 1L), true])!;
         await using var batch = (NpgsqlBatch)typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("CreateSmallintReadBatch", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(store, [connection, sql, false])!;
+            .Invoke(store, [connection, sql, null])!;
         NpgsqlDataReader? result = null;
         Task<NpgsqlDataReader>? pendingReader = null;
         try

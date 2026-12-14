@@ -155,6 +155,110 @@ public sealed class HeavyWorkAdmissionGateTests
     }
 
     [UnitTest]
+    public async Task TryAcquireAsync_QueueSmallerThanActiveLimit_ShedsExcessImmediately()
+    {
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2, MaxQueuedOperations = 1, AcquireTimeoutMs = 5_000 };
+        using var gate = new HeavyWorkAdmissionGate(options, new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB));
+        using var first = await gate.TryAcquireAsync("mapserver.export");
+        using var second = await gate.TryAcquireAsync("wms.getmap");
+        var pending = gate.TryAcquireAsync("wms.getmap").AsTask();
+        var excess = gate.TryAcquireAsync("staticmap.render").AsTask();
+        excess.IsCompletedSuccessfully.Should().BeTrue();
+        using var shed = await excess;
+        shed.ShedReason.Should().Be(HeavyWorkShedReason.ConcurrencyLimit);
+
+        second.Dispose();
+        using var admitted = await pending;
+        admitted.IsAdmitted.Should().BeTrue();
+        gate.ActiveOperations.Should().Be(2);
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WhenWaitIsCancelled_FreesQueuePositionForNextRequest()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+        using var cancellation = new CancellationTokenSource();
+        using var active = await gate.TryAcquireAsync("wms.getmap");
+        var waiting = gate.TryAcquireAsync("wms.getmap", cancellation.Token).AsTask();
+
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+
+        var replacement = gate.TryAcquireAsync("wms.getmap").AsTask();
+        replacement.IsCompleted.Should().BeFalse();
+        active.Dispose();
+        using var admitted = await replacement;
+        admitted.IsAdmitted.Should().BeTrue();
+        gate.ActiveOperations.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WithWaitEnabledAndCancelledToken_NeverConsumesFreeSlot()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            gate.TryAcquireAsync("wms.getmap", new CancellationToken(canceled: true)).AsTask());
+
+        gate.ActiveOperations.Should().Be(0);
+        using var recovered = await gate.TryAcquireAsync("wms.getmap");
+        recovered.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WhenWaitExpires_AllowsSubsequentRequestToWait()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 10 };
+        using var gate = new HeavyWorkAdmissionGate(options, probe);
+        using var active = await gate.TryAcquireAsync("wms.getmap");
+
+        using var expired = await gate.TryAcquireAsync("wms.getmap");
+        expired.ShedReason.Should().Be(HeavyWorkShedReason.ConcurrencyLimit);
+
+        options.AcquireTimeoutMs = 5_000;
+        var waiting = gate.TryAcquireAsync("wms.getmap").AsTask();
+        waiting.IsCompleted.Should().BeFalse();
+        active.Dispose();
+        using var admitted = await waiting;
+        admitted.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WhenMemoryPressureRisesDuringWait_ShedsAndReturnsSlot()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+        using var active = await gate.TryAcquireAsync("wms.getmap");
+        var waiting = gate.TryAcquireAsync("wms.getmap").AsTask();
+
+        probe.SetLoadRatio(0.95);
+        active.Dispose();
+        using var shed = await waiting;
+
+        shed.ShedReason.Should().Be(HeavyWorkShedReason.MemoryPressure);
+        gate.ActiveOperations.Should().Be(0);
+        probe.SetLoadRatio(0.5);
+        using var recovered = await gate.TryAcquireAsync("wms.getmap");
+        recovered.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WithWaitEnabledAndFreeSlot_SamplesMemoryOnce()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+        var before = probe.SampleCount;
+
+        using var lease = await gate.TryAcquireAsync("wms.getmap");
+
+        lease.IsAdmitted.Should().BeTrue();
+        probe.SampleCount.Should().Be(before + 1);
+    }
+
+    [UnitTest]
     public async Task TryAcquireAsync_WhenDisabled_BypassesMemoryAndConcurrencyGates()
     {
         var probe = new FakeMemoryPressureProbe(
@@ -252,12 +356,33 @@ public sealed class HeavyWorkAdmissionGateTests
         }
     }
 
-    [UnitTest]
-    public void OptionsValidate_OutOfRangeValues_ReportsFailures()
+    [UnitTheory]
+    [InlineData(null, 250)]
+    [InlineData(0, 0)]
+    [InlineData(10, 10)]
+    [InlineData(5_000, 5_000)]
+    public void ResolveAcquireTimeoutMs_OperationDefault_AppliesOnlyWhenSettingIsAbsent(
+        int? configuredTimeoutMs, int expectedTimeoutMs)
+    {
+        var options = new HeavyWorkAdmissionOptions();
+        if (configuredTimeoutMs.HasValue)
+        {
+            options.AcquireTimeoutMs = configuredTimeoutMs.Value;
+        }
+
+        options.AcquireTimeoutMs.Should().Be(configuredTimeoutMs ?? 0);
+        options.ResolveAcquireTimeoutMs(250).Should().Be(expectedTimeoutMs);
+    }
+
+    [UnitTheory]
+    [InlineData(-1)]
+    [InlineData(257)]
+    public void OptionsValidate_OutOfRangeValues_ReportsFailures(int queueLimit)
     {
         var options = new HeavyWorkAdmissionOptions
         {
             MaxConcurrentOperations = -1,
+            MaxQueuedOperations = queueLimit,
             MemoryHighWaterMarkRatio = 1.05,
             AcquireTimeoutMs = -5,
             RetryAfterSeconds = 0,
@@ -267,6 +392,9 @@ public sealed class HeavyWorkAdmissionGateTests
 
         options.Validate(failures);
 
-        failures.Should().HaveCount(5);
+        failures.Should().HaveCount(6).And.Contain("HeavyWork.MaxQueuedOperations must be between 0 and 256.");
     }
+
+    private static HeavyWorkAdmissionGate CreateWaitingGate(FakeMemoryPressureProbe probe)
+        => new(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 5_000 }, probe);
 }

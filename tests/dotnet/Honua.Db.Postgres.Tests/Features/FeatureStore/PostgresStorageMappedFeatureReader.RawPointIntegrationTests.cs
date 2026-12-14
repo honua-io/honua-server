@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -17,6 +18,125 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(int.MaxValue - 1)]
+    [InlineData(int.MaxValue)]
+    public async Task QueryGeoServicesRawPointPageAsync_AllRowsFit_ReturnsOnlyStoredPoints(int? limit)
+    {
+        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = limit });
+
+        page.Items.Select(item => item.Id).Should().Equal(1, 2);
+        page.HasMoreResults.Should().BeFalse();
+        page.TotalCount.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_LargePage_LeavesProbeForNextPage()
+    {
+        const int limit = 1025;
+        await _fixture.ExecuteAsync($"INSERT INTO {_schema}.cities (objectid) SELECT generate_series(3, {limit + 1});");
+        var raw = CreateReader();
+        var query = new FeatureQuery { Limit = limit };
+
+        var first = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+        var last = await raw.QueryGeoServicesRawPointPageAsync(1, query with { Offset = limit });
+
+        first.Items.Select(item => item.Id).Should().Equal(Enumerable.Range(1, limit).Select(id => (long)id));
+        first.HasMoreResults.Should().BeTrue();
+        last.Items.Should().ContainSingle().Which.Id.Should().Be(limit + 1);
+        last.HasMoreResults.Should().BeFalse();
+    }
+
+    [IntegrationTheory]
+    [InlineData(0, 0)]
+    [InlineData(1, 2)]
+    public async Task QueryGeoServicesRawPointPageAsync_NoRowsInRange_ReturnsEmptyPage(int limit, int offset)
+    {
+        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = limit, Offset = offset });
+
+        page.Items.IsDefault.Should().BeFalse();
+        page.Items.Should().BeEmpty();
+        page.HasMoreResults.Should().BeFalse();
+        page.TotalCount.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_MissingProbeKey_ReportsSourceSchemaDrift()
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities DROP CONSTRAINT cities_pkey;
+            ALTER TABLE {_schema}.cities ALTER COLUMN objectid DROP NOT NULL;
+            UPDATE {_schema}.cities SET objectid = NULL WHERE objectid = 2;
+            """);
+
+        var read = () => CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 1 });
+
+        await read.Should().ThrowAsync<SourceSchemaDriftException>();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_MultiplexedConnection_ReadsUtf8FromActiveSession()
+    {
+        var settings = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+        {
+            Pooling = true,
+            Multiplexing = true
+        };
+        var raw = CreateReader(connectionString: settings.ConnectionString);
+        var query = new FeatureQuery { Limit = 1, PreferUtf8PointAttributes = true };
+
+        var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+
+        var feature = page.Items.Should().ContainSingle().Which;
+        using var document = JsonDocument.Parse(feature.Utf8Attributes);
+        document.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_OtherClientEncoding_KeepsDecodedText()
+    {
+        var settings = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+        {
+            ClientEncoding = "LATIN1",
+            Encoding = "iso-8859-1"
+        };
+        var raw = CreateReader(connectionString: settings.ConnectionString);
+        var query = new FeatureQuery { Limit = 1, PreferUtf8PointAttributes = true };
+
+        var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+
+        var feature = page.Items.Should().ContainSingle().Which;
+        feature.Utf8Attributes.IsEmpty.Should().BeTrue();
+        using var document = JsonDocument.Parse(feature.AttributesJson!);
+        document.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_Utf8Projection_ReturnsMaskedJsonBytesWithoutMaterializingText()
+    {
+        var raw = CreateReader().Should().BeAssignableTo<IPagedRawGeoServicesFeatureStore>().Subject;
+        var query = new FeatureQuery
+        {
+            Limit = 1,
+            EnforcedMaskedFields = ImmutableArray.Create("population"),
+        };
+
+        var textPage = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+        var bytesPage = await raw.QueryGeoServicesRawPointPageAsync(1, query with { PreferUtf8PointAttributes = true });
+
+        var feature = bytesPage.Items.Should().ContainSingle().Which;
+        feature.Utf8Attributes.IsEmpty.Should().BeFalse();
+        feature.AttributesJson.Should().BeNull();
+        bytesPage.HasMoreResults.Should().BeTrue();
+        System.Text.Encoding.UTF8.GetString(feature.Utf8Attributes.Span).Should().Be(textPage.Items[0].AttributesJson);
+        using var document = JsonDocument.Parse(feature.Utf8Attributes);
+        document.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
+        document.RootElement.TryGetProperty("population", out _).Should().BeFalse();
+    }
+
     [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_PhysicalColumns_ReturnsPointPageAndHonorsFilters()
     {

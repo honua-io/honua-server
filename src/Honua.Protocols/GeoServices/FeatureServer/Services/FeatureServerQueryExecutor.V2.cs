@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using Honua.Plugins.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -34,22 +35,32 @@ internal sealed partial class FeatureServerQueryExecutor
         return await reader.CountAsync(storageLayerId, query, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<FeatureExtent?> GetExtentAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
-        FeatureQuery query,
-        CancellationToken cancellationToken)
+    public async Task<(FeatureExtent? Extent, long Count)> GetExtentAndCountAsync(
+        ExtentRequest request, CancellationToken cancellationToken)
     {
+        var (target, query, fallback) = request;
         var reader = await ResolveReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
-            FeatureProviderReadOperation.Extent,
-            cancellationToken).ConfigureAwait(false);
-        return await reader.GetExtentAsync(storageLayerId, query, cancellationToken).ConfigureAwait(false);
+            target.Service, target.Resource, target.Publication, target.StorageLayerId,
+            FeatureProviderReadOperation.ExtentAndCount, cancellationToken).ConfigureAwait(false);
+        if (reader is IFeatureExtentCountReader combined &&
+            await combined.TryGetExtentAndCountAsync(target.StorageLayerId, query, cancellationToken).ConfigureAwait(false) is { } result)
+        {
+            return result;
+        }
+
+        // Keep independent bindings and the original scheduling for providers without a combined read.
+        var extentTask = reader.GetExtentAsync(target.StorageLayerId, query, cancellationToken);
+        if (fallback == ExtentFallback.Sequential)
+        {
+            return (await extentTask.ConfigureAwait(false), await ReadCountAsync().ConfigureAwait(false));
+        }
+
+        var countTask = ReadCountAsync();
+        await Task.WhenAll(extentTask, countTask).ConfigureAwait(false);
+        return (await extentTask.ConfigureAwait(false), await countTask.ConfigureAwait(false));
+
+        Task<long> ReadCountAsync() => CountAsync(
+            target.Service, target.Resource, target.Publication, target.StorageLayerId, query, cancellationToken);
     }
 
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -245,23 +256,6 @@ internal sealed partial class FeatureServerQueryExecutor
         return reader is IFlatGeobufFeatureStore;
     }
 
-    public async Task<bool> SupportsRawGeoServicesPointOutputAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
-        CancellationToken cancellationToken)
-    {
-        var reader = await ResolveReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
-            FeatureProviderReadOperation.Query,
-            cancellationToken).ConfigureAwait(false);
-        return reader is IPagedRawGeoServicesFeatureStore;
-    }
-
     public async Task<bool> SupportsDistinctValuesAsync(
         MetadataV2Service service,
         MetadataV2Object resource,
@@ -279,31 +273,38 @@ internal sealed partial class FeatureServerQueryExecutor
         return reader is IDistinctFeatureReader;
     }
 
-    public async Task<(ReadOnlyMemory<byte> Payload, int Count)> QueryRawGeoServicesPointJsonWithValidationAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
+    public async Task<(PooledByteBuffer Payload, int Count)?> TryQueryRawGeoServicesPointJsonWithValidationAsync(
+        V2LayerQueryTarget target,
         FeatureQuery query,
-        bool returnGeometry,
-        int? outputSrid,
         CancellationToken cancellationToken)
     {
         var reader = await ResolveReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
+            target.Service,
+            target.Resource,
+            target.Publication,
+            target.StorageLayerId,
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
-        return await QueryRawGeoServicesPointJsonWithValidationAsync(
-            reader,
-            storageLayerId,
-            query,
-            resource,
-            returnGeometry,
-            outputSrid,
-            cancellationToken).ConfigureAwait(false);
+        if (reader is not IPagedRawGeoServicesFeatureStore rawStore)
+        {
+            return null;
+        }
+
+        try
+        {
+            var result = await rawStore.QueryGeoServicesRawPointPageAsync(
+                target.StorageLayerId, query with { PreferUtf8PointAttributes = true }, cancellationToken).ConfigureAwait(false);
+            var payload = CreateRawGeoServicesPointPayload(result, target.Resource, query);
+            return (payload, result.Items.Length);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException("Invalid query.", ex);
+        }
+        catch (FormatException ex)
+        {
+            throw new InvalidOperationException("Invalid query format.", ex);
+        }
     }
 
     public async Task StreamIdsAsync(
@@ -612,27 +613,29 @@ internal sealed partial class FeatureServerQueryExecutor
             snapshot, service, resource, publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<BoundedObjectIds?> TryQueryNonStreamingObjectIdsAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
+    public async Task<BoundedObjectIds> QueryBufferedObjectIdsAsync(
+        V2LayerQueryTarget target,
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
         var reader = await ResolveRoutedReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
+            target.Service,
+            target.Resource,
+            target.Publication,
+            target.StorageLayerId,
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
-        if (reader is null or IStreamingFeatureStore)
+
+        // Keep the routed reader for the probe so streaming providers resolve the connection only once.
+        if (reader is not null and not IStreamingFeatureStore)
         {
-            return null;
+            return await QueryBoundedObjectIdsAsync(reader, target.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
         }
 
-        return await QueryBoundedObjectIdsAsync(reader, storageLayerId, query, cancellationToken).ConfigureAwait(false);
+        return await QueryObjectIdsWithLimitProbeAsync(
+            reader ?? _featureReader,
+            new ObjectIdProbeQuery(target.StorageLayerId, query),
+            cancellationToken).ConfigureAwait(false);
     }
 
     // One extra object id is probed so a truncated returnIdsOnly result reports exceededTransferLimit instead of looking complete.
@@ -716,4 +719,12 @@ internal sealed partial class FeatureServerQueryExecutor
         return await ResolveRoutedReaderV2Async(
             service, resource, publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false) ?? _featureReader;
     }
+}
+
+internal readonly record struct ExtentRequest(V2LayerQueryTarget Target, FeatureQuery Query, ExtentFallback Fallback);
+
+internal enum ExtentFallback
+{
+    Sequential,
+    Concurrent
 }

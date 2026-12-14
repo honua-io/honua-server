@@ -10,7 +10,7 @@ internal static class PngEncoder
 {
     private static readonly byte[] Signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-    internal static byte[] EncodeSamples(byte[] samples, int width, int height, int bands,
+    internal static byte[] EncodeSamples(ReadOnlySpan<byte> samples, int width, int height, int bands,
         int bits, byte[]? transparency)
     {
         var stride = checked(width * bands * (bits / 8));
@@ -26,7 +26,7 @@ internal static class PngEncoder
         BinaryPrimitives.WriteInt32BigEndian(ihdr[..4], width);
         BinaryPrimitives.WriteInt32BigEndian(ihdr.Slice(4, 4), height);
         ihdr[8] = (byte)bits;
-        ihdr[9] = bands == 1 ? (byte)0 : (byte)2;
+        ihdr[9] = SampleColorType(bands, transparency);
         WriteChunk(output, "IHDR", ihdr);
         if (transparency is not null)
         {
@@ -34,18 +34,27 @@ internal static class PngEncoder
         }
 
         using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+        var level = bands == 2 ? CompressionLevel.Fastest : CompressionLevel.Optimal;
+        using (var zlib = new ZLibStream(compressed, level, leaveOpen: true))
         {
             for (var y = 0; y < height; y++)
             {
                 zlib.WriteByte(0);
-                zlib.Write(samples.AsSpan(y * stride, stride));
+                zlib.Write(samples.Slice(y * stride, stride));
             }
         }
-        WriteChunk(output, "IDAT", compressed.ToArray());
+        WriteChunk(output, "IDAT", compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
         WriteChunk(output, "IEND", ReadOnlySpan<byte>.Empty);
         return output.ToArray();
     }
+
+    private static byte SampleColorType(int bands, byte[]? transparency) => bands switch
+    {
+        1 => 0, // Grayscale.
+        2 when transparency is null => 4, // Grayscale with explicit alpha.
+        3 => 2, // RGB.
+        _ => throw new ArgumentException("Unsupported PNG band or transparency layout.", nameof(bands)),
+    };
 
     public static byte[] Encode(byte[] rgba, int width, int height)
     {

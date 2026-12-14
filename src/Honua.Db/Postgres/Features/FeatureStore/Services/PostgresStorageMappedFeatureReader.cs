@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Data;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
@@ -29,7 +30,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
-internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReader, IDistinctFeatureReader, IPagedFeatureReader, IStreamingFeatureStore, IObjectIdStreamingReader
+internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReader, IDistinctFeatureReader, IPagedFeatureReader, IStreamingFeatureStore, IObjectIdStreamingReader, IFeatureExtentCountReader
 {
     private const string UnsupportedWhereClauseMessage =
         "WHERE clause format not supported for source-backed PostGIS layers.";
@@ -285,7 +286,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         CancellationToken cancellationToken = default)
     {
         var objectIds = await StreamObjectIdsAsync(layerId, query, cancellationToken).ToArrayAsync(cancellationToken).ConfigureAwait(false);
-        return [.. objectIds];
+        // ToArrayAsync gives this caller sole ownership. No mutable reference escapes.
+        return ImmutableCollectionsMarshal.AsImmutableArray(objectIds);
     }
 
     public async IAsyncEnumerable<long> StreamObjectIdsAsync(
@@ -392,11 +394,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 FROM {BuildFeatureSource(query, sql)}
             """);
         AppendFilter(sql, query);
-        // Estimates count every visible row. ST_Extent already ignores null geometries.
-        if (!includeCount)
-        {
-            sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL");
-        }
+        // ST_Extent skips null geometries. Filtering them here would evaluate the guard twice.
         sql.Append(CultureInfo.InvariantCulture, ") AS extent_query");
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -468,9 +466,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return start is null && end is null ? null : TemporalExtentResult.Create(start, end);
     }
 
-    public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
+    public Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
+        => ReadExtentAndCountAsync(new FeatureQuery(), cancellationToken);
+
+    public async Task<(FeatureExtent? Extent, long Count)?> TryGetExtentAndCountAsync(
+        int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
-        var query = await ApplyReadSecurityAsync(new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        // DISTINCT counts projected attribute sets. COUNT(*) counts rows.
+        if (query.Distinct)
+        {
+            return null;
+        }
+
+        var result = await ReadExtentAndCountAsync(query, cancellationToken).ConfigureAwait(false);
+        return (result.Extent, result.EstimatedCount);
+    }
+
+    private async Task<EstimateResult> ReadExtentAndCountAsync(FeatureQuery query, CancellationToken cancellationToken)
+    {
+        query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         if (_geometryColumn == null)
         {
             return new EstimateResult
@@ -501,6 +515,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         H3AggregationQuery h3Query,
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("H3 queries are not supported for source-backed PostGIS layers yet.");
+
+    // Source GetAsync reads a full page. Managed writes need a separate concurrency snapshot.
+    public bool ReturnsStorageSnapshots(FeatureQuery query)
+        => !HasManagedFeatureMapping && query == new FeatureQuery
+        {
+            Limit = 1,
+            SqlFilter = query.SqlFilter,
+            JsonFields = query.JsonFields,
+            GeometryType = query.GeometryType,
+            SpatialReferenceSrid = query.SpatialReferenceSrid,
+            PublicIdAttributeName = query.PublicIdAttributeName
+        };
 
     public async Task<PagedQueryResult<Feature>> QueryPageAsync(
         int layerId,
@@ -637,82 +663,115 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private SqlBuilder BuildFeatureSelect(FeatureQuery query, bool probeLimit)
-        => BuildFeatureSelectCore(query, probeLimit, TryGetSmallintComparison(query));
+        => BuildFeatureSelectCore(query, (FeatureSelectProjection.Default, probeLimit), TryGetSmallintComparison(query));
 
-    private SqlBuilder BuildFeatureSelectCore(FeatureQuery query, bool probeLimit, SmallintComparison? comparison,
-        FeatureSelectProjection projection = FeatureSelectProjection.Default)
+    private SqlBuilder BuildFeatureSelectCore(
+        FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison)
     {
-        var countsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal;
-        var sql = new SqlBuilder { SmallintComparison = comparison, CountsMatchedKeys = countsMatchedKeys };
+        var (projection, probeLimit) = selection;
+        var sql = CreateFeatureSelectBuilder(projection, comparison);
+
+        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
+        {
+            AppendRasterSelect(sql, query, selection);
+            return sql;
+        }
+
+        AppendFeatureProjection(sql, query, projection);
+        if (query.Distinct)
+        {
+            AppendPagination(sql, query, probeLimit);
+        }
+        else if (projection != FeatureSelectProjection.ManagedSnapshot
+            && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
+        {
+            AppendPagedFeatureSource(sql, query, probeLimit);
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
+            AppendFilter(sql, query);
+            AppendOrderBy(sql, query);
+            if (projection == FeatureSelectProjection.ManagedSnapshot)
+            {
+                AppendPagination(sql, query, probeLimit);
+            }
+        }
+        return sql;
+    }
+
+    private string BuildGeometrySelect(FeatureQuery query, FeatureSelectProjection projection)
+    {
         // Preserve Z/M ordinates through extended WKB when the canonical query requests it (returnZ/
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
         var geometryEncoder = query.IncludeZ || query.IncludeM ? "ST_AsEWKB" : "ST_AsBinary";
         var readGeometry = !query.ExcludeGeometry || query.IncludeReadStateToken;
-        var geometrySelect = !readGeometry || _geometryColumn == null
+        return !readGeometry || _geometryColumn == null
             ? "NULL::bytea"
-            : $"{geometryEncoder}({BuildGeometryExpression(query)})";
-        var nativeAttributes = projection != FeatureSelectProjection.Json ? BuildNativeAttributesProjection(query, sql) : null;
-        var attributesSelect = nativeAttributes ?? BuildAttributesJsonbExpression(query, sql);
-        // DISTINCT compares and orders the text representation. Preserve that
-        // contract; ordinary reads decode JSONB directly without a UTF-16 string.
-        if (query.Distinct)
-        {
-            attributesSelect = $"{attributesSelect}::text";
-        }
-        var distanceSelect = BuildDistanceSelectExpression(query, sql);
-        var nativeSelect = BuildNativeAttributeSelect(sql);
-        var matchedSelect = countsMatchedKeys ? ", page_source." + MatchedTotalColumn : string.Empty;
+            : $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})";
+    }
 
+    private void AppendFeatureProjection(SqlBuilder sql, FeatureQuery query, FeatureSelectProjection projection)
+    {
+        var geometrySelect = BuildGeometrySelect(query, projection);
         if (query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, "SELECT objectid, geometry, attributes FROM (SELECT DISTINCT 0::bigint AS objectid, NULL AS geometry, ");
-            sql.Append(CultureInfo.InvariantCulture, attributesSelect);
-            sql.Append(CultureInfo.InvariantCulture, $" AS attributes FROM {BuildFeatureSource(query, sql)}");
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, "SELECT ").Append(_primaryKeyColumn).Append("::bigint AS objectid,\n       ")
+                .Append(geometrySelect).Append(" AS geometry,\n       ");
+        }
+
+        AppendAttributesProjection(sql, query, projection);
+        var distanceSelect = BuildDistanceSelectExpression(query, sql);
+        if (query.Distinct)
+        {
+            // DISTINCT compares and orders the text representation.
+            sql.Append(CultureInfo.InvariantCulture, $"::text AS attributes FROM {BuildFeatureSource(query, sql)}");
             AppendFilter(sql, query);
             sql.Append(CultureInfo.InvariantCulture, ") AS distinct_values");
             AppendDistinctOrderBy(sql, query);
         }
         else
         {
-            sql.Append(CultureInfo.InvariantCulture, $"""
-                SELECT {_primaryKeyColumn}::bigint AS objectid,
-                       {geometrySelect} AS geometry,
-                       {attributesSelect} AS attributes{matchedSelect}{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
-                """);
-            if (projection != FeatureSelectProjection.ManagedSnapshot
-                && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
+            sql.Append(CultureInfo.InvariantCulture, " AS attributes");
+            if (sql.CountsMatchedKeys)
             {
-                AppendPagedFeatureSource(sql, query, probeLimit);
+                sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
             }
-            else
-            {
-                sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
-                AppendFilter(sql, query);
-                AppendOrderBy(sql, query);
-                if (projection == FeatureSelectProjection.ManagedSnapshot)
-                {
-                    AppendPagination(sql, query, probeLimit);
-                }
-            }
+            sql.Append(CultureInfo.InvariantCulture, distanceSelect);
+            AppendNativeAttributeSelect(sql);
+            sql.Append(CultureInfo.InvariantCulture, BuildReadStateProjection(projection));
         }
-        if (query.Distinct)
-        {
-            AppendPagination(sql, query, probeLimit);
-        }
-        return sql;
     }
 
+    private void AppendAttributesProjection(SqlBuilder sql, FeatureQuery query, FeatureSelectProjection projection)
+    {
+        if (projection == FeatureSelectProjection.Json || !TryAppendNativeAttributesProjection(query, sql))
+        {
+            sql.Append(CultureInfo.InvariantCulture, BuildAttributesJsonbExpression(query, sql));
+        }
+    }
+
+    private static SqlBuilder CreateFeatureSelectBuilder(FeatureSelectProjection projection, SmallintComparison? comparison)
+        => new()
+        {
+            SmallintComparison = comparison,
+            CountsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal,
+            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.FirstPageWithTotal or
+                FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
+        };
+
     private string BuildGeometryExpression(FeatureQuery query)
-        => BuildGeometryExpression(query, FiniteGeometrySql.NullIfNonFinite, FiniteGeometrySql.NullIfNonFiniteOrOutsideGeographicRange);
+        => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
 
     private string BuildPointGeometryExpression(FeatureQuery query)
-        => BuildGeometryExpression(query, FiniteGeometrySql.NullIfNonFinitePoint, FiniteGeometrySql.NullIfNonFinitePointOrOutsideGeographicRange);
+        => BuildGeometryExpression(query, FiniteGeometrySql.IsFinitePoint);
 
-    private string BuildGeometryExpression(
-        FeatureQuery query,
-        Func<string, string> nullIfNonFinite,
-        Func<string, string> nullIfNonFiniteOrOutsideGeographicRange)
+    private string BuildGeometryExpression(FeatureQuery query, Func<string, string> isFinite)
     {
         if (_geometryColumn == null)
         {
@@ -724,16 +783,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var projectsGeographicStorage = GeographicSridClassifier.IsGeographicSrid(_storageSrid)
             && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
             && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
-        var geometryExpression = projectsGeographicStorage
-            ? nullIfNonFiniteOrOutsideGeographicRange(column)
-            : nullIfNonFinite(column);
-        if (outputSrid != _storageSrid)
+        var condition = isFinite(column);
+        if (projectsGeographicStorage)
         {
-            geometryExpression = DatumTransformSql.BuildTransformExpression(
-                geometryExpression, outputSrid, query.OutputDatumTransformation, _storageSrid);
+            condition += " AND " + FiniteGeometrySql.IsInsideGeographicRange(column);
         }
 
-        return geometryExpression;
+        // The Mercator clamp reads its input for each ordinate and shape. Guard the whole projection once.
+        var geometryExpression = outputSrid == _storageSrid
+            ? column
+            : DatumTransformSql.BuildTransformExpression(column, outputSrid, query.OutputDatumTransformation, _storageSrid);
+        return FiniteGeometrySql.NullUnless(condition, geometryExpression);
     }
 
     private string BuildAttributesJsonbExpression(FeatureQuery query, SqlBuilder sql)
@@ -743,7 +803,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "NULL::jsonb";
         }
 
-        var fields = ResolveAttributeFields(query);
+        var fields = GetStatementAttributeFields(sql, query);
         if (fields.Length == 0)
         {
             return "'{}'::jsonb";
@@ -848,11 +908,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             or MetadataV2FieldType.DateTime
             or MetadataV2FieldType.Json;
 
+    private MetadataV2Field[] GetStatementAttributeFields(SqlBuilder sql, FeatureQuery query)
+        => sql.AttributeFields ??= ResolveAttributeFields(query);
+
     private MetadataV2Field[] ResolveAttributeFields(FeatureQuery query)
     {
+        if (query.OutFields is { IsDefault: false, IsEmpty: true })
+        {
+            return [];
+        }
+
         var maskedFields = query.EnforcedMaskedFields is { IsDefaultOrEmpty: false } fields
             ? fields.ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : [];
+            : null;
         // A field mapped to its own column only needs a column name QuoteSourceColumn can
         // emit. When the resource declares an attributes JSONB column the name is used
         // solely as a JSON key and an escaped string literal, so requiring
@@ -870,17 +938,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                  && (readsPhysicalColumns
                      ? SqlIdentifier.IsQuotableIdentifier(SourceColumnOf(field))
                      : FeatureQueryBuilder.IsValidJsonAttributeKey(field.Name))
-                && !maskedFields.Contains(field.Name))
+                && maskedFields?.Contains(field.Name) != true)
             .ToArray();
 
         if (!query.OutFields.HasValue || query.OutFields.Value.IsDefault)
         {
             return declaredFields;
-        }
-
-        if (query.OutFields.Value.IsEmpty)
-        {
-            return [];
         }
 
         var requested = query.OutFields.Value.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -890,6 +953,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private void AppendFilter(SqlBuilder sql, FeatureQuery query, string prefix = "WHERE")
+        => AppendConditions(sql, BuildFilterConditions(sql, query), prefix);
+
+    private List<string> BuildFilterConditions(SqlBuilder sql, FeatureQuery query)
     {
         var conditions = new List<string>();
         if (sql.SmallintComparison is { } smallint)
@@ -906,7 +972,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // Constrain shared-table reads to the bound layer's rows. The discriminator
         // (e.g. 'layer_id' on the shared 'features' table) is applied to every read path
-        // because they all funnel through AppendFilter, preventing cross-layer leakage.
+        // because they all build the same filter conditions, preventing cross-layer leakage.
         if (_layerDiscriminatorColumn is not null && _layerDiscriminatorValue is int discriminator)
         {
             conditions.Add($"{_layerDiscriminatorColumn} = {sql.AddParameter(discriminator)}");
@@ -943,6 +1009,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             conditions.Add(BuildTemporalFilter(query.TemporalFilter.Value, sql));
         }
 
+        return conditions;
+    }
+
+    private static void AppendConditions(SqlBuilder sql, List<string> conditions, string prefix)
+    {
         if (conditions.Count == 0)
         {
             return;
@@ -1421,18 +1492,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"{geometryColumn} IS NOT NULL";
         }
 
+        if (TryBuildPointEnvelopeFilter(query, sql, geometryColumn) is { } pointPredicate)
+        {
+            return pointPredicate;
+        }
+
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
 
         return filter.SpatialRelationship switch
         {
-            // GSR semantics (mirroring the canonical FeatureQueryBuilder path):
-            // esriSpatialRelWithin  => filter geometry is within the feature geometry
-            //                          => ST_Within(filter, feature).
-            // esriSpatialRelContains => filter geometry contains the feature geometry
-            //                          => ST_Contains(filter, feature).
-            // The operands must lead with the filter geometry; reversing them (feature, filter)
-            // makes an envelope/feature .within(bounds) query return 0 because a point feature
-            // can never ST_Contains an enclosing envelope.
+            // GSR Within and Contains describe the filter relative to the feature.
+            // Both predicates must lead with the filter geometry.
             SpatialRelationship.Within => $"ST_Within({filterGeometry}, {geometryColumn})",
             SpatialRelationship.Contains => $"ST_Contains({filterGeometry}, {geometryColumn})",
             SpatialRelationship.EnvelopeIntersects => filter.AntimeridianSplit
@@ -1460,12 +1530,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             filter.EnvelopeMaxX.HasValue &&
             filter.EnvelopeMaxY.HasValue)
         {
-            var minX = sql.AddParameter(filter.EnvelopeMinX.Value);
-            var minY = sql.AddParameter(filter.EnvelopeMinY.Value);
-            var maxX = sql.AddParameter(filter.EnvelopeMaxX.Value);
-            var maxY = sql.AddParameter(filter.EnvelopeMaxY.Value);
             var srid = filter.Srid ?? _advertisedSrid;
-            var envelope = $"ST_MakeEnvelope({minX}, {minY}, {maxX}, {maxY}, {srid})";
+            var envelope = BindEnvelope(filter, sql).MakeEnvelope(srid);
             if (filter.EnvelopeMaxX.Value <= filter.EnvelopeMinX.Value ||
                 filter.EnvelopeMaxY.Value <= filter.EnvelopeMinY.Value)
             {
@@ -2071,18 +2137,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             throw new InvalidOperationException("A smallint query requires its type-verification batch.");
         }
 
-        var parameters = sql.Parameters;
         return new CachedPlanReadRequest
         {
             Connection = lease.Connection,
             Sql = sql.ToString(),
-            ConfigureParameters = cmd =>
-            {
-                foreach (var parameter in parameters)
-                {
-                    cmd.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
-                }
-            },
+            ConfigureParameters = cmd => sql.BindTo(cmd.Parameters),
             Transaction = lease.Transaction,
             Operation = operation
         };
@@ -2128,10 +2187,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var command = PostgresSqlSafety.CreateReadCommand(connection, sql.ToString());
-        foreach (var parameter in sql.Parameters)
-        {
-            command.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
-        }
+        sql.BindTo(command.Parameters);
 
         return command;
     }
@@ -2379,35 +2435,4 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         @"\u0001(?<index>\d+)\u0002",
         RegexOptions.CultureInvariant)]
     private static partial Regex ResolvedColumnPlaceholderRegex();
-
-    private sealed class SqlBuilder
-    {
-        private readonly StringBuilder _text = new();
-        private readonly List<object?> _parameters = [];
-
-        public IReadOnlyList<object?> Parameters => _parameters;
-
-        public bool HasOuterFilter { get; set; }
-
-        public SmallintComparison? SmallintComparison { get; init; }
-
-        public bool CountsMatchedKeys { get; init; }
-
-        public string[] NativeAttributeNames { get; set; } = [];
-
-        public bool HasJsonAttributeFields { get; set; } = true;
-
-        public void Append(string value) => _text.Append(value);
-
-        public void Append(IFormatProvider provider, string value)
-            => _text.Append(value);
-
-        public string AddParameter(object? value)
-        {
-            _parameters.Add(value);
-            return "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
-        }
-
-        public override string ToString() => _text.ToString();
-    }
 }

@@ -2,14 +2,20 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
+using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Common;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -20,6 +26,50 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 [Trait("Tier", "Fast")]
 public sealed class OgcGeoJsonPageOwnershipTests
 {
+    [Fact]
+    public async Task CreateDirectFeatureCollectionPayload_GrownBuffer_KeepsStableETagBytesUntilResponseCompletion()
+    {
+        var context = new DefaultHttpContext();
+        var response = Substitute.For<IHttpResponseFeature>();
+        context.Features.Set(response);
+        Func<object, Task>? complete = null;
+        object? state = null;
+        response.When(r => r.OnCompleted(Arg.Any<Func<object, Task>>(), Arg.Any<object>()))
+            .Do(call => (complete, state) = (call.ArgAt<Func<object, Task>>(0), call.ArgAt<object>(1)));
+        var name = new string('x', 70_000);
+        var feature = Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("name", name));
+
+        var payload = OgcFeaturesQueryHandler.CreateDirectFeatureCollectionPayload([feature], new()
+        {
+            Resource = new MetadataV2Object { SchemaFields = [new() { Name = "name", Type = MetadataV2FieldType.String }] },
+            AxisOrder = AxisOrder.EastNorth,
+            GeometryServices = CreateGeometryServices(),
+            Links = [],
+            NumberMatched = 1
+        }, context.Response);
+
+        var buffer = state.Should().BeOfType<PooledByteBuffer>().Subject;
+        payload.Bytes.Equals(buffer.WrittenMemory).Should().BeTrue();
+        using (var document = JsonDocument.Parse(payload.Bytes))
+        {
+            document.RootElement.GetProperty("features")[0].GetProperty("properties").GetProperty("name").GetString().Should().Be(name);
+        }
+        var timestampOffset = payload.Bytes.Span.IndexOf(",\"timeStamp\":"u8);
+        timestampOffset.Should().BePositive();
+        var etags = new ETagService();
+        OgcFeaturesQueryHandler.ComputeWeakETag(payload.Bytes.Span[..payload.StableHashLength], etags)
+            .Should().Be("W/" + etags.ComputeETag(payload.Bytes.Span[..timestampOffset]));
+
+        await complete!(buffer);
+        var write = () => buffer.WriteByte(1);
+        write.Should().Throw<ObjectDisposedException>();
+    }
+
+    private static OgcFeaturesGeometryServices CreateGeometryServices() =>
+        new(new GeometryService(Options.Create(new LimitsOptions())),
+            Substitute.For<ICoordinateTransformService>(),
+            Options.Create(new LimitsOptions()));
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -36,10 +86,7 @@ public sealed class OgcGeoJsonPageOwnershipTests
         };
         var attributes = new Dictionary<string, object?> { ["name"] = "park", ["secret"] = "private" }
             .ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
-        var geometry = new OgcFeaturesGeometryServices(
-            new GeometryService(Options.Create(new LimitsOptions())),
-            Substitute.For<ICoordinateTransformService>(),
-            Options.Create(new LimitsOptions()));
+        var geometry = CreateGeometryServices();
         GeoJsonFeature Create() => encoded
             ? OgcGeoJsonFeatureBuilder.Create(EncodedGeoJsonFeature.Create(7, null, attributes), resource, AxisOrder.EastNorth, geometry)
             : OgcGeoJsonFeatureBuilder.Create(Feature.Create(7, null, attributes), resource, AxisOrder.EastNorth, geometry);

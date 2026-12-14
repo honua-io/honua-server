@@ -1,0 +1,160 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Ogc.Classic.Wfs20;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
+
+public sealed partial class WfsWmsStorageBoundReadTests
+{
+    private const string WindowQuery =
+        $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}" +
+        "&COUNT=100&BBOX=19,9,21,11&OUTPUTFORMAT=application/json";
+
+    [IntegrationTheory]
+    [InlineData("test")]
+    [InlineData("unregistered")]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_RegisteredSource_BatchesSchemaAndRegistrationAndRechecksMasks(string connectionId)
+    {
+        BindConnection(connectionId);
+        using var client = _fixture.CreateClient();
+        using var original = JsonDocument.Parse(await ReadAsync(WindowQuery, client));
+        var feature = original.RootElement.GetProperty("features")[0];
+        feature.GetProperty("properties").GetProperty("name").GetString().Should().Be(Marker);
+
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
+        var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Role = "*",
+            Service = ServiceName,
+            Layer = TypeName,
+            Attribute = "name"
+        });
+        try
+        {
+            using var listener = CaptureCommands();
+            var body = await ReadAsync(WindowQuery, client);
+            body.Should().NotContain(Marker);
+            using var masked = JsonDocument.Parse(body);
+            var result = masked.RootElement.GetProperty("features")[0];
+            result.GetProperty("properties").TryGetProperty("name", out _).Should().BeFalse();
+            result.GetProperty("id").GetRawText().Should().Be(feature.GetProperty("id").GetRawText());
+            result.GetProperty("geometry").GetRawText().Should().Be(feature.GetProperty("geometry").GetRawText());
+            AssertLiveLookups();
+            if (connectionId == "unregistered")
+            {
+                _commands.Should().Contain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
+            }
+        }
+        finally
+        {
+            await store.DeletePolicyAsync(policy.PolicyId);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_RegisteredSourceWithMaskedIdentifier_RefusesBeforeReadingRows()
+    {
+        BindConnection("unregistered");
+        using var client = _fixture.CreateClient();
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
+        var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Role = "*",
+            Service = ServiceName,
+            Layer = TypeName,
+            Attribute = "objectid"
+        });
+        try
+        {
+            using var listener = CaptureCommands();
+            using var response = await client.GetAsync(WindowQuery);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+            body.Should().NotContain(Marker).And.NotContain("objectid");
+            _commands.Should().NotContain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
+        }
+        finally
+        {
+            await store.DeletePolicyAsync(policy.PolicyId);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_CallerWithReaderRole_ResolvesMasksSeparatelyFromRegistration()
+    {
+        BindConnection("test");
+        using var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Add(TestAuthHandler.UserHeader, "wfs-reader");
+        client.DefaultRequestHeaders.Add(TestAuthHandler.RolesHeader, "reader");
+        using var listener = CaptureCommands();
+        var body = await ReadAsync(WindowQuery, client);
+        body.Should().Contain(Marker);
+        _commands.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+        _batches.Should().NotContain(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+    }
+
+    private void ConfigureCallerAuthentication()
+    {
+        _fixture.ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false")
+            .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false"))
+            .ConfigureServices(services =>
+            {
+                services.AddAuthentication()
+                    .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+                services.PostConfigureAll<AuthenticationOptions>(options =>
+                    options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName);
+            });
+    }
+
+    private void AssertLiveLookups()
+    {
+        var masks = _batches.Where(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal));
+        masks.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+        masks.Should().ContainSingle(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal));
+        _commands.Count(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal)).Should().Be(2);
+        _commands.Count(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal)).Should().Be(1);
+        _commands.Count(sql => sql.Contains("data_connections", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    private void BindConnection(string connectionId)
+    {
+        var schema = _fixture.CurrentSchema!;
+        var graph = BuildSourceTableGraph(schema);
+        var binding = graph.StorageBindings.Single() with { ConnectionId = connectionId };
+        var connection = new MetadataV2Connection
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = connectionId, Name = connectionId },
+            Type = MetadataV2ConnectionType.Managed,
+            Provider = "postgis"
+        };
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(graph with { StorageBindings = [binding], Connections = [connection] }, schema: schema);
+        _fixture.Services.GetRequiredService<IOptions<Wfs20Options>>().Value.NumberMatchedPolicy =
+            Wfs20NumberMatchedPolicy.UnknownWhenExpensive;
+    }
+}

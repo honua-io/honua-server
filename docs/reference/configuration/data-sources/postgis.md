@@ -336,11 +336,22 @@ representative selectivities and concurrent workloads on your deployment;
 limiting returned rows does not limit the work required to find them. An explicit
 `false` provides a control for measuring this policy and opting out.
 
-Serial point reads inherit PostgreSQL's `plan_cache_mode` by default. Set
-`Database__ForceCustomPlanForPointViewports=true` to plan each eligible
+PostgreSQL normally chooses between prepared plans. With the default
+`plan_cache_mode=auto`, Honua requests a reusable plan for unfiltered first
+pages such as WFS GetFeature when both viewport dimensions are at most
+1/1,024 of the published layer dimensions. This requires a native-CRS
+point intersection on a single-layer source table with a published extent.
+The plan still uses each request's coordinates. Honua keeps these statements
+separate from wider reads and respects explicit PostgreSQL plan modes.
+
+Set `Database__ForceCustomPlanForPointViewports=true` to replan each eligible
 unfiltered first page of exactly 100 requested points using its actual bbox.
-Honua keeps these queries in a separate prepared statement. Replanning can
-help when viewport extents vary, and adds planning CPU on every execution.
+This applies to raw point reads and ordinary feature pages that probe for a
+next page. It overrides automatic plan reuse for those requests. Replanning
+can help on dense windows where points are spread across the ID range.
+It costs planning time on every request and can be much slower when nearby
+points have consecutive IDs. Compare both layouts on representative windows
+before enabling it. All plan changes end with the read batch.
 
 ## Source-backed spatial counts
 

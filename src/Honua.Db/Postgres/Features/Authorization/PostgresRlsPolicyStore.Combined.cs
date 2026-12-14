@@ -5,7 +5,6 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
-using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Authorization;
 
@@ -25,36 +24,29 @@ internal sealed partial class PostgresRlsPolicyStore
         string layer,
         CancellationToken cancellationToken = default)
     {
-        var (names, scopes) = ValidateCombinedLookup(fieldStore, (roles, services, layer));
+        var query = ValidateCombinedLookup(fieldStore, (roles, services, layer));
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
             return await ReadCombinedAsync(
                 (PostgresFieldMaskPolicyStore)fieldStore,
-                names,
-                scopes.ToArray(),
-                layer,
+                query,
                 cancellationToken).ConfigureAwait(false);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
         {
             // The failed batch lease is disposed before these independent reads.
             // A missing table must not drop restrictions from the table that exists.
-            var query = new FallbackPolicyQuery { Roles = roles, Scopes = scopes, Layer = layer };
             return await ReadFallbackPoliciesAsync(fieldStore, query, cancellationToken).ConfigureAwait(false);
         }
     }
 
-    private readonly record struct FallbackPolicyQuery
-    {
-        public required IReadOnlyList<string> Roles { get; init; }
+    private readonly record struct CombinedPolicyQuery(
+        IReadOnlyList<string> Roles,
+        string[] Scopes,
+        string Layer);
 
-        public required HashSet<string> Scopes { get; init; }
-
-        public required string Layer { get; init; }
-    }
-
-    private (string[] Roles, HashSet<string> Scopes) ValidateCombinedLookup(
+    private CombinedPolicyQuery ValidateCombinedLookup(
         IFieldMaskPolicyStore fieldStore,
         (IReadOnlyList<string> Roles, IReadOnlyCollection<string> Services, string Layer) lookup)
     {
@@ -73,23 +65,15 @@ internal sealed partial class PostgresRlsPolicyStore
             ArgumentException.ThrowIfNullOrWhiteSpace(service);
         }
 
-        var scopes = new HashSet<string>(lookup.Services, StringComparer.OrdinalIgnoreCase);
-        if (scopes.Count == 0)
-        {
-            scopes.Add("*");
-        }
-
-        var names = lookup.Roles
-            .Where(static name => !string.IsNullOrWhiteSpace(name))
-            .Select(static name => name.Trim().ToLowerInvariant())
-            .Distinct()
-            .ToArray();
-        return (names, scopes);
+        return new CombinedPolicyQuery(
+            lookup.Roles,
+            PostgresPolicyStoreHelpers.NormalizeServiceScopes(lookup.Services),
+            lookup.Layer);
     }
 
     private async Task<EffectiveReadPolicies> ReadFallbackPoliciesAsync(
         IFieldMaskPolicyStore fieldStore,
-        FallbackPolicyQuery query,
+        CombinedPolicyQuery query,
         CancellationToken cancellationToken)
     {
         var rows = new Dictionary<Guid, RlsPolicy>();
@@ -124,37 +108,33 @@ internal sealed partial class PostgresRlsPolicyStore
 
     private async Task<EffectiveReadPolicies> ReadCombinedAsync(
         PostgresFieldMaskPolicyStore masks,
-        string[] roles,
-        string[] services,
-        string layer,
+        CombinedPolicyQuery query,
         CancellationToken cancellationToken)
     {
         // Query all policies matching (service, layer) so a single batch supplies both
         // caller-matched policies and layer-level fail-closed state without extra round trips.
-        const string predicate = """
-            WHERE (service = '*' OR LOWER(service) IN (SELECT LOWER(scope) FROM unnest(@services) AS scopes(scope)))
-              AND (layer = '*' OR LOWER(layer) = LOWER(@layer))
-            ORDER BY created_at
-            """;
-        var roleSet = new HashSet<string>(roles, StringComparer.OrdinalIgnoreCase);
+        var roleSet = query.Roles.Count == 0
+            ? null
+            : PostgresPolicyStoreHelpers.NormalizeRoles(query.Roles).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var predicate = PostgresPolicyStoreHelpers.LayerPredicate(query.Scopes);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var batch = new NpgsqlBatch(connection.Connection) { EnableErrorBarriers = false };
         batch.BatchCommands.Add(CreatePolicyCommand(
             $"""
             SELECT policy_id, role, service, layer, attribute, claim_type, comparison, description, created_at, updated_at, filter_expression, area_geometry
             FROM {_table}
-            {predicate}
+            WHERE {predicate}
+            ORDER BY created_at
             """,
-            services,
-            layer));
+            query));
         batch.BatchCommands.Add(CreatePolicyCommand(
             $"""
             SELECT policy_id, role, service, layer, attribute, description, created_at, updated_at
             FROM {masks.Table}
-            {predicate}
+            WHERE {predicate}
+            ORDER BY created_at
             """,
-            services,
-            layer));
+            query));
         await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var (rows, hasAnyRowPolicies) = await ReadRowPoliciesAsync(reader, roleSet, cancellationToken).ConfigureAwait(false);
         if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
@@ -170,15 +150,19 @@ internal sealed partial class PostgresRlsPolicyStore
         };
     }
 
-    private static async Task<(List<RlsPolicy> Matched, bool HasAny)> ReadRowPoliciesAsync(
+    private static async Task<(IReadOnlyList<RlsPolicy> Matched, bool HasAny)> ReadRowPoliciesAsync(
         NpgsqlDataReader reader,
-        HashSet<string> roleSet,
+        HashSet<string>? roleSet,
         CancellationToken cancellationToken)
     {
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return ([], false);
+        }
+
         var matched = new List<RlsPolicy>();
         var rowIds = new HashSet<Guid>();
-        var hasAny = false;
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        do
         {
             var policy = new RlsPolicy
             {
@@ -195,38 +179,33 @@ internal sealed partial class PostgresRlsPolicyStore
                 FilterExpression = reader.IsDBNull(10) ? null : reader.GetString(10),
                 AreaGeometry = reader.IsDBNull(11) ? null : reader.GetString(11),
             };
-            hasAny = true;
             if (IsMatchingRole(policy.Role, roleSet) && rowIds.Add(policy.PolicyId))
             {
                 matched.Add(policy);
             }
         }
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
 
-        return (matched, hasAny);
+        return (matched, true);
     }
 
-    private static async Task<(List<FieldMaskPolicy> Matched, List<FieldMaskPolicy> All)> ReadFieldPoliciesAsync(
+    private static async Task<(IReadOnlyList<FieldMaskPolicy> Matched, IReadOnlyList<FieldMaskPolicy> All)> ReadFieldPoliciesAsync(
         NpgsqlDataReader reader,
-        HashSet<string> roleSet,
+        HashSet<string>? roleSet,
         CancellationToken cancellationToken)
     {
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return ([], []);
+        }
+
         var matched = new List<FieldMaskPolicy>();
         var all = new List<FieldMaskPolicy>();
         var matchedIds = new HashSet<Guid>();
         var allIds = new HashSet<Guid>();
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        do
         {
-            var policy = new FieldMaskPolicy
-            {
-                PolicyId = reader.GetGuid(0),
-                Role = reader.GetString(1),
-                Service = reader.GetString(2),
-                Layer = reader.GetString(3),
-                Attribute = reader.GetString(4),
-                Description = reader.IsDBNull(5) ? null : reader.GetString(5),
-                CreatedAt = reader.GetFieldValue<DateTimeOffset>(6),
-                UpdatedAt = reader.GetFieldValue<DateTimeOffset>(7),
-            };
+            var policy = PostgresFieldMaskPolicyStore.ReadPolicy(reader);
             if (allIds.Add(policy.PolicyId))
             {
                 all.Add(policy);
@@ -237,19 +216,19 @@ internal sealed partial class PostgresRlsPolicyStore
                 matched.Add(policy);
             }
         }
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
 
         return (matched, all);
     }
 
-    private static bool IsMatchingRole(string policyRole, HashSet<string> roleSet)
+    private static bool IsMatchingRole(string policyRole, HashSet<string>? roleSet)
         => string.Equals(policyRole, "*", StringComparison.Ordinal)
-           || roleSet.Contains(policyRole.Trim());
+           || roleSet?.Contains(policyRole.Trim()) == true;
 
-    private static NpgsqlBatchCommand CreatePolicyCommand(string sql, string[] services, string layer)
+    private static NpgsqlBatchCommand CreatePolicyCommand(string sql, CombinedPolicyQuery query)
     {
         var command = new NpgsqlBatchCommand(sql);
-        command.Parameters.AddWithValue("services", NpgsqlDbType.Array | NpgsqlDbType.Text, services);
-        command.Parameters.AddWithValue("layer", NpgsqlDbType.Varchar, layer);
+        PostgresPolicyStoreHelpers.BindLayerParameters(command.Parameters, query.Scopes, query.Layer);
         return command;
     }
 }
