@@ -488,7 +488,7 @@ internal sealed class OgcMapsRenderingHandler
             var (resource, service) = collection!;
 
             var styleMayBeAssociated =
-                string.Equals(resource.Metadata.Name, styleId, StringComparison.Ordinal) ||
+                string.Equals(LayerStyleIds.Of(resource), styleId, StringComparison.Ordinal) ||
                 IsStyleAssociatedWithResource(snapshot, resource, styleId);
             if (!styleMayBeAssociated)
             {

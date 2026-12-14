@@ -442,9 +442,7 @@ internal static partial class FeatureServerEndpoints
                         new MetadataV2ServiceLayerTriple(input.Service, input.Publication, args.Resource) { Snapshot = input.Snapshot },
                         args.Services,
                         args.CancellationToken).ConfigureAwait(false));
-                var drawingInfo = GeoServicesWithheldFields.WithoutWithheldReferences(
-                    ResolveDrawingInfoV2(args.Resource, input.Snapshot), input.SchemaResource)
-                    ?? BuildDefaultDrawingInfoV2(args.Resource);
+                var drawingInfo = GeoServicesLayerDrawingInfo.ResolveVisible(args.Resource, input.SchemaResource, input.Snapshot);
                 var popupInfo = GeoServicesWithheldFields.WithoutWithheldReferences(
                     ResolvePopupInfoV2(args.Resource), input.SchemaResource);
 
@@ -555,92 +553,6 @@ internal static partial class FeatureServerEndpoints
         return Array.Empty<string>();
     }
 
-    private static JsonElement? ResolveDrawingInfoV2(
-        MetadataV2Object resource,
-        MetadataV2GraphSnapshot snapshot)
-    {
-        if (TryResolveDrawingInfoExtension(resource, out var extensionDrawingInfo))
-        {
-            return extensionDrawingInfo;
-        }
-
-        foreach (var styleResourceId in resource.StyleResourceIds ?? Array.Empty<string>())
-        {
-            if (!snapshot.Index.ResourcesById.TryGetValue(styleResourceId, out var styleResource)
-                || styleResource.Type != MetadataV2ObjectType.Style
-                || styleResource.Style is null)
-            {
-                continue;
-            }
-
-            foreach (var encoding in styleResource.Style.Encodings ?? Array.Empty<MetadataV2StyleEncoding>())
-            {
-                if (!string.Equals(encoding.Encoding, "esri-drawing-info", StringComparison.OrdinalIgnoreCase)
-                    || string.IsNullOrWhiteSpace(encoding.Body))
-                {
-                    continue;
-                }
-
-                if (TryParseJsonElement(encoding.Body, out var drawingInfo))
-                {
-                    return drawingInfo;
-                }
-            }
-        }
-
-        // No author-supplied drawingInfo (extension or saved style): synthesize a
-        // default simple renderer keyed by geometry type. GSR FeatureServers always
-        // return drawingInfo for renderable layers, and GSR clients (desktop, mobile,
-        // Python and browser SDKs) read it to draw
-        // features. Omitting it leaves those clients with no server symbology.
-        return BuildDefaultDrawingInfoV2(resource);
-    }
-
-    private static JsonElement? BuildDefaultDrawingInfoV2(MetadataV2Object resource)
-    {
-        var geometryType = resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
-        if (geometryType is MetadataV2GeometryType.None or MetadataV2GeometryType.Unknown)
-        {
-            return null;
-        }
-
-        var symbol = BuildSimpleSymbol(geometryType);
-
-        var drawingInfo = new Dictionary<string, object?>
-        {
-            ["renderer"] = new Dictionary<string, object?>
-            {
-                ["type"] = "simple",
-                ["symbol"] = symbol,
-                ["label"] = string.Empty,
-                ["description"] = string.Empty,
-            },
-            ["transparency"] = 0,
-            ["labelingInfo"] = null,
-        };
-
-        return JsonSerializer.SerializeToElement(
-            drawingInfo,
-            FeatureServerJsonContext.Default.DictionaryStringObject);
-    }
-
-    private static bool TryResolveDrawingInfoExtension(
-        MetadataV2Object resource,
-        out JsonElement drawingInfo)
-    {
-        if (resource.Extensions is not null
-            && (resource.Extensions.TryGetValue("geoservices:drawingInfo", out drawingInfo)
-                || resource.Extensions.TryGetValue("drawingInfo", out drawingInfo))
-            && drawingInfo.ValueKind != JsonValueKind.Null
-            && drawingInfo.ValueKind != JsonValueKind.Undefined)
-        {
-            return true;
-        }
-
-        drawingInfo = default;
-        return false;
-    }
-
     private static JsonElement? ResolvePopupInfoV2(MetadataV2Object resource)
     {
         if (resource.Extensions is not null
@@ -653,21 +565,6 @@ internal static partial class FeatureServerEndpoints
         }
 
         return null;
-    }
-
-    private static bool TryParseJsonElement(string json, out JsonElement element)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            element = document.RootElement.Clone();
-            return element.ValueKind != JsonValueKind.Null && element.ValueKind != JsonValueKind.Undefined;
-        }
-        catch (JsonException)
-        {
-            element = default;
-            return false;
-        }
     }
 
     // In production, authentication is required when neither the service nor any layer declares an access policy, so an unconfigured service does not leak metadata; non-production still allows anonymous metadata reads.

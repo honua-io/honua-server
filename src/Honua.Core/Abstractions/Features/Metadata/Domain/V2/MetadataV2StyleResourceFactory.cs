@@ -6,6 +6,7 @@ namespace Honua.Core.Features.Metadata.Domain.V2;
 public static class MetadataV2StyleResourceFactory
 {
     public const string StyleResourceIdPrefix = "style-";
+    public const string DrawingInfoEncoding = "esri-drawing-info";
 
     public static string BuildStyleResourceId(string styleId)
         => StyleResourceIdPrefix + SanitizeId(styleId);
@@ -37,7 +38,7 @@ public static class MetadataV2StyleResourceFactory
         {
             encodings.Add(new MetadataV2StyleEncoding
             {
-                Encoding = "esri-drawing-info",
+                Encoding = DrawingInfoEncoding,
                 Body = drawingInfoJson,
                 ContentType = "application/json"
             });

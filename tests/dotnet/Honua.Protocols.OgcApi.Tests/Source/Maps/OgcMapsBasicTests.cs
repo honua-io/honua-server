@@ -54,13 +54,13 @@ public class OgcMapsBasicTests : IAsyncLifetime
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
         snapshot.Index.ResourcesByStorageLayerId.TryGetValue(TestLayerId, out var resource).Should().BeTrue();
         resource.Should().NotBeNull();
-        resource!.Metadata.Name.Should().NotBeNullOrWhiteSpace();
+        resource!.Metadata.Id.Should().NotBeNullOrWhiteSpace();
 
         var catalog = _fixture.GetService<ILayerStyleCatalog>();
         await catalog.SetMapLibreStyleAsync(
             TestLayerId,
             "{\"version\":8,\"sources\":{},\"layers\":[]}");
-        return resource.Metadata.Name!;
+        return resource.Metadata.Id;
     }
 
     [IntegrationTest]
