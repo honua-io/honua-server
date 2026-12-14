@@ -104,6 +104,63 @@ public sealed class ODataApplyResultShaperTests
         keys.Should().OnlyHaveUniqueItems();
     }
 
+    [UnitTest]
+    public void Shape_OrderingDecimalsBeyondSystemDecimalPrecision_KeepsThemDistinct()
+    {
+        var result = new ODataAggregationResult
+        {
+            Value = [Amount("0.1234567890123456789012345678902"), Amount("0.1234567890123456789012345678901")]
+        };
+        var groupByAmount = new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ImmutableArray.Create("amount") };
+        var decimals = new HashSet<string>(["amount"], StringComparer.OrdinalIgnoreCase);
+
+        var shaped = ODataApplyResultShaper.Shape(
+            result, new ODataApplyResultSchema(groupByAmount, decimals), new ODataApplyResultOptions("amount", new ODataResultPage(null, null), ODataResultCount.Omitted));
+
+        shaped.Value.Cast<Dictionary<string, object?>>().Select(row => row["amount"])
+            .Should().Equal("0.1234567890123456789012345678901", "0.1234567890123456789012345678902");
+    }
+
+    [UnitTest]
+    public void WithCanonicalDecimals_EqualDecimalsOfDifferentScale_ShareADistinctKey()
+    {
+        var keys = OneAtDifferentScales
+            .Select(amount => ODataAggregationHandler.WithCanonicalDecimals(Feature(amount), AmountField).Attributes["amount"]!)
+            .Select(ODataAggregationHandler.GetDistinctKey)
+            .Distinct();
+
+        keys.Should().ContainSingle();
+        ODataAggregationHandler.WithCanonicalDecimals(Feature("1.00"), []).Attributes["amount"].Should().Be("1.00");
+    }
+
+    [UnitTheory]
+    [InlineData("-001.2500", "-1.25")]
+    [InlineData("-0.00", "0")]
+    [InlineData(".5", "0.5")]
+    [InlineData("+12", "12")]
+    public void ODataDecimalText_Parse_SpellsEqualValuesOneWay(string text, string canonical)
+        => ODataDecimalText.Parse(text)!.ToString().Should().Be(canonical);
+
+    [UnitTheory]
+    [InlineData("1e5")]
+    [InlineData("--1")]
+    [InlineData("1.2.3")]
+    [InlineData("abc")]
+    [InlineData(".")]
+    public void ODataDecimalText_Parse_RefusesTextThatIsNotADecimal(string text)
+        => ODataDecimalText.Parse(text).Should().BeNull();
+
+    private static readonly string[] AmountField = ["amount"];
+
+    private static readonly string[] OneAtDifferentScales = ["1.0", "1.00", "001"];
+
+    private static Honua.Core.Features.FeatureStore.Domain.Feature Feature(string amount) => new()
+    {
+        Id = 1,
+        Geometry = null,
+        Attributes = ImmutableDictionary<string, object?>.Empty.Add("amount", amount)
+    };
+
     private static readonly HashSet<string> NoDecimals = [];
 
     private static readonly string[] TinyNumbers = ["0", "1e-29", "2e-29"];

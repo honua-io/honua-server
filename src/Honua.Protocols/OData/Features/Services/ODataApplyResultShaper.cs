@@ -18,7 +18,7 @@ internal enum ODataResultCount
 
 internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, ODataResultCount Count);
 
-// Exact decimals arrive as canonical text, so ordering needs to know which properties hold them.
+// Exact decimals arrive as text, so ordering needs to know which properties hold them.
 internal sealed record ODataApplyResultSchema(ParsedAggregation Terminal, IReadOnlySet<string> DecimalFields);
 
 // OData Data Aggregation evaluates $orderby, $skip, $top and $count on the result of $apply, so
@@ -133,21 +133,8 @@ internal static class ODataApplyResultShaper
     private static bool IsPropertyName(string name)
         => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
-    // A value beyond System.Decimal's range still orders as a number, through double.
     private static object? DecimalOrderingValue(object? value)
-    {
-        if (value is not string text)
-        {
-            return value;
-        }
-
-        if (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
-        {
-            return exact;
-        }
-
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var approximate) ? approximate : value;
-    }
+        => value is string text && ODataDecimalText.Parse(text) is { } exact ? exact : value;
 
     private sealed record OrderingColumns(HashSet<string>? Names, IReadOnlySet<string> DecimalFields);
 
@@ -162,19 +149,9 @@ internal static class ODataApplyResultShaper
                 return (x is null ? 0 : 1) - (y is null ? 0 : 1);
             }
 
-            if (x is decimal leftExact && y is decimal rightExact)
+            if (CompareNumbers(x, y) is { } numeric)
             {
-                return leftExact.CompareTo(rightExact);
-            }
-
-            if (WholeNumber(x) is { } leftWhole && WholeNumber(y) is { } rightWhole)
-            {
-                return leftWhole.CompareTo(rightWhole);
-            }
-
-            if (Number(x) is { } left && Number(y) is { } right)
-            {
-                return left.CompareTo(right);
+                return numeric;
             }
 
             if (x is string leftText && y is string rightText)
@@ -190,6 +167,26 @@ internal static class ODataApplyResultShaper
             return string.CompareOrdinal(
                 Convert.ToString(x, CultureInfo.InvariantCulture),
                 Convert.ToString(y, CultureInfo.InvariantCulture));
+        }
+
+        private static int? CompareNumbers(object x, object y)
+        {
+            if (x is decimal leftExact && y is decimal rightExact)
+            {
+                return leftExact.CompareTo(rightExact);
+            }
+
+            if (x is ODataDecimalText leftDigits && y is ODataDecimalText rightDigits)
+            {
+                return leftDigits.CompareTo(rightDigits);
+            }
+
+            if (WholeNumber(x) is { } leftWhole && WholeNumber(y) is { } rightWhole)
+            {
+                return leftWhole.CompareTo(rightWhole);
+            }
+
+            return Number(x) is { } left && Number(y) is { } right ? left.CompareTo(right) : null;
         }
 
         private static long? WholeNumber(object value) => value switch

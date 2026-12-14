@@ -91,11 +91,12 @@ internal sealed partial class ODataAggregationHandler
             query = ApplyODataFilter(query, parsed.FilterExpression, resource, publicLayerId);
         }
 
+        var decimalInputs = DecimalInputFields(terminal, resource);
         object[] aggregatedValues;
         if (_streamingFeatureStore != null && terminal.Type is AggregationType.Aggregate or AggregationType.GroupBy)
         {
-            var stream = _streamingFeatureStore.StreamFeaturesAsync(layerId, query, cancellationToken);
-            aggregatedValues = await ApplyAggregationStreamingAsync(BoundInputAsync(stream, cancellationToken), terminal);
+            var stream = BoundInputAsync(_streamingFeatureStore.StreamFeaturesAsync(layerId, query, cancellationToken), cancellationToken);
+            aggregatedValues = await ApplyAggregationStreamingAsync(WithCanonicalDecimalsAsync(stream, decimalInputs), terminal);
         }
         else
         {
@@ -105,7 +106,7 @@ internal sealed partial class ODataAggregationHandler
             {
                 throw InputLimitExceeded();
             }
-            aggregatedValues = ApplyAggregation(result.Items, terminal, hiddenFields);
+            aggregatedValues = ApplyAggregation(result.Items.Select(feature => WithCanonicalDecimals(feature, decimalInputs)), terminal, hiddenFields);
         }
 
         return new ODataAggregationResult
@@ -113,6 +114,42 @@ internal sealed partial class ODataAggregationHandler
             Context = $"{baseUrl}/odata/$metadata#Features",
             Value = aggregatedValues
         };
+    }
+
+    // Grouping and countdistinct compare values by key, so equal exact decimals spelled with different
+    // scales, such as 1.0 and 1.00, are given one spelling before they are aggregated.
+    internal static Feature WithCanonicalDecimals(Feature feature, IReadOnlyCollection<string> decimalFields)
+    {
+        var attributes = feature.Attributes;
+        foreach (var field in decimalFields)
+        {
+            if (attributes.GetValueOrDefault(field) is string text && ODataDecimalText.Parse(text) is { } exact)
+            {
+                attributes = attributes.SetItem(field, exact.ToString());
+            }
+        }
+
+        return decimalFields.Count == 0 ? feature : feature with { Attributes = attributes };
+    }
+
+    private static async IAsyncEnumerable<Feature> WithCanonicalDecimalsAsync(
+        IAsyncEnumerable<Feature> features,
+        IReadOnlyCollection<string> decimalFields)
+    {
+        await foreach (var feature in features.ConfigureAwait(false))
+        {
+            yield return WithCanonicalDecimals(feature, decimalFields);
+        }
+    }
+
+    private static string[] DecimalInputFields(ParsedAggregation terminal, MetadataV2Object resource)
+    {
+        var decimalFields = ODataDecimalText.FieldsOf(resource);
+        return (terminal.GroupByFields ?? [])
+            .Concat((terminal.Aggregates ?? []).Select(aggregate => aggregate.Field))
+            .Where(decimalFields.Contains)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
     }
 
     private async IAsyncEnumerable<Feature> BoundInputAsync(
