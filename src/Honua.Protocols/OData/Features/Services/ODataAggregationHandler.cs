@@ -19,6 +19,8 @@ namespace Honua.Protocols.OData.Services;
 
 internal sealed partial class ODataAggregationHandler
 {
+    private static readonly object _everyRow = new();
+
     private readonly IFeatureReader _featureReader;
     private readonly IStreamingFeatureStore? _streamingFeatureStore;
     private readonly ODataQueryService _queryService;
@@ -315,25 +317,32 @@ internal sealed partial class ODataAggregationHandler
         ParsedAggregation aggregation,
         IReadOnlySet<string> hiddenFields)
     {
-        var featureList = features.ToList();
-
+        var aggregates = aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty;
         switch (aggregation.Type)
         {
             case AggregationType.Aggregate:
-                return ApplySimpleAggregation(featureList, aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty);
+                var accumulators = CreateAccumulators(aggregates);
+                foreach (var feature in features)
+                {
+                    UpdateAccumulators(accumulators, feature);
+                }
+
+                return new object[] { AccumulatorResults(accumulators) };
 
             case AggregationType.GroupBy:
-                return ApplyGroupByAggregation(
-                    featureList,
-                    aggregation.GroupByFields ?? ImmutableArray<string>.Empty,
-                    aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty);
+                var groups = new GroupAggregation(aggregation.GroupByFields ?? ImmutableArray<string>.Empty, aggregates);
+                foreach (var feature in features)
+                {
+                    groups.Add(feature);
+                }
+
+                return groups.ToResults();
 
             case AggregationType.Filter:
-                // Filter is handled at query level, just return features
-                return featureList.Select(f => FeatureToDictionary(f, hiddenFields)).ToArray();
+                return features.Select(f => (object)FeatureToDictionary(f, hiddenFields)).ToArray();
 
             case AggregationType.Compute:
-                return ApplyCompute(featureList, aggregation.FilterExpression ?? "", hiddenFields);
+                return ApplyCompute(features.ToList(), aggregation.FilterExpression ?? "", hiddenFields);
 
             default:
                 throw new ArgumentException($"Unsupported aggregation type: {aggregation.Type}");
@@ -344,135 +353,56 @@ internal sealed partial class ODataAggregationHandler
         IAsyncEnumerable<Feature> features,
         ParsedAggregation aggregation)
     {
-        return aggregation.Type switch
+        var aggregates = aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty;
+        switch (aggregation.Type)
         {
-            AggregationType.Aggregate => await ApplySimpleAggregationStreamingAsync(
-                features,
-                aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty),
-            AggregationType.GroupBy => await ApplyGroupByAggregationStreamingAsync(
-                features,
-                aggregation.GroupByFields ?? ImmutableArray<string>.Empty,
-                aggregation.Aggregates ?? ImmutableArray<AggregateExpression>.Empty),
-            _ => throw new ArgumentException($"Unsupported aggregation type: {aggregation.Type}")
-        };
-    }
+            case AggregationType.Aggregate:
+                var accumulators = CreateAccumulators(aggregates);
+                await foreach (var feature in features)
+                {
+                    UpdateAccumulators(accumulators, feature);
+                }
 
-    private static async Task<object[]> ApplySimpleAggregationStreamingAsync(
-        IAsyncEnumerable<Feature> features,
-        ImmutableArray<AggregateExpression> aggregates)
-    {
-        var accumulators = CreateAccumulators(aggregates);
+                return new object[] { AccumulatorResults(accumulators) };
 
-        await foreach (var feature in features)
-        {
-            UpdateAccumulators(accumulators, feature);
+            case AggregationType.GroupBy:
+                var groups = new GroupAggregation(aggregation.GroupByFields ?? ImmutableArray<string>.Empty, aggregates);
+                await foreach (var feature in features)
+                {
+                    groups.Add(feature);
+                }
+
+                return groups.ToResults();
+
+            default:
+                throw new ArgumentException($"Unsupported aggregation type: {aggregation.Type}");
         }
-
-        var result = new Dictionary<string, object?>();
-        foreach (var accumulator in accumulators)
-        {
-            result[accumulator.Alias] = accumulator.GetResult();
-        }
-
-        return new object[] { result };
-    }
-
-    private static async Task<object[]> ApplyGroupByAggregationStreamingAsync(
-        IAsyncEnumerable<Feature> features,
-        ImmutableArray<string> groupByFields,
-        ImmutableArray<AggregateExpression> aggregates)
-    {
-        var groups = new Dictionary<string, GroupAggregationState>();
-
-        await foreach (var feature in features)
-        {
-            var key = GetGroupKey(feature, groupByFields);
-            if (!groups.TryGetValue(key, out var state))
-            {
-                state = new GroupAggregationState(groupByFields, aggregates, feature);
-                groups[key] = state;
-            }
-
-            state.Update(feature);
-        }
-
-        var results = new List<object>(groups.Count);
-        foreach (var state in groups.Values)
-        {
-            results.Add(state.ToResult());
-        }
-
-        return results.ToArray();
-    }
-
-    private static object[] ApplySimpleAggregation(List<Feature> features, ImmutableArray<AggregateExpression> aggregates)
-    {
-        var result = new Dictionary<string, object?>();
-
-        foreach (var agg in aggregates)
-        {
-            var values = GetFieldValues(features, agg.Field);
-            result[agg.Alias] = CalculateAggregate(values, agg.Function);
-        }
-
-        return new object[] { result };
-    }
-
-    private static object[] ApplyGroupByAggregation(
-        List<Feature> features,
-        ImmutableArray<string> groupByFields,
-        ImmutableArray<AggregateExpression> aggregates)
-    {
-        var groups = features.GroupBy(f => GetGroupKey(f, groupByFields));
-        var results = new List<object>();
-
-        foreach (var group in groups)
-        {
-            var result = new Dictionary<string, object?>();
-
-            // Add group key values
-            var firstFeature = group.First();
-            foreach (var field in groupByFields)
-            {
-                result[field] = GetFieldValue(firstFeature, field);
-            }
-
-            // Add aggregates
-            var groupFeatures = group.ToList();
-            foreach (var agg in aggregates)
-            {
-                var values = GetFieldValues(groupFeatures, agg.Field);
-                result[agg.Alias] = CalculateAggregate(values, agg.Function);
-            }
-
-            results.Add(result);
-        }
-
-        return results.ToArray();
     }
 
     private static List<AggregateAccumulator> CreateAccumulators(ImmutableArray<AggregateExpression> aggregates)
-    {
-        var accumulators = new List<AggregateAccumulator>(aggregates.Length);
-        foreach (var aggregate in aggregates)
-        {
-            accumulators.Add(new AggregateAccumulator(aggregate));
-        }
-
-        return accumulators;
-    }
+        => aggregates.Select(aggregate => new AggregateAccumulator(aggregate)).ToList();
 
     private static void UpdateAccumulators(List<AggregateAccumulator> accumulators, Feature feature)
     {
         foreach (var accumulator in accumulators)
         {
-            switch (TryGetNumericValue(feature, accumulator.Field, out var value))
-            {
-                case true:
-                    accumulator.AddValue(value);
-                    break;
-            }
+            accumulator.Add(accumulator.Field == "*" ? _everyRow : GetFieldValue(feature, accumulator.Field));
         }
+    }
+
+    private static Dictionary<string, object?> AccumulatorResults(List<AggregateAccumulator> accumulators)
+        => WriteResults(new Dictionary<string, object?>(), accumulators);
+
+    private static Dictionary<string, object?> WriteResults(
+        Dictionary<string, object?> row,
+        List<AggregateAccumulator> accumulators)
+    {
+        foreach (var accumulator in accumulators)
+        {
+            row[accumulator.Alias] = accumulator.GetResult();
+        }
+
+        return row;
     }
 
     private static object[] ApplyCompute(
@@ -497,6 +427,13 @@ internal sealed partial class ODataAggregationHandler
         }).ToArray();
     }
 
+    private static string GetValueKey(object? value)
+    {
+        var builder = new StringBuilder(16);
+        AppendKeyPart(builder, value);
+        return builder.ToString();
+    }
+
     private static string GetGroupKey(Feature feature, ImmutableArray<string> fields)
     {
         var builder = new StringBuilder(fields.Length * 16);
@@ -518,57 +455,21 @@ internal sealed partial class ODataAggregationHandler
         return feature.Attributes.TryGetValue(field, out var value) ? value : null;
     }
 
-    private static bool TryGetNumericValue(Feature feature, string field, out double value)
+    private static bool TryGetNumericValue(object value, out double number)
     {
-        if (field == "*")
-        {
-            value = 1d;
-            return true;
-        }
-
-        var fieldValue = GetFieldValue(feature, field);
-        if (fieldValue == null)
-        {
-            value = 0d;
-            return false;
-        }
-
-        value = GetNumericValue(fieldValue);
-        return double.IsFinite(value);
-    }
-
-    private static List<double> GetFieldValues(List<Feature> features, string field)
-    {
-        var values = new List<double>();
-
-        if (field == "*")
-        {
-            values.AddRange(Enumerable.Repeat(1d, features.Count));
-            return values;
-        }
-
-        values.AddRange(features
-            .Select(f => GetFieldValue(f, field))
-            .Where(value => value != null)
-            .Select(GetNumericValue)
-            .Where(double.IsFinite));
-
-        return values;
-    }
-
-    private static double GetNumericValue(object? value)
-    {
-        return value switch
+        number = value switch
         {
             int i => i,
             long l => l,
+            short sh => sh,
             float f => f,
             double d => d,
             decimal dec => (double)dec,
             string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
             System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Number => je.GetDouble(),
-            _ => 0
+            _ => double.NaN
         };
+        return double.IsFinite(number);
     }
 
     private static void AppendKeyPart(StringBuilder builder, object? value)
@@ -627,25 +528,6 @@ internal sealed partial class ODataAggregationHandler
         builder.Append('|');
     }
 
-    private static object? CalculateAggregate(List<double> values, string function)
-    {
-        if (values.Count == 0)
-        {
-            return function == "count" ? 0 : null;
-        }
-
-        return function switch
-        {
-            "sum" => values.Sum(),
-            "avg" or "average" => values.Average(),
-            "min" => values.Min(),
-            "max" => values.Max(),
-            "count" => values.Count,
-            "countdistinct" => values.Distinct().Count(),
-            _ => throw new ArgumentException($"Unsupported aggregate function: {function}")
-        };
-    }
-
     private sealed class AggregateAccumulator
     {
         public AggregateAccumulator(AggregateExpression expression)
@@ -663,35 +545,44 @@ internal sealed partial class ODataAggregationHandler
         private long _count;
         private double? _min;
         private double? _max;
-        private HashSet<double>? _distinct;
+        private HashSet<string>? _distinct;
 
-        public void AddValue(double value)
+        public void Add(object? value)
         {
+            if (value is null)
+            {
+                return;
+            }
+
+            switch (Function)
+            {
+                case "count":
+                    _count++;
+                    return;
+                case "countdistinct":
+                    _distinct ??= new HashSet<string>(StringComparer.Ordinal);
+                    _distinct.Add(GetValueKey(value));
+                    return;
+            }
+
+            if (!TryGetNumericValue(value, out var number))
+            {
+                return;
+            }
+
+            _count++;
             switch (Function)
             {
                 case "sum":
-                    _sum += value;
-                    _count++;
-                    break;
                 case "avg":
                 case "average":
-                    _sum += value;
-                    _count++;
+                    _sum += number;
                     break;
                 case "min":
-                    _min = _min.HasValue ? Math.Min(_min.Value, value) : value;
-                    _count++;
+                    _min = _min.HasValue ? Math.Min(_min.Value, number) : number;
                     break;
                 case "max":
-                    _max = _max.HasValue ? Math.Max(_max.Value, value) : value;
-                    _count++;
-                    break;
-                case "count":
-                    _count++;
-                    break;
-                case "countdistinct":
-                    _distinct ??= new HashSet<double>();
-                    _distinct.Add(value);
+                    _max = _max.HasValue ? Math.Max(_max.Value, number) : number;
                     break;
                 default:
                     throw new ArgumentException($"Unsupported aggregate function: {Function}");
@@ -714,36 +605,30 @@ internal sealed partial class ODataAggregationHandler
         }
     }
 
-    private sealed class GroupAggregationState
+    private sealed class GroupAggregation(ImmutableArray<string> groupByFields, ImmutableArray<AggregateExpression> aggregates)
     {
-        private readonly Dictionary<string, object?> _values;
-        private readonly List<AggregateAccumulator> _accumulators;
+        private readonly Dictionary<string, (Dictionary<string, object?> Values, List<AggregateAccumulator> Accumulators)> _groups = new();
 
-        public GroupAggregationState(
-            ImmutableArray<string> groupByFields,
-            ImmutableArray<AggregateExpression> aggregates,
-            Feature firstFeature)
+        public void Add(Feature feature)
         {
-            _values = new Dictionary<string, object?>();
-            foreach (var field in groupByFields)
+            var key = GetGroupKey(feature, groupByFields);
+            if (!_groups.TryGetValue(key, out var group))
             {
-                _values[field] = GetFieldValue(firstFeature, field);
+                var values = new Dictionary<string, object?>();
+                foreach (var field in groupByFields)
+                {
+                    values[field] = GetFieldValue(feature, field);
+                }
+
+                group = (values, CreateAccumulators(aggregates));
+                _groups[key] = group;
             }
 
-            _accumulators = CreateAccumulators(aggregates);
+            UpdateAccumulators(group.Accumulators, feature);
         }
 
-        public void Update(Feature feature) => UpdateAccumulators(_accumulators, feature);
-
-        public Dictionary<string, object?> ToResult()
-        {
-            foreach (var accumulator in _accumulators)
-            {
-                _values[accumulator.Alias] = accumulator.GetResult();
-            }
-
-            return _values;
-        }
+        public object[] ToResults()
+            => _groups.Values.Select(group => (object)WriteResults(group.Values, group.Accumulators)).ToArray();
     }
 
     private static Dictionary<string, object?> FeatureToDictionary(

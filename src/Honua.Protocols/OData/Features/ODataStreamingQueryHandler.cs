@@ -269,13 +269,17 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
                 var result = await _querySearchService.HandleApplyAsync(
-                    new(resolvedLayerId.Value, apply, filter, baseUrl, context),
+                    new(resolvedLayerId.Value, apply, filter, baseUrl, context)
+                    {
+                        ResultOptions = new ODataApplyResultOptions(orderby, skipValue, topValue, countValue == true)
+                    },
                     effectiveToken);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
                 {
                     result = new ODataAggregationResult
                     {
                         Context = null,
+                        Count = result.Count,
                         Value = result.Value
                     };
                 }

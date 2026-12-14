@@ -23,7 +23,10 @@ using Microsoft.Extensions.Options;
 namespace Honua.Protocols.OData.Services;
 
 internal sealed record ODataApplyRequest(
-    int LayerId, string Expression, string? Filter, string BaseUrl, HttpContext? Context);
+    int LayerId, string Expression, string? Filter, string BaseUrl, HttpContext? Context)
+{
+    public ODataApplyResultOptions? ResultOptions { get; init; }
+}
 
 internal readonly record struct ODataLayerReadRequest(
     int LayerId, HttpContext? Context, bool RequireCount = false, bool RequireTextSearch = false);
@@ -305,7 +308,7 @@ internal sealed partial class ODataSearchService
         }
 
         var aggregation = parsedSegments[^1];
-        ValidateAggregationFields(aggregation, resource);
+        ODataApplyFieldRules.Validate(aggregation, resource);
         var applyFilters = parsedSegments
             .Where(parsed => parsed.Type == AggregationType.Filter)
             .Select(parsed => parsed.FilterExpression)
@@ -318,7 +321,7 @@ internal sealed partial class ODataSearchService
             ? _streamingFeatureStore
             : reader as IStreamingFeatureStore;
         var handler = new ODataAggregationHandler(reader, stream, _queryService, _maxApplyInputRows);
-        return await handler.ProcessAggregationAsync(
+        var result = await handler.ProcessAggregationAsync(
             resolvedLayer.StorageLayerId,
             resource,
             applyExpression,
@@ -326,6 +329,7 @@ internal sealed partial class ODataSearchService
             baseUrl,
             resolvedLayer.PublicLayerId,
             cancellationToken);
+        return ODataApplyResultShaper.Shape(result, aggregation, request.ResultOptions);
     }
 
     private async Task ThrowOnUnsupportedSridAsync(IEnumerable<string?> odataFilters, CancellationToken cancellationToken)
@@ -337,49 +341,6 @@ internal sealed partial class ODataSearchService
         {
             throw new ArgumentException(sridError);
         }
-    }
-
-    private static void ValidateAggregationFields(ParsedAggregation aggregation, MetadataV2Object resource)
-    {
-        if (aggregation.Type is AggregationType.Aggregate or AggregationType.GroupBy)
-        {
-            if (aggregation.Aggregates.HasValue)
-            {
-                foreach (var aggregate in aggregation.Aggregates.Value)
-                {
-                    if (aggregate.Field == "*")
-                    {
-                        continue;
-                    }
-
-                    if (!FieldExists(resource, aggregate.Field))
-                    {
-                        throw new ArgumentException($"Unknown field '{aggregate.Field}' in $apply.");
-                    }
-                }
-            }
-
-            if (aggregation.Type == AggregationType.GroupBy && aggregation.GroupByFields.HasValue)
-            {
-                var unknownField = aggregation.GroupByFields.Value.FirstOrDefault(field => !FieldExists(resource, field));
-                if (unknownField != null)
-                {
-                    throw new ArgumentException($"Unknown field '{unknownField}' in $apply.");
-                }
-            }
-        }
-    }
-
-    private static bool FieldExists(MetadataV2Object resource, string field)
-    {
-        if (field.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) ||
-            field.Equals("layerid", StringComparison.OrdinalIgnoreCase) ||
-            field.Equals("geometry", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return resource.VisibleSchemaFields().Any(f => f.Name.Equals(field, StringComparison.OrdinalIgnoreCase));
     }
 
     private static List<List<(string term, bool isNegated, bool isPhrase)>> ParseSearchExpression(string search)
