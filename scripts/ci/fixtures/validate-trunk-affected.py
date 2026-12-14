@@ -415,7 +415,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
         with patch.object(self.module, "contains", side_effect=self.contains):
             return strategy(runs, own_id, own_head)
 
-    def test_full_run_cancels_selective_runs_at_or_before_its_head_only(self):
+    def test_full_run_cancels_selective_runs_at_or_before_its_head_but_never_a_deferred_run(self):
         runs = [trunk_run(1, FULL_HEAD, "CI "),
                 trunk_run(2, FULL_HEAD, "CI affected aaaa..cccc"),
                 {**trunk_run(3, PRIOR_HEAD, "CI affected aaaa..bbbb"), "status": "pending"},
@@ -424,8 +424,24 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
                 trunk_run(6, PRIOR_HEAD, "CI affected deferred bbbb"),
                 trunk_run(7, NEWER_HEAD, "CI affected deferred dddd")]
         message, cancellations = self.decide(self.module.supersede_from_full_run, runs, 1, FULL_HEAD)
-        self.assertEqual(cancellations, [2, 3, 6])
+        self.assertEqual(cancellations, [2, 3])
         self.assertIn("(2)", message)
+
+    def test_deferred_run_never_cancels_itself_under_a_covering_full_run(self):
+        runs = [trunk_run(9, NEWER_HEAD, "CI "), trunk_run(6, FULL_HEAD, "CI affected deferred cccc")]
+        message, cancellations = self.decide(self.module.keep_deferred_run, runs, 6, FULL_HEAD)
+        self.assertEqual(cancellations, [])
+        self.assertIn("never superseded", message)
+
+    def test_deferred_scope_cancels_nothing_end_to_end(self):
+        def gh_api(endpoint, method="GET"):
+            if method == "POST":
+                raise AssertionError("a deferred shard run cancels no run")
+            if "status=in_progress" in endpoint:
+                return {"workflow_runs": [trunk_run(9, NEWER_HEAD, "CI ")]}
+            return {"workflow_runs": []}
+
+        self.assertIn("never superseded", self.run_main("deferred", gh_api))
 
     def test_full_run_without_covered_selective_runs_cancels_nothing(self):
         runs = [trunk_run(1, FULL_HEAD, "CI "), trunk_run(4, NEWER_HEAD, "CI affected cccc..dddd")]
@@ -518,7 +534,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
         self.assertNotIn("pull_request", job["if"])
         step = next(step for step in job["steps"] if step.get("name") == "Cancel runs a full run covers")
         self.assertEqual(step["env"]["RUN_SCOPE"],
-                         "${{ ((inputs.selective_base || inputs.deferred_shards) && !inputs.full_ci) && 'selective' || 'full' }}")
+                         "${{ inputs.deferred_shards && 'deferred' || (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}")
         self.assertIn('supersede_trailing_runs.py "${RUN_SCOPE}"', step["run"])
 
 
