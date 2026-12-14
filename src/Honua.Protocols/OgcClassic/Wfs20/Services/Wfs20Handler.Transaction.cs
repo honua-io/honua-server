@@ -130,6 +130,22 @@ internal sealed partial class Wfs20Handler
                 prepared,
                 rollbackOnFailure,
                 cancellationToken).ConfigureAwait(false);
+            for (var attempt = 1; ReplaysStaleSnapshot(prepared) && StaleSnapshotRetry.ShouldRetry(attempt, editResult); attempt++)
+            {
+                await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
+                prepared = await PrepareTransactionAsync(context, root, cancellationToken).ConfigureAwait(false);
+                if (!prepared.IsValid)
+                {
+                    return prepared.ErrorResult!;
+                }
+
+                editResult = prepared.Operations.IsDefaultOrEmpty
+                    ? FeatureEditResult.Success(0, 0, 0)
+                    : await ApplyPreparedTransactionAsync(context, prepared, rollbackOnFailure, cancellationToken).ConfigureAwait(false);
+            }
+
+            var lostSnapshotRace = EditOperationResult.AnyPreconditionFailure(editResult.UpdateResults);
+            editResult = AsConcurrentChanges(editResult);
 
             var committedChangeCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
             if (committedChangeCount > 0 && !editResult.WasRolledBack)
@@ -167,6 +183,16 @@ internal sealed partial class Wfs20Handler
             // triggered the rollback path) or there was a protocol-level error. Returning 400 on
             // a partial success causes clients to retry the whole request, re-inserting the
             // already-committed features and producing duplicates (BH3-010).
+            if (lostSnapshotRace && editResult.WasRolledBack)
+            {
+                Wfs20Log.TransactionRolledBack(_logger, EditOperationResult.ConcurrentChangeMessage);
+                return Wfs20ErrorResults.CreateConflict(
+                    context,
+                    "OperationProcessingFailed",
+                    EditOperationResult.ConcurrentChangeMessage,
+                    "Transaction");
+            }
+
             if (editResult.HasErrors && editResult.WasRolledBack)
             {
                 var firstError = GetFirstTransactionError(editResult);
@@ -495,7 +521,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var featureElement in featureElements)
         {
-            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
+            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
             var validationError = await ValidateTransactionLayerWriteAccessAsync(
                 context,
                 (descriptor, descriptors),
@@ -563,7 +589,7 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, updateElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
             (descriptor, descriptors),
@@ -657,7 +683,7 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, deleteElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
             (descriptor, descriptors),
@@ -745,7 +771,7 @@ internal sealed partial class Wfs20Handler
                 "Replace");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
         // Replace modifies an existing feature, so it authorizes as an Update (BH3-001/BH3-014).
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
@@ -1422,31 +1448,40 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault() ?? publication;
     }
 
+    // The action's typeName is a QName, so its prefix is resolved against the action's namespaces.
     private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        string rawTypeName)
+        string rawTypeName,
+        XElement action)
     {
         if (string.IsNullOrWhiteSpace(rawTypeName))
         {
             throw new WfsTransactionException("MissingParameterValue", "Transaction action is missing a feature type name.", "typeName");
         }
 
-        var match = MatchRequestedType(descriptors, rawTypeName).SingleOrDefault();
-        if (match is not null)
-        {
-            return match;
-        }
-
-        throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{rawTypeName}'.", "typeName");
+        var boundTypeName = WfsTypeNameBinding.Bind(rawTypeName, WfsTypeNameBinding.InScopeOf(action));
+        return ResolveBoundTransactionFeatureType(descriptors, boundTypeName, rawTypeName.Trim());
     }
 
+    // A feature element's namespace names its type; a namespace that names no published service matches nothing.
     private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        XName featureElementName)
-        => descriptors.FirstOrDefault(descriptor =>
-               string.Equals(descriptor.NamespaceUri, featureElementName.NamespaceName, StringComparison.Ordinal) &&
-               string.Equals(descriptor.LocalName, featureElementName.LocalName, StringComparison.Ordinal))
-           ?? ResolveTransactionFeatureTypeDescriptor(descriptors, featureElementName.LocalName);
+        XElement featureElement)
+    {
+        var name = featureElement.Name;
+        var prefix = featureElement.GetPrefixOfNamespace(name.Namespace);
+        return ResolveBoundTransactionFeatureType(
+            descriptors,
+            WfsTypeNameBinding.Qualify(name.NamespaceName, name.LocalName),
+            string.IsNullOrEmpty(prefix) ? name.LocalName : $"{prefix}:{name.LocalName}");
+    }
+
+    private static WfsFeatureTypeDescriptor ResolveBoundTransactionFeatureType(
+        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
+        string boundTypeName,
+        string requestedTypeName)
+        => MatchRequestedType(descriptors, boundTypeName).SingleOrDefault()
+            ?? throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{requestedTypeName}'.", "typeName");
 
 
     private static bool IsFallbackTransactionGeometryProperty(MetadataV2Object resource, string rawName)
@@ -2407,6 +2442,26 @@ internal sealed partial class Wfs20Handler
             : throw new ArgumentException("rollbackOnFailure must be a boolean value.");
     }
 
+
+    // Every Update and Replace is guarded by the snapshot it was merged from. A transaction that only
+    // changes rows of one layer is read, merged and written again when another writer commits first.
+    private static bool ReplaysStaleSnapshot(TransactionPreparationResult prepared)
+        => prepared.InsertCount == 0 && prepared.DeleteCount == 0 && prepared.LayerIdCount <= 1;
+
+    // WFS carries no client precondition, so a failed one is the server's snapshot guard losing a race.
+    private static FeatureEditResult AsConcurrentChanges(FeatureEditResult editResult)
+        => EditOperationResult.AnyPreconditionFailure(editResult.UpdateResults)
+            ? editResult with
+            {
+                UpdateResults = [.. editResult.UpdateResults.Select(static result =>
+                    result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode
+                        ? EditOperationResult.Failure(
+                            EditOperationResult.ConcurrentChangeMessage,
+                            EditOperationResult.ConcurrentChangeErrorCode,
+                            result.ObjectId)
+                        : result)],
+            }
+            : editResult;
 
     private static string GetFirstTransactionError(FeatureEditResult editResult)
     {

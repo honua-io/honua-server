@@ -44,8 +44,8 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 internal sealed partial class Wfs20Handler
 {
     private const string FeatureNamespacePrefix = "honua";
-    private const string FeatureNamespaceUri = "http://honua.io/wfs";
-    private const string ServiceNamespaceUriPrefix = FeatureNamespaceUri + "/";
+    private const string FeatureNamespaceUri = WfsTypeNameBinding.FeatureNamespaceUri;
+    private const string ServiceNamespaceUriPrefix = WfsTypeNameBinding.ServiceNamespaceUriPrefix;
     private const string GetFeatureByIdStoredQueryId = "urn:ogc:def:query:OGC-WFS::GetFeatureById";
     private const string GetFeatureByIdStoredQueryUri = "http://www.opengis.net/def/query/OGC-WFS/0/GetFeatureById";
     private const string WfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression";

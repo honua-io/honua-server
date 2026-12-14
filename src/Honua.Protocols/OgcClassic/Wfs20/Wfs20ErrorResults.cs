@@ -21,6 +21,19 @@ internal static class Wfs20ErrorResults
             locator);
     }
 
+    internal static IResult CreateConflict(
+        HttpContext context,
+        string exceptionCode,
+        string detail,
+        string? locator = null)
+    {
+        return Create(
+            context,
+            StandardErrorResponse.Conflict(detail),
+            exceptionCode,
+            locator);
+    }
+
     internal static IResult CreateNotImplemented(
         HttpContext context,
         string exceptionCode,

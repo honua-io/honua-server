@@ -98,10 +98,18 @@ uses the declared prefix instead, unless that prefix or namespace URI is a
 service's, or the declared type name is already taken by another layer; then
 it uses the service prefix.
 
-A type name without a prefix, or with a prefix the server does not publish,
-resolves by layer name. If more than one service publishes that layer name,
-the request fails with `InvalidParameterValue` and the message lists the full
-names to use.
+A type name without a prefix, or with the `honua` prefix, resolves by layer
+name. If more than one service publishes that layer name, the request fails
+with `InvalidParameterValue` and the message lists the full names to use.
+
+Any other prefix must name a published service or declared namespace. A
+client may use a prefix of its own if it binds the prefix to the feature
+type's namespace URI: with `xmlns` in an XML request, or with `NAMESPACES`
+(`xmlns(p,http://honua.io/wfs/roads)`) in a key-value request. The element
+namespace of a WFS-T `Insert` or `Replace` feature names its type the same
+way. A prefix or namespace that names no published service, such as a deleted
+service's, is an unknown feature type; it never falls back to another
+service's layer of the same name.
 
 A feature id is `<service>.<layer>.<id>`, such as `roads.centerlines.42`, in
 `gml:id`, GeoJSON `id` and WFS feature-identifier filters. For a layer with a
