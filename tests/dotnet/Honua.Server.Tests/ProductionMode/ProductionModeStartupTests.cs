@@ -23,7 +23,7 @@ namespace Honua.Server.Tests.ProductionMode;
 // An installed server runs in Production, where a host with a database refuses to start until its
 // key ring has a provider, and boots once one is configured.
 [Protocol(TestProtocols.Infrastructure)]
-[Operation(Operations.Security)]
+[Operation(Operations.ContractTesting)]
 public sealed class ProductionModeStartupTests
 {
     private const string KeyRingProviderRefusal =
