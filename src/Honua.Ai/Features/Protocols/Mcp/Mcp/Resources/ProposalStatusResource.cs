@@ -5,6 +5,7 @@ using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Styling.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Core.Features.Guardrails.Domain;
@@ -126,13 +127,11 @@ internal sealed class ProposalStatusResource : IMcpResource
         return McpResourceHelpers.SingleJsonContent(uri, resource, McpJsonContext.Default.McpProposalResource);
     }
 
-    // A publish whose target changed after it was proposed can only succeed as a fresh proposal.
+    // A publish or style preset whose pinned target changed after it was proposed can only succeed as a fresh proposal.
     private static bool RequiresReproposal(OperationProposalExecutionView execution)
         => execution.Status is nameof(OperationProposalStatus.Rejected) or nameof(OperationProposalStatus.Failed)
-            && string.Equals(
-                execution.ResolutionReason,
-                LayerPublicationBaseChanged.ProposalReason,
-                StringComparison.Ordinal);
+            && (string.Equals(execution.ResolutionReason, LayerPublicationBaseChanged.ProposalReason, StringComparison.Ordinal)
+                || string.Equals(execution.ResolutionReason, StylePresetProposalTargetChanged.ProposalReason, StringComparison.Ordinal));
 
     private static bool ReportsResourceIds(OperationProposal proposal, OperationHandle? operation)
         => proposal.Status == OperationProposalStatus.Succeeded

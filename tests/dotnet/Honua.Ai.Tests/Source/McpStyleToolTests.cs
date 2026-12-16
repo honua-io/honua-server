@@ -1099,6 +1099,8 @@ public sealed partial class McpStyleToolTests
         public TestMetadataV2GraphProvider? GraphProvider { get; init; }
         public bool IncludeGraphSyncRuntime { get; init; } = true;
         public IOgcStyleProjection? Projection { get; init; }
+        public ClaimsPrincipal? Caller { get; init; }
+        public string? RequestPath { get; init; }
     }
 
     private async Task<McpJsonRpcResponse?> DispatchAsync(
@@ -1182,6 +1184,14 @@ public sealed partial class McpStyleToolTests
         }
 
         var context = McpTestFactory.AuthenticatedHttpContext();
+        if (options.Caller is not null)
+        {
+            context.User = options.Caller;
+        }
+        if (!string.IsNullOrWhiteSpace(options.RequestPath))
+        {
+            context.Request.Path = options.RequestPath;
+        }
         context.RequestServices = services.BuildServiceProvider();
 
         return await surface.DispatchAsync(context, ToolCall("style-1", toolName, argumentsJson), CancellationToken.None);

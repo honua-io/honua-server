@@ -45,11 +45,33 @@ internal sealed class StylePresetApprovalMapper : IOperationApprovalRequestMappe
             {
                 Summary = $"{(payload.DryRun ? "Preview" : "Apply")} style '{payload.Parameters["styleId"]}' "
                     + $"on service '{payload.Parameters["serviceId"]}', layer '{payload.Parameters["serviceLayerIndex"]}'.",
+                Diff = BuildDiff(payload.Parameters),
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,
             },
         };
     }
+
+    private static string[] BuildDiff(Dictionary<string, string?> parameters)
+    {
+        var lines = new List<string>(4)
+        {
+            $"target: service '{parameters["serviceId"]}', layer {parameters["serviceLayerIndex"]} "
+                + $"(publication '{parameters[StylePresetTargetPin.PublicationIdKey]}', storage layer {parameters[StylePresetTargetPin.StorageLayerIdKey]})",
+            $"before: {ReadDisplayValue(parameters, StylePresetTargetPin.BeforeStyleSummaryKey, parameters[StylePresetTargetPin.BeforeStyleFingerprintKey]!)}",
+            $"after: {ReadDisplayValue(parameters, StylePresetTargetPin.AfterStyleSummaryKey, $"style '{parameters["styleId"]}'")}",
+        };
+        if (parameters.TryGetValue(StylePresetTargetPin.ApplyModeSummaryKey, out var applyMode)
+            && !string.IsNullOrWhiteSpace(applyMode))
+        {
+            lines.Add($"action: {applyMode}");
+        }
+
+        return [.. lines];
+    }
+
+    private static string ReadDisplayValue(Dictionary<string, string?> parameters, string key, string fallback)
+        => parameters.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : fallback;
 
     public OperationApprovalReplayMapping MapReplay(OperationGatewayRequest request)
     {

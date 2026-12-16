@@ -127,7 +127,7 @@ internal static class OperationsServiceCollectionExtensions
 
         // Enumerate operation identities without resolving unrelated actuator dependencies.
         services.TryAddDeferredOperationExecutor<DeferredServicePublishExecutor>(ServicePublishOperation.OperationId);
-        services.TryAddScoped<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalSettlement, ServicePublishProposalSettlement>();
+        services.TryAddScoped<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalSettlement, CompositeOperationProposalSettlement>();
         services.AddServerInstanceIdentity();
         services.TryAddDeferredOperationExecutor<AdminServerStatusExecutor>(AdminServerStatusExecutor.OperationName);
         services.TryAddDeferredOperationExecutor<DeployRollbackOperationExecutor>(WorkflowRollbackOperations.Deploy);

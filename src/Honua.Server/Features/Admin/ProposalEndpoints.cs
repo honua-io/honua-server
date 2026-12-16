@@ -16,6 +16,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
+using Honua.Core.Features.Styling.Domain;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Console;
 using Honua.Server.Features.Operations;
@@ -180,9 +181,8 @@ internal static partial class ProposalEndpoints
         var execution = instanceStore is not null && proposal.Audit.OperationInstanceId is { Length: > 0 } instanceId
             ? await instanceStore.GetAsync(instanceId, context.RequestAborted).ConfigureAwait(false)
             : null;
-        var pinState = await ServicePublishProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
-            .ConfigureAwait(false);
-        var detail = ToDetail(proposal, OperationProposalExecutionView.From(proposal, execution), pinState);
+        var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
+        var detail = ToDetail(proposal, OperationProposalExecutionView.From(proposal, execution), staleReason);
         return Results.Json(await ProposalActorNames.For(context).NameAsync(detail, proposal).ConfigureAwait(false),
             ProposalJsonContext.Default.ProposalDetailResponse);
     }
@@ -335,9 +335,8 @@ internal static partial class ProposalEndpoints
 
             proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
-            var pinState = await ServicePublishProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
-                .ConfigureAwait(false);
-            var detail = await ProposalActorNames.For(context).NameAsync(ToDetail(proposal, pinState: pinState), proposal)
+            var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
+            var detail = await ProposalActorNames.For(context).NameAsync(ToDetail(proposal, staleReason: staleReason), proposal)
                 .ConfigureAwait(false);
             return Results.Json(new ProposalHumanReviewResponse { Proposal = detail, Review = review },
                 ProposalHumanReviewJsonContext.Default.ProposalHumanReviewResponse);
@@ -519,9 +518,23 @@ internal static partial class ProposalEndpoints
         proposal.Status is OperationProposalStatus.Planned or OperationProposalStatus.AwaitingApproval
         && proposal.Initiation is not { Version: OperationInitiationEvidence.CurrentVersion };
 
+    private static async Task<string?> ReadStaleReasonAsync(OperationProposal proposal, HttpContext context)
+    {
+        if (await ServicePublishProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
+                .ConfigureAwait(false) == ServicePublishPinState.Stale)
+        {
+            return LayerPublicationBaseChanged.ProposalReason;
+        }
+
+        return await StylePresetProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
+                .ConfigureAwait(false) == StylePresetPinState.Stale
+            ? StylePresetProposalTargetChanged.ProposalReason
+            : null;
+    }
+
     private static ProposalDetailResponse ToDetail(
         OperationProposal proposal, OperationProposalExecutionView? execution = null,
-        ServicePublishPinState pinState = ServicePublishPinState.NotChecked) => new()
+        string? staleReason = null) => new()
         {
             ProposalId = proposal.ProposalId,
             OperationId = proposal.OperationId,
@@ -529,8 +542,8 @@ internal static partial class ProposalEndpoints
             PlanHash = proposal.SealedPlanHash,
             Initiation = proposal.Initiation?.Kind.ToString() ?? "Unknown",
             ApprovalChannel = proposal.HumanApproval?.Channel,
-            RequiresReproposal = CatalogMoved(proposal, execution, pinState) || RequiresFreshProposal(proposal),
-            ApprovalRemediation = ApprovalRemediationFor(proposal, execution, pinState),
+            RequiresReproposal = StaleTargetReason(proposal, execution, staleReason) is not null || RequiresFreshProposal(proposal),
+            ApprovalRemediation = ApprovalRemediationFor(proposal, execution, staleReason),
             Kind = proposal.Kind.ToString(),
             Status = execution?.Status ?? proposal.Status.ToString(),
             RequestedBy = proposal.RequestedBy,
@@ -554,18 +567,33 @@ internal static partial class ProposalEndpoints
             ResolvedAt = proposal.ResolvedAt,
         };
 
-    // A publish whose pinned service or folder has since changed can only succeed as a fresh proposal.
-    private static bool CatalogMoved(
-        OperationProposal proposal, OperationProposalExecutionView? execution, ServicePublishPinState pinState)
-        => pinState == ServicePublishPinState.Stale || ServicePublishProposalFreshness.FailedOnStalePin(
-            proposal, execution?.Status ?? proposal.Status.ToString(), execution?.ResolutionReason ?? proposal.ResolutionReason);
-
-    private static string? ApprovalRemediationFor(
-        OperationProposal proposal, OperationProposalExecutionView? execution, ServicePublishPinState pinState)
+    // A publish or style preset whose pinned target changed can only succeed as a fresh proposal.
+    private static string? StaleTargetReason(
+        OperationProposal proposal, OperationProposalExecutionView? execution, string? liveStaleReason)
     {
-        if (CatalogMoved(proposal, execution, pinState))
+        if (liveStaleReason is not null)
+        {
+            return liveStaleReason;
+        }
+
+        var status = execution?.Status ?? proposal.Status.ToString();
+        var reason = execution?.ResolutionReason ?? proposal.ResolutionReason;
+        if (ServicePublishProposalFreshness.FailedOnStalePin(proposal, status, reason))
         {
             return LayerPublicationBaseChanged.ProposalReason;
+        }
+
+        return StylePresetProposalFreshness.FailedOnStalePin(proposal, status, reason)
+            ? StylePresetProposalTargetChanged.ProposalReason
+            : null;
+    }
+
+    private static string? ApprovalRemediationFor(
+        OperationProposal proposal, OperationProposalExecutionView? execution, string? staleReason)
+    {
+        if (StaleTargetReason(proposal, execution, staleReason) is { } reason)
+        {
+            return reason;
         }
 
         return RequiresFreshProposal(proposal)

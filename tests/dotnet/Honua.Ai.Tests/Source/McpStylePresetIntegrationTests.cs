@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Mcp)]
-public sealed class McpStylePresetIntegrationTests : IAsyncLifetime
+public sealed partial class McpStylePresetIntegrationTests : IAsyncLifetime
 {
 
     // The Test host adds its real Postgres catalog after the production MCP
