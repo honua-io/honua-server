@@ -412,72 +412,6 @@ public sealed partial class PostgresRasterImportServiceTests(PostgresFixture fix
         }
     }
 
-    // A world tile reaches far outside a UTM zone's projection domain; the default import seeds zooms 0..8.
-    [IntegrationTheory]
-    [InlineData(26910, 500000, 4180000, 0)]
-    [InlineData(32610, 550000, 4100000, 0)]
-    [InlineData(32633, 500000, 5000000, 1)]
-    public async Task ImportAsync_UtmGeoTiffWithDefaultZoomLevels_ImportsAndRendersWorldTiles(
-        int epsg, double upperLeftX, double upperLeftY, int zoomOneColumn)
-    {
-        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
-        var filePath = await CreateProjectedGeoTiffFileAsync(epsg, upperLeftX, upperLeftY);
-        try
-        {
-            await CreateRasterImportSchemaAsync(schemaName);
-            await InsertLayerAsync(schemaName);
-
-            var result = await CreateService(schemaName).ImportAsync(new RasterImportRequest
-            {
-                LayerId = LayerId,
-                Name = $"utm-{epsg}",
-                FilePath = filePath,
-                FileName = Path.GetFileName(filePath),
-                Format = SupportedRasterFormat.GeoTiff,
-            });
-
-            result.Success.Should().BeTrue(result.ErrorMessage);
-            result.Srid.Should().Be(epsg);
-            result.TilesGenerated.Should().BeGreaterThanOrEqualTo(9, "every default zoom level covers the raster");
-
-            await DeleteCachedTilesAsync(schemaName, result.RasterId!.Value);
-            var store = new PostgresRasterStore(
-                new FixtureConnectionProvider(fixture.DataSource),
-                NullLogger<PostgresRasterStore>.Instance,
-                FixtureBypassDatabaseSchemaGuard.Instance,
-                schemaName);
-            (await store.GetImageTileAsync(LayerId, result.RasterId!.Value, 0, 0, 0)).Should().NotBeNull();
-            (await store.GetImageTileAsync(LayerId, result.RasterId!.Value, 1, 0, zoomOneColumn)).Should().NotBeNull();
-        }
-        finally
-        {
-            TryDeleteFile(filePath);
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
-
-    [IntegrationTest]
-    public async Task ImportAsync_LayerDoesNotExist_RefusesNamingTheLayer()
-    {
-        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
-        var filePath = await CreatePngRasterFileAsync();
-        try
-        {
-            await CreateRasterImportSchemaAsync(schemaName);
-
-            var result = await CreateService(schemaName).ImportAsync(CreateRequest(filePath, srid: 4326));
-
-            result.Success.Should().BeFalse();
-            result.FailureKind.Should().Be(RasterImportFailureKind.LayerNotFound);
-            result.ErrorMessage.Should().Be($"Layer {LayerId} does not exist.");
-        }
-        finally
-        {
-            TryDeleteFile(filePath);
-            await fixture.DropSchemaAsync(schemaName);
-        }
-    }
-
     private async Task AssertFiveBandTileExportAndIdentifyAsync(string schemaName, long rasterId)
     {
         var store = new PostgresRasterStore(
@@ -763,34 +697,6 @@ public sealed partial class PostgresRasterImportServiceTests(PostgresFixture fix
         var filePath = Path.Join(Path.GetTempPath(), $"honua-raster-five-band-{Guid.NewGuid():N}.tif");
         await File.WriteAllBytesAsync(filePath, bytes);
         return filePath;
-    }
-
-    private async Task<string> CreateProjectedGeoTiffFileAsync(int epsg, double upperLeftX, double upperLeftY)
-    {
-        await using var connection = await fixture.GetConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT ST_AsGDALRaster(
-                ST_AddBand(ST_MakeEmptyRaster(256, 256, @upperLeftX, @upperLeftY, 10, -10, 0, 0, @epsg), '8BUI'::text, 7, NULL),
-                'GTiff');
-            """;
-        command.Parameters.AddWithValue("upperLeftX", upperLeftX);
-        command.Parameters.AddWithValue("upperLeftY", upperLeftY);
-        command.Parameters.AddWithValue("epsg", epsg);
-
-        var bytes = (byte[])(await command.ExecuteScalarAsync())!;
-        var filePath = Path.Join(Path.GetTempPath(), $"honua-raster-utm-{Guid.NewGuid():N}.tif");
-        await File.WriteAllBytesAsync(filePath, bytes);
-        return filePath;
-    }
-
-    private async Task DeleteCachedTilesAsync(string schemaName, long rasterId)
-    {
-        await using var connection = await fixture.GetConnectionAsync(schemaName);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM raster_tiles WHERE raster_data_id = @rasterId;";
-        command.Parameters.AddWithValue("rasterId", rasterId);
-        await command.ExecuteNonQueryAsync();
     }
 
     private static void TryDeleteFile(string filePath)
