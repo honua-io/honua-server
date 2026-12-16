@@ -126,7 +126,7 @@ internal sealed class RasterBlockSql
             LEAST(
                 (ST_XMax(window_request.frame) - ST_XMin(window_request.frame)) / {columns}.0
                     * (ST_XMax(window_request.geom) - ST_XMin(window_request.geom))
-                    / NULLIF(ST_XMax(window_request.clipped) - ST_XMin(window_request.clipped), 0),
+                    / NULLIF((SELECT sum(ST_XMax(p.geom) - ST_XMin(p.geom)) FROM ST_Dump(window_request.clipped) p), 0),
                 (ST_YMax(window_request.frame) - ST_YMin(window_request.frame)) / {rows}.0
                     * (ST_YMax(window_request.geom) - ST_YMin(window_request.geom))
                     / NULLIF(ST_YMax(window_request.clipped) - ST_YMin(window_request.clipped), 0))
@@ -145,7 +145,7 @@ internal sealed class RasterBlockSql
         => $"""
             CASE WHEN {KeepsWindowCrs(row, $"ST_SRID({geometry})")}
                 THEN ST_Intersects({row}.convex_hull, ST_Transform({geometry}, {row}.srid))
-                ELSE ST_Intersects(ST_Transform({Densified($"{row}.convex_hull")}, ST_SRID({geometry})), {geometry})
+                ELSE ST_Intersects({RasterGridFrameSql.FootprintInCrs($"{row}.convex_hull", $"ST_SRID({geometry})")}, {geometry})
             END
             """;
 
@@ -153,7 +153,7 @@ internal sealed class RasterBlockSql
         => $"""
             CASE WHEN {KeepsWindowCrs(row, "ST_SRID(s.geom)")} OR {row}.envelope IS NULL
                 THEN s.geom
-                ELSE ST_Intersection(s.geom, ST_Transform({Densified($"{row}.envelope")}, ST_SRID(s.geom)))
+                ELSE ST_Intersection(s.geom, {RasterGridFrameSql.FootprintInCrs($"{row}.envelope", "ST_SRID(s.geom)")})
             END
             """;
 
