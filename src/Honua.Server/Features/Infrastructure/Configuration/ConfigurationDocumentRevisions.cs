@@ -28,10 +28,14 @@ internal enum ConfigurationUndoOutcome
     Undone,
     NothingToUndo,
     Superseded,
-    RecreateRefused
+    RecreateRefused,
+    Rejected
 }
 
-internal sealed record ConfigurationUndoResult(ConfigurationUndoOutcome Outcome, ConfigurationRevision? Revision = null);
+internal sealed record ConfigurationUndoResult(
+    ConfigurationUndoOutcome Outcome,
+    ConfigurationRevision? Revision = null,
+    string? Message = null);
 
 internal sealed record ConfigurationDocumentKey(string Kind, string Key);
 
@@ -42,7 +46,15 @@ internal enum DeletedDocumentUndo
     Recreate
 }
 
-internal sealed record ConfigurationUndoScope(ConfigurationDocumentKey Document, DeletedDocumentUndo Deleted);
+internal sealed record ConfigurationUndoScope(
+    ConfigurationDocumentKey Document,
+    DeletedDocumentUndo Deleted,
+    Func<PostgresConfigurationDocuments, ConfigurationUndoRequest, CancellationToken, Task<ConfigurationUndoResult>>? Execute = null);
+
+internal sealed record ConfigurationUndoValidation<T>(
+    ConfigurationCollection<T> Collection,
+    Func<IReadOnlyList<T>, T, string?> ValidateRestore)
+    where T : class;
 
 // The caller names the newest revision it saw; a later change by anyone else makes the undo Superseded.
 internal sealed record ConfigurationUndoRequest(ConfigurationUndoScope Scope, long ExpectedRevisionId);
@@ -72,6 +84,22 @@ internal sealed partial class PostgresConfigurationDocuments
 
     // An undo never discards a change its author did not see. Undoing an undo re-applies the change.
     public Task<ConfigurationUndoResult> UndoAsync(ConfigurationUndoRequest request, CancellationToken cancellationToken)
+        => UndoCoreAsync(request, validateRestoreAsync: null, cancellationToken);
+
+    public Task<ConfigurationUndoResult> UndoAsync<T>(
+        ConfigurationUndoRequest request,
+        ConfigurationUndoValidation<T> validation,
+        CancellationToken cancellationToken)
+        where T : class
+        => UndoCoreAsync(
+            request,
+            (connection, payload, token) => ValidateRestoreAsync(connection, new UndoRestoreCheck<T>(validation, payload), token),
+            cancellationToken);
+
+    private Task<ConfigurationUndoResult> UndoCoreAsync(
+        ConfigurationUndoRequest request,
+        Func<NpgsqlConnection, byte[]?, CancellationToken, Task<string?>>? validateRestoreAsync,
+        CancellationToken cancellationToken)
         => database.ExecuteAsync<ConfigurationUndoResult>(async (connection, _, token) =>
         {
             await using var transaction = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
@@ -80,6 +108,11 @@ internal sealed partial class PostgresConfigurationDocuments
             if (Refusal(pair, request) is { } refused)
             {
                 return new ConfigurationUndoResult(refused);
+            }
+            if (validateRestoreAsync is not null
+                && await validateRestoreAsync(connection, pair.Previous?.Payload, token).ConfigureAwait(false) is { } rejection)
+            {
+                return new ConfigurationUndoResult(ConfigurationUndoOutcome.Rejected, Message: rejection);
             }
             await using (var restore = CreateRestoreCommand(connection, request.Scope.Document, pair))
             {
@@ -92,6 +125,44 @@ internal sealed partial class PostgresConfigurationDocuments
             await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
             return new ConfigurationUndoResult(ConfigurationUndoOutcome.Undone, restored);
         }, StatementRepeat.NotAfterSend, cancellationToken);
+
+    private async Task<string?> ValidateRestoreAsync<T>(
+        NpgsqlConnection connection,
+        UndoRestoreCheck<T> check,
+        CancellationToken token)
+        where T : class
+    {
+        if (check.Payload is null)
+        {
+            return null;
+        }
+
+        var collection = check.Validation.Collection;
+        var candidate = ReadDocument(collection, Protector(collection.Kind), new(string.Empty, 0, check.Payload)).Value;
+        var current = await ReadDocumentsInTransactionAsync(connection, collection, token).ConfigureAwait(false);
+        return check.Validation.ValidateRestore(current, candidate);
+    }
+
+    private async Task<IReadOnlyList<T>> ReadDocumentsInTransactionAsync<T>(
+        NpgsqlConnection connection,
+        ConfigurationCollection<T> collection,
+        CancellationToken token)
+        where T : class
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT key, revision, payload FROM {_documents} WHERE kind = @kind ORDER BY key", connection);
+        command.Parameters.AddWithValue("kind", collection.Kind);
+        await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+        var protector = Protector(collection.Kind);
+        var values = new List<T>();
+        while (await reader.ReadAsync(token).ConfigureAwait(false))
+        {
+            var document = new ConfigurationDocument<byte[]>(reader.GetString(0), reader.GetInt64(1), reader.GetFieldValue<byte[]>(2));
+            values.Add(ReadDocument(collection, protector, document).Value);
+        }
+
+        return values;
+    }
 
     private static ConfigurationUndoOutcome? Refusal(UndoPair pair, ConfigurationUndoRequest request)
     {
@@ -200,4 +271,7 @@ internal sealed partial class PostgresConfigurationDocuments
     }
 
     private sealed record UndoPair(StoredRevision? Latest, StoredRevision? Previous);
+
+    private readonly record struct UndoRestoreCheck<T>(ConfigurationUndoValidation<T> Validation, byte[]? Payload)
+        where T : class;
 }

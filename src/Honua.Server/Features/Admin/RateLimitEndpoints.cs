@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.ComponentModel.DataAnnotations;
-using Honua.Server.Features.Infrastructure.Validation;
 using Asp.Versioning.Builder;
 using Honua.Core.Features.RateLimiting.Abstractions;
 using Honua.Core.Features.RateLimiting.Domain;
@@ -103,10 +101,13 @@ internal static partial class RateLimitEndpoints
         HandleListPolicyRevisions(Guid id, HttpContext context)
         => SettingsRevisionHandlers.ListAsync(PolicyDocument(id), context);
 
-    // A deleted policy can be restored by undo: policies carry no entitlement or capacity limit.
+    // A deleted policy can be restored by undo unless another enabled policy already covers the same scope and key.
     private static Task<Results<Ok<ApiResponse<SettingsRevisionResponse>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<object>>>>
         HandleUndoPolicyChange(Guid id, UndoSettingsChangeRequest request, HttpContext context)
-        => SettingsRevisionHandlers.UndoAsync(new(PolicyDocument(id), DeletedDocumentUndo.Recreate), request, context);
+        => SettingsRevisionHandlers.UndoAsync(
+            new(PolicyDocument(id), DeletedDocumentUndo.Recreate, PostgresRateLimitPolicyStore.UndoPolicyAsync),
+            request,
+            context);
 
     private static ConfigurationDocumentKey PolicyDocument(Guid id) => new(PostgresRateLimitPolicyStore.DocumentKind, id.ToString("D"));
 
@@ -165,7 +166,7 @@ internal static partial class RateLimitEndpoints
         }
     }
 
-    private static async Task<Results<Created<ApiResponse<RateLimitPolicyResponse>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
+    private static async Task<Results<Created<ApiResponse<RateLimitPolicyResponse>>, BadRequest<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult>>
         HandleCreatePolicy(
             CreateRateLimitPolicyRequest request,
             [FromServices] IRateLimitPolicyStore store,
@@ -174,23 +175,9 @@ internal static partial class RateLimitEndpoints
     {
         try
         {
-            var validationResults = new List<ValidationResult>();
-            if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
+            if (ValidateCreatePolicyRequest(request) is { } validationError)
             {
-                var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
-                return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {errors}"));
-            }
-
-            if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Any(char.IsControl))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                    "Validation failed: name must not be empty or contain control characters."));
-            }
-
-            if (!RateLimitScopes.IsKnown(request.Scope))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                    $"Unknown scope '{request.Scope}'. Valid tiers: '{RateLimitScopes.Plan}', '{RateLimitScopes.Tenant}', '{RateLimitScopes.ApiKey}', '{RateLimitScopes.Endpoint}'."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
 
             var policy = new RateLimitPolicy
@@ -203,12 +190,20 @@ internal static partial class RateLimitEndpoints
                 Enabled = request.Enabled,
             };
 
-            var created = await store.CreatePolicyAsync(policy, context.RequestAborted);
+            var created = await RateLimitPolicyUniqueness.CreateAsync(store, policy, context.RequestAborted);
             var response = ToResponse(created, context);
 
             RateLimitLog.PolicyCreated(logger, created.Name, created.PolicyId);
             return TypedResults.Created($"/api/v1/admin/rate-limits/{created.PolicyId}",
                 ApiResponse<RateLimitPolicyResponse>.CreateSuccess(response, EnforcementMessage(created, context)));
+        }
+        catch (DuplicateRateLimitPolicyException ex)
+        {
+            return TypedResults.Conflict(ApiResponse<object>.Failure(ex.Message));
+        }
+        catch (ConfigurationWriteConflictException)
+        {
+            return TypedResults.Conflict(ApiResponse<object>.Failure(ConcurrentChangeMessage));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -266,26 +261,20 @@ internal static partial class RateLimitEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
 
-            var result = await store.UpdatePolicyAsync(id, existing => new RateLimitPolicy
-            {
-                PolicyId = existing.PolicyId,
-                Name = request.Name ?? existing.Name,
-                Scope = existing.Scope,
-                Key = existing.Key,
-                RequestsPerWindow = request.RequestsPerWindow ?? existing.RequestsPerWindow,
-                WindowDuration = request.WindowDurationSeconds.HasValue
-                    ? TimeSpan.FromSeconds(request.WindowDurationSeconds.Value)
-                    : existing.WindowDuration,
-                Enabled = request.Enabled ?? existing.Enabled,
-                CreatedAt = existing.CreatedAt,
-                UpdatedAt = DateTimeOffset.UtcNow,
-            }, context.RequestAborted);
+            var result = await RateLimitPolicyUniqueness.UpdateAsync(
+                store,
+                new(id, existing => ApplyPolicyUpdate(existing, request)),
+                context.RequestAborted);
             if (result is null)
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Rate limit policy not found"));
             }
 
             return TypedResults.Ok(ApiResponse<RateLimitPolicyResponse>.CreateSuccess(ToResponse(result, context), EnforcementMessage(result, context)));
+        }
+        catch (DuplicateRateLimitPolicyException ex)
+        {
+            return TypedResults.Conflict(ApiResponse<object>.Failure(ex.Message));
         }
         catch (ConfigurationWriteConflictException)
         {
@@ -301,23 +290,6 @@ internal static partial class RateLimitEndpoints
                 detail: "An internal error occurred while updating the rate limit policy.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
-    }
-
-    private static string? ValidateUpdatePolicyRequest(UpdateRateLimitPolicyRequest request)
-    {
-        var validationResults = new List<ValidationResult>();
-        if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
-        {
-            var errors = string.Join(", ", validationResults.Select(r => r.ErrorMessage));
-            return $"Validation failed: {errors}";
-        }
-
-        if (request.Name is not null && (string.IsNullOrWhiteSpace(request.Name) || request.Name.Any(char.IsControl)))
-        {
-            return "Validation failed: name must not be empty or contain control characters.";
-        }
-
-        return null;
     }
 
     private static async Task<Results<Ok<ApiResponse<object>>, NotFound<ApiResponse<object>>, Conflict<ApiResponse<object>>, ProblemHttpResult>>

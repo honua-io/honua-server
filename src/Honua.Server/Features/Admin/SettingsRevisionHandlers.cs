@@ -46,7 +46,10 @@ internal static partial class SettingsRevisionHandlers
         {
             return TypedResults.Conflict(ApiResponse<object>.Failure(HistoryUnavailable));
         }
-        var result = await documents.UndoAsync(new ConfigurationUndoRequest(scope, expected), context.RequestAborted).ConfigureAwait(false);
+        var undoRequest = new ConfigurationUndoRequest(scope, expected);
+        var result = scope.Execute is not null
+            ? await scope.Execute(documents, undoRequest, context.RequestAborted).ConfigureAwait(false)
+            : await documents.UndoAsync(undoRequest, context.RequestAborted).ConfigureAwait(false);
         switch (result.Outcome)
         {
             case ConfigurationUndoOutcome.Undone:
@@ -60,6 +63,9 @@ internal static partial class SettingsRevisionHandlers
             case ConfigurationUndoOutcome.RecreateRefused:
                 return TypedResults.Conflict(ApiResponse<object>.Failure(
                     "Undo cannot re-create this deleted item; create it again so its limits and entitlements are checked."));
+            case ConfigurationUndoOutcome.Rejected:
+                return TypedResults.Conflict(ApiResponse<object>.Failure(
+                    result.Message ?? "Undo was refused because the restored settings conflict with the current configuration."));
             default:
                 return TypedResults.Conflict(ApiResponse<object>.Failure(
                     "Nothing to undo: no change is recorded since settings history began for this item."));
