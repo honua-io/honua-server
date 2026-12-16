@@ -176,5 +176,11 @@ jq -e '
 
 grep -Fq 'dotnet new console --framework net11.0' "$RUNNER" \
   || fail "the smoke consumer must support the current net11-only SDK projects"
+grep -Fq './packages/sdk/dist/index.js' "$RUNNER" \
+  || fail "the compatibility runner must support the @honua/sdk v1 workspace entrypoint"
+grep -Fq './packages/sdk/dist/admin/index.js' "$RUNNER" \
+  || fail "the compatibility runner must exercise the @honua/sdk/admin v1 subpath"
+grep -Fq '$sdk_js_dir/packages/sdk/package.json' "$WORKFLOW" \
+  || fail "workflow must resolve @honua/sdk package metadata from packages/sdk/package.json when present"
 
 echo "SDK compatibility matrix and runner tests passed."

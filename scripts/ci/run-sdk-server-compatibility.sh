@@ -361,6 +361,105 @@ require_dir "$JS_DIR" "honua-sdk-js"
     cd "$JS_DIR"
     npm ci
     npm run build --silent
+    if [[ -f "./packages/sdk/dist/index.js" && -f "./packages/sdk/dist/admin/index.js" ]]; then
+    HONUA_SERVER_BASE_URL="$BASE_URL" \
+    HONUA_ADMIN_API_KEY="$ADMIN_API_KEY" \
+    HONUA_SDK_SERVICE_ID="$SERVICE_ID" \
+    HONUA_SDK_LAYER_ID="$LAYER_ID" \
+    HONUA_SDK_MIGRATION_JS_RESULTS_DIR="$JS_MIGRATION_RESULTS_DIR" \
+    HONUA_SDK_MIGRATION_AUTOMATION_REQUIRED="$MIGRATION_AUTOMATION_REQUIRED" \
+    node --input-type=module <<'EOF'
+import path from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createHonua } from "./packages/sdk/dist/index.js";
+import { createAdminClient } from "./packages/sdk/dist/admin/index.js";
+
+const baseUrl = process.env.HONUA_SERVER_BASE_URL;
+const apiKey = process.env.HONUA_ADMIN_API_KEY;
+const serviceId = process.env.HONUA_SDK_SERVICE_ID;
+const layerId = Number(process.env.HONUA_SDK_LAYER_ID);
+const migrationResultsDir = process.env.HONUA_SDK_MIGRATION_JS_RESULTS_DIR;
+const migrationAutomationRequired = process.env.HONUA_SDK_MIGRATION_AUTOMATION_REQUIRED === "true";
+
+const admin = createAdminClient({ baseUrl, apiKey });
+const health = await admin.health();
+if (!health || typeof health.status !== "string" || !health.status.trim()) {
+  throw new Error("JS SDK v1 did not parse server readiness health status.");
+}
+
+const compatibility = await admin.compatibility();
+if (!compatibility.serverVersion) {
+  throw new Error("JS SDK v1 did not parse admin compatibility metadata.");
+}
+
+const services = await admin.listServices();
+if (!Array.isArray(services) || !services.some((service) => service.name === serviceId || service.id === serviceId)) {
+  throw new Error(`JS SDK v1 did not discover seeded service '${serviceId}'.`);
+}
+
+const honua = createHonua({ baseUrl, apiKey });
+try {
+  const featureLayer = await honua.open(
+    `${baseUrl}/rest/services/${encodeURIComponent(serviceId)}/FeatureServer/${layerId}`,
+  );
+  const layerMeta = await featureLayer.inspect();
+  if (!Array.isArray(layerMeta.fields) || layerMeta.fields.length === 0) {
+    throw new Error("JS SDK v1 did not parse FeatureServer layer metadata.");
+  }
+
+  const featureQuery = await featureLayer.query();
+  if (!Array.isArray(featureQuery.features) || featureQuery.features.length === 0) {
+    throw new Error("JS SDK v1 FeatureServer query returned no seeded features.");
+  }
+
+  const collectionsResponse = await fetch(`${baseUrl}/ogc/features/collections`);
+  if (!collectionsResponse.ok) {
+    throw new Error(`OGC API Features collections endpoint returned HTTP ${collectionsResponse.status}.`);
+  }
+  const collectionsPayload = await collectionsResponse.json();
+  if (!Array.isArray(collectionsPayload.collections) || collectionsPayload.collections.length === 0) {
+    throw new Error("OGC API Features collections endpoint returned no collections.");
+  }
+
+  const firstCollectionId = collectionsPayload.collections[0].id;
+  const ogcCollection = await honua.open(
+    `${baseUrl}/ogc/features/collections/${encodeURIComponent(firstCollectionId)}`,
+  );
+  const ogcMeta = await ogcCollection.inspect();
+  if (!ogcMeta.id) {
+    throw new Error("JS SDK v1 did not parse OGC API Features collection metadata.");
+  }
+
+  const ogcQuery = await ogcCollection.query({ limit: 5 });
+  if (!Array.isArray(ogcQuery.features)) {
+    throw new Error("JS SDK v1 OGC API Features query did not return a features array.");
+  }
+} finally {
+  await honua.dispose();
+}
+
+if (migrationAutomationRequired) {
+  await mkdir(migrationResultsDir, { recursive: true });
+  const reason = "Migration automation was retired from the lean @honua/sdk v1 core package (ADR-0081).";
+  const retiredSurfaces = ["migration-scan", "arcgis-import", "geoserver-dry-run", "migration-evidence"].map(
+    (surface) => ({
+      surface,
+      status: "not-applicable",
+      passed: true,
+      linked_ticket: "honua-sdk-js#3041",
+      reason,
+    }),
+  );
+  await writeFile(
+    path.join(migrationResultsDir, "migration-surfaces.json"),
+    `${JSON.stringify(retiredSurfaces, null, 2)}\n`,
+    "utf8",
+  );
+}
+
+console.log(`JS SDK v1 compatibility passed for server ${compatibility.serverVersion}.`);
+EOF
+    else
     HONUA_SERVER_BASE_URL="$BASE_URL" \
     HONUA_ADMIN_API_KEY="$ADMIN_API_KEY" \
     HONUA_SDK_SERVICE_ID="$SERVICE_ID" \
@@ -677,6 +776,7 @@ await writeJson("migration-surfaces.json", migrationSurfaces);
 
 console.log(`JS SDK compatibility passed for server ${compatibility.serverVersion}.`);
 EOF
+    fi
 )
 
 section "Python SDK live compatibility"
@@ -846,7 +946,10 @@ if [[ "$MIGRATION_AUTOMATION_REQUIRED" == "true" ]]; then
     write_migration_automation_summary
     jq -e '
       .migration_automation.status == "supported"
-      and (.migration_automation_by_sdk.js | map(select(.status == "supported")) | length == 4)
+      and (
+        (.migration_automation_by_sdk.js | map(select(.status == "supported")) | length == 4)
+        or (.migration_automation_by_sdk.js | map(select(.status == "not-applicable" and .passed == true)) | length == 4)
+      )
       and (.migration_automation_by_sdk.dotnet | map(select(.surface == "migration-scan" and .status == "supported")) | length == 1)
     ' "$MIGRATION_EVIDENCE_FILE" >/dev/null
 else

@@ -433,7 +433,17 @@ jobs:
           sdk_python_dir="${HONUA_SDK_PYTHON_DIR:-sdk/honua-sdk-python}"
           sdk_dotnet_dir="${HONUA_SDK_DOTNET_DIR:-sdk/honua-sdk-dotnet}"
 
-          js_package_version="$(json_version "$sdk_js_dir/package.json")"
+          if [ -f "$sdk_js_dir/packages/sdk/package.json" ]; then
+            js_package_manifest="$sdk_js_dir/packages/sdk/package.json"
+          else
+            js_package_manifest="$sdk_js_dir/package.json"
+          fi
+          js_package_name="$(jq -r '.name // "@honua/sdk-js"' "$js_package_manifest" 2>/dev/null || printf '@honua/sdk-js\n')"
+          js_package_version="$(json_version "$js_package_manifest")"
+          has_js_portal_compat=false
+          if [ -f "$sdk_js_dir/dist/src/client-compat-entry.js" ]; then
+            has_js_portal_compat=true
+          fi
           python_sdk_package_version="$(pyproject_version "$sdk_python_dir/packages/honua-sdk/pyproject.toml")"
           python_admin_package_version="$(pyproject_version "$sdk_python_dir/packages/honua-admin/pyproject.toml")"
           dotnet_admin_package_version="$(csproj_version "$sdk_dotnet_dir/src/Honua.Sdk.Admin/Honua.Sdk.Admin.csproj")"
@@ -518,6 +528,7 @@ jobs:
             --arg seedProfile "$HONUA_SDK_SEED_PROFILE" \
             --arg serviceId "$HONUA_SDK_SERVICE_ID" \
             --arg layerId "$HONUA_SDK_LAYER_ID" \
+            --arg jsPackageName "$js_package_name" \
             --arg jsPackageVersion "$js_package_version" \
             --arg pythonSdkPackageVersion "$python_sdk_package_version" \
             --arg pythonAdminPackageVersion "$python_admin_package_version" \
@@ -526,6 +537,7 @@ jobs:
             --arg dotnetOgcFeaturesPackageVersion "$dotnet_ogc_features_package_version" \
             --arg failureTail "$failure_tail" \
             --argjson expectedSupported "$EXPECTED_SUPPORTED" \
+            --argjson hasJsPortalCompat "$has_js_portal_compat" \
             --argjson passed "$passed" \
             --argjson exitCode "$exit_code" \
             --argjson migrationAutomation "$migration_automation_json" \
@@ -551,7 +563,7 @@ jobs:
               },
               sdk_package_versions: {
                 js: {
-                  package: "@honua/sdk-js",
+                  package: $jsPackageName,
                   version: $jsPackageVersion,
                   ref: $sdkJsRef
                 },
@@ -588,7 +600,7 @@ jobs:
                   "geoserver-dry-run",
                   "migration-evidence"
                 ]
-                + if $serverLabel == "current" and $sdkLabel == "sdk-current"
+                + if $serverLabel == "current" and $sdkLabel == "sdk-current" and $hasJsPortalCompat
                   then ["portal-repoint"]
                   else []
                   end
@@ -605,7 +617,7 @@ jobs:
                     "geoserver-dry-run",
                     "migration-evidence"
                   ]
-                  + if $serverLabel == "current" and $sdkLabel == "sdk-current"
+                  + if $serverLabel == "current" and $sdkLabel == "sdk-current" and $hasJsPortalCompat
                     then ["portal-repoint"]
                     else []
                     end
