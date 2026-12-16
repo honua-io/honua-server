@@ -8,9 +8,9 @@ using Honua.Server.Features.Infrastructure.Validation;
 
 namespace Honua.Server.Features.Admin;
 
-internal static partial class RateLimitEndpoints
+internal static class RateLimitPolicyValidation
 {
-    private static RateLimitPolicy ApplyPolicyUpdate(RateLimitPolicy existing, UpdateRateLimitPolicyRequest request) => new()
+    internal static RateLimitPolicy ApplyPolicyUpdate(RateLimitPolicy existing, UpdateRateLimitPolicyRequest request) => new()
     {
         PolicyId = existing.PolicyId,
         Name = request.Name ?? existing.Name,
@@ -25,7 +25,7 @@ internal static partial class RateLimitEndpoints
         UpdatedAt = DateTimeOffset.UtcNow,
     };
 
-    private static string? ValidateCreatePolicyRequest(CreateRateLimitPolicyRequest request)
+    internal static string? ValidateCreatePolicyRequest(CreateRateLimitPolicyRequest request)
     {
         var validationResults = new List<ValidationResult>();
         if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))
@@ -47,7 +47,7 @@ internal static partial class RateLimitEndpoints
         return null;
     }
 
-    private static string? ValidateUpdatePolicyRequest(UpdateRateLimitPolicyRequest request)
+    internal static string? ValidateUpdatePolicyRequest(UpdateRateLimitPolicyRequest request)
     {
         var validationResults = new List<ValidationResult>();
         if (!TrimSafeDataAnnotationValidator.TryValidate(request, validationResults))

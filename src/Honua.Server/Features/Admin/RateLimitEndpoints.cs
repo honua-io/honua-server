@@ -175,7 +175,7 @@ internal static partial class RateLimitEndpoints
     {
         try
         {
-            if (ValidateCreatePolicyRequest(request) is { } validationError)
+            if (RateLimitPolicyValidation.ValidateCreatePolicyRequest(request) is { } validationError)
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
@@ -256,14 +256,14 @@ internal static partial class RateLimitEndpoints
     {
         try
         {
-            if (ValidateUpdatePolicyRequest(request) is { } validationError)
+            if (RateLimitPolicyValidation.ValidateUpdatePolicyRequest(request) is { } validationError)
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
 
             var result = await RateLimitPolicyUniqueness.UpdateAsync(
                 store,
-                new(id, existing => ApplyPolicyUpdate(existing, request)),
+                new(id, existing => RateLimitPolicyValidation.ApplyPolicyUpdate(existing, request)),
                 context.RequestAborted);
             if (result is null)
             {
