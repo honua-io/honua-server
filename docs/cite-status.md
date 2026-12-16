@@ -21,8 +21,8 @@ apart from the verdict; the nightly refresh pull request brings it up to date.
 ## Current Per-Protocol Status
 
 Every row is backed by
-[CITE Evidence Report run 49685207514](https://github.com/honua-io/honua-server/actions/runs/49685207514)
-and its `cite-conformance-evidence-45` bundle, built from `trunk` source commit
+[CITE Evidence Report run 49834127738](https://github.com/honua-io/honua-server/actions/runs/49834127738)
+and its `cite-conformance-evidence-46` bundle, built from `trunk` source commit
 `c4ee62771a87eb1305664d89d9020b38b2d42ae7` and started 2026-12-16. It reports
 1162 passed, 0 failed, 0 skipped, and 0 CantTell across 15 suites
 (`allPassed=true`). OGC API Features includes the complete Part 2 CRS class.
@@ -40,21 +40,21 @@ December 9 bundle records 167/167 as well.
 
 | Suite | Profile | Passed / Total | Pass Rate | Last Evidence Run |
 |---|---|---:|---:|---|
-| OGC API Features 1.0 | `default` | 137 / 137 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| OGC API Tiles 1.0 | `default` | 16 / 16 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| GeoPackage 1.2 | `applicable` | 31 / 31 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| GML 3.2 | `applicable` | 17 / 17 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| KML 2.2 | `applicable` | 42 / 42 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WFS 1.0 | `basic` | 162 / 162 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WFS 1.1 | `basic` | 39 / 39 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WFS 2.0 | `basic` | 167 / 167 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WFS 2.0 Transactional | `transactional` | 25 / 25 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WCS 2.0 | `core` | 82 / 82 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WPS 2.0 | `basic-async` | 21 / 21 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WMS 1.1.1 | `default` | 127 / 127 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WMS 1.3 | `default` | 216 / 216 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| WMTS 1.0 | `default` | 60 / 60 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
-| SensorThings API 1.0 | `default` | 20 / 20 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49685207514) |
+| OGC API Features 1.0 | `default` | 137 / 137 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| OGC API Tiles 1.0 | `default` | 16 / 16 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| GeoPackage 1.2 | `applicable` | 31 / 31 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| GML 3.2 | `applicable` | 17 / 17 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| KML 2.2 | `applicable` | 42 / 42 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WFS 1.0 | `basic` | 162 / 162 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WFS 1.1 | `basic` | 39 / 39 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WFS 2.0 | `basic` | 167 / 167 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WFS 2.0 Transactional | `transactional` | 25 / 25 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WCS 2.0 | `core` | 82 / 82 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WPS 2.0 | `basic-async` | 21 / 21 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WMS 1.1.1 | `default` | 127 / 127 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WMS 1.3 | `default` | 216 / 216 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| WMTS 1.0 | `default` | 60 / 60 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
+| SensorThings API 1.0 | `default` | 20 / 20 | 100% | [2026-12-16](https://github.com/honua-io/honua-server/actions/runs/49834127738) |
 
 The WFS 2.0 transactional leg (`cite-wfs20-transactional-results`) measures
 TransactionalWFS independently from the `basic` leg; LockFeature is not
