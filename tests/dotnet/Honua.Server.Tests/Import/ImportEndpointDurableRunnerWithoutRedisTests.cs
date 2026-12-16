@@ -76,9 +76,10 @@ public sealed class ImportEndpointDurableRunnerWithoutRedisTests(DatabaseFixture
             progress.Status.Should().Be(ImportStatus.Completed, progress.ErrorMessage);
             progress.FeaturesProcessed.Should().Be(FeatureCount);
 
-            var job = await jobStore.GetAsync(jobId!);
-            job.Should().NotBeNull("the durable runner records every background import in the job store");
-            job!.Spec.Kind.Should().Be(ExecutionJobKind.FileImport);
+            // FileImportJobExecutor writes the terminal ImportProgress receipt before returning to
+            // JobExecutionService, which commits ExecutionJobStatus.Succeeded in its finalization step.
+            var job = await WaitForTerminalExecutionJobAsync(jobStore, jobId!);
+            job.Spec.Kind.Should().Be(ExecutionJobKind.FileImport);
             job.Status.Should().Be(ExecutionJobStatus.Succeeded, job.ErrorMessage);
 
             (await DurableImportTestData.CountImportedRowsAsync(fixture, tableName)).Should().Be(FeatureCount);
@@ -142,5 +143,24 @@ public sealed class ImportEndpointDurableRunnerWithoutRedisTests(DatabaseFixture
 
         throw new TimeoutException(
             $"File-import job {jobId} did not finish within {_importDeadline}. Last status: {progress?.Status.ToString() ?? "<none>"}.");
+    }
+
+    private static async Task<ExecutionJobRecord> WaitForTerminalExecutionJobAsync(IExecutionJobStore jobStore, string jobId)
+    {
+        var deadline = DateTimeOffset.UtcNow + _importDeadline;
+        ExecutionJobRecord? job = null;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            job = await jobStore.GetAsync(jobId);
+            if (job is not null && job.Status.IsTerminal())
+            {
+                return job;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50));
+        }
+
+        throw new TimeoutException(
+            $"Durable execution job {jobId} did not reach a terminal status within {_importDeadline}. Last status: {job?.Status.ToString() ?? "<missing>"}.");
     }
 }

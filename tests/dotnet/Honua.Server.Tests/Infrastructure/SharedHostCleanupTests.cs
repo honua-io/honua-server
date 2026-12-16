@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
+using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -144,6 +145,31 @@ public sealed partial class SharedHostCleanupTests
             await first.DisposeAsync();
             using var response = await second.Client.GetAsync("/healthz/live");
             response.EnsureSuccessStatusCode();
+        }
+        finally
+        {
+            await first.DisposeAsync();
+            await second.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    public async Task InitializeAsync_ReusedSharedHost_SynchronizesObservedConfigurationGenerationAfterSeeding()
+    {
+        var first = new WebAppFixture();
+        var second = new WebAppFixture();
+        try
+        {
+            await first.InitializeAsync();
+            await first.DisposeAsync();
+
+            await second.InitializeAsync();
+
+            var refresh = second.GetService<ConfigurationRuntimeRefresh>();
+            var documents = second.GetService<PostgresConfigurationDocuments>();
+            var databaseGeneration = await documents.GetGenerationAsync(CancellationToken.None);
+
+            Assert.Equal(databaseGeneration, refresh.ObservedGeneration);
         }
         finally
         {

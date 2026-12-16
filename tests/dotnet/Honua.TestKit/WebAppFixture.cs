@@ -248,6 +248,7 @@ public sealed class WebAppFixture : IAsyncLifetime
         ApplySeedSpecificMetadataV2Graph();
 
         await EnsureTestSecureConnectionAsync();
+        await RefreshConfigurationGenerationAsync();
     }
 
     public Task EnsureLargeTestDatasetAsync()
@@ -411,6 +412,7 @@ public sealed class WebAppFixture : IAsyncLifetime
         ApplySeedSpecificMetadataV2Graph();
 
         await EnsureTestSecureConnectionAsync();
+        await RefreshConfigurationGenerationAsync();
     }
 
     public async Task DisposeAsync()
@@ -734,11 +736,23 @@ public sealed class WebAppFixture : IAsyncLifetime
         _currentSchema = await Postgres.CreateIsolatedSchemaAsync(testClassName);
         await SeedSchemaAsync(_currentSchema);
         await EnsureTestSecureConnectionAsync();
+        await RefreshConfigurationGenerationAsync();
         return _currentSchema;
     }
 
     public Task EnsureTestSecureConnectionAsync()
         => Honua.TestKit.Mixins.WebAppFixtureSecureConnectionMixin.EnsureTestSecureConnectionAsync(_serviceScope);
+
+    // Seed scripts write directly to honua.* catalog tables, advancing honua.configuration_generation
+    // via SQL triggers outside PostgresConfigurationDocuments. Sync the host's cached generation so
+    // the background poller cannot shift observed generation or response ETags mid-test.
+    private async Task RefreshConfigurationGenerationAsync()
+    {
+        if (_serviceScope?.ServiceProvider.GetService<IConfigurationGenerationRefresher>() is { } refresher)
+        {
+            await refresher.RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
     private async Task SeedSchemaAsync(string schemaName)
     {
@@ -785,6 +799,7 @@ public sealed class WebAppFixture : IAsyncLifetime
     public async Task ResetAsync()
     {
         await Postgres.ResetAsync();
+        await RefreshConfigurationGenerationAsync();
     }
 
     public HttpMessageHandler CreateHandler()
