@@ -26,4 +26,4 @@ concurrency:
 
 jobs:
   runner-label-lint:
-    uses: honua-io/.github/.github/workflows/runner-label-lint.yml@3818ed9f9287df73993caac150ea1bcf5259ad95 # runner-label lint
+    uses: honua-io/.github/.github/workflows/runner-label-lint.yml@6b996c2290ed6aeef41549a36648282c3d25ff0b # runner-label lint

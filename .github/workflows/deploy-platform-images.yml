@@ -204,7 +204,7 @@ jobs:
 
       - name: Log in to Amazon ECR
         if: ${{ env.PUBLISH_IMAGES == 'true' && steps.ecr.outputs.registry != '' }}
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
       - name: Validate Azure credentials for ACR
         if: ${{ env.PUBLISH_IMAGES == 'true' && env.ACR_LOGIN_SERVER != '' }}
@@ -605,7 +605,7 @@ jobs:
             "$SCAN_LOCAL"
 
       - name: Upload Trivy scan results to GitHub Security
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && hashFiles(format('{0}-{1}.sarif', matrix.sarif_output, matrix.arch)) != ''
         with:
           sarif_file: ${{ matrix.sarif_output }}-${{ matrix.arch }}.sarif
@@ -693,7 +693,7 @@ jobs:
 
       - name: Log in to Amazon ECR
         if: ${{ steps.ecr.outputs.registry != '' }}
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
       - name: Validate Azure credentials for ACR
         if: ${{ env.ACR_LOGIN_SERVER != '' }}
