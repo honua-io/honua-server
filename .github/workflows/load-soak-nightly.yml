@@ -92,7 +92,7 @@ jobs:
       ConnectionStrings__DefaultConnection: Host=localhost;Port=5432;Database=honua_load;Username=honua;Password=load-soak-db-${{ github.run_id }}-${{ github.run_attempt }};Maximum Pool Size=40
     services:
       postgres:
-        image: postgis/postgis:16-3.4
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
         env:
           POSTGRES_DB: honua_load
           POSTGRES_USER: honua
@@ -130,6 +130,9 @@ jobs:
           import testcontainers  # noqa: F401
           print("Seed dependencies ready.")
           PY
+
+      - name: Prepare mirrored test images
+        run: scripts/ci/prepare-testcontainer-images.sh localstack
 
       - name: Start managed wrapping keys for the candidate
         run: |

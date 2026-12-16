@@ -91,6 +91,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(upload["with"]["path"], "artifacts/cite-receipt/cite.json")
         self.assertEqual(upload["if"], "always()")
 
+    def test_evidence_bundle_guards_missing_started_timestamp_and_normalize_requires_admitted_cite(self):
+        bundle = self.steps["Build static evidence bundle"]
+        self.assertIn("if [[ -f cite-execution-started-at.txt ]]; then", bundle["run"])
+        cert = yaml.load((ROOT / ".github/workflows/cite-certification.yml").read_text(encoding="utf-8"),
+                         Loader=yaml.BaseLoader)
+        normalize = cert["jobs"]["normalize"]
+        self.assertEqual(normalize["needs"], ["admit", "cite"])
+        self.assertIn("needs.admit.result == 'success'", normalize["if"])
+        self.assertIn("!cancelled()", normalize["if"])
+        emit = next(step for step in normalize["steps"]
+                    if step.get("name") == "Emit exact-candidate normalized observations")
+        self.assertIn("if [[ ! -f artifacts/cite-evidence/execution-started-at.txt ]]; then", emit["run"])
+
 
 if __name__ == "__main__":
     unittest.main()

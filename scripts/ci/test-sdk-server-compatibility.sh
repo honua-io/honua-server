@@ -174,7 +174,24 @@ jq -e '
   and ([.observations[] | select(.capability_key == "serve.geoservices-featureserver") | .surface] | unique) == ["feature-server"]
 ' "$release_results/fragment.json" >/dev/null || fail "release fragment must materialize all 99 cells and retain the unavailable .NET coordinate"
 
+JS_V1_PROBE="$ROOT_DIR/scripts/ci/sdk-compat-js-v1.mjs"
 grep -Fq 'dotnet new console --framework net11.0' "$RUNNER" \
   || fail "the smoke consumer must support the current net11-only SDK projects"
+grep -Fq './packages/sdk/dist/index.js' "$RUNNER" \
+  || fail "the compatibility runner must support the @honua/sdk v1 workspace entrypoint"
+grep -Fq './packages/sdk/dist/admin/index.js' "$RUNNER" \
+  || fail "the compatibility runner must exercise the @honua/sdk/admin v1 subpath"
+grep -Fq 'sdk-compat-js-v1.mjs' "$RUNNER" \
+  || fail "the compatibility runner must invoke the extracted @honua/sdk v1 probe script"
+grep -Fq 'compatibility-source/scripts/ci/sdk-compat-js-v1.mjs' "$WORKFLOW" \
+  || fail "workflow must preserve sdk-compat-js-v1.mjs alongside run-sdk-server-compatibility.sh"
+[[ -f "$JS_V1_PROBE" ]] \
+  || fail "missing extracted @honua/sdk v1 probe script"
+grep -Fq 'packages/sdk/dist/index.js' "$JS_V1_PROBE" \
+  || fail "the @honua/sdk v1 probe script must import packages/sdk/dist/index.js"
+grep -Fq 'packages/sdk/dist/admin/index.js' "$JS_V1_PROBE" \
+  || fail "the @honua/sdk v1 probe script must import packages/sdk/dist/admin/index.js"
+grep -Fq '$sdk_js_dir/packages/sdk/package.json' "$WORKFLOW" \
+  || fail "workflow must resolve @honua/sdk package metadata from packages/sdk/package.json when present"
 
 echo "SDK compatibility matrix and runner tests passed."

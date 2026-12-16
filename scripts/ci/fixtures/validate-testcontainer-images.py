@@ -147,6 +147,12 @@ slow_tier = (ROOT / ".github/workflows/nightly-slow-tier.yml").read_text(encodin
 assert "run: scripts/ci/prepare-testcontainer-images.sh ryuk localstack" in slow_tier
 assert "docker pull localstack/" not in slow_tier
 assert "image: " + PIN16 in slow_tier
+load_soak = (ROOT / ".github/workflows/load-soak-nightly.yml").read_text(encoding="utf-8")
+assert "image: " + PIN16 in load_soak
+assert "image: postgis/postgis:16-3.4" not in load_soak
+assert "run: scripts/ci/prepare-testcontainer-images.sh localstack" in load_soak
+multidim = (ROOT / ".github/workflows/multidim-raster-fixture.yml").read_text(encoding="utf-8")
+assert "run: scripts/ci/prepare-testcontainer-images.sh postgis16 localstack" in multidim
 print("PASS: GeoServer mirror map, mirror workflow and PR Gate preparation")
-print("PASS: nightly slow tier prepares mirrored ryuk, LocalStack and PostGIS")
-print(f"Required-image fixtures: {len(cases) + 3} passed, 0 failed")
+print("PASS: nightly slow tier, load-soak, and multidim fixture prepare mirrored images")
+print(f"Required-image fixtures: {len(cases) + 5} passed, 0 failed")

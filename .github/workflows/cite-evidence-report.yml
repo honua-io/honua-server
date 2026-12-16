@@ -230,7 +230,9 @@ jobs:
           CITE_EVIDENCE_PRODUCER_GIT_SHA: ${{ github.sha }}
         run: |
           scripts/conformance/cite/build-cite-evidence.sh --output artifacts/cite-evidence
-          cp cite-execution-started-at.txt artifacts/cite-evidence/execution-started-at.txt
+          if [[ -f cite-execution-started-at.txt ]]; then
+            cp cite-execution-started-at.txt artifacts/cite-evidence/execution-started-at.txt
+          fi
 
       - name: Capture exact CITE suite versions
         if: always()

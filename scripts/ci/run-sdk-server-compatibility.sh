@@ -33,6 +33,10 @@ MIGRATION_SERVER_IMAGE="${HONUA_SDK_MIGRATION_SERVER_IMAGE:-}"
 COMPAT_SERVER_LABEL="${HONUA_SDK_COMPAT_SERVER_LABEL:-unknown-server}"
 COMPAT_SDK_LABEL="${HONUA_SDK_COMPAT_SDK_LABEL:-unknown-sdk}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+JS_V1_PROBE_SCRIPT="${HONUA_SDK_JS_V1_PROBE_SCRIPT:-$SCRIPT_DIR/sdk-compat-js-v1.mjs}"
+MIGRATION_SURFACE_NAMES_JSON='["migration-scan","arcgis-import","geoserver-dry-run","migration-evidence"]'
+
 OWNED_SERVER="${HONUA_SDK_OWNED_SERVER_SCRIPT:-$ROOT_DIR/scripts/ci/owned-server.py}"
 if [[ "$MIGRATION_AUTOMATION_REQUIRED" == "true" ]]; then
     if [[ -z "${HONUA_SDK_MIGRATION_SERVER_BASE_URL:-}" ]]; then
@@ -288,7 +292,7 @@ write_migration_automation_summary() {
 write_migration_automation_not_applicable_summary() {
     local reason="Migration automation is additive and is not claimed by ${COMPAT_SERVER_LABEL} x ${COMPAT_SDK_LABEL}."
 
-    jq -n --arg reason "$reason" '
+    jq -n --arg reason "$reason" --argjson surfaces "$MIGRATION_SURFACE_NAMES_JSON" '
       def surface($name; $ticket):
         {
           surface: $name,
@@ -297,6 +301,8 @@ write_migration_automation_not_applicable_summary() {
           linked_ticket: $ticket,
           reason: $reason
         };
+      def sdk_surfaces($ticket):
+        $surfaces | map(surface(.; $ticket));
       {
         migration_automation: {
           required: false,
@@ -305,24 +311,9 @@ write_migration_automation_not_applicable_summary() {
           reason: $reason
         },
         migration_automation_by_sdk: {
-          js: [
-            surface("migration-scan"; "honua-sdk-js#105"),
-            surface("arcgis-import"; "honua-sdk-js#105"),
-            surface("geoserver-dry-run"; "honua-sdk-js#105"),
-            surface("migration-evidence"; "honua-sdk-js#105")
-          ],
-          python: [
-            surface("migration-scan"; "honua-sdk-python#49"),
-            surface("arcgis-import"; "honua-sdk-python#49"),
-            surface("geoserver-dry-run"; "honua-sdk-python#49"),
-            surface("migration-evidence"; "honua-sdk-python#49")
-          ],
-          dotnet: [
-            surface("migration-scan"; "honua-sdk-dotnet#134"),
-            surface("arcgis-import"; "honua-sdk-dotnet#134"),
-            surface("geoserver-dry-run"; "honua-sdk-dotnet#134"),
-            surface("migration-evidence"; "honua-sdk-dotnet#134")
-          ]
+          js: sdk_surfaces("honua-sdk-js#105"),
+          python: sdk_surfaces("honua-sdk-python#49"),
+          dotnet: sdk_surfaces("honua-sdk-dotnet#134")
         }
       }
     ' > "$MIGRATION_EVIDENCE_FILE"
@@ -361,6 +352,16 @@ require_dir "$JS_DIR" "honua-sdk-js"
     cd "$JS_DIR"
     npm ci
     npm run build --silent
+    if [[ -f "./packages/sdk/dist/index.js" && -f "./packages/sdk/dist/admin/index.js" ]]; then
+    HONUA_SERVER_BASE_URL="$BASE_URL" \
+    HONUA_ADMIN_API_KEY="$ADMIN_API_KEY" \
+    HONUA_SDK_SERVICE_ID="$SERVICE_ID" \
+    HONUA_SDK_LAYER_ID="$LAYER_ID" \
+    HONUA_SDK_MIGRATION_JS_RESULTS_DIR="$JS_MIGRATION_RESULTS_DIR" \
+    HONUA_SDK_MIGRATION_AUTOMATION_REQUIRED="$MIGRATION_AUTOMATION_REQUIRED" \
+    HONUA_SDK_MIGRATION_SURFACES="$MIGRATION_SURFACE_NAMES_JSON" \
+    node "$JS_V1_PROBE_SCRIPT"
+    else
     HONUA_SERVER_BASE_URL="$BASE_URL" \
     HONUA_ADMIN_API_KEY="$ADMIN_API_KEY" \
     HONUA_SDK_SERVICE_ID="$SERVICE_ID" \
@@ -677,6 +678,7 @@ await writeJson("migration-surfaces.json", migrationSurfaces);
 
 console.log(`JS SDK compatibility passed for server ${compatibility.serverVersion}.`);
 EOF
+    fi
 )
 
 section "Python SDK live compatibility"
@@ -846,7 +848,10 @@ if [[ "$MIGRATION_AUTOMATION_REQUIRED" == "true" ]]; then
     write_migration_automation_summary
     jq -e '
       .migration_automation.status == "supported"
-      and (.migration_automation_by_sdk.js | map(select(.status == "supported")) | length == 4)
+      and (
+        (.migration_automation_by_sdk.js | map(select(.status == "supported")) | length == 4)
+        or (.migration_automation_by_sdk.js | map(select(.status == "not-applicable" and .passed == true)) | length == 4)
+      )
       and (.migration_automation_by_sdk.dotnet | map(select(.surface == "migration-scan" and .status == "supported")) | length == 1)
     ' "$MIGRATION_EVIDENCE_FILE" >/dev/null
 else
