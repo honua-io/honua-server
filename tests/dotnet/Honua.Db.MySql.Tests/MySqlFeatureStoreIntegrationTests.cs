@@ -142,6 +142,7 @@ public sealed class MySqlFeatureStoreIntegrationTests : IAsyncLifetime
         try
         {
             await fixture.InitializeAsync();
+            BindLayerToDedicatedMySqlTable(fixture);
             var geometry = Uri.EscapeDataString("-121.995,37.005,-121.95,37.055");
 
             var response = await fixture.Client.GetAsync(
@@ -150,13 +151,44 @@ public sealed class MySqlFeatureStoreIntegrationTests : IAsyncLifetime
                 "&spatialRel=esriSpatialRelIntersects&returnCountOnly=true&f=json");
 
             response.EnsureSuccessStatusCode();
-            using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            Assert.Equal(5, payload.RootElement.GetProperty("count").GetInt64());
+            var body = await response.Content.ReadAsStringAsync();
+            using var payload = JsonDocument.Parse(body);
+            Assert.True(
+                payload.RootElement.TryGetProperty("count", out var count),
+                $"Expected 'count' in FeatureServer response: {body}");
+            Assert.Equal(5, count.GetInt64());
         }
         finally
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static void BindLayerToDedicatedMySqlTable(WebAppFixture fixture)
+    {
+        var updated = 0;
+        fixture.MutateV2Graph(graph => graph with
+        {
+            StorageBindings = graph.StorageBindings.Select(binding =>
+            {
+                if (binding.StorageLayerId != LayerId || !string.Equals(binding.Locator, "features", StringComparison.Ordinal))
+                {
+                    return binding;
+                }
+
+                updated++;
+                return binding with
+                {
+                    Locator = "parcels",
+                    Options = new Dictionary<string, JsonElement>
+                    {
+                        ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
+                        ["geometryColumn"] = JsonSerializer.SerializeToElement("geom")
+                    }
+                };
+            }).ToArray()
+        });
+        Assert.Equal(1, updated);
     }
 
     [RequiredEnvironmentFact(TestMySqlEnvVar, "1", skipReason: "Set HONUA_TEST_MYSQL=1 to run MySQL Testcontainers integration tests.")]
