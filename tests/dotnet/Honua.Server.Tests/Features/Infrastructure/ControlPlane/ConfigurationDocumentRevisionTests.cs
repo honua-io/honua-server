@@ -217,6 +217,98 @@ public sealed class ConfigurationDocumentRevisionTests(DatabaseFixtureAdapter da
         restored.ClientSecret.Should().Be("private-client-secret");
     }
 
+    [IntegrationTest]
+    public async Task MutateAsync_DeleteAndRecreateBetweenReadAndWrite_ReReadsRecreatedDocument()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var taskA = harness.CreateRateStore();
+        var taskB = harness.CreateRateStore();
+        var policy = await taskA.CreatePolicyAsync(Policy(10));
+        var documents = harness.CreateConfigurationDocuments();
+        using var firstReadObserved = new ManualResetEventSlim(false);
+        using var recreated = new ManualResetEventSlim(false);
+        var attempts = 0;
+
+        var staleUpdate = Task.Run(() => taskA.UpdatePolicyAsync(policy.PolicyId, current =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+            {
+                firstReadObserved.Set();
+                recreated.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+            }
+
+            return Policy(current.RequestsPerWindow, current.PolicyId, current.Name + " (patched)");
+        }));
+
+        firstReadObserved.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        ConfigurationDocument<RateLimitPolicy>? afterRecreate;
+        try
+        {
+            (await taskB.DeletePolicyAsync(policy.PolicyId)).Should().BeTrue();
+            await taskB.CreatePolicyAsync(Policy(50, policy.PolicyId, "Recreated"));
+            afterRecreate = await documents.FindAsync(RateCollection(), Key(policy), default);
+        }
+        finally { recreated.Set(); }
+
+        var updated = await staleUpdate;
+        afterRecreate!.Revision.Should().Be(2, "recreating a deleted key must never reuse an earlier revision");
+        attempts.Should().Be(2, "the stale write must conflict against the recreated document and re-read it");
+        updated!.RequestsPerWindow.Should().Be(50, "the stale read must not overwrite the recreated document");
+        updated.Name.Should().Be("Recreated (patched)");
+        (await documents.FindAsync(RateCollection(), Key(policy), default))!.Revision.Should().Be(3);
+    }
+
+    [IntegrationTest]
+    public async Task WriteAsync_AfterDeleteAndRecreate_RejectsStaleRevision()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documents = harness.CreateConfigurationDocuments();
+        var collection = RateCollection();
+        var policy = Policy(10);
+        var key = Key(policy);
+
+        (await documents.WriteAsync(collection, new(key, 0, policy), default)).Should().BeTrue();
+        var first = (await documents.FindAsync(collection, key, default))!;
+        first.Revision.Should().Be(1);
+        (await documents.WriteAsync(collection, new(key, 0, Policy(99, policy.PolicyId)), default)).Should().BeFalse();
+
+        (await documents.WriteAsync(collection, new(key, first.Revision, null), default)).Should().BeTrue();
+        (await documents.WriteAsync(collection, new(key, 0, Policy(25, policy.PolicyId, "Recreated")), default)).Should().BeTrue();
+        (await documents.FindAsync(collection, key, default))!.Revision.Should().Be(2);
+
+        (await documents.WriteAsync(collection, new(key, first.Revision, Policy(11, policy.PolicyId)), default))
+            .Should().BeFalse("a stale update holding revision 1 must not hit the recreated document");
+        (await documents.WriteAsync(collection, new(key, first.Revision, null), default))
+            .Should().BeFalse("a stale delete holding revision 1 must not remove the recreated document");
+
+        var persisted = (await documents.FindAsync(collection, key, default))!;
+        persisted.Value.RequestsPerWindow.Should().Be(25);
+        persisted.Value.Name.Should().Be("Recreated");
+    }
+
+    [IntegrationTest]
+    public async Task RevisionWatermarkMigration_BackfillsDeletedHistoryAndIsIdempotentOnReplay()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var store = harness.CreateRateStore();
+        var documents = harness.CreateConfigurationDocuments();
+        var policy = await store.CreatePolicyAsync(Policy(10));
+        await store.UpdatePolicyAsync(policy.PolicyId, current => Policy(20, current.PolicyId));
+        (await store.DeletePolicyAsync(policy.PolicyId)).Should().BeTrue();
+
+        // Simulate a key deleted before the watermark migration was first applied.
+        await harness.ExecuteAsync($"DELETE FROM {harness.Table("configuration_document_revision_watermarks")}");
+        await harness.ReplayRevisionWatermarkMigrationAsync();
+        await harness.ReplayRevisionWatermarkMigrationAsync();
+
+        await store.CreatePolicyAsync(Policy(30, policy.PolicyId));
+        (await documents.FindAsync(RateCollection(), Key(policy), default))!.Revision
+            .Should().Be(3, "backfill from revision history must prevent reusing revisions of already-deleted keys");
+    }
+
+    private static ConfigurationCollection<RateLimitPolicy> RateCollection()
+        => new(RateKind, SharedConfigurationJsonContext.Default.RateLimitPolicy);
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(ConfigurationDocumentRevisionTests));
 
@@ -227,10 +319,10 @@ public sealed class ConfigurationDocumentRevisionTests(DatabaseFixtureAdapter da
     private static ConfigurationUndoRequest Undo(ConfigurationDocumentKey document, long expectedRevisionId, DeletedDocumentUndo deleted)
         => new(new(document, deleted), expectedRevisionId);
 
-    private static RateLimitPolicy Policy(int limit, Guid? id = null) => new()
+    private static RateLimitPolicy Policy(int limit, Guid? id = null, string name = "Tenant") => new()
     {
         PolicyId = id ?? Guid.NewGuid(),
-        Name = "Tenant",
+        Name = name,
         Scope = RateLimitScopes.Tenant,
         Key = "tenant-a",
         RequestsPerWindow = limit,
