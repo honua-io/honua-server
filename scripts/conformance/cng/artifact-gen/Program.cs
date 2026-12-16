@@ -48,7 +48,7 @@ var outDir = args.Length > 0 ? args[0] : "cng-artifacts";
 var fixtureDir = args.Length > 1 ? args[1] : outDir;
 Directory.CreateDirectory(outDir);
 
-GenerateGeoParquet(Path.Join(outDir, "honua.parquet"));
+await GenerateGeoParquetAsync(Path.Join(outDir, "honua.parquet")).ConfigureAwait(false);
 await GeneratePMTilesAsync(Path.Join(outDir, "honua.pmtiles")).ConfigureAwait(false);
 GenerateThreeDTiles(Path.Join(outDir, "3dtiles"));
 await GenerateConsumerArtifactsAsync(fixtureDir, outDir).ConfigureAwait(false);
@@ -81,13 +81,52 @@ static async Task GenerateConsumerArtifactsAsync(string fixtures, string outputD
 
 // --- GeoParquet 1.1.0 -----------------------------------------------------
 
-static void GenerateGeoParquet(string path)
+static async Task GenerateGeoParquetAsync(string path)
 {
-    // Drive honua's shared GeoParquet encoder (GeoParquetFeatureWriter, via the
-    // GeoServices formatter adapter) over a small canonical feature set so
-    // `gpq validate` checks the actual `geo` metadata, WKB encoding and CRS that
-    // honua emits — the same writer the FeatureServer `f=parquet` path uses.
-    var resource = new MetadataV2Object
+    var resource = CreateGeoParquetResource();
+    var features = CreateGeoParquetFeatures();
+
+    var (payload, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetAsync(
+        new GeoParquetPage(QueryResult<Feature>.Create(features.Length, [.. features]), resource),
+        new GeoParquetStreamEncodingOptions
+        {
+            ObjectIdFieldName = "objectid",
+            ReturnGeometry = true,
+            OutputSrid = 4326,
+            ReturnZ = false,
+            ReturnM = false,
+            GeometryLimits = new GeometryLimits(),
+        }).ConfigureAwait(false);
+
+    await File.WriteAllBytesAsync(path, payload).ConfigureAwait(false);
+    Console.WriteLine($"GeoParquet: {path} ({payload.Length} bytes, {features.Length} features)");
+}
+
+static Feature[] CreateGeoParquetFeatures()
+{
+    var wkbWriter = new WKBWriter();
+    GeoParquetSample[] samples =
+    [
+        new() { Id = 1, Lon = -122.4194, Lat = 37.7749, Name = "Harbor City", Population = 1000000, Ratio = 0.91, Active = true },
+        new() { Id = 2, Lon = -122.2711, Lat = 37.8044, Name = "Baytown", Population = 430000, Ratio = 0.42, Active = true },
+        new() { Id = 3, Lon = 0.0, Lat = 51.4779, Name = "Meridian Marker", Population = 0, Ratio = 0.0, Active = false },
+    ];
+
+    return [.. samples.Select(sample => Feature.Create(
+        sample.Id,
+        wkbWriter.Write(new Point(sample.Lon, sample.Lat) { SRID = 4326 }),
+        new Dictionary<string, object?>
+        {
+            ["objectid"] = sample.Id,
+            ["name"] = sample.Name,
+            ["population"] = sample.Population,
+            ["ratio"] = sample.Ratio,
+            ["active"] = sample.Active,
+        }.ToImmutableDictionary()))];
+}
+
+static MetadataV2Object CreateGeoParquetResource()
+    => new()
     {
         Metadata = new MetadataV2ObjectMetadata
         {
@@ -117,41 +156,6 @@ static void GenerateGeoParquet(string path)
             PrimaryGeometryField = "shape",
         },
     };
-
-    var wkbWriter = new WKBWriter();
-    var features = new[]
-    {
-        MakeFeature(1, -122.4194, 37.7749, "Harbor City", 1000000, 0.91, true),
-        MakeFeature(2, -122.2711, 37.8044, "Baytown", 430000, 0.42, true),
-        MakeFeature(3, 0.0, 51.4779, "Meridian Marker", 0, 0.0, false),
-    };
-
-    var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquet(
-        QueryResult<Feature>.Create(features.Length, [.. features]),
-        resource,
-        objectIdFieldName: "objectid",
-        returnGeometry: true,
-        outputSrid: 4326,
-        returnZ: false,
-        returnM: false,
-        new GeometryLimits());
-
-    File.WriteAllBytes(path, payload.Span);
-    Console.WriteLine($"GeoParquet: {path} ({payload.Length} bytes, {features.Length} features)");
-
-    Feature MakeFeature(long id, double lon, double lat, string name, int population, double ratio, bool active)
-        => Feature.Create(
-            id,
-            wkbWriter.Write(new Point(lon, lat) { SRID = 4326 }),
-            new Dictionary<string, object?>
-            {
-                ["objectid"] = id,
-                ["name"] = name,
-                ["population"] = population,
-                ["ratio"] = ratio,
-                ["active"] = active,
-            }.ToImmutableDictionary());
-}
 
 // --- PMTiles v3 -----------------------------------------------------------
 
@@ -330,4 +334,15 @@ static void GenerateThreeDTiles(string dir)
     var tilesetPath = Path.Join(dir, "tileset.json");
     File.WriteAllBytes(tilesetPath, tilesetBytes);
     Console.WriteLine($"3D Tiles tileset: {tilesetPath} ({tilesetBytes.Length} bytes)");
+}
+
+file sealed class GeoParquetSample
+{
+    public required long Id { get; init; }
+    public required double Lon { get; init; }
+    public required double Lat { get; init; }
+    public required string Name { get; init; }
+    public required int Population { get; init; }
+    public required double Ratio { get; init; }
+    public required bool Active { get; init; }
 }

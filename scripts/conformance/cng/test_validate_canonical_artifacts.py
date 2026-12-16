@@ -564,6 +564,13 @@ class CanonicalArtifactEvidenceTests(unittest.TestCase):
         self.assertIn('tileContentUris: ["content/0.glb"]', artifact_source)
         self.assertIn("maxHeightMeters: 100.0", artifact_source)
 
+    def test_artifact_generator_uses_async_geoparquet_writer(self):
+        artifact_source = (SCRIPT.parent / "artifact-gen" / "Program.cs").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("GeoParquetFeatureWriter.FormatAsGeoParquetAsync(", artifact_source)
+        self.assertNotIn("GeoParquetFeatureWriter.FormatAsGeoParquet(", artifact_source)
+
     def test_client_failure_is_attributed_without_hiding_sibling_pass(self):
         observations = []
         MODULE._collect_client(observations, "surface", "read", "PyArrow", "pyarrow", args(), lambda: None)
