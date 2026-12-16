@@ -48,13 +48,13 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
     public async Task CreatePolicy_DuplicateEnabledScopeAndKey_ReturnsConflictNamingExistingPolicy()
     {
         var key = $"tenant-{Guid.NewGuid():N}";
-        var existingId = await CreatePolicyAsync(new("tenant", key, 1000, Enabled: true));
+        var existingId = await CreatePolicyAsync(EnabledPolicy("tenant", key, 1000));
 
-        var exactDuplicate = await PostPolicyAsync(new("tenant", key, 10, Enabled: true));
+        var exactDuplicate = await PostPolicyAsync(EnabledPolicy("tenant", key, 10));
         exactDuplicate.StatusCode.Should().Be(HttpStatusCode.Conflict);
         await AssertConflictNamesPolicyAsync(exactDuplicate, existingId);
 
-        var caseInsensitiveDuplicate = await PostPolicyAsync(new("TENANT", key.ToUpperInvariant(), 5, Enabled: true));
+        var caseInsensitiveDuplicate = await PostPolicyAsync(EnabledPolicy("TENANT", key.ToUpperInvariant(), 5));
         caseInsensitiveDuplicate.StatusCode.Should().Be(HttpStatusCode.Conflict);
         await AssertConflictNamesPolicyAsync(caseInsensitiveDuplicate, existingId);
 
@@ -71,12 +71,12 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
     public async Task CreatePolicy_DisabledDuplicateOrDifferentScope_IsAllowed()
     {
         var key = $"shared-{Guid.NewGuid():N}";
-        await CreatePolicyAsync(new("tenant", key, 1000, Enabled: true));
+        await CreatePolicyAsync(EnabledPolicy("tenant", key, 1000));
 
-        var disabledSameScope = await PostPolicyAsync(new("tenant", key, 50, Enabled: false));
+        var disabledSameScope = await PostPolicyAsync(DisabledPolicy("tenant", key, 50));
         disabledSameScope.StatusCode.Should().Be(HttpStatusCode.Created);
 
-        var enabledDifferentScope = await PostPolicyAsync(new("api-key", key, 250, Enabled: true));
+        var enabledDifferentScope = await PostPolicyAsync(EnabledPolicy("api-key", key, 250));
         enabledDifferentScope.StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
@@ -86,8 +86,8 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
     public async Task UpdatePolicy_EnablingDuplicateScopeAndKey_ReturnsConflictUntilExistingIsDisabled()
     {
         var key = $"tenant-{Guid.NewGuid():N}";
-        var activeId = await CreatePolicyAsync(new("tenant", key, 1000, Enabled: true));
-        var stagedId = await CreatePolicyAsync(new("tenant", key, 10, Enabled: false));
+        var activeId = await CreatePolicyAsync(EnabledPolicy("tenant", key, 1000));
+        var stagedId = await CreatePolicyAsync(DisabledPolicy("tenant", key, 10));
 
         (await _client.PutAsJsonAsync($"/api/v1/admin/rate-limits/{activeId}", new { requestsPerWindow = 500, enabled = true }))
             .StatusCode.Should().Be(HttpStatusCode.OK);
@@ -115,12 +115,12 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
     public async Task CreatePolicy_AfterDeletingExistingEnabledPolicy_IsAllowed()
     {
         var key = $"tenant-{Guid.NewGuid():N}";
-        var firstId = await CreatePolicyAsync(new("tenant", key, 100, Enabled: true));
+        var firstId = await CreatePolicyAsync(EnabledPolicy("tenant", key, 100));
 
         var deleteResponse = await _client.DeleteAsync($"/api/v1/admin/rate-limits/{firstId}");
         deleteResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var replacement = await PostPolicyAsync(new("tenant", key, 50, Enabled: true));
+        var replacement = await PostPolicyAsync(EnabledPolicy("tenant", key, 50));
         replacement.StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
@@ -130,7 +130,7 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
     {
         var key = $"concurrent-tenant-{Guid.NewGuid():N}";
         var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(index =>
-            PostPolicyAsync(new("tenant", key, 100 + index, Enabled: true))));
+            PostPolicyAsync(EnabledPolicy("tenant", key, 100 + index))));
 
         responses.Count(r => r.StatusCode == HttpStatusCode.Created).Should().Be(1);
         responses.Count(r => r.StatusCode == HttpStatusCode.Conflict).Should().Be(5);
@@ -141,10 +141,10 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
     public async Task UndoPolicy_WhenAnotherEnabledPolicyCoversSameScopeAndKey_ReturnsConflict()
     {
         var disableKey = $"undo-disable-{Guid.NewGuid():N}";
-        var disabledId = await CreatePolicyAsync(new("tenant", disableKey, 100, Enabled: true));
+        var disabledId = await CreatePolicyAsync(EnabledPolicy("tenant", disableKey, 100));
         (await _client.PutAsJsonAsync($"/api/v1/admin/rate-limits/{disabledId}", new { enabled = false }))
             .StatusCode.Should().Be(HttpStatusCode.OK);
-        var replacementId = await CreatePolicyAsync(new("tenant", disableKey, 500, Enabled: true));
+        var replacementId = await CreatePolicyAsync(EnabledPolicy("tenant", disableKey, 500));
         var disableRev = await GetLatestRevisionIdAsync(disabledId);
 
         var undoDisable = await _client.PostAsJsonAsync(
@@ -154,9 +154,9 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
         await AssertConflictNamesPolicyAsync(undoDisable, replacementId);
 
         var deleteKey = $"undo-delete-{Guid.NewGuid():N}";
-        var deletedId = await CreatePolicyAsync(new("tenant", deleteKey, 100, Enabled: true));
+        var deletedId = await CreatePolicyAsync(EnabledPolicy("tenant", deleteKey, 100));
         (await _client.DeleteAsync($"/api/v1/admin/rate-limits/{deletedId}")).StatusCode.Should().Be(HttpStatusCode.OK);
-        var activeId = await CreatePolicyAsync(new("tenant", deleteKey, 500, Enabled: true));
+        var activeId = await CreatePolicyAsync(EnabledPolicy("tenant", deleteKey, 500));
         var deleteRev = await GetLatestRevisionIdAsync(deletedId);
 
         var undoDelete = await _client.PostAsJsonAsync(
@@ -200,5 +200,20 @@ public sealed class RateLimitPolicyUniquenessTests : IAsyncLifetime
             .Should().Contain(existingPolicyId.ToString("D"));
     }
 
-    private readonly record struct PolicySpec(string Scope, string Key, int RequestsPerWindow, bool Enabled);
+    private static PolicySpec EnabledPolicy(string scope, string key, int requestsPerWindow)
+        => new() { Scope = scope, Key = key, RequestsPerWindow = requestsPerWindow, Enabled = true };
+
+    private static PolicySpec DisabledPolicy(string scope, string key, int requestsPerWindow)
+        => new() { Scope = scope, Key = key, RequestsPerWindow = requestsPerWindow, Enabled = false };
+
+    private sealed class PolicySpec
+    {
+        public required string Scope { get; init; }
+
+        public required string Key { get; init; }
+
+        public required int RequestsPerWindow { get; init; }
+
+        public required bool Enabled { get; init; }
+    }
 }

@@ -118,7 +118,8 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var isAgent = AgentPrincipal.IsAgent(httpContext);
-        var targetAccess = argument.DryRun || approval.IsRequired || isAgent
+        var canPropose = !argument.DryRun && (approval.IsRequired || isAgent) && invoker is IOperationProposalSubmitter;
+        var targetAccess = argument.DryRun || approval.IsRequired || canPropose
             ? AuthorizationOperation.Metadata
             : AuthorizationOperation.Admin;
         var layer = await MapToolLayerResolver.ResolveForReadAsync(
@@ -153,7 +154,7 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
                 .OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),
         };
         OperationHandle operation;
-        if ((approval.IsRequired || isAgent) && !request.DryRun && invoker is IOperationProposalSubmitter proposer)
+        if (canPropose && invoker is IOperationProposalSubmitter proposer)
         {
             operation = await proposer.ProposeAsync(request, policyContext, cancellationToken).ConfigureAwait(false);
         }

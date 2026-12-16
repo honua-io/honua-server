@@ -18,9 +18,9 @@ public sealed class InMemoryRateLimitPolicyStoreUniquenessTests
     public async Task CreateUniquePolicyAsync_DuplicateEnabledCaseInsensitive_ThrowsNamingExisting()
     {
         var store = new InMemoryRateLimitPolicyStore();
-        var existing = await store.CreateUniquePolicyAsync(Policy("tenant", "Acme", enabled: true));
+        var existing = await store.CreateUniquePolicyAsync(EnabledPolicy("tenant", "Acme"));
 
-        var act = () => store.CreateUniquePolicyAsync(Policy("TENANT", "acme", enabled: true));
+        var act = () => store.CreateUniquePolicyAsync(EnabledPolicy("TENANT", "acme"));
 
         var ex = await act.Should().ThrowAsync<DuplicateRateLimitPolicyException>();
         ex.Which.ExistingPolicy.PolicyId.Should().Be(existing.PolicyId);
@@ -31,8 +31,8 @@ public sealed class InMemoryRateLimitPolicyStoreUniquenessTests
     public async Task UpdateUniquePolicyAsync_EnablingShadowedPolicy_ThrowsWithoutMutating()
     {
         var store = new InMemoryRateLimitPolicyStore();
-        var active = await store.CreateUniquePolicyAsync(Policy("tenant", "acme", enabled: true));
-        var staged = await store.CreateUniquePolicyAsync(Policy("tenant", "acme", enabled: false));
+        var active = await store.CreateUniquePolicyAsync(EnabledPolicy("tenant", "acme"));
+        var staged = await store.CreateUniquePolicyAsync(DisabledPolicy("tenant", "acme"));
 
         var act = () => store.UpdateUniquePolicyAsync(
             staged.PolicyId,
@@ -63,7 +63,7 @@ public sealed class InMemoryRateLimitPolicyStoreUniquenessTests
         {
             try
             {
-                await store.CreateUniquePolicyAsync(Policy("api-key", "shared-key", enabled: true));
+                await store.CreateUniquePolicyAsync(EnabledPolicy("api-key", "shared-key"));
                 Interlocked.Increment(ref succeeded);
             }
             catch (DuplicateRateLimitPolicyException)
@@ -77,13 +77,23 @@ public sealed class InMemoryRateLimitPolicyStoreUniquenessTests
         (await store.ListPoliciesAsync()).Should().ContainSingle();
     }
 
-    private static RateLimitPolicy Policy(string scope, string key, bool enabled) => new()
+    private static RateLimitPolicy EnabledPolicy(string scope, string key) => new()
     {
         Name = $"policy-{Guid.NewGuid():N}",
         Scope = scope,
         Key = key,
         RequestsPerWindow = 100,
         WindowDuration = TimeSpan.FromMinutes(1),
-        Enabled = enabled,
+        Enabled = true,
+    };
+
+    private static RateLimitPolicy DisabledPolicy(string scope, string key) => new()
+    {
+        Name = $"policy-{Guid.NewGuid():N}",
+        Scope = scope,
+        Key = key,
+        RequestsPerWindow = 100,
+        WindowDuration = TimeSpan.FromMinutes(1),
+        Enabled = false,
     };
 }

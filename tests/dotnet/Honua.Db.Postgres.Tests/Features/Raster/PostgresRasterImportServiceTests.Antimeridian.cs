@@ -81,26 +81,31 @@ public sealed partial class PostgresRasterImportServiceTests
 
             var rasterId = result.RasterId!.Value;
             await DeleteCachedTilesAsync(schemaName, rasterId);
-            var store = CreateRasterStore(schemaName);
-
-            var zoomZero = await store.GetImageTileAsync(LayerId, rasterId, 0, 0, 0);
-            zoomZero.Should().NotBeNull();
-            await AssertBothEdgesRenderedAndMiddleEmptyAsync(zoomZero!.Value.Data);
-
-            var mosaicZoomZero = await store.GetMosaicImageTileAsync(LayerId, [rasterId], RasterMergeStrategy.Newest, 0, 0, 0);
-            mosaicZoomZero.Should().NotBeNull();
-            await AssertBothEdgesRenderedAndMiddleEmptyAsync(mosaicZoomZero!.Value.Data);
-
-            var crs84World = new RasterTileWindow { MinX = -180, MinY = -90, MaxX = 180, MaxY = 90, Srid = 4326, TileWidth = 256, TileHeight = 128 };
-            var crs84Tile = await store.GetImageTileAsync(LayerId, rasterId, crs84World);
-            crs84Tile.Should().NotBeNull();
-            await AssertBothEdgesRenderedAndMiddleEmptyAsync(crs84Tile!.Value.Data);
+            await AssertZoomZeroAndWorldEdgesAsync(schemaName, rasterId);
         }
         finally
         {
             TryDeleteFile(filePath);
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private async Task AssertZoomZeroAndWorldEdgesAsync(string schemaName, long rasterId)
+    {
+        var store = CreateRasterStore(schemaName);
+
+        var zoomZero = await store.GetImageTileAsync(LayerId, rasterId, 0, 0, 0);
+        zoomZero.Should().NotBeNull();
+        await AssertBothEdgesRenderedAndMiddleEmptyAsync(zoomZero!.Value.Data);
+
+        var mosaicZoomZero = await store.GetMosaicImageTileAsync(LayerId, [rasterId], RasterMergeStrategy.Newest, 0, 0, 0);
+        mosaicZoomZero.Should().NotBeNull();
+        await AssertBothEdgesRenderedAndMiddleEmptyAsync(mosaicZoomZero!.Value.Data);
+
+        var crs84World = new RasterTileWindow { MinX = -180, MinY = -90, MaxX = 180, MaxY = 90, Srid = 4326, TileWidth = 256, TileHeight = 128 };
+        var crs84Tile = await store.GetImageTileAsync(LayerId, rasterId, crs84World);
+        crs84Tile.Should().NotBeNull();
+        await AssertBothEdgesRenderedAndMiddleEmptyAsync(crs84Tile!.Value.Data);
     }
 
     private Task<RasterImportResult> ImportGeoTiffAsync(string schemaName, string filePath, string name)

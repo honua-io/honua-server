@@ -31,19 +31,42 @@ public sealed partial class McpStylePresetIntegrationTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task AgentKeyStyleProposal_LayerStyleChangedBeforeApproval_IsRejectedAndRequiresReproposal()
     {
-        var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
-        var agentPreset = await keys.CreateAsync(
-            $"ai-agent-stale-{Guid.NewGuid():N}",
-            ["agent", "read:*", "admin:write"],
-            DateTimeOffset.UtcNow.AddMinutes(30),
-            "issue-10970-test",
-            CancellationToken.None);
-
+        var agentKey = await CreateScopedAgentKeyAsync("ai-agent-stale", ["agent", "read:*", "admin:write"]);
         using var admin = await HumanApprovedOperation.CreateProposerClientAsync(_fixture);
         await SeedTestLayerStyleAsync(admin);
 
         using var scope = _fixture.Services.CreateScope();
         var catalog = scope.ServiceProvider.GetRequiredService<IStyleCatalog>();
+        var (competingStyleId, proposedStyleId) = await SeedCompetingStylesAsync(catalog);
+
+        using var agentClient = _fixture.CreateClient();
+        agentClient.DefaultRequestHeaders.Add("X-API-Key", agentKey);
+        var session = await InitializeMcpSessionAsync(agentClient);
+        var proposal = await ProposePresetAsync(agentClient, session, proposedStyleId);
+        var proposalId = proposal.GetProperty("proposalId").GetString()!;
+
+        (await catalog.AssociatePrimaryLayerAsync(WebAppFixture.TestLayerId, competingStyleId)).Should().NotBeNull();
+
+        using var detailResponse = await agentClient.GetAsync($"/api/v1/admin/proposals/{proposalId}");
+        detailResponse.IsSuccessStatusCode.Should().BeTrue(await detailResponse.Content.ReadAsStringAsync());
+        using var detailDoc = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync());
+        detailDoc.RootElement.GetProperty("status").GetString().Should().Be("Rejected");
+        detailDoc.RootElement.GetProperty("requiresReproposal").GetBoolean().Should().BeTrue();
+        detailDoc.RootElement.GetProperty("approvalRemediation").GetString().Should().Contain("fresh proposal");
+        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(competingStyleId);
+    }
+
+    private async Task<string> CreateScopedAgentKeyAsync(string prefix, string[] permissions)
+    {
+        var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var created = await keys.CreateAsync(
+            $"{prefix}-{Guid.NewGuid():N}", permissions, DateTimeOffset.UtcNow.AddMinutes(30),
+            "issue-10970-test", CancellationToken.None);
+        return created.Key;
+    }
+
+    private static async Task<(string CompetingStyleId, string ProposedStyleId)> SeedCompetingStylesAsync(IStyleCatalog catalog)
+    {
         var suffix = Guid.NewGuid().ToString("N");
         var initialStyleId = $"stale-initial-{suffix}";
         var competingStyleId = $"stale-competing-{suffix}";
@@ -52,26 +75,7 @@ public sealed partial class McpStylePresetIntegrationTests
         (await catalog.CreateStyleAsync(competingStyleId, CircleStyle("#00aa00"), title: "Competing")).Should().NotBeNull();
         (await catalog.CreateStyleAsync(proposedStyleId, CircleStyle("#ef2020"), title: "Proposed")).Should().NotBeNull();
         (await catalog.AssociatePrimaryLayerAsync(WebAppFixture.TestLayerId, initialStyleId)).Should().NotBeNull();
-
-        using var agentClient = _fixture.CreateClient();
-        agentClient.DefaultRequestHeaders.Add("X-API-Key", agentPreset.Key);
-        var session = await InitializeMcpSessionAsync(agentClient);
-        var proposal = await ProposePresetAsync(agentClient, session, proposedStyleId);
-        var proposalId = proposal.GetProperty("proposalId").GetString()!;
-
-        // Someone else changes the target layer's style before approval.
-        (await catalog.AssociatePrimaryLayerAsync(WebAppFixture.TestLayerId, competingStyleId)).Should().NotBeNull();
-
-        // Reading the proposal settles it as Rejected and signals requiresReproposal.
-        using var detailResponse = await agentClient.GetAsync($"/api/v1/admin/proposals/{proposalId}");
-        detailResponse.IsSuccessStatusCode.Should().BeTrue(await detailResponse.Content.ReadAsStringAsync());
-        using var detailDoc = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync());
-        detailDoc.RootElement.GetProperty("status").GetString().Should().Be("Rejected");
-        detailDoc.RootElement.GetProperty("requiresReproposal").GetBoolean().Should().BeTrue();
-        detailDoc.RootElement.GetProperty("approvalRemediation").GetString().Should().Contain("fresh proposal");
-
-        // The competing style was NOT overwritten.
-        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(competingStyleId);
+        return (competingStyleId, proposedStyleId);
     }
 }
 
@@ -100,36 +104,57 @@ public sealed class McpStylePresetAgentProposalIntegrationTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task AgentKeyWithAdminWritePreset_DryRunIsReadOnly_ProposesWithBeforeAfterDiff_CannotSelfApprove_AndAppliesAfterHumanApproval()
     {
-        var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
-        var agentPreset = await keys.CreateAsync(
-            $"ai-agent-preset-{Guid.NewGuid():N}",
-            ["agent", "read:*", "admin:write"],
-            DateTimeOffset.UtcNow.AddMinutes(30),
-            "issue-10970-test",
-            CancellationToken.None);
-        var agentWithApprove = await keys.CreateAsync(
-            $"ai-agent-approve-{Guid.NewGuid():N}",
-            ["agent", "read:*", "admin:write", "admin:approve"],
-            DateTimeOffset.UtcNow.AddMinutes(30),
-            "issue-10970-test",
-            CancellationToken.None);
+        var agentPresetKey = await CreateKeyAsync("ai-agent-preset", ["agent", "read:*", "admin:write"]);
+        var agentApproveKey = await CreateKeyAsync("ai-agent-approve", ["agent", "read:*", "admin:write", "admin:approve"]);
 
         using var admin = await HumanApprovedOperation.CreateProposerClientAsync(_fixture);
         await SeedLayerStyleAsync(admin);
 
         using var scope = _fixture.Services.CreateScope();
         var catalog = scope.ServiceProvider.GetRequiredService<IStyleCatalog>();
+        var (beforeStyleId, afterStyleId) = await SeedBeforeAndAfterStylesAsync(catalog);
+
+        using var agentClient = CreateApiKeyClient(agentPresetKey);
+        var session = await InitializeSessionAsync(agentClient);
+
+        await AssertDryRunLeavesStyleUnchangedAsync(agentClient, session, afterStyleId);
+        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(beforeStyleId);
+
+        var proposalId = await SubmitAgentProposalAsync(agentClient, session, afterStyleId);
+        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(beforeStyleId);
+
+        await AssertProposalDiffAsync(agentClient, proposalId, (beforeStyleId, afterStyleId));
+        using var approverKeyClient = CreateApiKeyClient(agentApproveKey);
+        await AssertAgentsCannotApproveAsync(proposalId, [agentClient, approverKeyClient]);
+        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(beforeStyleId);
+
+        var applied = await HumanApprovedOperation.ApproveAndReadHandleAsync(_fixture, proposalId);
+        applied.GetProperty("status").GetString().Should().Be("Completed");
+        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(afterStyleId);
+    }
+
+    private async Task<string> CreateKeyAsync(string prefix, string[] permissions)
+    {
+        var keys = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var created = await keys.CreateAsync(
+            $"{prefix}-{Guid.NewGuid():N}", permissions, DateTimeOffset.UtcNow.AddMinutes(30),
+            "issue-10970-test", CancellationToken.None);
+        return created.Key;
+    }
+
+    private static async Task<(string BeforeStyleId, string AfterStyleId)> SeedBeforeAndAfterStylesAsync(IStyleCatalog catalog)
+    {
         var suffix = Guid.NewGuid().ToString("N");
         var beforeStyleId = $"agent-before-{suffix}";
         var afterStyleId = $"agent-after-{suffix}";
         (await catalog.CreateStyleAsync(beforeStyleId, CircleStyle("#0000ff"), title: "Before Blue")).Should().NotBeNull();
         (await catalog.CreateStyleAsync(afterStyleId, CircleStyle("#ef2020"), title: "After Red")).Should().NotBeNull();
         (await catalog.AssociatePrimaryLayerAsync(WebAppFixture.TestLayerId, beforeStyleId)).Should().NotBeNull();
+        return (beforeStyleId, afterStyleId);
+    }
 
-        using var agentClient = CreateApiKeyClient(agentPreset.Key);
-        var session = await InitializeSessionAsync(agentClient);
-
-        // Dry run stays read-only under the default agent approval policy.
+    private static async Task AssertDryRunLeavesStyleUnchangedAsync(HttpClient agentClient, string session, string afterStyleId)
+    {
         var dryRun = await CallToolAsync(agentClient, session, $$"""
             {"serviceId":"{{WebAppFixture.TestServiceId}}","serviceLayerIndex":{{WebAppFixture.TestLayerId}},"styleId":"{{afterStyleId}}","dryRun":true}
             """);
@@ -137,9 +162,10 @@ public sealed class McpStylePresetAgentProposalIntegrationTests : IAsyncLifetime
         var dryRunContent = dryRun.GetProperty("structuredContent");
         dryRunContent.GetProperty("dryRun").GetBoolean().Should().BeTrue();
         dryRunContent.GetProperty("applied").GetBoolean().Should().BeFalse();
-        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(beforeStyleId);
+    }
 
-        // Non-dry-run files a proposal for human approval without mutating the layer.
+    private static async Task<string> SubmitAgentProposalAsync(HttpClient agentClient, string session, string afterStyleId)
+    {
         var proposalResult = await CallToolAsync(agentClient, session, $$"""
             {"serviceId":"{{WebAppFixture.TestServiceId}}","serviceLayerIndex":{{WebAppFixture.TestLayerId}},"styleId":"{{afterStyleId}}"}
             """);
@@ -148,32 +174,30 @@ public sealed class McpStylePresetAgentProposalIntegrationTests : IAsyncLifetime
         proposalContent.GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
         var proposalId = proposalContent.GetProperty("proposalId").GetString()!;
         proposalId.Should().NotBeNullOrWhiteSpace();
-        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(beforeStyleId);
+        return proposalId;
+    }
 
-        // Proposal detail surfaces the before/after style diff to the human approver.
+    private static async Task AssertProposalDiffAsync(
+        HttpClient agentClient, string proposalId, (string Before, string After) styles)
+    {
         using var detailResponse = await agentClient.GetAsync($"/api/v1/admin/proposals/{proposalId}");
         detailResponse.IsSuccessStatusCode.Should().BeTrue(await detailResponse.Content.ReadAsStringAsync());
         using var detailDoc = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync());
         var diffText = string.Join("\n", detailDoc.RootElement.GetProperty("diff").EnumerateArray().Select(line => line.GetString()));
-        diffText.Should().Contain(beforeStyleId).And.Contain("Before Blue").And.Contain("#0000ff");
-        diffText.Should().Contain(afterStyleId).And.Contain("After Red").And.Contain("#ef2020");
+        diffText.Should().Contain(styles.Before).And.Contain("Before Blue").And.Contain("#0000ff");
+        diffText.Should().Contain(styles.After).And.Contain("After Red").And.Contain("#ef2020");
         detailDoc.RootElement.GetProperty("requiresReproposal").GetBoolean().Should().BeFalse();
+    }
 
-        // Neither the proposing agent key nor an agent key with admin:approve can approve the proposal.
-        using var approverKeyClient = CreateApiKeyClient(agentWithApprove.Key);
-        foreach (var keyClient in new[] { agentClient, approverKeyClient })
+    private static async Task AssertAgentsCannotApproveAsync(string proposalId, HttpClient[] keyClients)
+    {
+        foreach (var keyClient in keyClients)
         {
             using var reviewAttempt = await keyClient.GetAsync($"/api/v1/admin/proposals/{proposalId}/approval-review");
             reviewAttempt.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             using var approveAttempt = await keyClient.PostAsync($"/api/v1/admin/proposals/{proposalId}/approve", content: null);
             approveAttempt.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         }
-        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(beforeStyleId);
-
-        // Only after a human approves in an interactive session does the pinned style apply.
-        var applied = await HumanApprovedOperation.ApproveAndReadHandleAsync(_fixture, proposalId);
-        applied.GetProperty("status").GetString().Should().Be("Completed");
-        (await catalog.GetStylesForLayerAsync(WebAppFixture.TestLayerId))[0].StyleId.Should().Be(afterStyleId);
     }
 
     private HttpClient CreateApiKeyClient(string apiKey)
