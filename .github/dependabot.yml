@@ -67,3 +67,8 @@ updates:
     labels:
       - "dependencies"
       - "nuget"
+    groups:
+      # MaxRev.Gdal.Core and MaxRev.Gdal.LinuxRuntime.Minimal must move in lockstep.
+      maxrev-gdal:
+        patterns:
+          - "MaxRev.Gdal.*"

@@ -39,10 +39,10 @@ using var ds = Gdal.Open(path, Access.GA_ReadOnly);
 ```
 
 - **Binding:** `MaxRev.Gdal.Core` + `MaxRev.Gdal.LinuxRuntime.Minimal`, pinned to
-  **`3.13.3.611`** (bundles native GDAL **3.13.3**). MaxRev bundles its **own
+  **`3.13.4.685`** (bundles native GDAL **3.13.4**). MaxRev bundles its **own
   self-contained native GDAL**, so there is **no ABI dependence** on the base image's
-  `libgdal` — and the pinned version **matches** the base's GDAL (3.13.3) so the
-  in-process binding and the `gdal*` CLIs agree on driver behavior.
+  `libgdal` — and the pinned version stays on the same GDAL 3.13 line as the base
+  image so the in-process binding and the `gdal*` CLIs agree on driver behavior.
 - **Init:** a tool calls `GdalBase.ConfigureAll()` once (it wires the bundled native
   GDAL + PROJ data and calls `Gdal.AllRegister()`). The `RasterTool` sample does this
   behind a one-time guard; document this in your own tool if you copy the pattern.
