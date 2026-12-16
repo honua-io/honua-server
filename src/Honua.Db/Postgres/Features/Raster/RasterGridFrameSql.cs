@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Db.Postgres.Features.FeatureStore.Services;
+
 namespace Honua.Db.Postgres.Features.Raster;
 
 internal static class RasterGridFrameSql
@@ -42,6 +44,40 @@ internal static class RasterGridFrameSql
                 FROM frame_clipped c, frame_input i
                 WHERE i.rast IS NOT NULL
             )
+            """;
+
+    // True when a window in windowSrid can be used in the raster CRS as it is: the CRSs match, one
+    // is unknown, or the raster CRS is geographic and accepts any window.
+    internal static string KeepsWindowCrs(string rasterSrid, string windowSrid)
+        => $"({rasterSrid} IN (0, {windowSrid}) OR {windowSrid} = 0 OR {rasterSrid} IN ({DatumTransformSql.GeographicSridListLiteral}))";
+
+    // The cells of an unskewed grid that lie over the raster footprint, with one cell to spare,
+    // as a grid aligned to it; NULL when none do. A projected raster CRS is defined only near its
+    // area of use, so grid cells far from the raster cannot be transformed into it. Other grids
+    // are returned unchanged.
+    internal static string GridOverRaster(string footprintExpression, string gridExpression)
+        => $"""
+            (SELECT CASE
+                WHEN {KeepsWindowCrs("ST_SRID(i.footprint)", "ST_SRID(i.grid)")}
+                     OR ST_SkewX(i.grid) <> 0 OR ST_SkewY(i.grid) <> 0
+                     OR ST_ScaleX(i.grid) <= 0 OR ST_ScaleY(i.grid) >= 0
+                THEN i.grid
+                ELSE (SELECT CASE WHEN c.c1 > c.c0 AND c.r1 > c.r0
+                                  THEN ST_MakeEmptyRaster((c.c1 - c.c0)::integer, (c.r1 - c.r0)::integer,
+                                           ST_UpperLeftX(i.grid) + c.c0 * ST_ScaleX(i.grid),
+                                           ST_UpperLeftY(i.grid) + c.r0 * ST_ScaleY(i.grid),
+                                           ST_ScaleX(i.grid), ST_ScaleY(i.grid), 0, 0, ST_SRID(i.grid)) END
+                      FROM (SELECT ST_Transform(ST_Segmentize(e.geom,
+                                       GREATEST(ST_XMax(e.geom) - ST_XMin(e.geom), ST_YMax(e.geom) - ST_YMin(e.geom), 1e-9) / 64),
+                                   ST_SRID(i.grid)) AS geom
+                            FROM (SELECT ST_Envelope(i.footprint) AS geom) e) f
+                      CROSS JOIN LATERAL (SELECT
+                          GREATEST(0, floor((ST_XMin(f.geom) - ST_UpperLeftX(i.grid)) / ST_ScaleX(i.grid)) - 1) AS c0,
+                          LEAST(ST_Width(i.grid), ceil((ST_XMax(f.geom) - ST_UpperLeftX(i.grid)) / ST_ScaleX(i.grid)) + 1) AS c1,
+                          GREATEST(0, floor((ST_YMax(f.geom) - ST_UpperLeftY(i.grid)) / ST_ScaleY(i.grid)) - 1) AS r0,
+                          LEAST(ST_Height(i.grid), ceil((ST_YMin(f.geom) - ST_UpperLeftY(i.grid)) / ST_ScaleY(i.grid)) + 1) AS r1) c)
+             END
+             FROM (SELECT {footprintExpression} AS footprint, {gridExpression} AS grid) i)
             """;
 
     internal static string FrameAlignedRaster(string rasterExpression, string gridExpression)

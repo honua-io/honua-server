@@ -2765,7 +2765,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     internal string BuildImageTileCommandText(ImageTileCommand tile)
     {
         var pixels = _blocks.RequestWindow("rd", "tb.geom", new RasterOutputSize(tile.Columns, tile.Rows));
-        var sampled = RasterCorrectedNearestSql.Sample("tile_source.pixels", "tile_ref.rast");
+        var sampled = RasterCorrectedNearestSql.SampleOverRaster("tile_source.pixels", "tile_ref.rast", "rd.convex_hull");
         return $"""
             {tile.TileCtes}
             SELECT ST_AsGDALRaster(
@@ -2775,7 +2775,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             FROM {_rasterDataTable} rd, tile_bounds tb, tile_ref,
                  LATERAL (SELECT {pixels} AS pixels) AS tile_source
             WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-              AND ST_Intersects(rd.convex_hull, ST_Transform(tb.geom, rd.srid))
+              AND {RasterBlockSql.MeetsWindow("rd", "tb.geom")}
             """;
     }
 
@@ -2783,7 +2783,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         var pixels = _blocks.RequestWindow("rd", "tb.geom", new RasterOutputSize(columns, rows));
         return $"""
-            SELECT {RasterCorrectedNearestSql.Sample("tile_source.pixels", "tile_ref.rast", preserveCoverageMask: true)} AS rast,
+            SELECT {RasterCorrectedNearestSql.SampleCoverageOverRaster("tile_source.pixels", "tile_ref.rast", "rd.convex_hull")} AS rast,
                    tile_source.pixels AS original,
                    rd.id,
                    rd.created_at,
@@ -2792,7 +2792,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                  LATERAL (SELECT {pixels} AS pixels) AS tile_source
             WHERE rd.layer_id = @layerId
               AND rd.id IN (SELECT raster_id FROM requested)
-              AND ST_Intersects(rd.convex_hull, ST_Transform(tb.geom, rd.srid))
+              AND {RasterBlockSql.MeetsWindow("rd", "tb.geom")}
             """;
     }
 

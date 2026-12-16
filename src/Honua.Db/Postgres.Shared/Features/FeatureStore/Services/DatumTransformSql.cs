@@ -199,7 +199,7 @@ internal static class DatumTransformSql
             + "THEN " + clamped + " ELSE " + operand + " END, " + toSrid.ToString(CultureInfo.InvariantCulture) + ")";
     }
 
-    private static readonly string GeographicSridListLiteral = string.Join(
+    internal static readonly string GeographicSridListLiteral = string.Join(
         ", ",
         GeographicSridClassifier.GeographicSrids.Select(static srid => srid.ToString(CultureInfo.InvariantCulture)));
 

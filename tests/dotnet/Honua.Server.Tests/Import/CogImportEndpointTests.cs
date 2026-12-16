@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 using FluentAssertions;
@@ -52,7 +53,8 @@ public class CogImportEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/raster")]
-    public async Task ImportCog_WithInvalidTiffHeader_Returns400()
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "MultipartFormDataContent owns and disposes its parts.")]
+    public async Task ImportCog_WithInvalidTiffHeader_Returns415()
     {
         // Arrange — a file that claims to be COG but has no TIFF magic bytes
         using var content = new MultipartFormDataContent();
@@ -71,7 +73,7 @@ public class CogImportEndpointTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
     }
 
     [IntegrationTest]

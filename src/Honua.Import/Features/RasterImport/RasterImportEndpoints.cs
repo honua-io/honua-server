@@ -280,7 +280,7 @@ internal static partial class RasterImportEndpoints
         if (!result.Success)
         {
             await AdminResponseWriter.WriteErrorAsync(
-                context, result.ErrorMessage ?? "Raster import failed", StatusCodes.Status422UnprocessableEntity);
+                context, result.ErrorMessage ?? "Raster import failed", StatusCodeFor(result.FailureKind));
             return;
         }
 
@@ -292,6 +292,14 @@ internal static partial class RasterImportEndpoints
 
         await Results.Json(result, RasterImportJsonContext.Default.RasterImportResult).ExecuteAsync(context);
     }
+
+    internal static int StatusCodeFor(RasterImportFailureKind kind) => kind switch
+    {
+        RasterImportFailureKind.LayerNotFound => StatusCodes.Status404NotFound,
+        RasterImportFailureKind.UnsupportedContent => StatusCodes.Status415UnsupportedMediaType,
+        RasterImportFailureKind.TooLarge => StatusCodes.Status413PayloadTooLarge,
+        _ => StatusCodes.Status422UnprocessableEntity,
+    };
 
     // Progress goes to the universal progress store when one is registered.
     private static Progress<RasterImportProgress>? CreateProgressReporter(HttpContext context)

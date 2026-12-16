@@ -184,7 +184,7 @@ internal sealed class OperatorAuthorizationEvaluator(
         return string.Equals(grant.Layer, request.ResourceId, StringComparison.Ordinal);
     }
 
-    private const string OperatorWildcardService = "operator:*";
+    internal const string OperatorWildcardService = "operator:*";
 
     private bool IsResourceTypeMatch(string service, OperatorResourceType requested)
     {

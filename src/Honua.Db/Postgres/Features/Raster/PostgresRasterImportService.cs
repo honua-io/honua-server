@@ -84,7 +84,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             // Phase 1: Validate the file
             ValidateRequest(request);
             var fileBytes = await ReadFileBytesAsync(request.FilePath, cancellationToken).ConfigureAwait(false);
-            ValidateFileContent(fileBytes, request.Format);
+            ValidateFileContent(fileBytes, request);
 
             // Phase 2: Ingest into raster_data
             ReportProgress(progress, operationId, startedAt, RasterImportPhase.Ingesting, OperationStatus.Processing, "Loading raster into PostGIS");
@@ -195,16 +195,20 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     srid == 0 ? null : srid, width, height, bandCount,
                     statsBands, tilesGenerated, stopwatch.Elapsed, warnings);
             }
-            catch (PostgresException ex) when (ex.SqlState == "23503")
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
             {
                 await TryRollbackAsync(transaction).ConfigureAwait(false);
-                throw new ArgumentException($"Layer {request.LayerId} does not exist.", ex);
+                throw new RasterImportRequestException(
+                    new RasterImportRefusal($"Layer {request.LayerId} does not exist.", RasterImportFailureKind.LayerNotFound), ex);
             }
             catch (PostgresException ex) when (IsRasterDataError(ex))
             {
                 await TryRollbackAsync(transaction).ConfigureAwait(false);
-                throw new InvalidDataException(
-                    "PostGIS could not process the raster file.", ex);
+                throw new RasterImportRequestException(
+                    new RasterImportRefusal(
+                        $"PostGIS could not process raster file '{request.FileName}'; it may be damaged or use a layout PostGIS does not support.",
+                        RasterImportFailureKind.InvalidRequest),
+                    ex);
             }
             catch
             {
@@ -224,15 +228,15 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             // Validation / user-input errors â€” return a failure result so the endpoint can map to 400.
             stopwatch.Stop();
             PostgresRasterImportLog.ImportFailed(_logger, ex, request.LayerId, request.FileName);
-            var detail = ex is RasterImportRequestException refused ? refused.Detail : "Import failed.";
+            var refusal = ex is RasterImportRequestException refused
+                ? refused.Refusal
+                : new RasterImportRefusal("Import failed.", RasterImportFailureKind.InvalidRequest);
 
             ReportProgress(progress, operationId, startedAt, RasterImportPhase.Failed, OperationStatus.Failed,
-                detail, completedAt: DateTimeOffset.UtcNow,
-                errorMessage: detail, warnings: warnings);
+                refusal.Detail, completedAt: DateTimeOffset.UtcNow,
+                errorMessage: refusal.Detail, warnings: warnings);
 
-            return RasterImportResult.CreateFailure(
-                request.LayerId, request.Name, request.Format,
-                detail, stopwatch.Elapsed, warnings);
+            return RasterImportResult.CreateFailure(request, refusal, stopwatch.Elapsed, warnings);
         }
         catch (Exception ex)
         {
@@ -346,60 +350,46 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             && png[25] == 4;
     }
 
-    private static void ValidateFileContent(byte[] fileBytes, SupportedRasterFormat format)
+    private static void ValidateFileContent(byte[] fileBytes, RasterImportRequest request)
     {
         if (fileBytes.Length == 0)
         {
-            throw new InvalidDataException("Raster file is empty.");
+            throw new RasterImportRequestException("Raster file is empty.");
         }
 
-        switch (format)
+        if (!HasFormatSignature(fileBytes, request.Format))
         {
-            case SupportedRasterFormat.GeoTiff:
-            case SupportedRasterFormat.CloudOptimizedGeoTiff:
-                if (fileBytes.Length < 4)
-                {
-                    throw new InvalidDataException("File is too small to be a valid GeoTIFF.");
-                }
+            throw new RasterImportRequestException(new RasterImportRefusal(
+                $"File '{request.FileName}' is not a {FormatName(request.Format)} file: its content does not start with a {FormatName(request.Format)} signature.",
+                RasterImportFailureKind.UnsupportedContent));
+        }
 
-                var tiffHeader = fileBytes.AsSpan(0, 4);
-                if (!tiffHeader.SequenceEqual(_tiffLittleEndian) &&
-                    !tiffHeader.SequenceEqual(_tiffBigEndian) &&
-                    !tiffHeader.SequenceEqual(_bigTiffLittleEndian) &&
-                    !tiffHeader.SequenceEqual(_bigTiffBigEndian))
-                {
-                    throw new InvalidDataException("File does not have a valid TIFF header. Expected GeoTIFF format.");
-                }
-
-                break;
-
-            case SupportedRasterFormat.PngWorldFile:
-                if (fileBytes.Length < 8)
-                {
-                    throw new InvalidDataException("File is too small to be a valid PNG.");
-                }
-
-                if (!fileBytes.AsSpan(0, 8).SequenceEqual(_pngSignature))
-                {
-                    throw new InvalidDataException("File does not have a valid PNG header.");
-                }
-
-                break;
-
-            case SupportedRasterFormat.JpegWorldFile:
-                if (fileBytes.Length < 2)
-                {
-                    throw new InvalidDataException("File is too small to be a valid JPEG.");
-                }
-
-                if (!fileBytes.AsSpan(0, 2).SequenceEqual(_jpegSoiMarker))
-                {
-                    throw new InvalidDataException("File does not have a valid JPEG header.");
-                }
-
-                break;
+        if (RasterImportDimensions.FindRefusal(fileBytes, request.Format) is { } tooLarge)
+        {
+            throw new RasterImportRequestException(tooLarge);
         }
     }
+
+    private static bool HasFormatSignature(byte[] fileBytes, SupportedRasterFormat format)
+    {
+        var content = fileBytes.AsSpan();
+        return format switch
+        {
+            SupportedRasterFormat.GeoTiff or SupportedRasterFormat.CloudOptimizedGeoTiff =>
+                content.StartsWith(_tiffLittleEndian) || content.StartsWith(_tiffBigEndian)
+                || content.StartsWith(_bigTiffLittleEndian) || content.StartsWith(_bigTiffBigEndian),
+            SupportedRasterFormat.PngWorldFile => content.StartsWith(_pngSignature),
+            SupportedRasterFormat.JpegWorldFile => content.StartsWith(_jpegSoiMarker),
+            _ => true,
+        };
+    }
+
+    private static string FormatName(SupportedRasterFormat format) => format switch
+    {
+        SupportedRasterFormat.PngWorldFile => "PNG",
+        SupportedRasterFormat.JpegWorldFile => "JPEG",
+        _ => "TIFF",
+    };
 
     private static bool IsRasterDataError(PostgresException ex)
         => ex.SqlState == "XX000" &&
@@ -710,7 +700,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         var lines = worldFileContent.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (lines.Length < 6)
         {
-            throw new InvalidDataException("World file must contain exactly 6 lines of georeferencing parameters.");
+            throw new RasterImportRequestException("World file must contain exactly 6 lines of georeferencing parameters.");
         }
 
         var values = new double[6];
@@ -718,7 +708,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         {
             if (!double.TryParse(lines[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out values[i]))
             {
-                throw new InvalidDataException("World file contains invalid numeric values.");
+                throw new RasterImportRequestException("World file contains invalid numeric values.");
             }
         }
 
@@ -727,7 +717,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         if (Math.Abs(scaleX) < MinPixelScaleMagnitude || Math.Abs(scaleY) < MinPixelScaleMagnitude ||
             !double.IsFinite(scaleX) || !double.IsFinite(scaleY))
         {
-            throw new InvalidDataException("World file pixel scale (lines 1 and 4) must be non-zero and finite.");
+            throw new RasterImportRequestException("World file pixel scale (lines 1 and 4) must be non-zero and finite.");
         }
 
         return new WorldFileGeoReference
@@ -840,7 +830,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     0.0, 0.0, 3857)
                 """;
             var pixels = _blocks.RequestWindow("r", envelope, new RasterOutputSize(256, 256));
-            var framedRaster = RasterCorrectedNearestSql.Sample("tile_source.pixels", grid);
+            var framedRaster = RasterCorrectedNearestSql.SampleOverRaster("tile_source.pixels", grid, "r.convex_hull");
             var displayRaster = PostgresRasterStore.BuildTileDisplayRasterExpression(
                 framedRaster, grid, RasterFormat.PNG, stretchBounds,
                 $"SELECT second_band_is_alpha FROM {_rasterDataTable} WHERE id = @rasterId");
@@ -902,7 +892,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
                     CROSS JOIN LATERAL {encodedTile} encoded
                     WHERE r.id = @rasterId
-                      AND ST_Intersects(r.convex_hull, ST_Transform(ST_TileEnvelope(@zoom, t.x, t.y), r.srid))
+                      AND {RasterBlockSql.MeetsWindow("r", "ST_TileEnvelope(@zoom, t.x, t.y)")}
                       AND encoded.tile_data IS NOT NULL
                     ON CONFLICT (raster_data_id, zoom_level, tile_x, tile_y) DO UPDATE SET
                         tile_data = EXCLUDED.tile_data,

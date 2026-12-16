@@ -19,8 +19,8 @@ namespace Honua.Server.Features.Console;
 
 internal static class ConsoleAccessEndpoints
 {
-    private const string ConsoleAccessService = "console-access";
-    private const string EnvironmentMembershipOperation = "environment-membership";
+    internal const string ConsoleAccessService = "console-access";
+    internal const string EnvironmentMembershipOperation = "environment-membership";
     private const string Granted = "granted";
     private const string NotGranted = "not-granted";
     private const int MaxEnvironmentIdLength = 64;

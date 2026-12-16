@@ -273,6 +273,10 @@ internal sealed class ConsoleActionEvaluator(
         return new AuthorizationProfile(userId, isAuthenticated, isAdmin, capabilities, teamScopes);
     }
 
+    // The grant operations AddCapabilityForGrant maps to Console capabilities.
+    internal static readonly string[] GrantOperations =
+        ["*", "read", "write", "edit", "publish", "render", "query", "report", "run", "administer", "admin"];
+
     private static void AddCapabilityForGrant(HashSet<string> capabilities, PermissionGrant grant)
     {
         var operation = grant.Operation;

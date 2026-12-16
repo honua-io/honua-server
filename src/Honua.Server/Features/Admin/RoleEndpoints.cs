@@ -4,6 +4,8 @@
 using Asp.Versioning.Builder;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Server.Features.Console;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
@@ -16,8 +18,8 @@ namespace Honua.Server.Features.Admin;
 
 internal static partial class RoleEndpoints
 {
-    private const string ConsoleAccessService = "console-access";
-    private const string EnvironmentMembershipOperation = "environment-membership";
+    private const string ConsoleAccessService = ConsoleAccessEndpoints.ConsoleAccessService;
+    private const string EnvironmentMembershipOperation = ConsoleAccessEndpoints.EnvironmentMembershipOperation;
     internal sealed class RoleEndpointsLog;
 
     internal static partial class RoleLog
@@ -371,12 +373,15 @@ internal static partial class RoleEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(ReservedRoleNames.Refusal(role.Name)));
             }
 
-            var grants = request.Permissions.Select(p => new PermissionGrant
+            var snapshot = await context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
+                .GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+            var checkedGrants = RoleGrantVocabulary.Check(request.Permissions, snapshot);
+            if (checkedGrants.Refusal is { } grantRefusal)
             {
-                Service = p.Service,
-                Layer = p.Layer,
-                Operation = p.Operation,
-            }).ToList();
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(grantRefusal));
+            }
+
+            var grants = checkedGrants.Grants.ToList();
 
             // Console-created roles encode their Environment ownership as a reserved
             // grant. The generic permission editor replaces authorizing grants, but

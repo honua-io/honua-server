@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
+
 namespace Honua.Core.Features.Raster.Domain;
 
 public sealed record RasterImportResult
@@ -28,6 +30,9 @@ public sealed record RasterImportResult
     public int TilesGenerated { get; init; }
 
     public string? ErrorMessage { get; init; }
+
+    [JsonIgnore]
+    public RasterImportFailureKind FailureKind { get; init; }
 
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
@@ -64,19 +69,18 @@ public sealed record RasterImportResult
         };
 
     public static RasterImportResult CreateFailure(
-        int layerId,
-        string name,
-        SupportedRasterFormat format,
-        string errorMessage,
+        RasterImportRequest request,
+        RasterImportRefusal refusal,
         TimeSpan duration = default,
         IReadOnlyList<string>? warnings = null) =>
         new()
         {
             Success = false,
-            LayerId = layerId,
-            Name = name,
-            Format = format,
-            ErrorMessage = errorMessage,
+            LayerId = request.LayerId,
+            Name = request.Name,
+            Format = request.Format,
+            ErrorMessage = refusal.Detail,
+            FailureKind = refusal.Kind,
             Duration = duration,
             Warnings = warnings ?? []
         };
