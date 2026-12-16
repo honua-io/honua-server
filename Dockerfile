@@ -25,13 +25,13 @@ FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
 ARG HONUA_STORE_PROFILE
 ARG HONUA_INCLUDE_SQLSERVER
 WORKDIR /src
-COPY docker/runtime/cut-rootfs*.sh docker/runtime/
+COPY docker/runtime/cut-rootfs*.sh docker/runtime/apt-update-retry.sh docker/runtime/
 # The security pocket indexes Chisel reads (archive for amd64, ports for arm64) are part of
 # the cut's cache key, so a registry-cached cut is redone when Ubuntu publishes a security update.
 ADD https://archive.ubuntu.com/ubuntu/dists/resolute-security/InRelease /tmp/archive-security.InRelease
 ADD https://ports.ubuntu.com/ubuntu-ports/dists/resolute-security/InRelease /tmp/ports-security.InRelease
 # hadolint ignore=DL3008
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates file && \
+RUN sh docker/runtime/apt-update-retry.sh && apt-get install -y --no-install-recommends curl ca-certificates file && \
     sh docker/runtime/cut-rootfs.sh /rootfs && \
     if [ "${HONUA_INCLUDE_SQLSERVER:-false}" = true ] || { [ "${HONUA_STORE_PROFILE:-postgis}" = full ] && [ "${HONUA_INCLUDE_SQLSERVER:-true}" != false ]; }; then \
       curl -fsSL https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o /tmp/rds-ca.pem && \
@@ -185,7 +185,7 @@ WORKDIR /src
 COPY docker/runtime/ docker/runtime/
 COPY --from=chiseled-base / /runtime-root/
 # hadolint ignore=DL3008
-RUN apt-get update && \
+RUN sh docker/runtime/apt-update-retry.sh && \
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends gcc libc6-dev libatomic1 libgssapi-krb5-2 fonts-dejavu-core && \
     sh docker/runtime/stage-runtime.sh /runtime-root /runtime-additions && \
