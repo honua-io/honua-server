@@ -40,6 +40,23 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         DisableJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
         "SELECT ALL /* honua:serial-jit-off-source-count */");
 
+    private ScopedPlannerStatement? ResolveCountPlan(FeatureQuery query, CountScope scope)
+    {
+        if (ShouldReplanOrderedViewport(query))
+        {
+            return CustomOrderedViewportPlan;
+        }
+
+        var serial = ShouldUseSerialSourceSpatialCount(query, scope == CountScope.AssociatedFeatureRead);
+        return (serial, ShouldDisableJitForSpatialCount(query)) switch
+        {
+            (true, true) => SerialCountPlanWithoutJit,
+            (true, false) => SerialCountPlan,
+            (false, true) => CountPlanWithoutJit,
+            _ => null
+        };
+    }
+
     private async Task<long> ExecuteCountOnConnectionAsync(
         NpgsqlConnectionLease connection,
         FeatureQuery query,
@@ -47,16 +64,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         var sql = BuildCountSql(query);
         // A caller-owned transaction would retain SET LOCAL beyond this count.
-        var useSerialPlan = ShouldUseSerialSourceSpatialCount(query, options.Scope == CountScope.AssociatedFeatureRead);
-        var disableJit = ShouldDisableJitForSpatialCount(query);
-        if (connection.Transaction is null && (useSerialPlan || disableJit))
+        if (connection.Transaction is null && ResolveCountPlan(query, options.Scope) is { } plan)
         {
-            var plan = (useSerialPlan, disableJit) switch
-            {
-                (true, true) => SerialCountPlanWithoutJit,
-                (true, false) => SerialCountPlan,
-                _ => CountPlanWithoutJit
-            };
             await using var batch = CreateScopedPlannerReadBatch(connection, sql, plan);
             return await ReadBatchCountAsync(batch, options.CancellationToken).ConfigureAwait(false);
         }
