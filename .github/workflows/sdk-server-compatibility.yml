@@ -144,6 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           cp compatibility-source/scripts/ci/run-sdk-server-compatibility.sh "$RUNNER_TEMP/run-sdk-server-compatibility.sh"
+          cp compatibility-source/scripts/ci/sdk-compat-js-v1.mjs "$RUNNER_TEMP/sdk-compat-js-v1.mjs"
           mkdir -p "$RUNNER_TEMP/compat-assets/scripts/ci" "$RUNNER_TEMP/compat-assets/tests/python/shared"
           cp compatibility-source/scripts/ci/owned-server.py "$RUNNER_TEMP/compat-assets/scripts/ci/owned-server.py"
           cp compatibility-source/tests/python/shared/process_ports.py "$RUNNER_TEMP/compat-assets/tests/python/shared/process_ports.py"
