@@ -1098,6 +1098,11 @@ if (hostComposition.Launch is { } executionWorkerLaunch)
 
 var app = builder.Build();
 
+// Re-evaluate after builder.Build() so app-configuration callbacks (for example test hosts setting
+// HONUA_SKIP_MIGRATIONS via ConfigureAppConfiguration) take effect in startup migration/guard paths.
+var runtimeHostManagesOwnMigrations = surfacePlane.IncludesAdmin
+    && !app.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS");
+
 // Resolve the per-instance identity once, at startup, and record it so a response's
 // Honua-Instance header can be matched to this process's logs.
 {
@@ -1670,7 +1675,7 @@ if ((durableKeyRing || processLocalKeysOverSystemDatabase)
     }
     catch (Honua.Infrastructure.Monitoring.DeferredDatabaseUnavailableException exception)
         when (TryArmDegradedStart("managed key validation", exception.FailureClass,
-            migrationsPending: hostManagesOwnMigrations, schemaGuardPending: !hostManagesOwnMigrations))
+            migrationsPending: runtimeHostManagesOwnMigrations, schemaGuardPending: !runtimeHostManagesOwnMigrations))
     {
         // Database recovery checks custody before running migrations.
     }
@@ -1718,7 +1723,7 @@ if (!await StartupPostMigrationChecks.RunAsync(
         app,
         new StartupPostMigrationOptions
         {
-            MigrationOwnership = hostManagesOwnMigrations
+            MigrationOwnership = runtimeHostManagesOwnMigrations
                 ? StartupMigrationOwnership.HostManagesMigrations
                 : StartupMigrationOwnership.ExternalMigrations,
             KeyRingMode = durableKeyRing
@@ -1761,7 +1766,7 @@ async Task RunDatabaseMigrationsAsync()
         return;
     }
 
-    if (!hostManagesOwnMigrations)
+    if (!runtimeHostManagesOwnMigrations)
     {
         Honua.Infrastructure.Logging.Log.DatabaseMigrationsSkipped(app.Logger);
 
@@ -2040,8 +2045,8 @@ async Task RunPostGisPreflightCheckAsync()
     }
 
     Honua.Infrastructure.Logging.Log.PostGisPreflightCheckStarting(app.Logger);
-    // With HONUA_SKIP_MIGRATIONS a degraded start defers the journal/schema guard rather than migrations.
-    var skipMigrationsConfigured = !hostManagesOwnMigrations;
+    // With HONUA_SKIP_MIGRATIONS or a Public-only plane, a degraded start defers the journal/schema guard.
+    var skipMigrationsConfigured = !runtimeHostManagesOwnMigrations;
 
     Honua.Core.Features.Infrastructure.Domain.DatabaseCompatibilityResult result;
     try
