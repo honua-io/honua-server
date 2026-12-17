@@ -31,7 +31,24 @@ internal static class TileCachePackageEndpoints
     // Fallback when Limits options are not registered. Matches Imports.MaxTilePackageSize.
     private const long DefaultMaxPackageBytes = 2L * 1024 * 1024 * 1024;
 
-    public static void MapTileCachePackageEndpoints(this WebApplication app)
+    public static void MapTileCachePackageEndpoints(
+        this WebApplication app,
+        ServerSurfacePlaneSelection? surfacePlane = null)
+    {
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
+
+        if (plane.IncludesAdmin)
+        {
+            MapTileCachePackageAdminEndpoints(app);
+        }
+
+        if (plane.IncludesPublic)
+        {
+            MapTileCachePackageServeEndpoints(app);
+        }
+    }
+
+    private static void MapTileCachePackageAdminEndpoints(WebApplication app)
     {
         var importGroup = app.MapGroup("/api/v{version:apiVersion}/admin/import/tile-package")
             .WithApiVersionSet()
@@ -46,7 +63,10 @@ internal static class TileCachePackageEndpoints
             .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .AddOpenApiOperationTransformer(TileCachePackageImportQuery.DescribeTypedParametersAsync)
             .DisableAntiforgery();
+    }
 
+    private static void MapTileCachePackageServeEndpoints(WebApplication app)
+    {
         // Serving binding. Each request binds the cache to the layer it was written for and
         // requires that layer's read authorization (ImportedTileCacheAccess), so a public
         // layer's cache stays anonymous and a protected layer's cache does not. A denied or

@@ -36,6 +36,13 @@ internal static class ConfigurationValidationService
             errors.Add("ConnectionStrings__DefaultConnection is required. Set this environment variable to your PostgreSQL connection string.");
         }
 
+        var surfacePlaneResolution = ServerSurfacePlaneSelection.ResolveResult(configuration);
+        var surfacePlane = surfacePlaneResolution.Selection;
+        if (!surfacePlaneResolution.IsValid)
+        {
+            errors.Add(surfacePlaneResolution.Error!);
+        }
+
         var deploymentMode = ResolveDeploymentMode(configuration, errors);
         ValidateDeploymentDependencies(configuration, deploymentMode, errors);
         if (!isRelaxedEnvironment)
@@ -44,6 +51,7 @@ internal static class ConfigurationValidationService
         }
 
         // Check feature flags and log their status
+        ConfigurationLog.FeatureStatus(logger, "Server surface plane", surfacePlane.WireName);
         LogFeatureStatus(configuration, logger, "HONUA_SKIP_MIGRATIONS", "Skip migrations");
 
         // Experimental feature gates (audit PA-096/PA-103/PA-116/PA-145/PA-001/PA-181/PA-182).
@@ -95,7 +103,7 @@ internal static class ConfigurationValidationService
             }
 
             var adminPassword = configuration["HONUA_ADMIN_PASSWORD"];
-            if (string.IsNullOrEmpty(adminPassword))
+            if (surfacePlane.IncludesAdmin && string.IsNullOrEmpty(adminPassword))
             {
                 warnings.Add(isTest
                     ? "Test mode with no HONUA_ADMIN_PASSWORD configured. Both HONUA_DEV_AUTH=true AND HONUA_DEV_AUTH_ALLOW_BYPASS=true are required to bypass admin authentication during tests."
@@ -346,6 +354,7 @@ internal static class ConfigurationValidationService
     // can limit it to loopback clients (Authentication:AdminPassword:LoopbackOnly) as a break-glass path.
     private static void ValidateProductionAdminPassword(IConfiguration configuration, List<string> errors, List<string> warnings)
     {
+        var surfacePlane = ServerSurfacePlaneSelection.ResolveResult(configuration).Selection;
         var adminPassword = configuration["HONUA_ADMIN_PASSWORD"];
         var oidcOptions = configuration.GetSection(OidcAuthenticationOptions.SectionName).Get<OidcAuthenticationOptions>()
             ?? new OidcAuthenticationOptions();
@@ -354,7 +363,7 @@ internal static class ConfigurationValidationService
         {
             ValidateAdminPassword(adminPassword, errors);
         }
-        else if (!oidcSignIn)
+        else if (surfacePlane.IncludesAdmin && !oidcSignIn)
         {
             errors.Add("HONUA_ADMIN_PASSWORD is required in non-development environments unless Oidc:Enabled is true and an OIDC provider is fully configured.");
         }

@@ -300,4 +300,3 @@ src/Honua.Server/Features/Protocols/Zarr/ZarrEndpoints.cs MapGet "/{tileMatrixSe
 src/Honua.Server/Features/StaticMap/StaticMapEndpoints.cs MapGet "/static/{serviceId}/bbox/{bbox}/{dimensions}.{format}"
 src/Honua.Server/Features/StaticMap/StaticMapEndpoints.cs MapGet "/static/{serviceId}/{center}/{dimensions}.{format}"
 src/Honua.Server/Features/Styling/StyleEndpoints.cs MapGet "/api/styles/{publicationId}.json"
-src/Honua.Server/Program.cs MapGet "/docs/protocols.openapi.json"

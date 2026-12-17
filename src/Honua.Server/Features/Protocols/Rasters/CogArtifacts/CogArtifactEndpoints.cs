@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -11,10 +12,28 @@ namespace Honua.Server.Features.Protocols.Rasters.CogArtifacts;
 
 internal static class CogArtifactEndpoints
 {
-    public static IEndpointRouteBuilder MapCogArtifactEndpoints(this IEndpointRouteBuilder endpoints)
+    public static IEndpointRouteBuilder MapCogArtifactEndpoints(
+        this IEndpointRouteBuilder endpoints,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
 
+        if (plane.IncludesAdmin)
+        {
+            MapCogArtifactAdminEndpoints(endpoints);
+        }
+
+        if (plane.IncludesPublic)
+        {
+            MapCogArtifactProxyEndpoint(endpoints);
+        }
+
+        return endpoints;
+    }
+
+    private static void MapCogArtifactAdminEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var admin = endpoints.MapGroup("/api/v{version:apiVersion}/admin/raster-artifacts")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
@@ -25,7 +44,10 @@ internal static class CogArtifactEndpoints
             .WithName("PublishCogArtifact")
             .WithSummary("Publish a layer's primary raster as a Cloud Optimized GeoTIFF")
             .WithDescription("Exports the primary raster of the layer as a COG into file storage under a deterministic key and returns its source-policy-aware range-proxy URL");
+    }
 
+    private static void MapCogArtifactProxyEndpoint(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapMethods(
                 "/api/v1/rasters/cog/{*artifactId}",
                 ["GET", "HEAD"],
@@ -42,8 +64,6 @@ internal static class CogArtifactEndpoints
             .Produces(StatusCodes.Status412PreconditionFailed)
             .Produces(StatusCodes.Status501NotImplemented)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
-
-        return endpoints;
     }
 
     private static async Task<IResult> HandlePublish(
