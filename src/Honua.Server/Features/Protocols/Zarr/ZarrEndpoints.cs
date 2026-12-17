@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -22,10 +23,26 @@ internal static class ZarrEndpoints
     private const string DuplicateRegistrationMessage =
         "A Zarr store with the same layer, provider, bucket, and root path is already registered.";
 
-    public static void MapZarrEndpoints(this IEndpointRouteBuilder endpoints)
+    public static void MapZarrEndpoints(
+        this IEndpointRouteBuilder endpoints,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
 
+        if (plane.IncludesAdmin)
+        {
+            MapZarrAdminEndpoints(endpoints);
+        }
+
+        if (plane.IncludesPublic)
+        {
+            MapZarrTileEndpoints(endpoints);
+        }
+    }
+
+    private static void MapZarrAdminEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/zarr-stores")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
@@ -52,7 +69,10 @@ internal static class ZarrEndpoints
         group.MapPost("/{id:long}/refresh", HandleRefresh)
             .WithDisplayName("Refresh Zarr Metadata")
             .WithSummary("Re-scan Zarr metadata from the backing store");
+    }
 
+    private static void MapZarrTileEndpoints(IEndpointRouteBuilder endpoints)
+    {
         // Public datacube tile serving (Shape B): bind a registered Zarr
         // coverage slice (z/x/y + time + elevation + variable) to a PNG map tile.
         // Read-only; does not advertise an OGC conformance class, so it leaves the

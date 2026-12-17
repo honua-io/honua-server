@@ -163,6 +163,22 @@ if (!Honua.Server.Hosting.StartupRefusal.Passes(() => DataStoreBuildPolicy.Valid
 
 Honua.Infrastructure.Hosting.ProtocolProfile.ValidateRuntime(builder.Configuration);
 
+var surfacePlaneResolution = ServerSurfacePlaneSelection.ResolveResult(builder.Configuration);
+if (!surfacePlaneResolution.IsValid)
+{
+    if (builder.Environment.IsEnvironment("Test"))
+    {
+        throw new InvalidOperationException(surfacePlaneResolution.Error);
+    }
+
+    Honua.Server.Hosting.StartupRefusal.Exit(surfacePlaneResolution.Error!);
+    return;
+}
+
+var surfacePlane = surfacePlaneResolution.Selection;
+builder.Services.AddSingleton(surfacePlane);
+builder.Services.Configure<ServerSurfacePlaneOptions>(options => options.SurfacePlane = surfacePlane.Plane);
+
 // Typed composition switch (resolved once, never consulted by services): a process a batch compute
 // backend launched for one execution job (HONUA_OPERATION_ID et al.) is composed as a single-job
 // execution worker, narrowed just before Build() below. Without it the worker booted as a full
@@ -212,7 +228,8 @@ var operateObservabilityFixtureEnabled =
         builder.Configuration,
         builder.Configuration.GetValue<bool>(
             $"{Honua.Server.Features.Admin.OperateFixtures.OperateObservabilityFixtureOptions.SectionName}:Enabled"));
-var hostManagesOwnMigrations = !builder.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS");
+var hostManagesOwnMigrations = surfacePlane.IncludesAdmin
+    && !builder.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS");
 
 var serveApiDocs = builder.Configuration.GetValue(
     "ServeApiDocs",
@@ -475,7 +492,7 @@ if (hostHasSystemDatabase)
     builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IScheduledTickHandler>(
         static provider => provider.GetRequiredService<Honua.Infrastructure.Monitoring.OpsNotificationReminderService>());
 
-    if (!isTestEnvironment)
+    if (!isTestEnvironment && surfacePlane.IncludesAdmin)
     {
         // All reconcile families are mode-selected (Phase 1: execution jobs; Phase 2: deploy +
         // staged metadata/coordinated releases). Poll (default, on-prem/portable): the 5s loops run
@@ -521,7 +538,7 @@ if (hostHasSystemDatabase)
         Honua.ControlPlane.OperationGateway>();
     builder.Services.AddSingleton<Honua.ControlPlane.OperationProposerApiKeyAuthority>();
     builder.Services.AddPreMigrationRestore(builder.Configuration);
-    if (!isTestEnvironment && !Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
+    if (!isTestEnvironment && surfacePlane.IncludesAdmin && !Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
     {
         builder.Services.AddHostedService(static provider => provider.GetRequiredService<Honua.ControlPlane.DurableRestoreWorker>());
     }
@@ -616,10 +633,13 @@ Honua.Core.Features.ObjectStorage.ObjectStorageServiceCollectionExtensions.AddOb
 builder.Services.AddAwsImportObjectStore();
 Honua.Cloud.Aws.Features.Cdn.CloudFrontCdnServiceCollectionExtensions.AddCloudFrontCdnInvalidation(
     builder.Services, builder.Configuration);
-builder.Services.AddHostedService<Honua.ControlPlane.ReleaseChangeCdnInvalidation>();
+if (surfacePlane.IncludesAdmin)
+{
+    builder.Services.AddHostedService<Honua.ControlPlane.ReleaseChangeCdnInvalidation>();
+}
 Honua.Cloud.Aws.Features.Monitoring.AwsOpsWatchdogServiceCollectionExtensions.AddAwsOpsWatchdogKillSwitch(
     builder.Services, builder.Configuration);
-if (systemDatabaseConfigured && builder.Services.Any(service =>
+if (surfacePlane.IncludesAdmin && systemDatabaseConfigured && builder.Services.Any(service =>
     service.ServiceType == typeof(Honua.Core.Features.Observability.Abstractions.IOpsWatchdogKillSwitch)))
 {
     builder.Services.AddScoped<Honua.Infrastructure.Monitoring.OpsAutonomySettingsWriter>();
@@ -885,7 +905,7 @@ Honua.Ai.Protocols.Mcp.McpServiceCollectionExtensions.AddMcpPublishedOperationTo
     builder.Services, builder.Configuration);
 #endif
 builder.Services.AddAdminRealtime();
-if (!isTestEnvironment)
+if (!isTestEnvironment && surfacePlane.IncludesAdmin)
 {
     builder.Services.AddOrchestrationBackgroundServices(builder.Configuration);
 }
@@ -893,7 +913,7 @@ if (!isTestEnvironment)
 if (builder.Services.HasExecutionJobStore())
 {
     builder.Services.AddExecutionJobReconciliation();
-    if (!isTestEnvironment)
+    if (!isTestEnvironment && surfacePlane.IncludesAdmin)
     {
         builder.Services.AddExecutionJobReconciliationLoops(builder.Configuration);
     }
@@ -969,12 +989,12 @@ if (offlineSyncEnabled)
 
 // ---- Extracted: import/export job managers, migration evidence, tile operations
 //      (Startup/ImportExportTileOperationsRegistration.cs)
-builder.Services.AddHonuaImportExportAndTileOperations(builder.Configuration);
+builder.Services.AddHonuaImportExportAndTileOperations(builder.Configuration, surfacePlane);
 // ---- End extracted block
 
 // ---- Extracted: feature-change events, streaming, transactional outbox
 //      (Startup/FeatureEventsAndStreamingRegistration.cs)
-builder.Services.AddHonuaFeatureEventsAndStreaming(builder.Configuration);
+builder.Services.AddHonuaFeatureEventsAndStreaming(builder.Configuration, surfacePlane);
 // ---- End extracted block
 
 // ---- Cross-node realtime: event log and fan-out provider (ADR-0085)
@@ -1169,22 +1189,25 @@ if (!disableHttpsRedirection)
 
 // Empty connection-id segments are intentionally left un-normalized by
 // DoubleSlashPathNormalizationStartupFilter so they receive a clear 400 ProblemDetails response.
-app.Use((context, next) =>
+if (surfacePlane.IncludesAdmin)
 {
-    var path = context.Request.Path.Value;
-    if (!string.IsNullOrEmpty(path) &&
-        path.Contains("//", StringComparison.Ordinal) &&
-        DoubleSlashPathNormalizationStartupFilter.IsMissingAdminConnectionIdPath(path))
+    app.Use((context, next) =>
     {
-        return Honua.Infrastructure.Models.ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status400BadRequest,
-                "Connection ID is required")
-            .ExecuteAsync(context);
-    }
+        var path = context.Request.Path.Value;
+        if (!string.IsNullOrEmpty(path) &&
+            path.Contains("//", StringComparison.Ordinal) &&
+            DoubleSlashPathNormalizationStartupFilter.IsMissingAdminConnectionIdPath(path))
+        {
+            return Honua.Infrastructure.Models.ProblemDetailsHelpers.CreateAdminProblem(
+                    context,
+                    StatusCodes.Status400BadRequest,
+                    "Connection ID is required")
+                .ExecuteAsync(context);
+        }
 
-    return next();
-});
+        return next();
+    });
+}
 
 var configurationErrors = ConfigurationValidationService.ValidateConfiguration(
     app.Configuration,
@@ -1277,69 +1300,7 @@ app.UseWebSockets();
 // Map interactive API explorer (Scalar) at /docs when enabled
 if (serveApiDocs)
 {
-    // Protocol-overview document so the explorer represents Honua's FULL protocol
-    // surface. Scalar can only list protocols that publish an OpenAPI description
-    // (the OGC API family + STAC + Admin); the standards that self-describe through
-    // their own discovery documents (GSR GeoServices, OData, WFS/WMS/WMTS) would
-    // otherwise be invisible here, making the switcher read as the complete set —
-    // which it is not. This default landing lists every supported protocol and
-    // links the self-describing ones to their native discovery endpoints.
-    var protocolsOverviewDescription = """
-        # Honua speaks many protocols
-
-        Honua serves **one dataset through many open geospatial protocols** — use the one your client already speaks. This reference documents the protocols that publish an **OpenAPI** description; the standards below describe themselves through their **own** discovery documents (by design — they are spec-compliant), so each links out to its native endpoint.
-
-        ## Explore in this reference (OpenAPI)
-        Use the document switcher (top-left) to open any of these:
-        - **OGC API — Features**, **Tiles**, **Maps**, **Coverages**, **Styles**, **Processes**, **Records**
-        - **STAC API**
-        - **Admin API**
-
-        ## Also supported — standards-native discovery
-        Fully supported; each describes itself through its own standard endpoint:
-        - **Esri GeoServices REST** — FeatureServer · MapServer · ImageServer · GeocodeServer · GPServer → [`/rest/services`](/rest/services?f=json)
-        - **OData v4** → [`/odata/$metadata`](/odata/$metadata)
-        - **OGC WFS 2.0** → [`GetCapabilities`](/wfs?service=WFS&request=GetCapabilities)
-        - **OGC WMS** → [`GetCapabilities`](/wms?service=WMS&request=GetCapabilities)
-        - **OGC WMTS** → [`GetCapabilities`](/wmts?service=WMTS&request=GetCapabilities)
-
-        Plus **MapLibre-native** vector/raster/GeoJSON sources composed client-side by the Honua SDK.
-
-        > This is the full protocol surface. The document switcher only lists the OpenAPI-described protocols; the standards above are reached through their own discovery documents.
-        """;
-    var encodedProtocolsOverviewDescription =
-        System.Text.Json.JsonEncodedText.Encode(protocolsOverviewDescription).ToString();
-    var protocolsOverviewJson = $$$"""
-        {"openapi":"3.0.3","info":{"title":"Honua — supported protocols","version":"1.0.0","description":"{{{encodedProtocolsOverviewDescription}}}"},"paths":{}}
-        """;
-    app.MapGet(
-            "/docs/protocols.openapi.json",
-            () => Results.Text(protocolsOverviewJson, "application/json; charset=utf-8"))
-        .WithMetadata(TenantIndependentControlPlaneMetadata.Instance);
-
-    app.MapScalarApiReference("/docs", options =>
-    {
-        options
-            .WithTitle("Honua API Explorer")
-            .WithTheme(ScalarTheme.BluePlanet)
-            .AddDocument("overview", "All protocols", "/docs/protocols.openapi.json", isDefault: true);
-        if (Honua.Infrastructure.Hosting.ProtocolProfile.IsModuleEnabled(builder.Configuration, "ogc-api"))
-        {
-            options
-                .AddDocument("features", "OGC API Features", "/openapi.json")
-                .AddDocument("coverages", "OGC API Coverages", "/ogc/coverages/openapi.json")
-                .AddDocument("tiles", "OGC API Tiles", "/ogc/tiles/openapi.json")
-                .AddDocument("maps", "OGC API Maps", "/ogc/maps/openapi.json")
-                .AddDocument("styles", "OGC API Styles", "/ogc/styles/openapi.json")
-                .AddDocument("processes", "OGC API Processes", "/ogc/processes/openapi.json")
-                .AddDocument("records", "OGC API Records", "/ogc/records/openapi.json");
-        }
-        if (Honua.Infrastructure.Hosting.ProtocolProfile.IsModuleEnabled(builder.Configuration, "stac"))
-        {
-            options.AddDocument("stac", "STAC API", "/stac/openapi.json");
-        }
-        options.AddDocument("admin", "Admin API", "/api/v1/admin/openapi.json");
-    }).WithMetadata(TenantIndependentControlPlaneMetadata.Instance);
+    app.MapHonuaApiDocs(surfacePlane);
 }
 
 // Add correlation ID middleware early in pipeline (before request logging)
@@ -1447,7 +1408,8 @@ app.Use((context, next) =>
 
 var runtimeEnabledProtocols = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(builder.Configuration);
 var grpcSurfaceEnabled = runtimeEnabledProtocols.Contains("grpc");
-var mcpSurfaceEnabled = runtimeEnabledProtocols.Contains("mcp")
+var mcpSurfaceEnabled = surfacePlane.IncludesAdmin
+    && runtimeEnabledProtocols.Contains("mcp")
     && (app.Services.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value.Enabled ?? true);
 
 // Enable gRPC-Web for all gRPC services (before CORS and endpoint mapping)
@@ -1487,7 +1449,7 @@ app.UseGlobalExceptionHandling();
 // existing protocol shaping and only status-only responses are re-shaped here.
 // Skipped when GeoServices is disabled so unmatched /rest routes fail closed with 404.
 #if !HONUA_EXCLUDE_GEOSERVICES
-if (runtimeEnabledProtocols.Contains("geoservices"))
+if (surfacePlane.IncludesPublic && runtimeEnabledProtocols.Contains("geoservices"))
 {
     app.UseRestErrorEnvelope();
 }
@@ -1621,7 +1583,10 @@ app.UseAuthorization();
 
 // An agent changes admin and Console state only through the operations API or MCP. Runs after
 // the lineage attestation, audit log, rate limiting, and authorization, so refusals are audited.
-app.UseMiddleware<Honua.Server.Features.Admin.AgentRouteAdmissionMiddleware>();
+if (surfacePlane.IncludesAdmin)
+{
+    app.UseMiddleware<Honua.Server.Features.Admin.AgentRouteAdmissionMiddleware>();
+}
 
 // Route the resolved tenant to its PostgreSQL schema and record a usage signal.
 // No-op unless MultiTenancy:SchemaRouting:Enabled=true. Must run after tenant context
@@ -1643,7 +1608,10 @@ Honua.Server.Features.Portal.Sharing.PortalAudienceHydrationExtensions.UsePortal
 app.UsePortalTokenAuthenticationRejection();
 
 // Bind URL-import retries to the canonical durable operation before any download or queue write.
-app.UseMiddleware<Honua.Server.Features.Operations.UrlImportOperationMiddleware>();
+if (surfacePlane.IncludesAdmin)
+{
+    app.UseMiddleware<Honua.Server.Features.Operations.UrlImportOperationMiddleware>();
+}
 
 // Map public demo service/layer contract IDs to internal seeded layer IDs and guard demo writes.
 app.UseGeoServicesServicePaths();
@@ -1762,286 +1730,14 @@ if (!await StartupPostMigrationChecks.RunAsync(
     return;
 }
 
-// Configure health endpoints
-app.MapHealthEndpoints();
-app.MapPrometheusEndpoint(endpoint =>
-    endpoint.WithMetadata(TenantIndependentControlPlaneMetadata.Instance));
-
-// Configure admin auth bootstrap endpoint (anonymous - must precede admin group)
-app.MapAdminAuthEndpoints();
-app.MapMobileAuthEndpoints();
-
-// Configure admin endpoints
-app.MapAdminEndpoints();
-app.MapExternalServiceDiscoveryEndpoints();
-app.MapConfigurationDiscoveryEndpoints();
-app.MapAdminObservabilityEndpoints();
-app.MapConsoleJobEndpoints();
-app.MapShareAdminEndpoints();
-app.MapAdminLive();
-
-// Configure layer publishing endpoints
-app.MapLayerPublishingEndpoints();
-app.MapLayerDeletionEndpoints();
-app.MapImportedTableDeletionEndpoints();
-
-// Configure service settings endpoints (protocol toggles + MapServer config)
-app.MapServiceSettingsEndpoints();
-app.MapFolderEndpoints();
-
-// Configure admin metadata version/manifest endpoints
-app.MapMetadataReleaseEndpoints();
-app.MapMetadataReleaseOperationEndpoints();
-app.MapMetadataReleaseControlEndpoints();
-app.MapCoordinatedReleaseControlEndpoints();
-
-// Phase 3: internal, token-guarded scheduled-tick endpoint for EventBridge Scheduler. Mapped only
-// when ControlPlane:TriggerMode=Event; a no-op (route absent) under Poll (default, on-prem).
-app.MapScheduledTickEndpoints(builder.Configuration);
-app.MapMetadataPrevalidationEndpoints();
-app.MapDeployControlEndpoints();
-app.MapGpProcessReleaseEndpoints();
-app.MapGpProcessReleaseJobEndpoints();
-Honua.Server.Features.Geoprocessing.CustomCode.CustomCodeArtifactEndpoints.MapCustomCodeArtifactEndpoints(app);
-Honua.Server.Features.Geoprocessing.CustomCode.CustomCodeCapabilityRedemptionEndpoints.MapCustomCodeCapabilityRedemptionEndpoints(app);
-
-// Cloud event-driven control-plane surface (TriggerMode=Event only): the EventBridge-invoked
-// reconcile Lambda + EventBridge Scheduler backstop post here. No-op under poll (on-prem).
-app.MapControlPlaneEventEndpoints();
-
-// Control-plane event-handler Lambdas running this image behind the Lambda Web Adapter receive every
-// EventBridge / Scheduler invocation as POST /events (AWS_LWA_PASS_THROUGH_PATH) from loopback. Mapped
-// only when HONUA_CONTROL_PLANE_LAMBDA_HANDLER is set; the selector picks the handler.
-app.MapControlPlaneLambdaEventEndpoint(builder.Configuration);
-
-// Console approval surface for agent-proposed operations.
-app.MapProposalEndpoints();
-
-// Consolidated ops-health snapshot + deterministic ops-findings engine (ADR-0060 WS4).
-app.MapOpsObservabilityEndpoints();
-
-// Server-authoritative aggregated operational status + read-only ops scope (A12).
-app.MapOperateStatusEndpoints();
-
-// Configure admin layer style endpoints
-app.MapAdminLayerStyleEndpoints();
-app.MapAdminLayerFieldConfigurationEndpoints();
-app.MapAdminLayerAuthoringEndpoints();
-app.MapAdminDiscoveryMetadataEndpoints();
-app.MapAdminLayerFilterConfigurationEndpoints();
-if (offlineSyncEnabled)
+// Map HTTP and gRPC routes for the active server surface plane (All, Public, or Admin).
+app.MapHonuaSurfaceEndpoints(new ServerSurfaceRouteOptions
 {
-    app.MapReplicaManagementEndpoints();
-}
-app.MapAdminLayerValidationEndpoints();
-app.MapAdminStyleSuggestionEndpoints();
-app.MapAdminSldStyleEndpoints();
-
-// Configure admin alerting zone/rule endpoints
-var geofenceAlertsEnabled = Honua.Alerts.GeofenceAlertsCapability.IsEnabled(builder.Configuration);
-if (geofenceAlertsEnabled)
-{
-    app.MapAlertAdminEndpoints();
-}
-
-// Configure alert dispatch self-healing ops endpoints (dead-letter redrive, channel pause/resume)
-if (geofenceAlertsEnabled)
-{
-    app.MapAlertOpsAdminEndpoints();
-}
-
-// Configure Console Operate observability endpoints
-if (geofenceAlertsEnabled)
-{
-    app.MapObservabilityAlertEndpoints();
-}
-app.MapObservabilityAuditEndpoints();
-app.MapObservabilityEventEndpoints();
-app.MapInvestigationEndpoints();
-app.MapOperateObservabilityFixtureEndpoints();
-
-// Configure platform admin endpoints (license, identity, cache, geocoding, features)
-app.MapLicenseAdminEndpoints();
-app.MapIdentityAdminEndpoints();
-app.MapAdminInfoEndpoints();
-app.MapAdminRasterLimitsEndpoints();
-app.MapCacheAdminEndpoints();
-app.MapGeocodingAdminEndpoints();
-app.MapGeocodingReferenceDataImportEndpoints();
-app.MapGeoprocessingUsageEndpoints();
-app.MapFeatureOverviewEndpoints();
-
-// Rate limit policy administration: CRUD + status for tenant/user/API-key
-// quota policies. Admin-authorized; the policies are consumed by the rate limiting
-// middleware registered above.
-app.MapRateLimitEndpoints();
-app.MapAgentAuthorityEndpoints();
-
-// Tenant lifecycle/provisioning administration: create/suspend/resume/delete plus
-// the per-tenant billing usage export. Admin-authorized.
-app.MapTenantAdminEndpoints();
-
-// Configure compliance admin endpoints (SOC 2 / FedRAMP readiness, key rotation, report export)
-app.MapComplianceAdminEndpoints();
-
-// Configure secure connection management endpoints
-app.MapSecureConnectionEndpoints();
-app.MapObjectStorageConnectionEndpoints();
-// Experimental gate (PA-001): only map federation endpoints when the feature is enabled.
-if (app.Configuration.GetValue<bool>("Experimental:Features:FederatedQuery", false))
-{
-    app.MapFederationEndpoints();
-}
-app.MapClientCertificateAdminEndpoints();
-
-// Configure control plane IAM endpoints
-app.MapLicenseEndpoints();
-app.MapOidcProviderEndpoints();
-app.MapUserManagementEndpoints();
-app.MapRoleEndpoints();
-app.MapRlsPolicyEndpoints();
-app.MapFieldMaskPolicyEndpoints();
-app.MapRuntimeCorsEndpoints();
-app.MapRuntimeServerSettingsEndpoints();
-app.MapBasemapTileProxyEndpoints();
-
-// Enterprise identity provisioning + SSO (SCIM 2.0, SAML 2.0)
-app.MapScimEndpoints();
-app.MapSamlEndpoints();
-
-// Configure Console metadata v2 content + RBAC endpoints
-app.MapConsoleSessionEndpoints();
-app.MapConsoleAccessEndpoints();
-app.MapConsoleContentEndpoints();
-app.MapConsoleActionEndpoints();
-// Console Share access public-link + embed API
-app.MapConsoleShareEndpoints();
-app.MapCatalogDiscoveryEndpoints();
-app.MapConsoleSharePublicEndpoints();
-// Console open-data DCAT + STAC publication API
-app.MapConsoleOpenDataEndpoints();
-app.MapConsoleOpenDataPublicEndpoints();
-app.MapLocalProcessWorkspaces();
-app.MapWorkflowPackageEndpoints();
-app.MapOperationsEndpoints();
-Honua.Server.Features.Console.Publications.ContentPublicationEndpoints.MapContentPublicationEndpoints(app);
-Honua.Server.Features.Console.Publications.PublishedRouteEndpoints.MapPublishedRouteEndpoints(app);
-app.MapAdminApiKeyEndpoints();
-Honua.Server.Features.Admin.EmbedGovernance.EmbedGovernanceEndpoints.MapEmbedGovernanceEndpoints(app);
-Honua.Server.Features.Admin.EmbedGovernance.EmbedPolicyEndpoints.MapEmbedPolicyEndpoints(app);
-app.MapOAuthClientEndpoints();
-app.MapPackageReviewEndpoints();
-
-// Configure operational monitoring endpoints
-app.MapCacheOperationsEndpoints();
-app.MapStreamingOperationsEndpoints();
-app.MapGeocodingOperationsEndpoints();
-
-// Configure feature-change streaming transport
-app.MapFeatureStreamEndpoints();
-app.MapRealtimeNotificationEndpoints();
-app.MapFeatureStreamConformanceEndpoints();
-
-// Configure security endpoints (CSP violation reporting)
-app.MapCspViolationReportEndpoint();
-
-// Configure FeatureServer, OGC, and OData endpoints
-app.MapServerFeatureEndpoints();
-
-#if !HONUA_EXCLUDE_GRPC
-if (grpcSurfaceEnabled)
-{
-    // Configure gRPC feature service endpoint (gRPC-Web enabled via middleware)
-    Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.ConfigureReadOnlyEndpoints(
-        app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
-    Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
-    app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
-    app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()
-        .RequireAdminAuthorization()
-        .WithRouteAgentRule("/PlanSpec", "Changes nothing.");
-    if (runtimeEnabledProtocols.Contains("scene")
-        && CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "scene.catalog"))
-    {
-        app.MapGrpcService<Honua.Scene.Grpc.HonuaSceneGrpcService>();
-    }
-    if (runtimeEnabledProtocols.Contains("scene")
-        && CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "serve.3d-tiles-scene"))
-    {
-        app.MapGrpcService<Honua.Scene.Grpc.HonuaTileGrpcService>();
-    }
-    app.MapGrpcService<Honua.Scene.Grpc.HonuaElevationGrpcService>();
-    app.MapGrpcHealthChecksService();
-
-    // Enable gRPC reflection for dev tooling (grpcurl, grpcui, Postman)
-    if (app.Environment.IsDevelopment())
-    {
-        app.MapGrpcReflectionService();
-    }
-}
-#endif
-
-// Configure file import endpoints
-app.MapImportEndpoints(AdminConnectImportOperationCatalog.Definitions);
-app.MapMigrationScannerEndpoints();
-app.MapGeoServicesMigrationEvidenceEndpoints();
-app.MapToolboxTranslationEndpoints();
-app.MapMigrationPerformanceEvidenceEndpoints();
-app.MapRasterImportEndpoints();
-
-// Configure Geoservices service import endpoints
-app.MapGeoservicesImportEndpoints();
-
-// Configure footprint-driven batch import orchestration endpoints
-app.MapMigrationBatchEndpoints();
-
-// Configure GeoServer import endpoints
-app.MapGeoServerImportEndpoints();
-
-// Configure OGC API Features collection import endpoints
-app.MapOgcApiFeaturesImportEndpoints();
-// Configure OGC WFS data import endpoints
-app.MapOgcWfsImportEndpoints();
-// Configure OGC WCS / OGC API Coverages GeoTIFF/COG import endpoints
-app.MapOgcCoverageImportEndpoints();
-
-// Configure legacy OGC WCS coverage import endpoints
-app.MapOgcWcsImportEndpoints();
-
-// Configure GeoServer migration run admin orchestration endpoints
-app.MapMigrationRunAdminEndpoints();
-
-// Configure OGC WMTS tile-cache export endpoints
-app.MapOgcTileCacheExportEndpoints();
-
-// Configure GSR tile/vector-tile cache package import + serving endpoints
-app.MapTileCachePackageEndpoints();
-
-// Configure temporary file serving endpoints
-app.MapTemporaryFileEndpoints();
-
-// Configure data export endpoints
-app.MapExportEndpoints();
-
-// Configure unified operations progress endpoints
-app.MapOperationsProgressEndpoints();
-app.MapFeatureChangeEventsEndpoints();
-app.MapCollaborationEndpoints();
-app.MapMobileExceptionIngestionEndpoints();
-if (offlineSyncEnabled)
-{
-    app.MapFieldCollectionSyncEndpoints();
-}
-app.MapTileOperationsEndpoints();
-app.MapExportReadEndpoints();
-app.MapExportAdminEndpoints();
-
-// Map metrics endpoints for monitoring APIs
-app.MapMetricsEndpoints();
-app.MapDatabasePerformanceEndpoints();
-app.MapProductionMonitoringEndpoints();
-
-// Map enhanced performance monitoring endpoints
-app.MapEnhancedPerformanceEndpoints();
+    SurfacePlane = surfacePlane,
+    EnabledProtocols = runtimeEnabledProtocols,
+    GrpcSurfaceEnabled = grpcSurfaceEnabled,
+    OfflineSyncEnabled = offlineSyncEnabled
+});
 
 app.Run();
 
@@ -2065,7 +1761,7 @@ async Task RunDatabaseMigrationsAsync()
         return;
     }
 
-    if (builder.Configuration.GetValue<bool>("HONUA_SKIP_MIGRATIONS"))
+    if (!hostManagesOwnMigrations)
     {
         Honua.Infrastructure.Logging.Log.DatabaseMigrationsSkipped(app.Logger);
 
@@ -2097,7 +1793,7 @@ async Task RunDatabaseMigrationsAsync()
             if (failOnDatabaseStartupFailure)
             {
                 throw new InvalidOperationException(
-                    "Database schema verification is required when HONUA_SKIP_MIGRATIONS=true, but no connection string is configured.");
+                    "Database schema verification is required when migrations are skipped, but no connection string is configured.");
             }
             return;
         }
@@ -2105,24 +1801,29 @@ async Task RunDatabaseMigrationsAsync()
         try
         {
             // The pending provider script cannot run while migrations are skipped. A baseline that
-            // already matches is journaled as adopted; anything short of that match stays a floor
-            // failure and is not repaired here.
-            var adoptedBaseline = schemaGuard.TryAdoptMatchingRasterBaselineAsync(
-                skippedMigrationConnectionString,
-                app.Lifetime.ApplicationStopping);
-            if (adoptedBaseline is not null)
+            // already matches is journaled as adopted on admin-capable hosts; public-only hosts
+            // stay strictly read-only so they can run with a read-only database role.
+            if (surfacePlane.IncludesAdmin)
             {
-                var adoptedScript = await adoptedBaseline;
-                if (!string.IsNullOrEmpty(adoptedScript))
+                var adoptedBaseline = schemaGuard.TryAdoptMatchingRasterBaselineAsync(
+                    skippedMigrationConnectionString,
+                    app.Lifetime.ApplicationStopping);
+                if (adoptedBaseline is not null)
                 {
-                    Honua.Infrastructure.Logging.Log.RasterProviderBaselineAdopted(app.Logger, adoptedScript);
+                    var adoptedScript = await adoptedBaseline;
+                    if (!string.IsNullOrEmpty(adoptedScript))
+                    {
+                        Honua.Infrastructure.Logging.Log.RasterProviderBaselineAdopted(app.Logger, adoptedScript);
+                    }
                 }
             }
 
             await schemaGuard.VerifyAsync(
                 skippedMigrationConnectionString,
                 app.Lifetime.ApplicationStopping);
-            migrationState.MarkSkipped("Migrations skipped by configuration; journal/schema consistency verified.");
+            migrationState.MarkSkipped(surfacePlane.IsPublicOnly
+                ? "Migrations skipped on Public surface plane; journal/schema consistency verified."
+                : "Migrations skipped by configuration; journal/schema consistency verified.");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
