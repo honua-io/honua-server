@@ -132,7 +132,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         // The displayed schema projection can add nulls or hide stored fields. Only
         // the original row from this same authorized snapshot can match the writer.
-        var visibleRow = ReadFeature(reader, new MappedFeatureRowContext { AttributesReader = context.AttributesReader });
+        var visibleRow = ReadFeatureRow(reader, new MappedFeatureRowContext { AttributesReader = context.AttributesReader });
         var visible = visibleRow.Feature;
         var attributes = _dictionaryPool.Get();
         try

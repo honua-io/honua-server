@@ -574,7 +574,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                var row = ReadFeature(reader, rowContext);
+                var row = ReadFeatureRow(reader, rowContext);
                 if (row.GeometryOmitted)
                 {
                     omittedGeometryCount++;
@@ -656,7 +656,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 ReadMatchedTotal(session, reader);
-                var row = ReadFeature(reader, rowContext);
+                var row = ReadFeatureRow(reader, rowContext);
                 if (row.GeometryOmitted && (!maxServedRows.HasValue || rows.Count < maxServedRows.Value))
                 {
                     omittedGeometryCount++;
@@ -1886,7 +1886,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public bool IsDistinctRow { get; init; }
     }
 
-    private FeatureRowRead ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
+    private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
+        => ReadFeatureRow(reader, context).Feature;
+
+    private FeatureRowRead ReadFeatureRow(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
         var id = ReadKey(reader);
         var geometry = ReadGeometryBytes(reader, 1);
