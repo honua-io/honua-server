@@ -178,7 +178,11 @@ internal static class GeoParquetReader
                     }
                 }
 
-                yield return new GeoParquetSourceFeature(geometry, attributes, declaredZ, geoMeta.IsPlanar);
+                yield return new GeoParquetSourceFeature(geometry, attributes)
+                {
+                    HasDeclaredZ = declaredZ,
+                    HasPlanarEdges = geoMeta.IsPlanar
+                };
 
                 recordCount++;
                 if (recordCount % YieldInterval == 0)
@@ -256,9 +260,7 @@ internal static class GeoParquetReader
     // the user-controlled attribute dictionary, and remain attached when geometry is repaired.
     private sealed class GeoParquetSourceFeature(
         NetTopologySuite.Geometries.Geometry? geometry,
-        IAttributesTable attributes,
-        bool declaredZ,
-        bool planarEdges) : IFeature, IImportGeometrySource
+        IAttributesTable attributes) : IFeature, IImportGeometrySource
     {
         private readonly Feature _feature = new(geometry, attributes);
         public NetTopologySuite.Geometries.Geometry? Geometry
@@ -276,9 +278,9 @@ internal static class GeoParquetReader
             get => _feature.Attributes;
             set => _feature.Attributes = value;
         }
-        public bool HasDeclaredZ => declaredZ;
+        public bool HasDeclaredZ { get; init; }
         public bool HasDeclaredM => false;
-        public bool HasPlanarEdges => planarEdges;
+        public bool HasPlanarEdges { get; init; }
     }
 
     internal sealed record GeoParquetFileMetadata(

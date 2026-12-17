@@ -15,12 +15,12 @@ public sealed partial class GeoParquetActiveCoverageTests
         "Parquet geospatial column 'geometry' is nested inside struct 'location'; only top-level GEOMETRY or GEOGRAPHY columns can be imported.";
 
     [UnitTheory]
-    [InlineData(false, true)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task ReadStreamingAsync_GeoParquet2GeometryInsideStruct_RefusesWithTheNestedPath(bool isGeography, bool includeGeoMetadata)
+    [InlineData("geometry", "with-geo")]
+    [InlineData("geometry", "native-only")]
+    [InlineData("geography", "with-geo")]
+    public async Task ReadStreamingAsync_GeoParquet2GeometryInsideStruct_RefusesWithTheNestedPath(string columnKind, string metadataMode)
     {
-        await using var stream = await NestedGeometryStreamAsync(isGeography, includeGeoMetadata);
+        await using var stream = await NestedGeometryStreamAsync(columnKind, metadataMode);
 
         var extract = () => GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
         await extract.Should().ThrowAsync<InvalidDataException>().WithMessage(NestedGeometryRefusal);
@@ -38,7 +38,7 @@ public sealed partial class GeoParquetActiveCoverageTests
     [UnitTest]
     public async Task ImportFileAsync_GeoParquet2GeometryInsideStruct_RejectsBeforeDatabaseAccess()
     {
-        await using var stream = await NestedGeometryStreamAsync(isGeography: false, includeGeoMetadata: false);
+        await using var stream = await NestedGeometryStreamAsync("geometry", "native-only");
         var service = PreviewImportServiceFactory.Create();
 
         var result = await service.ImportFileAsync(new ImportRequest
@@ -54,8 +54,11 @@ public sealed partial class GeoParquetActiveCoverageTests
         result.ErrorMessage.Should().Contain("nested inside struct 'location'");
     }
 
-    private static Task<MemoryStream> NestedGeometryStreamAsync(bool isGeography, bool includeGeoMetadata)
-        => GeoParquetTestFactory.CreateGeoParquet2StreamAsync(new()
+    private static Task<MemoryStream> NestedGeometryStreamAsync(string columnKind, string metadataMode)
+    {
+        var isGeography = string.Equals(columnKind, "geography", StringComparison.Ordinal);
+        var includeGeoMetadata = string.Equals(metadataMode, "with-geo", StringComparison.Ordinal);
+        return GeoParquetTestFactory.CreateGeoParquet2StreamAsync(new()
         {
             GeometryParentStruct = "location",
             IsGeography = isGeography,
@@ -63,4 +66,5 @@ public sealed partial class GeoParquetActiveCoverageTests
             IncludeGeoMetadata = includeGeoMetadata,
             GeoEdges = isGeography && includeGeoMetadata ? "spherical" : null
         });
+    }
 }

@@ -37,7 +37,12 @@ public static partial class GeoParquetFeatureWriter
     private const string GeoArrowWkbExtensionName = "geoarrow.wkb";
     private const string Crs84GeoArrowCrs = @"""crs"":""OGC:CRS84"",""crs_type"":""authority_code""";
 
-    private sealed record NativeGeometryColumn(string Name, string? Crs, bool HasSphericalEdges);
+    private sealed record NativeGeometryColumn
+    {
+        public required string Name { get; init; }
+        public string? Crs { get; init; }
+        public bool HasSphericalEdges { get; init; }
+    }
 
     private static void WriteNativeGeometryColumn(Stream parquet, Schema schema, NativeGeometryStatistics? statistics)
     {
@@ -104,7 +109,7 @@ public static partial class GeoParquetFeatureWriter
         var column = root.GetProperty("columns").GetProperty(name);
         var crs = column.TryGetProperty("crs", out var declared) ? declared.GetRawText() : null;
         var hasSphericalEdges = column.TryGetProperty("edges", out var edges) && edges.GetString() == SphericalEdges;
-        return new NativeGeometryColumn(name, crs, hasSphericalEdges);
+        return new NativeGeometryColumn { Name = name, Crs = crs, HasSphericalEdges = hasSphericalEdges };
     }
 
     // Min/max over WKB bytes mean nothing; the null count stays.
