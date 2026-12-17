@@ -1918,8 +1918,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                     : reader.GetFieldValue<double>(resolvedDistanceOrdinal);
             }
 
-            var feature = Feature.Create(id, geometry.Bytes, attributesDictionary.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase));
-            return new FeatureRowRead { Feature = feature, GeometryOmitted = geometry.Omitted };
+            return new FeatureRowRead { Feature = Feature.Create(id, geometry.Bytes, attributesDictionary.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)), GeometryOmitted = geometry.Omitted };
         }
         finally
         {
