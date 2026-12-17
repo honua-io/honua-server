@@ -122,4 +122,39 @@ public sealed class DatabaseMigrationStartupTests
                 nameof(IDatabaseSchemaGuard),
                 StringComparison.Ordinal));
     }
+
+    [Fact]
+    [Trait("Tier", "Integration")]
+    public void Startup_PublicPlaneWithSkipMigrationsFalse_StillSkipsMigrationsAndRunsSchemaGuard()
+    {
+        using var baseFactory = new TestWebApplicationFactory();
+        var guard = Substitute.For<IDatabaseSchemaGuard>();
+        guard.VerifyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var runner = Substitute.For<IDatabaseMigrationRunner>();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Server:SurfacePlane", "Public");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["HONUA_SKIP_MIGRATIONS"] = "false"
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDatabaseMigrationRunner>();
+                services.RemoveAll<IDatabaseSchemaGuard>();
+                services.AddSingleton(runner);
+                services.AddSingleton(guard);
+            });
+        });
+
+        using var client = factory.CreateClient();
+
+        var migrationState = factory.Services.GetRequiredService<MigrationState>();
+        migrationState.Status.Should().Be(MigrationLifecycleStatus.Skipped);
+        guard.Received(1).VerifyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        runner.DidNotReceive().RunMigrationsAsync(
+            Arg.Any<string>(),
+            Arg.Any<System.Reflection.Assembly>(),
+            Arg.Any<CancellationToken>());
+    }
 }
