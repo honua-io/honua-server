@@ -35,7 +35,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point && CanUseScopedViewportPlan(query);
 
     // Generic plans can underestimate broad viewports and sort every matching
-    // geometry on disk. Keep parallelism available and plan against the bounds.
+    // geometry on disk. Plan against the bounds and keep page reads parallel-capable.
     private bool ShouldReplanOrderedViewport(FeatureQuery query, int maxLimit = MaxBoundedSpatialPlanLimit) =>
         _resource.ReadGeometryType() is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
             or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon &&
@@ -92,6 +92,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         "SELECT CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
         "THEN pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true) END",
         "SELECT ALL /* honua:custom-ordered-viewport */");
+
+    private static readonly ScopedPlannerStatement SerialOrderedViewportCountPlan = new(
+        CustomOrderedViewportPlan.Settings +
+        ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)" +
+        ", pg_catalog.set_config('jit', 'off', true)",
+        "SELECT ALL /* honua:serial-ordered-viewport-count */");
 
     // Keep forced-custom samples out of the prepared cost history shared by other page sizes.
     private static readonly ScopedPlannerStatement CustomPointViewportPlan = new(

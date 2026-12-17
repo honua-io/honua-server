@@ -377,8 +377,8 @@ queries may benefit from JIT. Measure representative selectivities and concurren
 workloads before enabling it. Keep this tuned profile separate from shipping
 defaults in benchmark reports.
 
-When `Database__PreferSerialSourceSpatialCounts` is unset, Honua automatically
-uses serial plans only for exact counts associated with the bounded reads
+For point layers, when `Database__PreferSerialSourceSpatialCounts` is unset,
+Honua uses serial plans only for exact counts associated with the bounded reads
 described above, and only for a first page: limit 1–100, offset 0, ascending
 primary-ID/default order, simple point bbox, and no distinct, branch-version or
 null-geometry request. Standalone counts retain PostgreSQL planning even if their
@@ -412,6 +412,26 @@ that serial execution wins for every dataset or selectivity. Validate throughput
 and tail latency under representative concurrent traffic, using an explicit
 `false` as the control. No global database setting or migration is required;
 these SQL planner policies are independent of Honua's JIT or Native AOT build.
+
+### Counts during database contention
+
+For line and polygon layers, Honua checks the shared database queue before
+running an exact count for a bounded first page. If multiple requests occupy
+all available slots and another is waiting, Honua disables parallel workers
+and JIT for that count. This reduces competition for CPU while the queue is
+full. The next count checks the queue again. Page reads keep their usual
+parallelism and the connection limit and acquisition timeout stay the same.
+
+This applies to standalone and associated counts for simple bounding boxes
+on a single source layer with the default ID order, offset zero and a limit
+of 1 to 1,000. Additional filters and caller-owned transactions are excluded. Both primary
+and source-bound connections share the queue. The count keeps the original intersection
+predicate and respects explicit PostgreSQL plan modes. Both settings expire
+with the count batch.
+
+Set `Database__PreferSerialSourceSpatialCounts=false` to opt out. Setting
+it to `true` leaves the queue condition in effect for lines and polygons.
+`Database__DisableJitForSourceSpatialCounts` controls only the point policy.
 
 See PostgreSQL's [JIT decision documentation](https://www.postgresql.org/docs/17/jit-decision.html)
 and Npgsql's [batch transaction behavior](https://www.npgsql.org/doc/basic-usage.html#batching)

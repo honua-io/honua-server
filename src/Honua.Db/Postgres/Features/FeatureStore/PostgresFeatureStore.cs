@@ -109,6 +109,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
 
     public FeatureProviderCapabilities Capabilities => FeatureProviderCapabilities.ReadWritePostgis;
 
+    internal IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }
     internal bool ForceCustomPlanForPointViewports { get; init; }
     internal ILayerSourceChangeLog? SourceChangeLog { get; init; }
 
@@ -144,6 +145,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             secretReferenceResolver: _secretReferenceResolver,
             resolvedConnectionStringValidator: _resolvedConnectionStringValidator)
         {
+            AdmissionGate = this.AdmissionGate,
             ForceCustomPlanForPointViewports = this.ForceCustomPlanForPointViewports,
             SourceChanges = SourceChangeLog is null ? null : new(SourceChangeLog, binding.StorageLayerId),
         };

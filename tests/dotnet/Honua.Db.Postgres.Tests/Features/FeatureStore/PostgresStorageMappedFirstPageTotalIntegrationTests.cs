@@ -354,9 +354,12 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             table, SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: 4326,
             LayerDiscriminatorColumn: _layerDiscriminator.HasValue ? "id" : null, LayerDiscriminatorValue: _layerDiscriminator,
             ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "True" }),
-        connection: null, connectionEncryptionService: null,
-        preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false)
+        connection: _boundConnection, connectionEncryptionService: null,
+        boundConnectionProvider: _boundProvider,
+        preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false,
+        preferSerialSourceSpatialCounts: _preferSerialSourceSpatialCounts)
         {
+            AdmissionGate = _admissionGate,
             ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports
         };
 }

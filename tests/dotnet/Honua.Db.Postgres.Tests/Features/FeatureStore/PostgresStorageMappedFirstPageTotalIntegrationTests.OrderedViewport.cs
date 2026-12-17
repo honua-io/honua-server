@@ -79,9 +79,16 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertViewportPlansAsync("auto", 1, 0);
     }
 
-    [IntegrationTest]
-    public async Task CountAsync_OrderedViewportSqlError_RestoresPlanModeOnSameBackend()
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CountAsync_OrderedViewportSqlError_RestoresPlanModeOnSameBackend(bool queued)
     {
+        if (queued)
+        {
+            QueueDatabaseRequests();
+        }
+
         _geometryType = MetadataV2GeometryType.Polygon;
         await fixture.ExecuteAsync($"""
             CREATE FUNCTION {_schema}.check_plan() RETURNS bool LANGUAGE plpgsql VOLATILE AS $$
@@ -101,6 +108,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         Func<Task> count = () => reader.CountAsync(1, Viewport(49, 2));
 
         await count.Should().ThrowAsync<PostgresException>().WithMessage("*custom plan probe*");
+        await AssertSessionRestoredAsync();
         (await ReadBackendSettingsAsync()).Should().Be(backend);
         (await reader.CountAsync(1, Viewport(49, 2) with { Limit = null })).Should().Be(150);
     }
@@ -117,9 +125,16 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertViewportPlansAsync("force_generic_plan", 0, 1);
     }
 
-    [IntegrationTest]
-    public async Task QueryAsync_BorrowedTransaction_KeepsCallerPlanMode()
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_BorrowedTransaction_KeepsCallerPlanMode(bool queued)
     {
+        if (queued)
+        {
+            QueueDatabaseRequests();
+        }
+
         await CreateShapesAsync(MetadataV2GeometryType.LineString);
         await PostgresMutationTransaction.ExecuteAsync(_provider, async () =>
         {
@@ -136,9 +151,16 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertNoOrderedViewportPlanAsync();
     }
 
-    [IntegrationTest]
-    public async Task QueryAsync_AmbientTransaction_KeepsCallerPlanMode()
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryAsync_AmbientTransaction_KeepsCallerPlanMode(bool queued)
     {
+        if (queued)
+        {
+            QueueDatabaseRequests();
+        }
+
         await CreateShapesAsync(MetadataV2GeometryType.Polygon);
         using (var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
         {
@@ -209,7 +231,9 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     private async Task AssertNoOrderedViewportPlanAsync() =>
-        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains(OrderedViewportTag, StringComparison.Ordinal));
+        (await PreparedStatementsAsync()).Should().NotContain(sql =>
+            sql.Contains(OrderedViewportTag, StringComparison.Ordinal) ||
+            sql.Contains("honua:serial-ordered-viewport-count", StringComparison.Ordinal));
 
     private async Task CreateShapesAsync(MetadataV2GeometryType geometryType)
     {

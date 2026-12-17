@@ -131,6 +131,7 @@ internal static class ServiceCollectionExtensions
                 resolvedConnectionStringValidator: provider.GetService<Honua.Core.Features.Security.Abstractions.IResolvedConnectionStringValidator>())
             {
                 SourceChangeLog = provider.GetService<ILayerSourceChangeLog>(),
+                AdmissionGate = provider.GetService<IRuntimeTunableAdmissionGate>(),
                 ForceCustomPlanForPointViewports = planner.ForceCustomPlanForPointViewports
             });
 

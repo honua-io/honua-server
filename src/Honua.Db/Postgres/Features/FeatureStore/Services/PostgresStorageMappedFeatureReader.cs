@@ -68,6 +68,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly int? _layerDiscriminatorValue;
     private string? _resolvedBoundConnectionString;
 
+    internal IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }
     internal bool ForceCustomPlanForPointViewports { get; init; }
 
     public PostgresStorageMappedFeatureReader(
