@@ -490,10 +490,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             }
         }
 
+        var geometryField = isManagedStore
+            ? PublishedGeometryField.Planar(geometryColumn)
+            : PublishedGeometryField.ForSource(geometryColumn, tableInfo);
         var fields = WithExactFieldTypes(
             isManagedStore && !request.CreateEditableCopy
                 ? BuildManagedLayerFields(selectedColumns, primaryKeyColumn, geometryColumn, request.FieldDomains)
-                : BuildLayerFields(selectedColumns, primaryKeyColumn!, geometryColumn, request.FieldDomains),
+                : BuildLayerFields(selectedColumns, primaryKeyColumn!, geometryField, request.FieldDomains),
             selectedColumns,
             PublishFieldTypePolicy.ForPublish(request, primaryKeyColumn?.Name));
         var publishedNames = !isManagedStore || request.CreateEditableCopy
