@@ -125,6 +125,23 @@ class CommittedMatrixTests(unittest.TestCase):
     def test_public_page_matches_the_committed_matrix(self):
         self.assertEqual(0, MODULE.main(["render", "--check"]))
 
+    def test_rustgis_geoservices_root_proves_services_directory_row(self):
+        config = MODULE.load_json(MODULE.CONFIG)
+        with tempfile.TemporaryDirectory() as raw:
+            envelopes = (
+                envelope(("desktop-rustgis", "geoservices-root"), "2026-07-20T00:00:00Z",
+                         [("CERT-CONN-01", "pass"), ("CERT-DISC-01", "pass")]),
+                envelope(("desktop-qgis", "vectortileserver"), "2026-07-20T00:00:00Z",
+                         [("CERT-CONN-01", "pass")]),
+            )
+            for index, document in enumerate(envelopes):
+                (Path(raw) / f"{index}.cert.json").write_text(json.dumps(document), encoding="utf-8")
+            matrix = MODULE.build_matrix(config, [Path(raw)], [])
+        directory = next(row for row in matrix["rows"] if row["resource"] == "Services directory")
+        self.assertEqual(("proven", ["RustGIS"]), (directory["status"], directory["provenBy"]))
+        vts = next(row for row in matrix["rows"] if row["resource"] == "VectorTileServer")
+        self.assertEqual(("proven", ["QGIS (PyQGIS)"]), (vts["status"], vts["provenBy"]))
+
 
 if __name__ == "__main__":
     unittest.main()

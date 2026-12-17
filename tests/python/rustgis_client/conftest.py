@@ -38,6 +38,7 @@ CLIENT_ID = "RustGIS"
 #: Common-core IDs each protocol substantiates through the headless engine, with the
 #: protocol version stamped on its envelope.
 PROTOCOL_CASES: dict[str, tuple[str, frozenset[str]]] = {
+    "geoservices-root": ("1.0", frozenset({"CERT-CONN-01", "CERT-DISC-01"})),
     "featureserver": ("1.0", frozenset({
         "CERT-CONN-01", "CERT-AUTH-01", "CERT-AUTH-02",
         "CERT-DISC-01", "CERT-DISC-02", "CERT-SCHM-01", "CERT-SCHM-02",
@@ -154,16 +155,16 @@ def pytest_runtest_makereport(item: pytest.Item, call):
     """Land failures and skips for journeys that never recorded their own outcome."""
     outcome = yield
     report: TestReport = outcome.get_result()
-    marker = item.get_closest_marker("journey")
-    if marker is None or len(marker.args) < 2 or marker.args[0] not in _collectors:
-        return
-    collector = _collectors[marker.args[0]]
-    for case_id in marker.args[1:]:
-        if collector.has_record(case_id):
+    for marker in item.iter_markers("journey"):
+        if len(marker.args) < 2 or marker.args[0] not in _collectors:
             continue
-        if report.failed and report.when in ("setup", "call"):
-            collector.try_record(case_id, "fail", notes=(report.longreprtext or "")[:500])
-        elif report.skipped:
-            collector.try_record(
-                case_id, "skip", notes=str(report.longrepr)[:500] if report.longrepr else ""
-            )
+        collector = _collectors[marker.args[0]]
+        for case_id in marker.args[1:]:
+            if collector.has_record(case_id):
+                continue
+            if report.failed and report.when in ("setup", "call"):
+                collector.try_record(case_id, "fail", notes=(report.longreprtext or "")[:500])
+            elif report.skipped:
+                collector.try_record(
+                    case_id, "skip", notes=str(report.longrepr)[:500] if report.longrepr else ""
+                )

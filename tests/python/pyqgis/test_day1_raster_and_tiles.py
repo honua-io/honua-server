@@ -25,6 +25,11 @@ from .conftest import (
     CertificationEvidenceCollector,
     PyQgisCompatibilityRuntime,
 )
+from .day1_cert_helpers import (
+    RENDER_SIZE_PX,
+    count_non_transparent_pixels,
+    render_with_custom_painter,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.pyqgis]
 
@@ -33,9 +38,6 @@ WMTS_NS = {
     "wmts": "http://www.opengis.net/wmts/1.0",
     "ows": "http://www.opengis.net/ows/1.1",
 }
-RENDER_SIZE_PX = 256
-RGBA_CHANNELS = 4
-ADD_TO_LEGEND = False
 MVT_MAX_ZOOM = 14
 
 
@@ -102,67 +104,6 @@ def _discover_wmts_params(wmts_url: str) -> dict[str, str]:
     return params
 
 
-def _build_map_settings(layer, target_crs_id: str, size: int = RENDER_SIZE_PX):
-    from qgis.core import (
-        QgsCoordinateReferenceSystem,
-        QgsCoordinateTransform,
-        QgsMapSettings,
-        QgsProject,
-    )
-    from qgis.PyQt.QtCore import QSize
-
-    project = QgsProject.instance()
-    target_crs = QgsCoordinateReferenceSystem(target_crs_id)
-    extent = layer.extent()
-    if layer.crs().isValid() and layer.crs() != target_crs:
-        xform = QgsCoordinateTransform(layer.crs(), target_crs, project)
-        extent = xform.transformBoundingBox(extent)
-    settings = QgsMapSettings()
-    settings.setDestinationCrs(target_crs)
-    settings.setLayers([layer])
-    settings.setOutputSize(QSize(size, size))
-    settings.setExtent(extent)
-    return settings
-
-
-def _render_with_custom_painter(layer, target_crs_id: str = "EPSG:4326"):
-    from qgis.core import QgsMapRendererCustomPainterJob, QgsProject
-    from qgis.PyQt.QtCore import Qt
-    from qgis.PyQt.QtGui import QImage, QPainter
-
-    project = QgsProject.instance()
-    project.addMapLayer(layer, ADD_TO_LEGEND)
-    try:
-        settings = _build_map_settings(layer, target_crs_id)
-        image = QImage(RENDER_SIZE_PX, RENDER_SIZE_PX, QImage.Format_ARGB32_Premultiplied)
-        image.fill(Qt.transparent)
-        painter = QPainter(image)
-        try:
-            job = QgsMapRendererCustomPainterJob(settings, painter)
-            job.start()
-            job.waitForFinished()
-            assert not job.errors(), f"Render job reported errors: {job.errors()}"
-        finally:
-            painter.end()
-        return image
-    finally:
-        project.takeMapLayer(layer)
-
-
-def _count_non_transparent_pixels(image) -> int:
-    from qgis.PyQt.QtGui import QImage
-
-    rgba = image.convertToFormat(QImage.Format_RGBA8888)
-    width, height = rgba.width(), rgba.height()
-    drawn = 0
-    for y in range(height):
-        scan_line = rgba.constScanLine(y)
-        scan_line.setsize(width * RGBA_CHANNELS)
-        row = bytes(scan_line)
-        drawn += sum(1 for alpha in row[3::RGBA_CHANNELS] if alpha > 0)
-    return drawn
-
-
 @pytest.mark.cert("CERT-RNDR-01")
 @pytest.mark.cert_protocol("wms")
 def test_wms_raster_layer_loads_and_renders(
@@ -187,8 +128,8 @@ def test_wms_raster_layer_loads_and_renders(
     assert layer.isValid(), f"WMS layer failed to load ({uri}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "WMS layer extent is empty."
 
-    image = _render_with_custom_painter(layer, "EPSG:4326")
-    drawn = _count_non_transparent_pixels(image)
+    image = render_with_custom_painter(layer, "EPSG:4326")
+    drawn = count_non_transparent_pixels(image)
     assert drawn > 0, "WMS render via QgsMapRendererCustomPainterJob produced a blank image."
 
     wms_evidence.record(
@@ -227,7 +168,7 @@ def test_wmts_raster_layer_loads_and_renders(
     assert layer.isValid(), f"WMTS layer failed to load ({uri}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "WMTS layer extent is empty."
 
-    image = _render_with_custom_painter(layer, params["crs"])
+    image = render_with_custom_painter(layer, params["crs"])
     assert not image.isNull(), "WMTS render produced a null QImage."
     assert (image.width(), image.height()) == (RENDER_SIZE_PX, RENDER_SIZE_PX)
 
@@ -239,6 +180,58 @@ def test_wmts_raster_layer_loads_and_renders(
     )
 
 
+def _make_mapserver_layer(map_url: str, layer_id: str, name: str = "honua_map_service_day1"):
+    from qgis.core import QgsRasterLayer
+
+    uri = f"crs='EPSG:3857' format='PNG32' layer='{layer_id}' url='{map_url}'"
+    return QgsRasterLayer(uri, name, "arcgismapserver")
+
+
+def _load_vector_tile_server_layer(base_url: str, service_id: str, name: str):
+    from qgis.core import QgsDataSourceUri, QgsVectorTileLayer
+
+    vts_url = f"{base_url}/rest/services/{service_id}/VectorTileServer"
+    meta_resp = httpx.get(f"{vts_url}?f=json", timeout=30.0)
+    assert meta_resp.status_code == HTTPStatus.OK, f"VectorTileServer metadata -> {meta_resp.status_code}"
+    meta_body = meta_resp.json()
+    assert "error" not in meta_body, f"VectorTileServer metadata returned error: {meta_body}"
+
+    ds_uri = QgsDataSourceUri()
+    ds_uri.setParam("type", "xyz")
+    ds_uri.setParam("serviceType", "arcgis")
+    ds_uri.setParam("url", vts_url)
+    uri = bytes(ds_uri.encodedUri()).decode()
+    layer = QgsVectorTileLayer(uri, name)
+    assert layer.isValid(), f"VectorTileServer layer invalid: {layer.error().message()}"
+    assert not layer.extent().isEmpty(), "VectorTileServer layer extent is empty."
+    assert layer.sourceMinZoom() >= 0
+    assert layer.sourceMaxZoom() >= layer.sourceMinZoom()
+    return layer
+
+
+@pytest.mark.cert("CERT-DISC-01")
+@pytest.mark.cert_protocol("mapserver")
+def test_map_service_layer_discovery_reports_extent_and_crs(
+    qgis_app,
+    pyqgis_runtime: PyQgisCompatibilityRuntime,
+    mapserver_evidence: CertificationEvidenceCollector,
+) -> None:
+    """QGIS's GSR map-service provider discovers layer extent and valid CRS."""
+    started = time.monotonic()
+    map_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/MapServer"
+    layer = _make_mapserver_layer(map_url, pyqgis_runtime.collection_id, "honua_map_service_disc")
+    assert layer.isValid(), f"MapServer layer failed to load ({map_url}): {layer.error().message()}"
+    assert not layer.extent().isEmpty(), "MapServer layer extent is empty."
+    assert layer.crs().isValid(), "MapServer layer CRS is invalid."
+
+    mapserver_evidence.record(
+        "CERT-DISC-01",
+        "pass",
+        duration_ms=int((time.monotonic() - started) * 1000),
+        notes=f"MapServer layer {pyqgis_runtime.collection_id} loaded with CRS {layer.crs().authid()}.",
+    )
+
+
 @pytest.mark.cert("CERT-RNDR-01")
 @pytest.mark.cert_protocol("mapserver")
 def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
@@ -247,18 +240,14 @@ def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
     mapserver_evidence: CertificationEvidenceCollector,
 ) -> None:
     """QGIS's stock GSR map-service provider loads a Honua MapServer layer and draws it."""
-    from qgis.core import QgsRasterLayer
-
     started = time.monotonic()
     map_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/MapServer"
-    uri = f"crs='EPSG:3857' format='PNG32' layer='{pyqgis_runtime.collection_id}' url='{map_url}'"
-
-    layer = QgsRasterLayer(uri, "honua_map_service_day1", "arcgismapserver")
-    assert layer.isValid(), f"MapServer layer failed to load ({uri}): {layer.error().message()}"
+    layer = _make_mapserver_layer(map_url, pyqgis_runtime.collection_id)
+    assert layer.isValid(), f"MapServer layer failed to load ({map_url}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "MapServer layer extent is empty."
 
-    image = _render_with_custom_painter(layer, "EPSG:3857")
-    drawn = _count_non_transparent_pixels(image)
+    image = render_with_custom_painter(layer, "EPSG:3857")
+    drawn = count_non_transparent_pixels(image)
     assert drawn > 0, "MapServer export through the GSR map provider produced a blank image."
 
     mapserver_evidence.record(
@@ -278,31 +267,37 @@ def test_vector_tile_server_layer_loads_metadata_and_zoom_bounds(
     mvt_evidence: CertificationEvidenceCollector,
 ) -> None:
     """QgsVectorTileLayer loads Honua VectorTileServer with valid zoom bounds."""
-    from qgis.core import QgsDataSourceUri, QgsVectorTileLayer
-
     started = time.monotonic()
-    vts_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/VectorTileServer"
-    meta_resp = httpx.get(f"{vts_url}?f=json", timeout=30.0)
-    assert meta_resp.status_code == HTTPStatus.OK, f"VectorTileServer metadata -> {meta_resp.status_code}"
-    meta_body = meta_resp.json()
-    assert "error" not in meta_body, f"VectorTileServer metadata returned error: {meta_body}"
-
-    ds_uri = QgsDataSourceUri()
-    ds_uri.setParam("type", "xyz")
-    ds_uri.setParam("serviceType", "arcgis")
-    ds_uri.setParam("url", vts_url)
-    uri = bytes(ds_uri.encodedUri()).decode()
-    layer = QgsVectorTileLayer(uri, "honua_vts_day1")
-    assert layer.isValid(), f"VectorTileServer layer invalid: {layer.error().message()}"
-    assert not layer.extent().isEmpty(), "VectorTileServer layer extent is empty."
-    assert layer.sourceMinZoom() >= 0
-    assert layer.sourceMaxZoom() >= layer.sourceMinZoom()
+    layer = _load_vector_tile_server_layer(
+        pyqgis_runtime.base_url, pyqgis_runtime.service_id, "honua_vts_day1"
+    )
 
     mvt_evidence.record(
         "CERT-CONN-01",
         "pass",
         duration_ms=int((time.monotonic() - started) * 1000),
         notes=f"VectorTileServer loaded (zoom {layer.sourceMinZoom()}..{layer.sourceMaxZoom()}).",
+    )
+
+
+@pytest.mark.cert("CERT-CONN-01")
+@pytest.mark.cert_protocol("vectortileserver")
+def test_vector_tile_server_proves_gsr_vectortileserver(
+    qgis_app,
+    pyqgis_runtime: PyQgisCompatibilityRuntime,
+    vectortileserver_evidence: CertificationEvidenceCollector,
+) -> None:
+    """QgsVectorTileLayer loads Honua GSR VectorTileServer and records vectortileserver evidence."""
+    started = time.monotonic()
+    layer = _load_vector_tile_server_layer(
+        pyqgis_runtime.base_url, pyqgis_runtime.service_id, "honua_vts_gsr"
+    )
+
+    vectortileserver_evidence.record(
+        "CERT-CONN-01",
+        "pass",
+        duration_ms=int((time.monotonic() - started) * 1000),
+        notes=f"GSR VectorTileServer loaded (zoom {layer.sourceMinZoom()}..{layer.sourceMaxZoom()}).",
     )
 
 

@@ -40,6 +40,7 @@ from .day1_cert_helpers import (  # noqa: F401
     mapserver_evidence,
     mvt_evidence,
     resolve_protocol_collector,
+    vectortileserver_evidence,
     wms_evidence,
     wmts_evidence,
     write_extra_envelopes,
