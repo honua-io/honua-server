@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
@@ -32,8 +33,10 @@ internal static class ImportExportTileOperationsRegistration
 {
     public static IServiceCollection AddHonuaImportExportAndTileOperations(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
+        var includeAdminBackgroundLoops = (surfacePlane ?? ServerSurfacePlaneSelection.All).IncludesAdmin;
         // Universal progress store backs every import/export/tile-operation job manager below.
         // A host with no system database (a unit-level host) keeps progress in its own memory.
         services.AddPostgresSharedState(configuration);
@@ -69,7 +72,8 @@ internal static class ImportExportTileOperationsRegistration
         });
         services.AddSingleton<IDistributedImportJobManager>(sp => sp.GetRequiredService<GeoservicesImportJobManager>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobExecutor, GeoservicesImportJobExecutor>());
-        var hostPollingLoops = ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration);
+        var hostPollingLoops = includeAdminBackgroundLoops
+            && ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration);
 
         // Footprint-driven batch import orchestration. The orchestrator
         // composes the per-layer Geoservices import pipeline into an ordered,
@@ -153,7 +157,7 @@ internal static class ImportExportTileOperationsRegistration
         // on-prem), keeping that path byte-for-byte unchanged.
         services.TryAddSingleton<TileCacheExpiryHostedService>();
         services.AddSingleton<IScheduledTickHandler, TileCacheExpiryScheduledTickHandler>();
-        if (ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration))
+        if (includeAdminBackgroundLoops && ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration))
         {
             services.AddHostedService(sp => sp.GetRequiredService<TileCacheExpiryHostedService>());
         }

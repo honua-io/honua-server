@@ -1038,7 +1038,8 @@ internal sealed class CapabilityManifestService(
 #else
                 ProtocolTransport("stac", "stac", contractVersion: StacContract.Version),
 #endif
-                Transport("tiles", supported: true, available: true),
+                Transport("tiles", supported: true, available: options.SurfacePlane.IncludesPublic,
+                    reasonCode: options.SurfacePlane.IncludesPublic ? null : CapabilityReasonCodes.DisabledByConfiguration),
 #if HONUA_EXCLUDE_GRPC
                 Transport("grpc", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
@@ -1058,7 +1059,8 @@ internal sealed class CapabilityManifestService(
                 Transport("mcp", supported: true, available: mcpTransportEnabled,
                     reasonCode: mcpTransportEnabled ? null : CapabilityReasonCodes.DisabledByConfiguration),
 #endif
-                Transport("qgis", supported: true, available: true),
+                Transport("qgis", supported: true, available: options.SurfacePlane.IncludesPublic,
+                    reasonCode: options.SurfacePlane.IncludesPublic ? null : CapabilityReasonCodes.DisabledByConfiguration),
                 Transport("mtls", supported: true, available: mtlsAvailable,
                     mtlsAvailable ? null : Core.Features.Capabilities.CapabilityReasonCodes.ExperimentalDisabled)
             ]

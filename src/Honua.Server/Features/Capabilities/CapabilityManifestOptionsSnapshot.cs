@@ -93,6 +93,8 @@ internal sealed class CapabilityManifestOptionsSnapshot
         };
     }
 
+    public ServerSurfacePlaneSelection SurfacePlane { get; private set; } = ServerSurfacePlaneSelection.All;
+
     public IReadOnlySet<string> EnabledProtocolModules { get; private set; } =
         Honua.Infrastructure.Hosting.ProtocolProfile.CompiledModules;
 
@@ -101,8 +103,14 @@ internal sealed class CapabilityManifestOptionsSnapshot
     internal void ApplyRuntimeProtocols(IConfiguration configuration, McpOptions? mcpOptions)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        EnabledProtocolModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
-        McpEnabled = mcpOptions?.Enabled ?? McpOptions.IsEnabled(configuration);
+        SurfacePlane = ServerSurfacePlaneSelection.Resolve(configuration);
+        var resolvedModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
+        EnabledProtocolModules = SurfacePlane.IncludesPublic
+            ? resolvedModules
+            : resolvedModules
+                .Where(static module => module is "mcp" or "grpc")
+                .ToHashSet(StringComparer.Ordinal);
+        McpEnabled = SurfacePlane.IncludesAdmin && (mcpOptions?.Enabled ?? McpOptions.IsEnabled(configuration));
     }
 
     public bool IsProtocolModuleEnabled(string module) => EnabledProtocolModules.Contains(module);
