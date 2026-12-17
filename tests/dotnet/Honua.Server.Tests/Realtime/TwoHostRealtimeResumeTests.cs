@@ -49,6 +49,7 @@ public sealed class TwoHostRealtimeResumeTests
     [IntegrationTheory]
     [InlineData(TaskStopMode.Graceful)]
     [InlineData(TaskStopMode.MidStream)]
+    [Operation(Operations.TestInfrastructure)]
     public async Task CollabOps_AfterTaskBStops_ResumeFromCursorOnTaskA_ReplaysRemainingWithoutLoss(
         TaskStopMode stopMode)
     {

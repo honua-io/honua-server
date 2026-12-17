@@ -54,6 +54,7 @@ public sealed class TwoTaskCollaborationTests
     }
 
     [IntegrationTest(Timeout = 240000)]
+    [Operation(Operations.TestInfrastructure)]
     public async Task Presence_EnqueuedOnTaskA_ReachesSubscriberOnTaskB_WithinTarget()
     {
         using var cts = new CancellationTokenSource(TestTimeout);

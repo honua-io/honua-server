@@ -27,6 +27,7 @@ public sealed class RealtimeBackpressureTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(90);
 
     [IntegrationTest(Timeout = 240000)]
+    [Operation(Operations.TestInfrastructure)]
     public async Task SlowConsumer_IsClosedAndResumesWithoutLoss()
     {
         using var cts = new CancellationTokenSource(TestTimeout);

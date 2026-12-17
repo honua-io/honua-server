@@ -159,8 +159,8 @@ internal sealed class TwoHostPair : IAsyncDisposable
         if (setup.Profile == TwoHostProfile.SecurityTriggers)
         {
             merged["HONUA_DEV_AUTH"] = "false";
-            merged["Realtime:SecurityBackstopInterval"] = "00:05:00";
-            merged["FeatureStreaming:SubscriberPolicyRefreshInterval"] = "00:05:00";
+            merged["Realtime:SecurityBackstopInterval"] = "00:00:30";
+            merged["FeatureStreaming:SubscriberPolicyRefreshInterval"] = "00:00:30";
         }
         else if (setup.Profile == TwoHostProfile.SensorThings)
         {

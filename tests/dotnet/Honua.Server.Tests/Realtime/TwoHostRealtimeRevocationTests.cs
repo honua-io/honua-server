@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Realtime;
 
 // Cross-host event-driven revocation acceptance tests: RBAC permission revocation, dynamic
 // policy tightening, and credential sign-out on task A propagate via PostgreSQL security triggers
-// to filter or close an active stream on task B within 1 second (with the backstop set to 5 minutes).
+// to filter or close an active stream on task B within 1 second (with the backstop set to 30 seconds).
 [Collection("Database")]
 [Protocol(TestProtocols.Streaming)]
 [Operation(Operations.SecurityTesting)]
