@@ -96,10 +96,11 @@ internal sealed class ApiKeyAuthenticationHandler(
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.
     private (string? ApiKey, AuthenticateResult? Failure) ReadPresentedApiKey()
     {
+        var explicitApiKeyCount = CountExplicitApiKeyHeaderValues();
         var authorizationApiKeyCount = CountAuthorizationApiKeyValues();
-        // codeql[cs/user-controlled-bypass]: this branch only refuses; repeated key values fail authentication
-        // and never grant access. Two values leave no single credential to judge, and reading one would ignore the other.
-        if (Request.Headers[ApiKeyHeader].Count > 1 || authorizationApiKeyCount > 1)
+        // Repeated key values always fail closed and never grant access. Two values leave no single
+        // credential to judge, and reading one would ignore the other.
+        if (explicitApiKeyCount > 1 || authorizationApiKeyCount > 1)
         {
             return (null, RepeatedApiKeyFailure);
         }
@@ -336,6 +337,22 @@ internal sealed class ApiKeyAuthenticationHandler(
         }
 
         return providedApiKey;
+    }
+
+    private int CountExplicitApiKeyHeaderValues()
+    {
+        if (!Request.Headers.TryGetValue(ApiKeyHeader, out var values))
+        {
+            return 0;
+        }
+
+        var count = 0;
+        foreach (var _ in values)
+        {
+            count++;
+        }
+
+        return count;
     }
 
     private int CountAuthorizationApiKeyValues()

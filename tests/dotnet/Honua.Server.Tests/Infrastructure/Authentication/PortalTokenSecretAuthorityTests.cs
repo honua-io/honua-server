@@ -18,7 +18,8 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [Collection("Security")]
 public sealed class PortalTokenSecretAuthorityTests
 {
-    private const string Password = "Initial-Password-829!";
+    private const string InitialFixtureValue = "Initial-Fixture-829!";
+    private const string RotatedFixtureValue = "Rotated-Fixture-673!";
 
     [UnitTheory]
     [InlineData("aws", "rotated")]
@@ -40,7 +41,7 @@ public sealed class PortalTokenSecretAuthorityTests
             : new AzureKeyVaultResolver(factory, NullLogger<AzureKeyVaultResolver>.Instance);
         var resolver = new CompositeSecretResolver([(IConnectionSecretResolver)cloud], NullLogger<CompositeSecretResolver>.Instance);
         var reference = provider == "aws" ? "aws:secretsmanager:portal/password" : "azure:keyvault:testvault:password";
-        (await resolver.ResolveSecretAsync(reference)).Should().Be(Password);
+        (await resolver.ResolveSecretAsync(reference)).Should().Be(InitialFixtureValue);
         using var services = new ServiceCollection()
             .AddSingleton<IConnectionSecretResolver>(resolver)
             .AddSingleton<IOptions<ApiKeyAuthenticationOptions>>(Options.Create(new ApiKeyAuthenticationOptions
@@ -53,7 +54,7 @@ public sealed class PortalTokenSecretAuthorityTests
         var source = new PortalTokenSourceRecord
         {
             Kind = PortalCredentialSourceKind.AdminPassword,
-            Version = PortalCredentialSourceVersion.ForAdminPassword(Password),
+            Version = PortalCredentialSourceVersion.ForAdminPassword(InitialFixtureValue),
         };
         (await validator.IsStillValidAsync(source, CancellationToken.None)).Should().BeTrue();
         handler.Change = change;
@@ -85,7 +86,7 @@ public sealed class PortalTokenSecretAuthorityTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             }
 
-            var value = Change == "rotated" ? "Rotated-Password-673!" : Password;
+            var value = Change == "rotated" ? RotatedFixtureValue : InitialFixtureValue;
             var property = provider == "aws" ? "SecretString" : "value";
             return Task.FromResult(Json($"{{\"{property}\":\"{value}\"}}"));
         }

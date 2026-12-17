@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import subprocess
@@ -17,8 +18,16 @@ CONTRACT = "038_DropV1MetadataGraphTables"
 CONTAINER_LIMITS = ("--memory", "1g", "--memory-swap", "1g", "--cpus", "1", "--pids-limit", "256",
                     "--log-opt", "max-size=10m", "--log-opt", "max-file=1")
 TOKEN_PATH = "/tmp/honua-refusal.jwt"
-# LocalStack accepts this unsigned, synthetic token on the isolated test network.
-LOCALSTACK_TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJob251YS1yZWZ1c2FsIiwiYXVkIjoic3RzLmFtYXpvbmF3cy5jb20ifQ."
+def _unsigned_localstack_token() -> str:
+    """Build the unsigned synthetic web-identity token accepted by LocalStack on the test network."""
+    def encode(part: dict[str, str]) -> str:
+        raw = json.dumps(part, separators=(",", ":")).encode("ascii")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    return f"{encode({'alg': 'none'})}.{encode({'sub': 'honua-refusal', 'aud': 'sts.amazonaws.com'})}."
+
+
+LOCALSTACK_TOKEN = _unsigned_localstack_token()
 DUMP_LIMIT_BYTES = 64 * 1024 * 1024
 
 

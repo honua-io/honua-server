@@ -671,6 +671,7 @@ jobs:
           set -euo pipefail
           python3 scripts/security/test-existing-image-scan.py
           python3 scripts/security/test-release-images.py
+          python3 scripts/security/test-merge-sarif.py
           python3 scripts/security/test-bind-platform-image.py
           node --test scripts/security/private-findings.test.js
           python3 scripts/security/release_images.py inventory-validate
@@ -696,6 +697,7 @@ jobs:
         run: |
           python3 scripts/security/test-existing-image-scan.py
           python3 scripts/security/test-release-images.py
+          python3 scripts/security/test-merge-sarif.py
           python3 scripts/security/test-bind-platform-image.py
           node --test scripts/security/private-findings.test.js
       - name: Read supported release digests
@@ -720,7 +722,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      security-events: write
     env:
       SCAN_IMAGE: ${{ matrix.image }}
       SCAN_PLATFORM: ${{ matrix.platform }}
@@ -778,16 +779,10 @@ jobs:
           image-ref: ${{ env.RESOLVED_IMAGE }}
           scanners: vuln
           format: sarif
-          output: release-image.sarif
+          output: release-image-${{ matrix.key }}.sarif
           ignore-unfixed: false
           trivyignores: ${{ runner.temp }}/release-image-empty.trivyignore
           exit-code: '0'
-      - name: Upload release image SARIF to GitHub Code Scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        if: always() && hashFiles('release-image.sarif') != ''
-        with:
-          sarif_file: release-image.sarif
-          category: trivy-release-${{ matrix.key }}
       - name: Bind inventory and classify findings
         run: |
           set -euo pipefail
@@ -804,9 +799,50 @@ jobs:
             requested-manifest.json
             release-image.openvex.json
             release-image-trivy.json
+            release-image-${{ matrix.key }}.sarif
             ${{ matrix.key }}-verdict.json
           if-no-files-found: warn
           retention-days: 30
+
+  supported-release-image-sarif:
+    needs: [supported-release-inventory, supported-release-image-scan]
+    if: ${{ always() && !cancelled() && github.event_name != 'pull_request' && needs.supported-release-inventory.result == 'success' && needs.supported-release-inventory.outputs.count != '0' }}
+    name: Upload release image SARIF
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download release scan SARIF artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-image-security-*
+          path: release-sarif
+        continue-on-error: true
+      - name: Merge per-platform release SARIF documents
+        run: |
+          set -euo pipefail
+          mkdir -p release-sarif
+          for arch in amd64 arm64; do
+            python3 scripts/security/merge_sarif.py \
+              --input-dir release-sarif \
+              --pattern "release-image-*-${arch}-*.sarif" \
+              --output "release-image-${arch}.sarif"
+          done
+      - name: Upload amd64 release image SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('release-image-amd64.sarif') != ''
+        with:
+          sarif_file: release-image-amd64.sarif
+          category: trivy-release-amd64
+      - name: Upload arm64 release image SARIF to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: always() && hashFiles('release-image-arm64.sarif') != ''
+        with:
+          sarif_file: release-image-arm64.sarif
+          category: trivy-release-arm64
 
   supported-release-image-report:
     needs: [supported-release-inventory, supported-release-image-scan]

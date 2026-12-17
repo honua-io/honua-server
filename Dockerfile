@@ -25,6 +25,7 @@ FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
 ARG HONUA_STORE_PROFILE
 ARG HONUA_INCLUDE_SQLSERVER
 WORKDIR /src
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY docker/runtime/cut-rootfs*.sh docker/runtime/apt-update-retry.sh docker/runtime/
 # The security pocket indexes Chisel reads (archive for amd64, ports for arm64) are part of
 # the cut's cache key, so a registry-cached cut is redone when Ubuntu publishes a security update.
