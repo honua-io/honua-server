@@ -140,13 +140,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             var options = new FeatureReadOpenOptions(
                 FeatureReadPagingMode.FirstPageWithTotal, FeatureReadPlanMode.AllowSerial, connection);
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
-            using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+            using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
             var total = session.MatchedTotal.GetValueOrDefault();
             if (!IsExactFirstPage(query, rows.Count, total))
             {
                 return null;
             }
 
+            ReportOmittedGeometries(session.OmittedGeometryCount, query);
             return rows.Count == 0
                 ? QueryResult<Feature>.Empty()
                 : QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), rows.Count < total);

@@ -1327,6 +1327,13 @@
       "unit": "{fallback}",
       "series": ["honua_gp_gpu_fallback_to_cpu_total"],
       "source": "src/Honua.Geoprocessing/Core/Features/Geoprocessing/GpuTelemetry.cs"
+    },
+    {
+      "instrument": "honua.features.geometry_omitted",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_features_geometry_omitted_total"],
+      "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/FeatureGeometryOmissionMetrics.cs"
     }
   ]
 }

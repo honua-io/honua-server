@@ -39,6 +39,16 @@ internal static class FiniteGeometrySql
     public static string IsInsideGeographicRange(string column)
         => $"ST_XMin({column}) >= -180 AND ST_XMax({column}) <= 180 AND ST_YMin({column}) >= -90 AND ST_YMax({column}) <= 90";
 
+    public const string OmittedByteaSentinel = "''::bytea";
+
+    public const string OmittedPointSentinel = "'(NaN,NaN)'::pg_catalog.point";
+
     public static string NullUnless(string condition, string expression)
         => $"CASE WHEN {condition} THEN {expression} END";
+
+    public static string OmittedPointUnless(string column, string condition, string expression)
+        => $"CASE WHEN {condition} THEN {expression} WHEN {column} IS NOT NULL THEN {OmittedPointSentinel} END";
+
+    public static string CoalesceOmittedSentinel(string column, string encodedExpression, string sentinel)
+        => $"COALESCE({encodedExpression}, CASE WHEN {column} IS NOT NULL THEN {sentinel} END)";
 }

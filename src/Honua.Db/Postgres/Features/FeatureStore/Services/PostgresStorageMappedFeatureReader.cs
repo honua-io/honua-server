@@ -201,9 +201,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         CancellationToken cancellationToken)
     {
         var probe = query.NearestNeighborCountExceedsLimit();
-        var nearestItems = await ExecuteFeatureQueryAsync(
-            probe ? query with { Limit = query.Limit + 1 } : query,
-            cancellationToken).ConfigureAwait(false);
+        var nearestItems = probe
+            ? await ExecuteFeatureQueryWithMaxServedAsync(query with { Limit = query.Limit + 1 }, query.Limit!.Value, cancellationToken).ConfigureAwait(false)
+            : await ExecuteFeatureQueryAsync(query, cancellationToken).ConfigureAwait(false);
         var hasMoreNearest = probe && nearestItems.Length > query.Limit;
         if (hasMoreNearest)
         {
@@ -544,7 +544,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             query,
             new FeatureReadOpenOptions(FeatureReadPagingMode.ProbeNextPage, FeatureReadPlanMode.AllowSerial),
             cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, query.Limit.Value, cancellationToken).ConfigureAwait(false);
+        ReportOmittedGeometries(session.OmittedGeometryCount, query);
         if (rows.Count == 0)
         {
             return PagedQueryResult<Feature>.Empty();
@@ -567,22 +568,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
-        var rowContext = new MappedFeatureRowContext
+        var rowContext = CreateRowContext(session);
+        var omittedGeometryCount = 0L;
+        try
         {
-            NativeAttributes = session.NativeAttributes,
-            AttributesReader = new FeatureAttributeReadContext(_jsonFields),
-            DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
-            IsDistinctRow = session.ReadsDistinctRows
-        };
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            yield return ReadFeature(reader, rowContext);
-        }
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var row = ReadFeatureRow(reader, rowContext);
+                if (row.GeometryOmitted)
+                {
+                    omittedGeometryCount++;
+                }
 
-        await session.DisposeQueryAsync().ConfigureAwait(false);
-        if (budget is not null)
+                yield return row.Feature;
+            }
+
+            await session.DisposeQueryAsync().ConfigureAwait(false);
+            if (budget is not null)
+            {
+                await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
         {
-            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
+            ReportOmittedGeometries(omittedGeometryCount, query);
         }
     }
 
@@ -628,31 +637,35 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 FeatureReadPlanMode.AllowSerial,
                 BorrowedConnection: borrowedConnection),
             cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
+        ReportOmittedGeometries(session.OmittedGeometryCount, query);
         return rows.ToImmutable(rows.Count);
     }
 
     private async Task<PooledFeatureBuffer> ReadFeatureRowsAsync(
         FeatureReadSession session,
+        int? maxServedRows,
         CancellationToken cancellationToken)
     {
         var rows = new PooledFeatureBuffer();
+        var omittedGeometryCount = 0L;
         try
         {
             var reader = session.Reader!;
-            var rowContext = new MappedFeatureRowContext
-            {
-                NativeAttributes = session.NativeAttributes,
-                AttributesReader = new FeatureAttributeReadContext(_jsonFields),
-                DistanceOrdinal = ResolveDistanceOrdinal(reader, session.NativeAttributes),
-                IsDistinctRow = session.ReadsDistinctRows
-            };
+            var rowContext = CreateRowContext(session);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 ReadMatchedTotal(session, reader);
-                rows.Add(ReadFeature(reader, rowContext));
+                var row = ReadFeatureRow(reader, rowContext);
+                if (row.GeometryOmitted && (!maxServedRows.HasValue || rows.Count < maxServedRows.Value))
+                {
+                    omittedGeometryCount++;
+                }
+
+                rows.Add(row.Feature);
             }
 
+            session.OmittedGeometryCount = omittedGeometryCount;
             return rows;
         }
         catch
@@ -709,7 +722,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var readGeometry = !query.ExcludeGeometry || query.IncludeReadStateToken;
         return !readGeometry || _geometryColumn == null
             ? "NULL::bytea"
-            : $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})";
+            : FiniteGeometrySql.CoalesceOmittedSentinel(
+                _geometryColumn,
+                $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})",
+                FiniteGeometrySql.OmittedByteaSentinel);
     }
 
     private void AppendFeatureProjection(SqlBuilder sql, FeatureQuery query, FeatureSelectProjection projection)
@@ -768,33 +784,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private string BuildGeometryExpression(FeatureQuery query)
         => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
 
-    private string BuildPointGeometryExpression(FeatureQuery query)
-        => BuildGeometryExpression(query, FiniteGeometrySql.IsFinitePoint);
-
     private string BuildGeometryExpression(FeatureQuery query, Func<string, string> isFinite)
-    {
-        if (_geometryColumn == null)
-        {
-            return "NULL";
-        }
-
-        var column = $"{_geometryColumn}::geometry";
-        var outputSrid = query.OutputSrid ?? _advertisedSrid;
-        var projectsGeographicStorage = GeographicSridClassifier.IsGeographicSrid(_storageSrid)
-            && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
-            && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
-        var condition = isFinite(column);
-        if (projectsGeographicStorage)
-        {
-            condition += " AND " + FiniteGeometrySql.IsInsideGeographicRange(column);
-        }
-
-        // The Mercator clamp reads its input for each ordinate and shape. Guard the whole projection once.
-        var geometryExpression = outputSrid == _storageSrid
-            ? column
-            : DatumTransformSql.BuildTransformExpression(column, outputSrid, query.OutputDatumTransformation, _storageSrid);
-        return FiniteGeometrySql.NullUnless(condition, geometryExpression);
-    }
+        => TryBuildGeometryGuardParts(query, isFinite) is { } parts
+            ? FiniteGeometrySql.NullUnless(parts.Condition, parts.Expression)
+            : "NULL";
 
     private string BuildAttributesJsonbExpression(FeatureQuery query, SqlBuilder sql)
     {
@@ -1894,9 +1887,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
+        => ReadFeatureRow(reader, context).Feature;
+
+    private FeatureRowRead ReadFeatureRow(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
         var id = ReadKey(reader);
-        var geometry = reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1);
+        var geometry = ReadGeometryBytes(reader, 1);
         var attributesDictionary = _dictionaryPool.Get();
 
         try
@@ -1925,7 +1921,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                     : reader.GetFieldValue<double>(resolvedDistanceOrdinal);
             }
 
-            return Feature.Create(id, geometry, attributesDictionary.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase));
+            return new FeatureRowRead { Feature = Feature.Create(id, geometry.Bytes, attributesDictionary.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)), GeometryOmitted = geometry.Omitted };
         }
         finally
         {
