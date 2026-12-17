@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Core.Features.Infrastructure.Monitoring;
 
+public readonly record struct GeometryOmissionReport(string? LayerId, long OmittedCount, int OutputSrid);
+
 // Share the canonical "Honua" meter name with HonuaTelemetry and HonuaCacheMetrics so one
 // OpenTelemetry exporter selector collects the omitted-geometry counter without depending on
 // Honua.ServiceDefaults. Omitting the OTel unit keeps the Prometheus series name stable.
@@ -26,17 +28,17 @@ public static partial class FeatureGeometryOmissionMetrics
         unit: null,
         "Total features served without geometry because stored ordinates were non-finite or could not be projected.");
 
-    public static void RecordOmitted(ILogger logger, string? layerId, long omittedCount, int outputSrid)
+    public static void RecordOmitted(ILogger logger, GeometryOmissionReport report)
     {
         ArgumentNullException.ThrowIfNull(logger);
-        if (omittedCount <= 0)
+        if (report.OmittedCount <= 0)
         {
             return;
         }
 
-        var normalizedLayerId = NormalizeLayerId(layerId);
-        Omitted.Add(omittedCount, new KeyValuePair<string, object?>(LayerIdTag, normalizedLayerId));
-        LogGeometriesOmitted(logger, omittedCount, normalizedLayerId, outputSrid);
+        var normalizedLayerId = NormalizeLayerId(report.LayerId);
+        Omitted.Add(report.OmittedCount, new KeyValuePair<string, object?>(LayerIdTag, normalizedLayerId));
+        LogGeometriesOmitted(logger, report.OmittedCount, normalizedLayerId, report.OutputSrid);
     }
 
     private static string NormalizeLayerId(string? layerId)

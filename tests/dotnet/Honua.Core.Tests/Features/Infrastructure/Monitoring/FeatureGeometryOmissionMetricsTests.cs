@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace Honua.Core.Tests.Features.Infrastructure.Monitoring;
 
@@ -17,15 +18,19 @@ public sealed class FeatureGeometryOmissionMetricsTests
         var layerId = $"layer-{Guid.NewGuid():N}";
         var recorded = new List<(long Value, string? LayerId)>();
         using var listener = CreateListener(layerId, recorded);
-        var logger = new CapturingLogger();
+        var logger = CreateEnabledLogger();
 
-        FeatureGeometryOmissionMetrics.RecordOmitted(logger, layerId, omittedCount: 3, outputSrid: 3857);
+        FeatureGeometryOmissionMetrics.RecordOmitted(logger, new GeometryOmissionReport(layerId, OmittedCount: 3, OutputSrid: 3857));
 
         recorded.Should().ContainSingle().Which.Should().Be((3L, layerId));
-        var entry = logger.Entries.Should().ContainSingle().Subject;
-        entry.Level.Should().Be(LogLevel.Warning);
-        entry.EventId.Id.Should().Be(7146);
-        entry.Message.Should().Contain("3").And.Contain(layerId).And.Contain("3857");
+        logger.Received(1).Log(
+            LogLevel.Warning,
+            Arg.Is<EventId>(id => id.Id == 7146),
+            Arg.Is<object>(state => state.ToString()!.Contains("3 feature(s)", StringComparison.Ordinal)
+                && state.ToString()!.Contains(layerId, StringComparison.Ordinal)
+                && state.ToString()!.Contains("3857", StringComparison.Ordinal)),
+            null,
+            Arg.Any<Func<object, Exception?, string>>());
     }
 
     [UnitTest]
@@ -34,13 +39,13 @@ public sealed class FeatureGeometryOmissionMetricsTests
         var layerId = $"layer-{Guid.NewGuid():N}";
         var recorded = new List<(long Value, string? LayerId)>();
         using var listener = CreateListener(layerId, recorded);
-        var logger = new CapturingLogger();
+        var logger = CreateEnabledLogger();
 
-        FeatureGeometryOmissionMetrics.RecordOmitted(logger, layerId, omittedCount: 0, outputSrid: 4326);
-        FeatureGeometryOmissionMetrics.RecordOmitted(logger, layerId, omittedCount: -1, outputSrid: 4326);
+        FeatureGeometryOmissionMetrics.RecordOmitted(logger, new GeometryOmissionReport(layerId, OmittedCount: 0, OutputSrid: 4326));
+        FeatureGeometryOmissionMetrics.RecordOmitted(logger, new GeometryOmissionReport(layerId, OmittedCount: -1, OutputSrid: 4326));
 
         recorded.Should().BeEmpty();
-        logger.Entries.Should().BeEmpty();
+        logger.DidNotReceiveWithAnyArgs().Log(default, default, default(object)!, default, default!);
     }
 
     [UnitTest]
@@ -48,14 +53,24 @@ public sealed class FeatureGeometryOmissionMetricsTests
     {
         var recorded = new List<(long Value, string? LayerId)>();
         using var listener = CreateListener("unknown", recorded);
-        var logger = new CapturingLogger();
+        var logger = CreateEnabledLogger();
 
-        FeatureGeometryOmissionMetrics.RecordOmitted(logger, "   ", omittedCount: 1, outputSrid: 4326);
+        FeatureGeometryOmissionMetrics.RecordOmitted(logger, new GeometryOmissionReport("   ", OmittedCount: 1, OutputSrid: 4326));
 
         recorded.Should().Contain(entry => entry.Value == 1L && entry.LayerId == "unknown");
-        var log = logger.Entries.Should().ContainSingle().Subject;
-        log.Level.Should().Be(LogLevel.Warning);
-        log.Message.Should().Contain("unknown");
+        logger.Received(1).Log(
+            LogLevel.Warning,
+            Arg.Is<EventId>(id => id.Id == 7146),
+            Arg.Is<object>(state => state.ToString()!.Contains("unknown", StringComparison.Ordinal)),
+            null,
+            Arg.Any<Func<object, Exception?, string>>());
+    }
+
+    private static ILogger CreateEnabledLogger()
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
     }
 
     private static MeterListener CreateListener(string expectedLayerId, List<(long Value, string? LayerId)> recorded)
@@ -93,24 +108,5 @@ public sealed class FeatureGeometryOmissionMetricsTests
         });
         listener.Start();
         return listener;
-    }
-
-    private sealed class CapturingLogger : ILogger
-    {
-        public List<(LogLevel Level, EventId EventId, string Message)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            Entries.Add((logLevel, eventId, formatter(state, exception)));
-        }
     }
 }

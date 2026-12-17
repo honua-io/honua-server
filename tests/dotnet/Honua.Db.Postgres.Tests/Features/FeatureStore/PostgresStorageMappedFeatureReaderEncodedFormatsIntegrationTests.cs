@@ -597,9 +597,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         bool legacyPrimaryIdLast = false,
         bool semanticPrimaryId = false,
         IReadOnlyDictionary<string, string>? providerOptions = null,
-        MetadataV2ObjectDisplay? display = null,
-        Microsoft.Extensions.Logging.ILogger? logger = null,
-        string? resourceId = null)
+        MetadataV2ObjectDisplay? display = null)
     {
         var schemaFields = new List<MetadataV2Field>
         {
@@ -622,7 +620,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
         var resource = new MetadataV2Object
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = resourceId ?? "res-cities", Name = "Cities" },
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-cities", Name = "Cities" },
             Type = MetadataV2ObjectType.FeatureDataset,
             Display = display,
             Spatial = new MetadataV2ObjectSpatial
@@ -656,7 +654,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             mapping,
             connection: null,
             connectionEncryptionService: null,
-            logger: logger,
             preferSerialBoundedSpatialReads: preferSerialPlan);
     }
 

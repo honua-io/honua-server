@@ -46,8 +46,8 @@ internal static class FiniteGeometrySql
     public static string NullUnless(string condition, string expression)
         => $"CASE WHEN {condition} THEN {expression} END";
 
-    public static string SentinelUnless(string column, string condition, string expression, string sentinel)
-        => $"CASE WHEN {condition} THEN {expression} WHEN {column} IS NOT NULL THEN {sentinel} END";
+    public static string OmittedPointUnless(string column, string condition, string expression)
+        => $"CASE WHEN {condition} THEN {expression} WHEN {column} IS NOT NULL THEN {OmittedPointSentinel} END";
 
     public static string CoalesceOmittedSentinel(string column, string encodedExpression, string sentinel)
         => $"COALESCE({encodedExpression}, CASE WHEN {column} IS NOT NULL THEN {sentinel} END)";

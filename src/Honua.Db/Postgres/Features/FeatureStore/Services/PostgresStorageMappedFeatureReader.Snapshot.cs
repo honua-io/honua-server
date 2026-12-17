@@ -27,6 +27,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public required int Attributes { get; init; }
     }
 
+    private readonly record struct ManagedSnapshotReadContext(
+        ManagedSnapshotOrdinals Ordinals,
+        FeatureAttributeReadContext AttributesReader);
+
     private string BuildReadStateProjection(FeatureSelectProjection projection)
         => projection == FeatureSelectProjection.ManagedSnapshot
             ? $", ST_AsBinary(\"geometry\"::geometry) AS __honua_snapshot_geometry, {ValidateAndQuoteIdentifier(_mapping.AttributesColumn!)} AS __honua_snapshot_attributes"
@@ -46,9 +50,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return null;
         }
 
-        var feature = ReadManagedSnapshotFeature(reader, ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.Uncached, out var geometryOmitted);
-        ReportOmittedGeometries(geometryOmitted ? 1 : 0, query);
-        return feature;
+        var row = ReadManagedSnapshotFeature(reader, new ManagedSnapshotReadContext(ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.Uncached));
+        ReportOmittedGeometries(row.GeometryOmitted ? 1 : 0, query);
+        return row.Feature;
     }
 
     private async Task<QueryResult<Feature>> QueryManagedSnapshotsAsync(
@@ -63,17 +67,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         await using (var command = CreateReadCommand(connection, sql))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
-            var ordinals = ResolveSnapshotOrdinals(reader);
-            var attributesReader = new FeatureAttributeReadContext(_jsonFields);
+            var snapshotContext = new ManagedSnapshotReadContext(ResolveSnapshotOrdinals(reader), new FeatureAttributeReadContext(_jsonFields));
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                var feature = ReadManagedSnapshotFeature(reader, ordinals, attributesReader, out var geometryOmitted);
-                if (geometryOmitted && (!hasLimit || items.Count < query.Limit!.Value))
+                var row = ReadManagedSnapshotFeature(reader, snapshotContext);
+                if (row.GeometryOmitted && (!hasLimit || items.Count < query.Limit!.Value))
                 {
                     omittedGeometryCount++;
                 }
 
-                items.Add(feature);
+                items.Add(row.Feature);
             }
         }
 
@@ -125,31 +128,29 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         Attributes = reader.GetOrdinal("__honua_snapshot_attributes")
     };
 
-    private Feature ReadManagedSnapshotFeature(
-        NpgsqlDataReader reader,
-        ManagedSnapshotOrdinals ordinals,
-        FeatureAttributeReadContext attributesReader,
-        out bool geometryOmitted)
+    private FeatureRowRead ReadManagedSnapshotFeature(NpgsqlDataReader reader, ManagedSnapshotReadContext context)
     {
         // The displayed schema projection can add nulls or hide stored fields. Only
         // the original row from this same authorized snapshot can match the writer.
-        var visible = ReadFeature(reader, new MappedFeatureRowContext { AttributesReader = attributesReader }, out geometryOmitted);
+        var visibleRow = ReadFeature(reader, new MappedFeatureRowContext { AttributesReader = context.AttributesReader });
+        var visible = visibleRow.Feature;
         var attributes = _dictionaryPool.Get();
         try
         {
-            if (!reader.IsDBNull(ordinals.Attributes))
+            if (!reader.IsDBNull(context.Ordinals.Attributes))
             {
-                FeatureAttributeJsonReader.ReadInto(reader.GetString(ordinals.Attributes), attributes);
+                FeatureAttributeJsonReader.ReadInto(reader.GetString(context.Ordinals.Attributes), attributes);
             }
 
             attributes[FieldNames.ObjectId] = visible.Id;
-            var rawGeometry = reader.IsDBNull(ordinals.Geometry) ? null : reader.GetFieldValue<byte[]>(ordinals.Geometry);
+            var rawGeometry = reader.IsDBNull(context.Ordinals.Geometry) ? null : reader.GetFieldValue<byte[]>(context.Ordinals.Geometry);
             var raw = Feature.Create(visible.Id, rawGeometry, attributes.ToImmutableDictionary());
-            return visible with
+            var snapshot = visible with
             {
                 ReadStateToken = FeatureStateToken.Compute(raw),
                 EditValidationAttributes = raw.Attributes
             };
+            return new FeatureRowRead { Feature = snapshot, GeometryOmitted = visibleRow.GeometryOmitted };
         }
         finally
         {

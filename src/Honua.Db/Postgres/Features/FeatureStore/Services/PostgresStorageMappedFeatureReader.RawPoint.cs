@@ -42,17 +42,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                 throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
             }
 
-            return await ReadRawPointRowsAsync(scoped, query, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
+            return await ReadRawPointRowsAsync(scoped, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        return await ReadRawPointRowsAsync(ownedReader.Reader, query, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
+        return await ReadRawPointRowsAsync(ownedReader.Reader, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
     }
 
     private enum RawAttributeFormat { Text, Utf8 }
 
-    private readonly record struct RawPointPage(int Limit, RawAttributeFormat Format)
+    private readonly record struct RawPointRowRead
+    {
+        public required RawGeoServicesFeature Feature { get; init; }
+
+        public bool GeometryOmitted { get; init; }
+    }
+
+    private readonly record struct RawPointPage(int Limit, RawAttributeFormat Format, int OutputSrid)
     {
         private const int MaxInitialCapacity = 1024;
         private const int UnboundedInitialCapacity = 16;
@@ -63,7 +70,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
     }
 
     // A multiplexed connection is bound to a physical session only after the reader opens.
-    private static RawPointPage GetRawPointPage(FeatureQuery query, NpgsqlConnection connection)
+    private RawPointPage GetRawPointPage(FeatureQuery query, NpgsqlConnection connection)
     {
         // Only opt in on UTF-8 connections. A text client using another encoding
         // still needs Npgsql to decode each value before JSON serialization.
@@ -73,11 +80,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             connection.PostgresParameters.TryGetValue("client_encoding", out var encoding) &&
             string.Equals(encoding, "UTF8", StringComparison.OrdinalIgnoreCase)
                 ? RawAttributeFormat.Utf8
-                : RawAttributeFormat.Text);
+                : RawAttributeFormat.Text,
+            query.OutputSrid ?? _advertisedSrid);
     }
 
     private async Task<PagedQueryResult<RawGeoServicesFeature>> ReadRawPointRowsAsync(
-        NpgsqlDataReader reader, FeatureQuery query, RawPointPage page, CancellationToken cancellationToken)
+        NpgsqlDataReader reader, RawPointPage page, CancellationToken cancellationToken)
     {
         var features = ImmutableArray.CreateBuilder<RawGeoServicesFeature>(page.InitialCapacity);
         var hasMoreResults = false;
@@ -85,14 +93,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             // Decode the probe as well so a missing source key still raises schema drift.
-            var point = ReadRawPoint(reader, page.Format, out var geometryOmitted);
+            var row = ReadRawPoint(reader, page.Format);
             if (features.Count == page.Limit)
             {
                 hasMoreResults = true;
                 continue;
             }
 
-            if (geometryOmitted)
+            if (row.GeometryOmitted)
             {
                 omittedGeometryCount++;
             }
@@ -103,10 +111,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                 features.Capacity = (int)Math.Min(page.Limit, 2L * features.Count);
             }
 
-            features.Add(point);
+            features.Add(row.Feature);
         }
 
-        ReportOmittedGeometries(omittedGeometryCount, query);
+        ReportOmittedGeometries(omittedGeometryCount, page.OutputSrid);
         return PagedQueryResult<RawGeoServicesFeature>.Create(features.DrainToImmutable(), hasMoreResults);
     }
 
@@ -125,7 +133,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // checks and optional coordinate transformation once per returned point.
         var coordinates = pointGuard is not { } guard
             ? "NULL::pg_catalog.point"
-            : $"CASE WHEN {isPointCondition} THEN {FiniteGeometrySql.SentinelUnless(guard.Column, guard.Condition, $"({guard.Expression})::pg_catalog.point", FiniteGeometrySql.OmittedPointSentinel)} END";
+            : $"CASE WHEN {isPointCondition} THEN {FiniteGeometrySql.OmittedPointUnless(guard.Column, guard.Condition, $"({guard.Expression})::pg_catalog.point")} END";
 
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT {_primaryKeyColumn}::bigint AS objectid,
@@ -289,7 +297,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader, RawAttributeFormat format, out bool geometryOmitted)
+    private RawPointRowRead ReadRawPoint(NpgsqlDataReader reader, RawAttributeFormat format)
     {
         var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
@@ -308,17 +316,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         }
 
         NpgsqlTypes.NpgsqlPoint? point = reader.IsDBNull(3) ? null : reader.GetFieldValue<NpgsqlTypes.NpgsqlPoint>(3);
+        var geometryOmitted = false;
         if (point is { } candidate && (!double.IsFinite(candidate.X) || !double.IsFinite(candidate.Y)))
         {
             point = null;
             geometryOmitted = true;
         }
-        else
-        {
-            geometryOmitted = false;
-        }
 
-        return new RawGeoServicesFeature
+        var feature = new RawGeoServicesFeature
         {
             Id = id,
             PublicIdJson = publicIdJson,
@@ -327,5 +332,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             X = point?.X,
             Y = point?.Y
         };
+        return new RawPointRowRead { Feature = feature, GeometryOmitted = geometryOmitted };
     }
 }
