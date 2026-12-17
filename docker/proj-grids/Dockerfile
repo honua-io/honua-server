@@ -4,7 +4,7 @@
 # Default Compose database image. Grid downloads happen only at build time.
 # The default base is Honua's Compose database image (docker/compose-postgres).
 # The standalone diagnostic composition (compose.yml) supplies its own PostGIS base.
-ARG BASE_IMAGE=ghcr.io/honua-io/honua-server@sha256:b9c7992c3cba4bc3925e2c879e71febab46029b8afb448336874caa5324cc718
+ARG BASE_IMAGE=ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS grid-downloads
 
 COPY grids.txt fetch-grids.sh /tmp/proj-grids/

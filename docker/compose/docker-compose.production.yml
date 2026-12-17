@@ -43,7 +43,7 @@ services:
           memory: 2g
 
   postgres:
-    image: ghcr.io/honua-io/honua-server@sha256:b9c7992c3cba4bc3925e2c879e71febab46029b8afb448336874caa5324cc718
+    image: ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822
     environment:
       POSTGRES_DB: honua
       POSTGRES_USER: honua
