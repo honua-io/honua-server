@@ -20,7 +20,8 @@ HEAVY_JOBS = {
 }
 HOSTED_JOBS = {
     "pr-template-check", "pr-readiness", "supersede-trailing-runs", "changes", "targeted-shards",
-    "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "test-all",
+    "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "js-integration-tests",
+    "maplibre-compat", "test-all",
     "merge-queue-gate", "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
 }
 REUSABLE_JOBS = {
@@ -31,8 +32,7 @@ REUSABLE_JOBS = {
 }
 PRODUCER_RUNNER = "${{ fromJSON(needs.producer-runner.outputs.runner || '\"ubuntu-latest\"') }}"
 PINNED_JOBS = {
-    "worker-gdal-tests", "python-integration-tests", "js-integration-tests",
-    "maplibre-compat",
+    "worker-gdal-tests", "python-integration-tests",
 }
 
 

@@ -21,7 +21,12 @@ namespace Honua.Infrastructure.Authentication;
 
 public static partial class OidcAuthenticationExtensions
 {
-    private static readonly string[] GoogleIssuers = { "https://accounts.google.com" };
+    private sealed class EmptyRuntimeProviderSource : IOidcRuntimeProviderSource
+    {
+        public static readonly EmptyRuntimeProviderSource Instance = new();
+
+        public IReadOnlyList<OidcRuntimeProvider> Current { get; } = [];
+    }
 
     internal static readonly string[] AsymmetricJwtAlgorithms =
     [
@@ -480,199 +485,24 @@ public static partial class OidcAuthenticationExtensions
             // legacy map above does not preserve short OIDC claim names such as `amr` here.
             options.MapInboundClaims = false;
 
-            // Configure token validation parameters
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidateIssuer = oidcOptions.TokenValidation.ValidateIssuer,
-                ValidateAudience = oidcOptions.TokenValidation.ValidateAudience,
-                ValidateLifetime = oidcOptions.TokenValidation.ValidateLifetime,
-                ValidateIssuerSigningKey = oidcOptions.TokenValidation.ValidateIssuerSigningKey,
-                ClockSkew = oidcOptions.TokenValidation.ClockSkew,
-                NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
-                RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
-                ValidAlgorithms = ResolveAllowedJwtAlgorithms(staticSigningKey),
-            };
+            // Configure token validation parameters from the shared factory so JWT Bearer
+            // and OIDC verifier paths enforce identical issuer/audience pairing semantics.
+            var validationParameters = OidcTokenValidationParametersFactory.Build(
+                oidcOptions,
+                EmptyRuntimeProviderSource.Instance).Parameters;
+            validationParameters.ValidAlgorithms = ResolveAllowedJwtAlgorithms(staticSigningKey);
 
-            // Set valid issuers based on configured providers
-            var validIssuers = new HashSet<string>(StringComparer.Ordinal);
-
-            if (oidcOptions.AzureAd?.IsValid == true)
+            // For multiple issuers, enforce issuer validation against ValidIssuers.
+            if (validationParameters.ValidIssuers is ICollection<string> { Count: > 1 })
             {
-                var tenantId = oidcOptions.AzureAd.TenantId!;
-                var azureIssuer = $"{oidcOptions.AzureAd.Instance}{tenantId}/v2.0";
-                validIssuers.Add(azureIssuer);
-                validIssuers.Add($"https://sts.windows.net/{tenantId}/");
+                validationParameters.ValidateIssuer = true;
             }
 
-            if (oidcOptions.Google?.IsValid == true)
-            {
-                validIssuers.Add("https://accounts.google.com");
-            }
+            options.TokenValidationParameters = validationParameters;
 
-            if (oidcOptions.Generic?.IsValid == true && !string.IsNullOrEmpty(oidcOptions.Generic.Authority))
-            {
-                validIssuers.Add(oidcOptions.Generic.Authority);
-            }
-
-            if (oidcOptions.Okta?.IsValid == true)
-            {
-                validIssuers.Add(oidcOptions.Okta.GetAuthority());
-            }
-
-            if (oidcOptions.Auth0?.IsValid == true)
-            {
-                validIssuers.Add(oidcOptions.Auth0.GetAuthority());
-            }
-
-            if (oidcOptions.TokenValidation.ValidIssuers.Length > 0)
-            {
-                foreach (var issuer in oidcOptions.TokenValidation.ValidIssuers)
-                {
-                    validIssuers.Add(issuer);
-                }
-            }
-
-            options.TokenValidationParameters.ValidIssuers = validIssuers.ToArray();
-
-            // Set valid audiences
-            var validAudiences = new HashSet<string>(StringComparer.Ordinal);
-
-            // Per-issuer audience map. Without this, ValidIssuers and ValidAudiences are
-            // merged into flat sets and a token whose iss belongs to provider A but whose
-            // aud is provider B's client id would validate (cross-issuer/audience pairing).
-            // The AudienceValidator wired below uses this map to enforce that a token's
-            // audience matches the audience(s) configured for its (already validated) issuer.
-            var audiencesByIssuer = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-
-            void MapIssuerAudiences(IEnumerable<string> issuers, IEnumerable<string> audiences)
-            {
-                foreach (var issuer in issuers)
-                {
-                    if (string.IsNullOrWhiteSpace(issuer))
-                    {
-                        continue;
-                    }
-
-                    if (!audiencesByIssuer.TryGetValue(issuer, out var set))
-                    {
-                        set = new HashSet<string>(StringComparer.Ordinal);
-                        audiencesByIssuer[issuer] = set;
-                    }
-
-                    foreach (var audience in audiences.Where(audience => !string.IsNullOrWhiteSpace(audience)))
-                    {
-                        set.Add(audience);
-                    }
-                }
-            }
-
-            if (oidcOptions.AzureAd?.IsValid == true)
-            {
-                var clientId = oidcOptions.AzureAd.ClientId!;
-                var azureAudiences = new[] { clientId, $"api://{clientId}" };
-                validAudiences.Add(clientId);
-                validAudiences.Add($"api://{clientId}");
-
-                var tenantId = oidcOptions.AzureAd.TenantId!;
-                MapIssuerAudiences(
-                    new[]
-                    {
-                        $"{oidcOptions.AzureAd.Instance}{tenantId}/v2.0",
-                        $"https://sts.windows.net/{tenantId}/"
-                    },
-                    azureAudiences);
-            }
-
-            if (oidcOptions.Google?.IsValid == true)
-            {
-                validAudiences.Add(oidcOptions.Google.ClientId!);
-                MapIssuerAudiences(GoogleIssuers, new[] { oidcOptions.Google.ClientId! });
-            }
-
-            if (oidcOptions.Generic?.IsValid == true)
-            {
-                validAudiences.Add(oidcOptions.Generic.ClientId!);
-                if (!string.IsNullOrEmpty(oidcOptions.Generic.Authority))
-                {
-                    MapIssuerAudiences(new[] { oidcOptions.Generic.Authority! }, new[] { oidcOptions.Generic.ClientId! });
-                }
-            }
-
-            if (oidcOptions.Okta?.IsValid == true)
-            {
-                validAudiences.Add(oidcOptions.Okta.ClientId!);
-                MapIssuerAudiences(new[] { oidcOptions.Okta.GetAuthority() }, new[] { oidcOptions.Okta.ClientId! });
-            }
-
-            if (oidcOptions.Auth0?.IsValid == true)
-            {
-                var auth0Audiences = new List<string> { oidcOptions.Auth0.ClientId! };
-                validAudiences.Add(oidcOptions.Auth0.ClientId!);
-                if (!string.IsNullOrWhiteSpace(oidcOptions.Auth0.Audience))
-                {
-                    validAudiences.Add(oidcOptions.Auth0.Audience);
-                    auth0Audiences.Add(oidcOptions.Auth0.Audience);
-                }
-
-                MapIssuerAudiences(new[] { oidcOptions.Auth0.GetAuthority() }, auth0Audiences);
-            }
-
-            if (oidcOptions.TokenValidation.ValidAudiences.Length > 0)
-            {
-                foreach (var audience in oidcOptions.TokenValidation.ValidAudiences)
-                {
-                    validAudiences.Add(audience);
-                }
-            }
-
-            options.TokenValidationParameters.ValidAudiences = validAudiences.ToArray();
-
-            // Enforce per-issuer -> audience pairing across multiple providers. The
-            // validator only runs after issuer validation, so securityToken.Issuer is the
-            // validated issuer. Issuers that have an explicit per-provider audience mapping
-            // are restricted to those audiences; issuers without a mapping (e.g. supplied
-            // only via TokenValidation.ValidIssuers, which carries no pairing metadata)
-            // fall back to the merged ValidAudiences set so existing setups keep working.
-            if (oidcOptions.TokenValidation.ValidateAudience && audiencesByIssuer.Count > 0)
-            {
-                var pairing = audiencesByIssuer;
-                options.TokenValidationParameters.AudienceValidator = (audiences, securityToken, validationParameters) =>
-                {
-                    if (OidcTokenValidationParametersFactory.AcceptClientIdAudience(oidcOptions, securityToken))
-                    {
-                        return true;
-                    }
-
-                    var issuer = securityToken?.Issuer;
-                    if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(issuer, out var allowedForIssuer))
-                    {
-                        return audiences is not null && audiences.Any(allowedForIssuer.Contains);
-                    }
-
-                    // Unknown/unpaired issuer: fall back to the merged audience set to
-                    // preserve prior behavior for config-supplied ValidIssuers.
-                    var fallback = validationParameters.ValidAudiences;
-                    return audiences is not null && fallback is not null &&
-                        audiences.Any(audience =>
-                            fallback.Any(valid => string.Equals(valid, audience, StringComparison.Ordinal)));
-                };
-            }
-
-            if (!string.IsNullOrWhiteSpace(staticSigningKey))
-            {
-                options.TokenValidationParameters.IssuerSigningKey =
-                    new SymmetricSecurityKey(Encoding.UTF8.GetBytes(staticSigningKey));
-            }
-            else if (discoveryAuthorities.Count == 1)
+            if (string.IsNullOrWhiteSpace(staticSigningKey) && discoveryAuthorities.Count == 1)
             {
                 options.Authority = discoveryAuthorities[0].Authority;
-            }
-
-            // For multiple issuers, we need to disable automatic issuer validation
-            // and handle it via ValidIssuers instead
-            if (validIssuers.Count > 1)
-            {
-                options.TokenValidationParameters.ValidateIssuer = true;
             }
 
             options.RequireHttpsMetadata = oidcOptions.RequireHttps;
@@ -1104,6 +934,14 @@ public static partial class OidcAuthenticationExtensions
         Unavailable
     }
 
+    private static TokenValidationParameters CreateOpenIdConnectTokenValidationParameters(
+        OidcAuthenticationOptions oidcOptions) =>
+        new()
+        {
+            NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
+            RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
+        };
+
     private static void ConfigureAzureAdAuthentication(
         AuthenticationBuilder builder,
         AzureAdProviderOptions azureAdOptions,
@@ -1122,11 +960,7 @@ public static partial class OidcAuthenticationExtensions
             options.GetClaimsFromUserInfoEndpoint = true;
             options.RequireHttpsMetadata = oidcOptions.RequireHttps;
 
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
-                RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
-            };
+            options.TokenValidationParameters = CreateOpenIdConnectTokenValidationParameters(oidcOptions);
 
             foreach (var scope in azureAdOptions.Scopes)
             {
@@ -1170,11 +1004,7 @@ public static partial class OidcAuthenticationExtensions
             options.GetClaimsFromUserInfoEndpoint = true;
             options.RequireHttpsMetadata = oidcOptions.RequireHttps;
 
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
-                RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
-            };
+            options.TokenValidationParameters = CreateOpenIdConnectTokenValidationParameters(oidcOptions);
 
             foreach (var scope in googleOptions.Scopes)
             {
@@ -1220,11 +1050,7 @@ public static partial class OidcAuthenticationExtensions
             options.GetClaimsFromUserInfoEndpoint = genericOptions.GetClaimsFromUserInfoEndpoint;
             options.RequireHttpsMetadata = oidcOptions.RequireHttps;
 
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
-                RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
-            };
+            options.TokenValidationParameters = CreateOpenIdConnectTokenValidationParameters(oidcOptions);
 
             foreach (var scope in genericOptions.Scopes)
             {
@@ -1269,11 +1095,7 @@ public static partial class OidcAuthenticationExtensions
             options.GetClaimsFromUserInfoEndpoint = true;
             options.RequireHttpsMetadata = oidcOptions.RequireHttps;
 
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
-                RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
-            };
+            options.TokenValidationParameters = CreateOpenIdConnectTokenValidationParameters(oidcOptions);
 
             foreach (var scope in oktaOptions.Scopes)
             {
@@ -1323,11 +1145,7 @@ public static partial class OidcAuthenticationExtensions
             options.GetClaimsFromUserInfoEndpoint = true;
             options.RequireHttpsMetadata = oidcOptions.RequireHttps;
 
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                NameClaimType = oidcOptions.ClaimsMapping.NameClaimType,
-                RoleClaimType = oidcOptions.ClaimsMapping.RoleClaimType,
-            };
+            options.TokenValidationParameters = CreateOpenIdConnectTokenValidationParameters(oidcOptions);
 
             foreach (var scope in auth0Options.Scopes)
             {

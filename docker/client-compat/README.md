@@ -15,7 +15,7 @@ prove that real clients can consume the server.
 |------|-------|--------------------|
 | `gdal` | `ghcr.io/osgeo/gdal:ubuntu-small-latest` | OGC API Features, WFS 2.0 |
 | `pyqgis` | `qgis/qgis:ltr` | OGC API Features, WFS 2.0 |
-| `openlayers` | `mcr.microsoft.com/playwright:v1.59.1-noble` | OGC API Features, OGC API Maps, OGC API Tiles, WFS, WMS, WMTS |
+| `openlayers` | `mcr.microsoft.com/playwright:v1.66.0-noble` | OGC API Features, OGC API Maps, OGC API Tiles, WFS, WMS, WMTS |
 | `cesium` | `mcr.microsoft.com/playwright:v1.59.1-noble` | WMS, WMTS, OGC API Tiles, OGC API Maps |
 | `geoservices-rest-stub` | `python:3.12-slim` | GeoServices REST FeatureServer / MapServer (REST stub) |
 | `rustgis` | `python:3.12-slim` + `rustgis` from PyPI | RustGIS desktop client, headless: GSR FeatureServer, MapServer, ImageServer, VectorTileServer and token access; WMS (with GetFeatureInfo), WMTS, WFS 2.0, OGC API Features and Tiles, STAC, PMTiles and COG by address |
