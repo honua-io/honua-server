@@ -29,10 +29,10 @@
       "category": "ControlPlane",
       "edition": "Community",
       "status": null,
-      "entryCount": 421,
-      "provingTestCount": 2210,
+      "entryCount": 419,
+      "provingTestCount": 2207,
       "maturity": {
-        "implemented": 419,
+        "implemented": 417,
         "experimental": 2
       },
       "noSurface": null,
