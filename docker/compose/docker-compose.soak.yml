@@ -13,6 +13,9 @@ name: honua-capacity-soak
 services:
   postgres:
     image: postgis/postgis:16-3.4
+    # Docker's default 64 MB /dev/shm exhausts POSIX dynamic shared memory under parallel
+    # queries across 170 virtual users.
+    shm_size: 1gb
     environment:
       POSTGRES_DB: ${SOAK_DB_NAME:-honua_soak}
       POSTGRES_USER: ${SOAK_DB_USER:-honua}
