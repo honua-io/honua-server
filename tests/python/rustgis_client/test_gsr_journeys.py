@@ -85,6 +85,22 @@ def fixture_layer(session: rustgis.Session, feature_service_url: str) -> rustgis
     return add_feature_layer(session, feature_service_url, FIXTURE_LAYER)
 
 
+# --- Services directory ------------------------------------------------------------------
+
+
+@pytest.mark.journey("geoservices-root", "CERT-CONN-01", "CERT-DISC-01")
+def test_services_directory_catalog_lists_seeded_gsr_services(session, services_url, evidence):
+    with journey(evidence("geoservices-root"), "CERT-CONN-01", services_url) as measured:
+        listing = session.run("service.layers", url=services_url)
+        names = layers_named(listing)
+        assert f"{canonical_fixture.SERVICE_ID}/FeatureServer" in names
+        measured["measured_count"] = listing["count"]
+    with journey(evidence("geoservices-root"), "CERT-DISC-01", services_url) as measured:
+        assert f"{canonical_fixture.SERVICE_ID}/MapServer" in names
+        assert f"{canonical_fixture.SERVICE_ID}/VectorTileServer" in names
+        measured["measured_count"] = listing["count"]
+
+
 # --- FeatureServer -----------------------------------------------------------------------
 
 

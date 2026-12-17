@@ -38,6 +38,7 @@ CLIENT_ID = "RustGIS"
 #: Common-core IDs each protocol substantiates through the headless engine, with the
 #: protocol version stamped on its envelope.
 PROTOCOL_CASES: dict[str, tuple[str, frozenset[str]]] = {
+    "geoservices-root": ("1.0", frozenset({"CERT-CONN-01", "CERT-DISC-01"})),
     "featureserver": ("1.0", frozenset({
         "CERT-CONN-01", "CERT-AUTH-01", "CERT-AUTH-02",
         "CERT-DISC-01", "CERT-DISC-02", "CERT-SCHM-01", "CERT-SCHM-02",

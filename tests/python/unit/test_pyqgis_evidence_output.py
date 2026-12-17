@@ -55,17 +55,20 @@ def test_day1_protocol_collectors_write_envelopes_and_route_markers(tmp_path, mo
     )
     extra = {
         protocol: lane.CertificationEvidenceCollector(runtime, "3.44", protocol)
-        for protocol in ("wms", "wmts", "mvt", "featureserver")
+        for protocol in ("wms", "wmts", "mvt", "featureserver", "mapserver", "vectortileserver")
     }
     extra["wms"].record("CERT-RNDR-01", "pass", measured_count=42)
     extra["featureserver"].record("CERT-EDIT-01", "fail", notes="edit failed")
+    extra["mapserver"].record("CERT-DISC-01", "pass", notes="map discovered")
+    extra["vectortileserver"].record("CERT-CONN-01", "pass", notes="vts loaded")
     monkeypatch.setattr(helpers, "_extra_evidence", extra)
 
-    fake_item = SimpleNamespace(
-        fspath="tests/python/pyqgis/test_day1_raster_and_tiles.py",
-        get_closest_marker=lambda name: SimpleNamespace(args=("wms",)) if name == "cert_protocol" else None,
-    )
-    assert lane._collector_for_item(fake_item) is extra["wms"]
+    for protocol, collector in (("wms", extra["wms"]), ("vectortileserver", extra["vectortileserver"])):
+        item = SimpleNamespace(
+            fspath="tests/python/pyqgis/test_day1_raster_and_tiles.py",
+            get_closest_marker=lambda name, p=protocol: SimpleNamespace(args=(p,)) if name == "cert_protocol" else None,
+        )
+        assert lane._collector_for_item(item) is collector
 
     base = [lane.CertificationEvidenceCollector(runtime, "3.44", p) for p in ("ogc-features", "wfs", "cog")]
     teardown = lane._write_cert_evidence.__wrapped__(*base)
@@ -75,6 +78,8 @@ def test_day1_protocol_collectors_write_envelopes_and_route_markers(tmp_path, mo
 
     receipts = sorted(tmp_path.glob("*-desktop-qgis-*.cert.json"))
     by_protocol = {json.loads(r.read_text())["protocol"]: json.loads(r.read_text()) for r in receipts}
-    assert set(by_protocol) == {"wms", "featureserver"}
+    assert set(by_protocol) == {"wms", "featureserver", "mapserver", "vectortileserver"}
     assert by_protocol["wms"]["summary"]["passed"] == 1
     assert by_protocol["featureserver"]["summary"]["failed"] == 1
+    assert by_protocol["mapserver"]["summary"]["passed"] == 1
+    assert by_protocol["vectortileserver"]["summary"]["passed"] == 1

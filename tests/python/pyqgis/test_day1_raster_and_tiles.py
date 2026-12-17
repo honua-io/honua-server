@@ -239,6 +239,58 @@ def test_wmts_raster_layer_loads_and_renders(
     )
 
 
+def _make_mapserver_layer(map_url: str, layer_id: str, name: str = "honua_map_service_day1"):
+    from qgis.core import QgsRasterLayer
+
+    uri = f"crs='EPSG:3857' format='PNG32' layer='{layer_id}' url='{map_url}'"
+    return QgsRasterLayer(uri, name, "arcgismapserver")
+
+
+def _load_vector_tile_server_layer(base_url: str, service_id: str, name: str):
+    from qgis.core import QgsDataSourceUri, QgsVectorTileLayer
+
+    vts_url = f"{base_url}/rest/services/{service_id}/VectorTileServer"
+    meta_resp = httpx.get(f"{vts_url}?f=json", timeout=30.0)
+    assert meta_resp.status_code == HTTPStatus.OK, f"VectorTileServer metadata -> {meta_resp.status_code}"
+    meta_body = meta_resp.json()
+    assert "error" not in meta_body, f"VectorTileServer metadata returned error: {meta_body}"
+
+    ds_uri = QgsDataSourceUri()
+    ds_uri.setParam("type", "xyz")
+    ds_uri.setParam("serviceType", "arcgis")
+    ds_uri.setParam("url", vts_url)
+    uri = bytes(ds_uri.encodedUri()).decode()
+    layer = QgsVectorTileLayer(uri, name)
+    assert layer.isValid(), f"VectorTileServer layer invalid: {layer.error().message()}"
+    assert not layer.extent().isEmpty(), "VectorTileServer layer extent is empty."
+    assert layer.sourceMinZoom() >= 0
+    assert layer.sourceMaxZoom() >= layer.sourceMinZoom()
+    return layer
+
+
+@pytest.mark.cert("CERT-DISC-01")
+@pytest.mark.cert_protocol("mapserver")
+def test_map_service_layer_discovery_reports_extent_and_crs(
+    qgis_app,
+    pyqgis_runtime: PyQgisCompatibilityRuntime,
+    mapserver_evidence: CertificationEvidenceCollector,
+) -> None:
+    """QGIS's GSR map-service provider discovers layer extent and valid CRS."""
+    started = time.monotonic()
+    map_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/MapServer"
+    layer = _make_mapserver_layer(map_url, pyqgis_runtime.collection_id, "honua_map_service_disc")
+    assert layer.isValid(), f"MapServer layer failed to load ({map_url}): {layer.error().message()}"
+    assert not layer.extent().isEmpty(), "MapServer layer extent is empty."
+    assert layer.crs().isValid(), "MapServer layer CRS is invalid."
+
+    mapserver_evidence.record(
+        "CERT-DISC-01",
+        "pass",
+        duration_ms=int((time.monotonic() - started) * 1000),
+        notes=f"MapServer layer {pyqgis_runtime.collection_id} loaded with CRS {layer.crs().authid()}.",
+    )
+
+
 @pytest.mark.cert("CERT-RNDR-01")
 @pytest.mark.cert_protocol("mapserver")
 def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
@@ -247,14 +299,10 @@ def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
     mapserver_evidence: CertificationEvidenceCollector,
 ) -> None:
     """QGIS's stock GSR map-service provider loads a Honua MapServer layer and draws it."""
-    from qgis.core import QgsRasterLayer
-
     started = time.monotonic()
     map_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/MapServer"
-    uri = f"crs='EPSG:3857' format='PNG32' layer='{pyqgis_runtime.collection_id}' url='{map_url}'"
-
-    layer = QgsRasterLayer(uri, "honua_map_service_day1", "arcgismapserver")
-    assert layer.isValid(), f"MapServer layer failed to load ({uri}): {layer.error().message()}"
+    layer = _make_mapserver_layer(map_url, pyqgis_runtime.collection_id)
+    assert layer.isValid(), f"MapServer layer failed to load ({map_url}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "MapServer layer extent is empty."
 
     image = _render_with_custom_painter(layer, "EPSG:3857")
@@ -270,6 +318,27 @@ def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
     )
 
 
+@pytest.mark.cert("CERT-ERRH-01")
+@pytest.mark.cert_protocol("mapserver")
+def test_map_service_unknown_endpoint_is_rejected(
+    qgis_app,
+    pyqgis_runtime: PyQgisCompatibilityRuntime,
+    mapserver_evidence: CertificationEvidenceCollector,
+) -> None:
+    """Opening an unknown MapServer service yields an invalid QGIS raster layer."""
+    started = time.monotonic()
+    missing_url = f"{pyqgis_runtime.base_url}/rest/services/nonexistent_gsr_map_service/MapServer"
+    layer = _make_mapserver_layer(missing_url, pyqgis_runtime.collection_id, "honua_map_service_missing")
+    assert not layer.isValid(), "Expected unknown MapServer endpoint to produce an invalid layer."
+
+    mapserver_evidence.record(
+        "CERT-ERRH-01",
+        "pass",
+        duration_ms=int((time.monotonic() - started) * 1000),
+        notes="Unknown MapServer service cleanly reported invalid by QGIS map-service provider.",
+    )
+
+
 @pytest.mark.cert("CERT-CONN-01")
 @pytest.mark.cert_protocol("mvt")
 def test_vector_tile_server_layer_loads_metadata_and_zoom_bounds(
@@ -278,31 +347,37 @@ def test_vector_tile_server_layer_loads_metadata_and_zoom_bounds(
     mvt_evidence: CertificationEvidenceCollector,
 ) -> None:
     """QgsVectorTileLayer loads Honua VectorTileServer with valid zoom bounds."""
-    from qgis.core import QgsDataSourceUri, QgsVectorTileLayer
-
     started = time.monotonic()
-    vts_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/VectorTileServer"
-    meta_resp = httpx.get(f"{vts_url}?f=json", timeout=30.0)
-    assert meta_resp.status_code == HTTPStatus.OK, f"VectorTileServer metadata -> {meta_resp.status_code}"
-    meta_body = meta_resp.json()
-    assert "error" not in meta_body, f"VectorTileServer metadata returned error: {meta_body}"
-
-    ds_uri = QgsDataSourceUri()
-    ds_uri.setParam("type", "xyz")
-    ds_uri.setParam("serviceType", "arcgis")
-    ds_uri.setParam("url", vts_url)
-    uri = bytes(ds_uri.encodedUri()).decode()
-    layer = QgsVectorTileLayer(uri, "honua_vts_day1")
-    assert layer.isValid(), f"VectorTileServer layer invalid: {layer.error().message()}"
-    assert not layer.extent().isEmpty(), "VectorTileServer layer extent is empty."
-    assert layer.sourceMinZoom() >= 0
-    assert layer.sourceMaxZoom() >= layer.sourceMinZoom()
+    layer = _load_vector_tile_server_layer(
+        pyqgis_runtime.base_url, pyqgis_runtime.service_id, "honua_vts_day1"
+    )
 
     mvt_evidence.record(
         "CERT-CONN-01",
         "pass",
         duration_ms=int((time.monotonic() - started) * 1000),
         notes=f"VectorTileServer loaded (zoom {layer.sourceMinZoom()}..{layer.sourceMaxZoom()}).",
+    )
+
+
+@pytest.mark.cert("CERT-CONN-01")
+@pytest.mark.cert_protocol("vectortileserver")
+def test_vector_tile_server_proves_gsr_vectortileserver(
+    qgis_app,
+    pyqgis_runtime: PyQgisCompatibilityRuntime,
+    vectortileserver_evidence: CertificationEvidenceCollector,
+) -> None:
+    """QgsVectorTileLayer loads Honua GSR VectorTileServer and records vectortileserver evidence."""
+    started = time.monotonic()
+    layer = _load_vector_tile_server_layer(
+        pyqgis_runtime.base_url, pyqgis_runtime.service_id, "honua_vts_gsr"
+    )
+
+    vectortileserver_evidence.record(
+        "CERT-CONN-01",
+        "pass",
+        duration_ms=int((time.monotonic() - started) * 1000),
+        notes=f"GSR VectorTileServer loaded (zoom {layer.sourceMinZoom()}..{layer.sourceMaxZoom()}).",
     )
 
 
