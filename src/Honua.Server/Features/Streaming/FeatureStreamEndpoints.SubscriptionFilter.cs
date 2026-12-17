@@ -449,6 +449,7 @@ internal static partial class FeatureStreamEndpoints
         var rowSource = policyServices.GetRequiredService<IRowLevelSecurityFilterSource>();
         var fieldSource = policyServices.GetRequiredService<IFieldMaskSource>();
         var filterService = policyServices.GetRequiredService<IFilterExpressionService>();
+        var accessRefresh = AccessPolicyHelpers.CreateRefreshContext(context, policyServices);
         var exact = new Dictionary<(string Service, int Layer), StreamLayerReadPolicy>();
         var named = new Dictionary<(string Service, int Layer), StreamLayerReadPolicy>();
         var deniedNames = new HashSet<(string Service, int Layer)>();
@@ -472,12 +473,8 @@ internal static partial class FeatureStreamEndpoints
                 }
 
                 var nameKey = (service.Metadata.Name.ToUpperInvariant(), layer.LayerId);
-                if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                        context,
-                        layer.Resource,
-                        service,
-                        AuthorizationOperation.Query,
-                        cancellationToken).ConfigureAwait(false) ||
+                if (!await AccessPolicyHelpers.IsResourceAccessibleWithScopeAsync(
+                        accessRefresh, (layer.Resource, service), cancellationToken).ConfigureAwait(false) ||
                     !TenantScopeHelpers.IsTenantVisible(context, layer.Publication!, layer.Resource, service))
                 {
                     // Ambiguous display-name routes must not alias an inaccessible tenant.
