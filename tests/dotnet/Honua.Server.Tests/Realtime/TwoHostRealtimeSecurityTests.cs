@@ -41,7 +41,7 @@ public sealed class TwoHostRealtimeSecurityTests
         var marker = $"sec-{Guid.NewGuid():N}";
         using var anonymous = pair.TaskB.CreateClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            anonymous, new("/api/v1/streaming/features?layers=0"), cts.Token);
+            anonymous, new SseRequestSpec { Path = "/api/v1/streaming/features?layers=0" }, cts.Token);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
         await SseEventReader.WaitForEventAsync(reader, "status", cts.Token);
 
@@ -175,7 +175,7 @@ public sealed class TwoHostRealtimeSecurityTests
         var token = await TwoHostPortalAuth.IssueTokenAsync(pair.TaskA, new(rls.Subject, [rls.Role]), ct);
         using var clientB = pair.TaskB.CreateClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            clientB, new("/api/v1/streaming/features?layers=0", BearerToken: token), ct);
+            clientB, new SseRequestSpec { Path = "/api/v1/streaming/features?layers=0", BearerToken = token }, ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
 
@@ -216,7 +216,7 @@ public sealed class TwoHostRealtimeSecurityTests
         var token = await TwoHostPortalAuth.IssueTokenAsync(pair.TaskA, new($"user-{Guid.NewGuid():N}", [role]), ct);
         using var clientB = pair.TaskB.CreateClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            clientB, new("/api/v1/streaming/features?layers=0", BearerToken: token), ct);
+            clientB, new SseRequestSpec { Path = "/api/v1/streaming/features?layers=0", BearerToken = token }, ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
 

@@ -84,7 +84,13 @@ public sealed class TwoTaskCollaborationTests
 
     private sealed record DualStreamCheck(StreamReader ReaderA, StreamReader ReaderB, ConflictOutcome Outcome);
 
-    private sealed record EditAttempt(WebAppFixture Host, long ObjectId, string Holder, string Tag);
+    private sealed record EditAttempt
+    {
+        public required WebAppFixture Host { get; init; }
+        public required long ObjectId { get; init; }
+        public required string Holder { get; init; }
+        public required string Tag { get; init; }
+    }
 
     private sealed record ClaimSpec(WebAppFixture Host, FeatureRef Feature, string Holder);
 
@@ -126,12 +132,14 @@ public sealed class TwoTaskCollaborationTests
         var winnerTag = $"winner-{Guid.NewGuid():N}";
         var loserTag = $"loser-{Guid.NewGuid():N}";
 
-        await AssertEditRejectedAsLockedAsync(new(loserHost, objectId, loserHolder, loserTag), ct);
-        await AssertEditAcceptedAsync(new(winnerHost, objectId, winnerHolder, winnerTag), ct);
+        await AssertEditRejectedAsLockedAsync(
+            new EditAttempt { Host = loserHost, ObjectId = objectId, Holder = loserHolder, Tag = loserTag }, ct);
+        await AssertEditAcceptedAsync(
+            new EditAttempt { Host = winnerHost, ObjectId = objectId, Holder = winnerHolder, Tag = winnerTag }, ct);
         return new ConflictOutcome(winnerTag, loserTag);
     }
 
-    private static Task<FeatureLockClaimResult> ClaimOnHostAsync(ClaimSpec spec, CancellationToken ct)
+    private static Task<FeatureLockClaimResponse> ClaimOnHostAsync(ClaimSpec spec, CancellationToken ct)
         => spec.Host.GetService<IFeatureLockService>()
             .ClaimAsync(spec.Feature, new LockHolder(spec.Holder), TimeSpan.FromMinutes(2), FeatureLockAccessContext.AuthorizedWrite, ct)
             .AsTask();

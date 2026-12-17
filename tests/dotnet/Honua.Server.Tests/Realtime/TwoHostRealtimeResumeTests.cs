@@ -37,7 +37,8 @@ public sealed class TwoHostRealtimeResumeTests
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.SensorThings), cts.Token);
         using var writer = pair.TaskA.CreateAdminClient();
         var committed = new List<long>();
-        var before = await ReadInitialObservationsAsync(new(pair, writer, stopMode, committed), cts.Token);
+        var before = await ReadInitialObservationsAsync(
+            new ObservationRun { Pair = pair, Writer = writer, Mode = stopMode, Committed = committed }, cts.Token);
         before.Should().NotBeEmpty();
 
         var after = await ResumeObservationsAsync(
@@ -55,7 +56,8 @@ public sealed class TwoHostRealtimeResumeTests
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.Standard), cts.Token);
         var scope = $"map-{Guid.NewGuid():N}";
         var committed = new List<long>();
-        var before = await ReadInitialCollabOpsAsync(new(pair, scope, stopMode, committed), cts.Token);
+        var before = await ReadInitialCollabOpsAsync(
+            new CollabRun { Pair = pair, Scope = scope, Mode = stopMode, Committed = committed }, cts.Token);
         before.Should().NotBeEmpty();
 
         var resumed = await ResumeCollabOpsAsync(
@@ -67,11 +69,23 @@ public sealed class TwoHostRealtimeResumeTests
         union.Select(item => item.Sequence).Should().Equal(committed);
     }
 
-    private sealed record ObservationRun(TwoHostPair Pair, HttpClient Writer, TaskStopMode Mode, List<long> Committed);
+    private sealed record ObservationRun
+    {
+        public required TwoHostPair Pair { get; init; }
+        public required HttpClient Writer { get; init; }
+        public required TaskStopMode Mode { get; init; }
+        public required List<long> Committed { get; init; }
+    }
 
     private sealed record ObservationResumeSpec(string LastEventId, int Remaining);
 
-    private sealed record CollabRun(TwoHostPair Pair, string Scope, TaskStopMode Mode, List<long> Committed);
+    private sealed record CollabRun
+    {
+        public required TwoHostPair Pair { get; init; }
+        public required string Scope { get; init; }
+        public required TaskStopMode Mode { get; init; }
+        public required List<long> Committed { get; init; }
+    }
 
     private sealed record CollabResumeSpec(string Scope, long ResumeFrom, int Remaining);
 
@@ -84,7 +98,7 @@ public sealed class TwoHostRealtimeResumeTests
     {
         using var subscriber = run.Pair.TaskB.CreateAdminClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            subscriber, new("/sta/v1.1/ObservationsStream?datastreamId=1"), ct);
+            subscriber, new SseRequestSpec { Path = "/sta/v1.1/ObservationsStream?datastreamId=1" }, ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
 
@@ -136,7 +150,9 @@ public sealed class TwoHostRealtimeResumeTests
     {
         using var client = taskA.CreateAdminClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            client, new("/sta/v1.1/ObservationsStream?datastreamId=1", LastEventId: spec.LastEventId), ct);
+            client,
+            new SseRequestSpec { Path = "/sta/v1.1/ObservationsStream?datastreamId=1", LastEventId = spec.LastEventId },
+            ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
         return await ReadObservationFramesAsync(reader, spec.Remaining, ct);

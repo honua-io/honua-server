@@ -44,8 +44,12 @@ public sealed class RealtimeBackpressureTests
             new RealtimeSubscriptionRequest(RealtimeFamily.Admin, [scope], After: null, slowChannel.Writer)))
         {
             await WaitUntilLiveAsync(slowSub, cts.Token);
-            lastReadSeq = await DeliverInitialBatchAsync(new(providerA, slowChannel.Reader, scope, committed), cts.Token);
-            await OverflowSlowConsumerAsync(new(providerA, slowChannel, scope, committed), cts.Token);
+            lastReadSeq = await DeliverInitialBatchAsync(
+                new ProviderBatch { Publisher = providerA, Reader = slowChannel.Reader, Scope = scope, Committed = committed },
+                cts.Token);
+            await OverflowSlowConsumerAsync(
+                new ProviderOverflow { Publisher = providerA, Channel = slowChannel, Scope = scope, Committed = committed },
+                cts.Token);
         }
 
         Volatile.Read(ref slowClosedCount).Should().BeGreaterThanOrEqualTo(1);
@@ -77,8 +81,12 @@ public sealed class RealtimeBackpressureTests
         {
             sessionsB.MarkDrainStarted(slow.SessionId, minimumGrace: 0);
             sessionsB.ClearDrainGrace(slow.SessionId);
-            lastCursor = await ReadInitialFeatureEditsAsync(new(pair.TaskA, slow, marker, committed), cts.Token);
-            await OverflowFeatureSessionAsync(new(pair.TaskA, slow, marker, committed), cts.Token);
+            lastCursor = await ReadInitialFeatureEditsAsync(
+                new FeatureBatch { TaskA = pair.TaskA, SlowSession = slow, Marker = marker, Committed = committed },
+                cts.Token);
+            await OverflowFeatureSessionAsync(
+                new FeatureBatch { TaskA = pair.TaskA, SlowSession = slow, Marker = marker, Committed = committed },
+                cts.Token);
         }
 
         sessionsB.SlowConsumerDrops.Should().BeGreaterThan(dropsBefore);
@@ -86,25 +94,31 @@ public sealed class RealtimeBackpressureTests
             pair.TaskB, new(marker, lastCursor, committed.Skip(InitialEvents).ToArray()), cts.Token);
     }
 
-    private sealed record ProviderBatch(
-        IRealtimeFanoutProvider Publisher,
-        ChannelReader<RealtimeDelivery> Reader,
-        string Scope,
-        List<long> Committed);
+    private sealed record ProviderBatch
+    {
+        public required IRealtimeFanoutProvider Publisher { get; init; }
+        public required ChannelReader<RealtimeDelivery> Reader { get; init; }
+        public required string Scope { get; init; }
+        public required List<long> Committed { get; init; }
+    }
 
-    private sealed record ProviderOverflow(
-        IRealtimeFanoutProvider Publisher,
-        Channel<RealtimeDelivery> Channel,
-        string Scope,
-        List<long> Committed);
+    private sealed record ProviderOverflow
+    {
+        public required IRealtimeFanoutProvider Publisher { get; init; }
+        public required Channel<RealtimeDelivery> Channel { get; init; }
+        public required string Scope { get; init; }
+        public required List<long> Committed { get; init; }
+    }
 
     private sealed record ResumeSpec(string Scope, long AfterSequence, int ExpectedCount);
 
-    private sealed record FeatureBatch(
-        WebAppFixture TaskA,
-        FeatureStreamSession SlowSession,
-        string Marker,
-        List<long> Committed);
+    private sealed record FeatureBatch
+    {
+        public required WebAppFixture TaskA { get; init; }
+        public required FeatureStreamSession SlowSession { get; init; }
+        public required string Marker { get; init; }
+        public required List<long> Committed { get; init; }
+    }
 
     private sealed record HttpResumeCheck(string Marker, long LastCursor, long[] ExpectedObjectIds);
 

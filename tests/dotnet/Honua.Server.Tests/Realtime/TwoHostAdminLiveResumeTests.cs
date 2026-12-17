@@ -32,7 +32,8 @@ public sealed class TwoHostAdminLiveResumeTests
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.Standard), cts.Token);
         var marker = $"adm-{Guid.NewGuid():N}";
         var committed = new List<string>();
-        var before = await ReadInitialAdminEventsAsync(new(pair, marker, stopMode, committed), cts.Token);
+        var before = await ReadInitialAdminEventsAsync(
+            new AdminRun { Pair = pair, Marker = marker, Mode = stopMode, Committed = committed }, cts.Token);
         before.Should().NotBeEmpty();
 
         var after = await ResumeAdminAsync(
@@ -40,7 +41,13 @@ public sealed class TwoHostAdminLiveResumeTests
         AssertAdminOrder(before, after, committed);
     }
 
-    private sealed record AdminRun(TwoHostPair Pair, string Marker, TaskStopMode Mode, List<string> Committed);
+    private sealed record AdminRun
+    {
+        public required TwoHostPair Pair { get; init; }
+        public required string Marker { get; init; }
+        public required TaskStopMode Mode { get; init; }
+        public required List<string> Committed { get; init; }
+    }
 
     private sealed record AdminResumeSpec(string Marker, string LastEventId, int Remaining);
 
@@ -55,7 +62,7 @@ public sealed class TwoHostAdminLiveResumeTests
     {
         using var subscriber = run.Pair.TaskB.CreateAdminClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            subscriber, new("/api/v1/admin/live?topics=proposals"), ct);
+            subscriber, new SseRequestSpec { Path = "/api/v1/admin/live?topics=proposals" }, ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
 
@@ -107,7 +114,9 @@ public sealed class TwoHostAdminLiveResumeTests
     {
         using var client = taskA.CreateAdminClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            client, new("/api/v1/admin/live?topics=proposals", LastEventId: spec.LastEventId), ct);
+            client,
+            new SseRequestSpec { Path = "/api/v1/admin/live?topics=proposals", LastEventId = spec.LastEventId },
+            ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
         return await ReadAdminFramesAsync(reader, new(spec.Marker, spec.Remaining), ct);

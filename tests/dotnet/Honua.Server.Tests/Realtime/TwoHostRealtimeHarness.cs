@@ -43,17 +43,21 @@ internal sealed record PortalTokenSpec(
     IReadOnlyList<string> Roles,
     string? Tenant = null);
 
-internal sealed record SseEventFrame(
-    string EventName,
-    string? Id,
-    string Data,
-    long ReceivedAt);
+internal sealed record SseEventFrame
+{
+    public required string EventName { get; init; }
+    public string? Id { get; init; }
+    public required string Data { get; init; }
+    public required long ReceivedAt { get; init; }
+}
 
-internal sealed record SseRequestSpec(
-    string Path,
-    string? BearerToken = null,
-    string? LastEventId = null,
-    string? Referer = null);
+internal sealed record SseRequestSpec
+{
+    public required string Path { get; init; }
+    public string? BearerToken { get; init; }
+    public string? LastEventId { get; init; }
+    public string? Referer { get; init; }
+}
 
 // Shared two-host lifecycle helper for cross-node realtime acceptance suites.
 internal sealed class TwoHostPair : IAsyncDisposable
@@ -342,7 +346,13 @@ internal static class SseEventReader
                 return null;
             }
 
-            return new SseEventFrame(_eventName ?? "message", _id, _data.ToString(), Stopwatch.GetTimestamp());
+            return new SseEventFrame
+            {
+                EventName = _eventName ?? "message",
+                Id = _id,
+                Data = _data.ToString(),
+                ReceivedAt = Stopwatch.GetTimestamp()
+            };
         }
     }
 }

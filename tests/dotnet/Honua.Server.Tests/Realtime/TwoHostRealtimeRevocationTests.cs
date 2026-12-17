@@ -81,7 +81,7 @@ public sealed class TwoHostRealtimeRevocationTests
         var token = await TwoHostPortalAuth.IssueTokenAsync(pair.TaskA, new($"signout-{Guid.NewGuid():N}", ["reader"]), ct: cts.Token);
         using var clientB = pair.TaskB.CreateClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            clientB, new("/api/v1/streaming/features?layers=0", BearerToken: token), cts.Token);
+            clientB, new SseRequestSpec { Path = "/api/v1/streaming/features?layers=0", BearerToken = token }, cts.Token);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
         await SseEventReader.WaitForEventAsync(reader, "status", cts.Token);
         await ConfirmLiveDeliveryAsync(pair.TaskA, reader, cts.Token);
@@ -153,7 +153,7 @@ public sealed class TwoHostRealtimeRevocationTests
         var token = await TwoHostPortalAuth.IssueTokenAsync(pair.TaskA, new($"user-{Guid.NewGuid():N}", [role.Name]), ct);
         using var clientB = pair.TaskB.CreateClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            clientB, new("/api/v1/streaming/features?layers=0", BearerToken: token), ct);
+            clientB, new SseRequestSpec { Path = "/api/v1/streaming/features?layers=0", BearerToken = token }, ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
         await ConfirmLiveDeliveryAsync(pair.TaskA, reader, ct);
@@ -176,7 +176,7 @@ public sealed class TwoHostRealtimeRevocationTests
         var token = await TwoHostPortalAuth.IssueTokenAsync(pair.TaskA, new($"masker-{Guid.NewGuid():N}", [role]), ct);
         using var clientB = pair.TaskB.CreateClient();
         using var response = await TwoHostPortalAuth.OpenSseAsync(
-            clientB, new("/api/v1/streaming/features?layers=0", BearerToken: token), ct);
+            clientB, new SseRequestSpec { Path = "/api/v1/streaming/features?layers=0", BearerToken = token }, ct);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         await SseEventReader.WaitForEventAsync(reader, "status", ct);
 
