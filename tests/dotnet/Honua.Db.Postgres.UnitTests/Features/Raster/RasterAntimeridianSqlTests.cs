@@ -14,19 +14,20 @@ public sealed class RasterAntimeridianSqlTests
         var sql = RasterGridFrameSql.FootprintInCrs("r.envelope", "3857");
 
         sql.Should().Contain("ST_Segmentize");
-        sql.Should().Contain("ST_ShiftLongitude(geo_geom)");
-        sql.Should().Contain("ST_WrapX(shifted_geo, 180.0, -360.0)");
+        sql.Should().Contain("ST_ShiftLongitude(g)");
+        sql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
         sql.Should().Contain("ST_CollectionExtract");
     }
 
     [UnitTest]
-    public void GridsOverRaster_GuardsProjectedSplitAndDumpsEachFootprintPart()
+    public void GridsOverRaster_GuardsProjectedSplitAndExtractsUpToTwoPartsWithoutDump()
     {
         var sql = RasterGridFrameSql.GridsOverRaster("i.footprint", "i.grid");
 
-        sql.Should().Contain("FROM ST_Dump(");
-        sql.Should().Contain("ST_WrapX(shifted_geo, 180.0, -360.0)");
-        sql.Should().Contain("UNION ALL");
+        sql.Should().Contain("ST_GeometryN(fp.geom, 1)");
+        sql.Should().Contain("ST_GeometryN(fp.geom, 2)");
+        sql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
+        sql.Should().NotContain("ST_Dump");
     }
 
     [UnitTest]
@@ -36,7 +37,7 @@ public sealed class RasterAntimeridianSqlTests
         var geographicSql = RasterGridFrameSql.MercatorTileCandidates("r.envelope", 4326);
 
         projectedSql.Should().Contain("SELECT DISTINCT x, y");
-        projectedSql.Should().Contain("ST_WrapX(shifted_geo, 180.0, -360.0)");
+        projectedSql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
         geographicSql.Should().Contain("ST_ClipByBox2D");
         geographicSql.Should().NotContain("ST_WrapX");
     }
@@ -48,8 +49,9 @@ public sealed class RasterAntimeridianSqlTests
         var meetsSql = RasterBlockSql.MeetsWindow("rd", "tb.geom");
         var windowSql = blocks.RequestWindow("rd", "tb.geom", new RasterOutputSize(256, 256));
 
-        meetsSql.Should().Contain("ST_WrapX(shifted_geo, 180.0, -360.0)");
-        windowSql.Should().Contain("ST_WrapX(shifted_geo, 180.0, -360.0)");
-        windowSql.Should().Contain("sum(ST_XMax(p.geom) - ST_XMin(p.geom)) FROM ST_Dump(window_request.clipped) p");
+        meetsSql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
+        windowSql.Should().Contain("ST_WrapX(s, 180.0, -360.0)");
+        windowSql.Should().Contain("ST_NumGeometries(window_request.clipped) = 2");
+        windowSql.Should().NotContain("ST_Dump");
     }
 }

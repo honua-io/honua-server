@@ -126,7 +126,11 @@ internal sealed class RasterBlockSql
             LEAST(
                 (ST_XMax(window_request.frame) - ST_XMin(window_request.frame)) / {columns}.0
                     * (ST_XMax(window_request.geom) - ST_XMin(window_request.geom))
-                    / NULLIF((SELECT sum(ST_XMax(p.geom) - ST_XMin(p.geom)) FROM ST_Dump(window_request.clipped) p), 0),
+                    / CASE WHEN ST_NumGeometries(window_request.clipped) = 2
+                           THEN NULLIF(
+                               (ST_XMax(ST_GeometryN(window_request.clipped, 1)) - ST_XMin(ST_GeometryN(window_request.clipped, 1)))
+                             + (ST_XMax(ST_GeometryN(window_request.clipped, 2)) - ST_XMin(ST_GeometryN(window_request.clipped, 2))), 0)
+                           ELSE NULLIF(ST_XMax(window_request.clipped) - ST_XMin(window_request.clipped), 0) END,
                 (ST_YMax(window_request.frame) - ST_YMin(window_request.frame)) / {rows}.0
                     * (ST_YMax(window_request.geom) - ST_YMin(window_request.geom))
                     / NULLIF(ST_YMax(window_request.clipped) - ST_YMin(window_request.clipped), 0))

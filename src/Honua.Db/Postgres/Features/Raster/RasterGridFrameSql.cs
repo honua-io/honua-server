@@ -59,15 +59,23 @@ internal static class RasterGridFrameSql
     // projected footprint wraps across +-180 degrees.
     internal static string FootprintInCrs(string footprintExpression, string targetSridExpression)
         => $"""
-            (
-                WITH {FootprintSplitCtes(footprintExpression, targetSridExpression)}
-                SELECT CASE
-                           WHEN split_geo IS NULL THEN ST_Transform(native_geom, target_srid)
-                           WHEN target_srid = geo_srid THEN split_geo
-                           ELSE {TransformSplitFootprintSql()}
-                       END
-                FROM fp_wrapped
-            )
+            (SELECT CASE
+                 WHEN w IS NULL THEN ST_Transform(d, t)
+                 WHEN t = gs THEN w
+                 WHEN t = 3857 THEN ST_Transform(
+                     ST_CollectionExtract(ST_Intersection(w, {DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}), 3),
+                     3857)
+                 ELSE ST_Transform(w, t)
+             END
+             FROM (SELECT d, t, gs,
+                          CASE WHEN ST_XMax(g) - ST_XMin(g) > 180 AND ST_XMax(s) - ST_XMin(s) <= 180
+                               THEN ST_WrapX(s, 180.0, -360.0) END AS w
+                   FROM (SELECT d, t, gs, g, ST_ShiftLongitude(g) AS s
+                         FROM (SELECT d, t, gs, ST_Transform(d, gs) AS g
+                               FROM (SELECT ST_Segmentize(e, GREATEST(ST_XMax(e) - ST_XMin(e), ST_YMax(e) - ST_YMin(e), 1e-9) / 64) AS d,
+                                            t, CASE WHEN t IN ({DatumTransformSql.GeographicSridListLiteral}) THEN t ELSE 4326 END AS gs
+                                     FROM (SELECT {footprintExpression} AS e, {targetSridExpression} AS t) a
+                                     WHERE e IS NOT NULL AND NOT ST_IsEmpty(e)) b) c) x) q)
             """;
 
     // Yields distinct (x, y) Web Mercator tile indices intersecting each antimeridian-split part
@@ -93,73 +101,68 @@ internal static class RasterGridFrameSql
             """;
     }
 
-    // Yields each unskewed sub-grid aligned to gridExpression that meets an antimeridian-split
-    // footprint part, with one cell to spare; yields the whole grid when no crop is needed.
+    // Yields up to two unskewed sub-grids aligned to gridExpression (one per antimeridian-split
+    // footprint part, with one cell to spare); yields the whole grid when no crop is needed.
+    // Avoids ST_Dump (prorows=1000) so PostgreSQL keeps estimated row count at <= 2 and does not
+    // trigger expensive LLVM JIT compilation on queries run with jit = on.
     internal static string GridsOverRaster(string footprintExpression, string gridExpression)
     {
         var keepWholeGrid = KeepWholeGridPredicate(footprintExpression, gridExpression);
         return $"""
-            SELECT {gridExpression} AS grid
-            WHERE {keepWholeGrid}
+            WITH grid_parts AS MATERIALIZED (
+                SELECT CASE WHEN {keepWholeGrid} THEN {gridExpression}
+                            ELSE {CropGridToPartSql("ST_GeometryN(fp.geom, 1)", gridExpression)} END AS g1,
+                       CASE WHEN NOT {keepWholeGrid} AND ST_NumGeometries(fp.geom) >= 2
+                            THEN {CropGridToPartSql("ST_GeometryN(fp.geom, 2)", gridExpression)} END AS g2
+                FROM (SELECT CASE WHEN {keepWholeGrid} THEN NULL
+                                  ELSE {FootprintInCrs($"ST_Envelope({footprintExpression})", $"ST_SRID({gridExpression})")} END AS geom) fp
+            )
+            SELECT g1 AS grid FROM grid_parts WHERE g1 IS NOT NULL
             UNION ALL
-            SELECT ST_MakeEmptyRaster(
-                       (c.c1 - c.c0)::integer,
-                       (c.r1 - c.r0)::integer,
-                       ST_UpperLeftX({gridExpression}) + c.c0 * ST_ScaleX({gridExpression}),
-                       ST_UpperLeftY({gridExpression}) + c.r0 * ST_ScaleY({gridExpression}),
-                       ST_ScaleX({gridExpression}), ST_ScaleY({gridExpression}), 0, 0, ST_SRID({gridExpression})) AS grid
-            FROM ST_Dump(
-                CASE WHEN {keepWholeGrid} THEN NULL
-                     ELSE {FootprintInCrs($"ST_Envelope({footprintExpression})", $"ST_SRID({gridExpression})")}
-                END
-            ) f
-            CROSS JOIN LATERAL (SELECT
-                GREATEST(0, floor((ST_XMin(f.geom) - ST_UpperLeftX({gridExpression})) / ST_ScaleX({gridExpression})) - 1) AS c0,
-                LEAST(ST_Width({gridExpression}), ceil((ST_XMax(f.geom) - ST_UpperLeftX({gridExpression})) / ST_ScaleX({gridExpression})) + 1) AS c1,
-                GREATEST(0, floor((ST_YMax(f.geom) - ST_UpperLeftY({gridExpression})) / ST_ScaleY({gridExpression})) - 1) AS r0,
-                LEAST(ST_Height({gridExpression}), ceil((ST_YMin(f.geom) - ST_UpperLeftY({gridExpression})) / ST_ScaleY({gridExpression})) + 1) AS r1) c
-            WHERE NOT ST_IsEmpty(f.geom) AND c.c1 > c.c0 AND c.r1 > c.r0
+            SELECT g2 AS grid FROM grid_parts WHERE g2 IS NOT NULL
             """;
     }
 
     // Evaluates sampleExpression over each cropped sub-grid and frames all resulting parts onto input.Grid.
     internal static string FrameSampledOverRaster(RasterSampleInput input, string sampleExpression)
-        => $"""
+    {
+        var sampled = $"""
             (
                 WITH sample_input AS MATERIALIZED (
                     SELECT {input.Raster} AS rast, {input.Grid} AS grid, {input.Footprint} AS footprint
                 ),
-                sample_grids AS (
-                    SELECT g.grid
-                    FROM (SELECT rast, grid, footprint FROM sample_input WHERE rast IS NOT NULL) i
-                    CROSS JOIN LATERAL ({GridsOverRaster("i.footprint", "i.grid")}) g
-                    WHERE g.grid IS NOT NULL
-                ),
                 sampled_parts AS MATERIALIZED (
                     SELECT {sampleExpression} AS rast
-                    FROM sample_input i, sample_grids g
-                ),
-                sampled_valid AS MATERIALIZED (
-                    SELECT rast FROM sampled_parts WHERE rast IS NOT NULL
-                ),
-                sampled_summary AS MATERIALIZED (
-                    SELECT count(*) AS part_count,
-                           (SELECT rast FROM sampled_valid LIMIT 1) AS first_rast
-                    FROM sampled_valid
+                    FROM sample_input i
+                    CROSS JOIN LATERAL ({GridsOverRaster("i.footprint", "i.grid")}) g
+                    WHERE i.rast IS NOT NULL AND g.grid IS NOT NULL
                 )
-                SELECT CASE
-                    WHEN s.part_count = 0 THEN NULL
-                    WHEN s.part_count = 1
-                         AND ST_SameAlignment(s.first_rast, i.grid)
-                         AND {MatchesGridExtentPredicate("s.first_rast", "i.grid")}
-                    THEN s.first_rast
-                    WHEN s.part_count = 1 AND {CanDirectClipPredicate("s.first_rast", "i.grid")}
-                    THEN ST_Clip(s.first_rast, ST_Envelope(i.grid), TRUE)
-                    ELSE ({BuildCanvasFramedPartsSql("s.first_rast", "sampled_valid", "i.grid")})
-                END
-                FROM sample_input i, sampled_summary s
-                WHERE s.part_count > 0
+                SELECT CASE WHEN count(*) = 0 THEN NULL
+                            WHEN count(*) = 1 THEN (array_agg(rast))[1]
+                            ELSE ST_Union(rast, 'LAST') END
+                FROM sampled_parts
+                WHERE rast IS NOT NULL
             )
+            """;
+        return FrameAlignedRaster(sampled, input.Grid);
+    }
+
+    private static string CropGridToPartSql(string partGeometryExpression, string gridExpression)
+        => $"""
+            (SELECT CASE WHEN c.c1 > c.c0 AND c.r1 > c.r0
+                         THEN ST_MakeEmptyRaster(
+                             (c.c1 - c.c0)::integer,
+                             (c.r1 - c.r0)::integer,
+                             ST_UpperLeftX({gridExpression}) + c.c0 * ST_ScaleX({gridExpression}),
+                             ST_UpperLeftY({gridExpression}) + c.r0 * ST_ScaleY({gridExpression}),
+                             ST_ScaleX({gridExpression}), ST_ScaleY({gridExpression}), 0, 0, ST_SRID({gridExpression})) END
+             FROM (SELECT {partGeometryExpression} AS geom) p
+             CROSS JOIN LATERAL (SELECT
+                 GREATEST(0, floor((ST_XMin(p.geom) - ST_UpperLeftX({gridExpression})) / NULLIF(ST_ScaleX({gridExpression}), 0)) - 1) AS c0,
+                 LEAST(ST_Width({gridExpression}), ceil((ST_XMax(p.geom) - ST_UpperLeftX({gridExpression})) / NULLIF(ST_ScaleX({gridExpression}), 0)) + 1) AS c1,
+                 GREATEST(0, floor((ST_YMax(p.geom) - ST_UpperLeftY({gridExpression})) / NULLIF(ST_ScaleY({gridExpression}), 0)) - 1) AS r0,
+                 LEAST(ST_Height({gridExpression}), ceil((ST_YMin(p.geom) - ST_UpperLeftY({gridExpression})) / NULLIF(ST_ScaleY({gridExpression}), 0)) + 1) AS r1) c
+             WHERE p.geom IS NOT NULL AND NOT ST_IsEmpty(p.geom))
             """;
 
     internal static string FrameAlignedRaster(string rasterExpression, string gridExpression)
@@ -178,57 +181,6 @@ internal static class RasterGridFrameSql
                 END
                 FROM frame_input i
                 WHERE i.rast IS NOT NULL
-            )
-            """;
-
-    private static string FootprintSplitCtes(string footprintExpression, string targetSridExpression)
-        => $"""
-            fp_input AS (
-                SELECT {footprintExpression} AS geom, {targetSridExpression} AS target_srid
-            ),
-            fp_dense AS (
-                SELECT ST_Segmentize(
-                           geom,
-                           GREATEST(ST_XMax(geom) - ST_XMin(geom), ST_YMax(geom) - ST_YMin(geom), 1e-9) / 64
-                       ) AS geom,
-                       target_srid,
-                       CASE WHEN target_srid IN ({DatumTransformSql.GeographicSridListLiteral})
-                            THEN target_srid ELSE 4326 END AS geo_srid
-                FROM fp_input
-                WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
-            ),
-            fp_geo AS (
-                SELECT geom AS native_geom, ST_Transform(geom, geo_srid) AS geo_geom, target_srid, geo_srid
-                FROM fp_dense
-            ),
-            fp_shifted AS (
-                SELECT native_geom, geo_geom, ST_ShiftLongitude(geo_geom) AS shifted_geo, target_srid, geo_srid
-                FROM fp_geo
-            ),
-            fp_wrapped AS (
-                SELECT native_geom, target_srid, geo_srid,
-                       CASE WHEN ST_XMax(geo_geom) - ST_XMin(geo_geom) > 180
-                             AND ST_XMax(shifted_geo) - ST_XMin(shifted_geo) <= 180
-                            THEN ST_WrapX(shifted_geo, 180.0, -360.0) END AS split_geo
-                FROM fp_shifted
-            )
-            """;
-
-    private static string TransformSplitFootprintSql()
-        => $"""
-            (
-                SELECT ST_CollectionExtract(
-                    ST_Collect(
-                        ST_Transform(
-                            CASE WHEN target_srid = 3857
-                                 THEN ST_CollectionExtract(
-                                     ST_Intersection(p.geom, {DatumTransformSql.BuildWebMercatorClipEnvelope(4326)}),
-                                     3)
-                                 ELSE p.geom END,
-                            target_srid)),
-                    3)
-                FROM ST_Dump(split_geo) p
-                WHERE NOT ST_IsEmpty(p.geom)
             )
             """;
 
