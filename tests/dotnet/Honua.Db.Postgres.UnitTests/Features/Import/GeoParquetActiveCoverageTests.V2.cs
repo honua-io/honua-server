@@ -124,6 +124,25 @@ public sealed partial class GeoParquetActiveCoverageTests
     }
 
     [UnitTheory]
+    [InlineData(4267)]
+    [InlineData(4979)]
+    public async Task ReadStreamingAsync_GeoParquet2SphericalGeographyInGeographicCrsOutsideDistanceSafeSet_ImportsWithWarning(int srid)
+    {
+        await using var stream = await GeoParquetTestFactory.CreateGeoParquet2StreamAsync(new()
+        {
+            IsGeography = true,
+            GeographyAlgorithm = 0,
+            IncludeGeoMetadata = false,
+            ParquetCrs = $"EPSG:{srid}"
+        });
+
+        var metadata = await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
+        metadata.UnsupportedReason.Should().BeNull();
+        metadata.Srid.Should().Be(srid);
+        metadata.Warnings.Should().Contain(GeoParquetReader.SphericalEdgesImportedWarning);
+    }
+
+    [UnitTheory]
     [InlineData(1, "vincenty", "native-only")]
     [InlineData(2, "thomas", "with-geo")]
     [InlineData(3, "andoyer", "native-only")]

@@ -7,6 +7,7 @@ using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Infrastructure.Services;
+using Honua.Io.Export;
 using Honua.Io.Export.Writers;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -88,8 +89,52 @@ public sealed partial class GeoParquetExportInteropTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task Export_GeodesicLayerWithGeometryAttribute_StillWritesSphericalGeography()
+    {
+        var path = Path.Join(Path.GetTempPath(), $"honua-geoparquet-geog-collision-{Guid.NewGuid():N}.parquet");
+        try
+        {
+            var request = Request(GeoParquetOutputVersion.V2_0, 4326) with
+            {
+                HasGeodesicGeometry = true,
+                Fields =
+                [
+                    new ExportField("objectid", ExportFieldType.BigInteger, false),
+                    new ExportField("geometry", ExportFieldType.String, true),
+                    new ExportField("name", ExportFieldType.String, true),
+                ],
+            };
+            await GeoParquetExportWriter.WriteAsync(path, Rows(4326), request, CancellationToken.None);
+
+            await using var stream = File.OpenRead(path);
+            var column = ParquetGeospatialSchemaReader.Read(stream).Should().ContainSingle().Subject;
+            column.Kind.Should().Be(ParquetGeospatialKind.Geography);
+            column.EdgeAlgorithm.Should().Be("spherical");
+            stream.Position = 0;
+            using var reader = ArrowParquetTestReader.OpenLeavingStreamOpen(stream);
+            using var geo = JsonDocument.Parse(reader.Schema.Metadata["geo"]);
+            var primary = geo.RootElement.GetProperty("primary_column").GetString()!;
+            primary.Should().NotBe("geometry");
+            geo.RootElement.GetProperty("columns").GetProperty(primary).GetProperty("edges").GetString().Should().Be("spherical");
+            geo.RootElement.GetProperty("columns").GetProperty(primary).TryGetProperty("covering", out _).Should().BeFalse();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static void AssertSphericalGeoMetadata(Stream stream)
-        => GeoColumnMetadata(stream).GetProperty("edges").GetString().Should().Be("spherical");
+    {
+        var column = GeoColumnMetadata(stream);
+        column.GetProperty("edges").GetString().Should().Be("spherical");
+        column.TryGetProperty("covering", out _).Should().BeFalse("vertex boxes do not bound spherical edges");
+        using var reader = ArrowParquetTestReader.OpenLeavingStreamOpen(stream);
+        reader.Schema.FieldsList.Select(static field => field.Name).Should().NotContain("bbox");
+        stream.Position = 0;
+    }
 
     // A 2.0 geography column is a native GEOGRAPHY with the spherical algorithm; its row groups state
     // geometry types but no vertex box, which would not bound edges that bulge toward a pole.

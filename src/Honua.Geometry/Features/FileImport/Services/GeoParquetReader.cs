@@ -678,7 +678,7 @@ internal static class GeoParquetReader
             return $"GeoParquet '{metadata.EdgeAlgorithm}' edges are not supported; this importer accepts planar and spherical edges only.";
         }
 
-        return metadata.Srid is int srid && DistanceConversions.IsGeographicSrid(srid) ? null : SphericalEdgesNeedGeographicCrsMessage;
+        return metadata.Srid is int srid && GeographicSridClassifier.IsGeographicSrid(srid) ? null : SphericalEdgesNeedGeographicCrsMessage;
     }
 
     private static void ThrowIfUnsupported(GeoParquetMetadata metadata)

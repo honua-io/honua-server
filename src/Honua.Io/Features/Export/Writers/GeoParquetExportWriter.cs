@@ -110,9 +110,11 @@ internal static class GeoParquetExportWriter
                 Nullable = field.Nullable
             })
             .ToList();
+        string? primaryGeometryField = null;
         if (request.HasGeodesicGeometry && request.GeometryType != ExportGeometryType.None)
         {
-            schemaFields.Add(new MetadataV2Field { Name = GeodesicGeometryFieldName, Type = MetadataV2FieldType.Geography });
+            primaryGeometryField = AllocateSyntheticFieldName(GeodesicGeometryFieldName, schemaFields);
+            schemaFields.Add(new MetadataV2Field { Name = primaryGeometryField, Type = MetadataV2FieldType.Geography });
         }
 
         return new MetadataV2Object
@@ -128,12 +130,24 @@ internal static class GeoParquetExportWriter
                 {
                     GeometryType = MapToMetadataGeometryType(request.GeometryType),
                     SpatialReference = new MetadataV2SpatialReference { Srid = request.OutputSrid },
-                    PrimaryGeometryField = request.HasGeodesicGeometry ? GeodesicGeometryFieldName : null,
+                    PrimaryGeometryField = primaryGeometryField,
                     StorageCrs = request.SourceSpatial?.StorageCrs,
                     StorageCrsCoordinateEpoch = request.SourceSpatial?.StorageCrsCoordinateEpoch
                 },
             SchemaFields = schemaFields
         };
+    }
+
+    private static string AllocateSyntheticFieldName(string preferredName, IReadOnlyList<MetadataV2Field> existingFields)
+    {
+        var occupied = new HashSet<string>(existingFields.Select(static field => field.Name), StringComparer.OrdinalIgnoreCase);
+        var candidate = preferredName;
+        for (var suffix = 1; !occupied.Add(candidate); suffix++)
+        {
+            candidate = $"{preferredName}_{suffix}";
+        }
+
+        return candidate;
     }
 
     private static string ResolveObjectIdFieldName(ExportField[] fields)

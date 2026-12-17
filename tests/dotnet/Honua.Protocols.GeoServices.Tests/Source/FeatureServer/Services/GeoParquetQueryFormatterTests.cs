@@ -274,6 +274,9 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
         var column = geo.RootElement.GetProperty("columns").GetProperty("geometry");
         var actualEdges = column.TryGetProperty("edges", out var edges) ? edges.GetString() : null;
         actualEdges.Should().Be(expectedEdges);
+        var expectCovering = expectedEdges is null;
+        column.TryGetProperty("covering", out _).Should().Be(expectCovering);
+        reader.Schema.FieldsList.Any(static field => field.Name == "bbox").Should().Be(expectCovering);
     }
 
     [UnitTest]

@@ -172,9 +172,10 @@ public static partial class GeoParquetFeatureWriter
     private static async Task<(Stream response, string contentType)> CreateEmptyGeoParquetAsync(
         MetadataV2Object resource, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken)
     {
+        var srid = options.OutputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var (schema, _, _, _, _) = BuildSchema(
             resource, options.ObjectIdFieldName, options.ReturnGeometry, options.OutFields, options.OutputSrid, options.Version,
-            isEmpty: true);
+            isEmpty: true, includeCovering: !HasSphericalEdges(resource, srid));
 
         var encodingLimits = options.EncodingLimits ?? new GeoParquetLimits();
         var includeGeometry = options.ReturnGeometry && resource.HasGeometry();
@@ -273,15 +274,16 @@ public static partial class GeoParquetFeatureWriter
             schemaFields.Insert(1, new Field(geometryColumnName, new BinaryType(), true));
         }
 
-        // GeoParquet 1.1 covering bbox column. Declared last so attribute/runtime ordering stays
-        // stable; the `geo` metadata `covering` maps xmin/ymin/xmax/ymax onto this struct.
-        if (includeCovering && returnGeometry && resource.HasGeometry())
+        var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+        var effectiveCovering = includeCovering && !HasSphericalEdges(resource, srid);
+        // GeoParquet 1.1 covering bbox column. Declared last; omitted for spherical edges whose arcs bulge past vertices.
+        if (effectiveCovering && returnGeometry && resource.HasGeometry())
         {
             schemaFields.Add(new Field(bboxColumnName, CreateBboxStructType(), nullable: true));
         }
 
         var schema = WithGeoArrowGeometryField(new Schema(schemaFields, BuildGeoParquetMetadata(
-            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering, version)));
+            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, effectiveCovering, version)));
         return (schema, fieldsToInclude, objectIdFieldName, geometryColumnName, bboxColumnName);
     }
 
@@ -336,14 +338,10 @@ public static partial class GeoParquetFeatureWriter
             ? $@",""epoch"":{coordinateEpoch.Value.ToString("R", CultureInfo.InvariantCulture)}"
             : string.Empty;
 
-        // GeoParquet 1.1 "covering" declares the per-row bbox column used for spatial pruning.
-        // The paths point at the fields of the emitted `bbox` struct column so a reader can map
-        // xmin/ymin/xmax/ymax without decoding geometry.
-        var coveringPart = includeCovering
+        var isSpherical = HasSphericalEdges(resource, srid);
+        var coveringPart = includeCovering && !isSpherical
             ? $@",""covering"":{{""bbox"":{{""{BboxXMinFieldName}"":[""{bboxColumnName}"",""{BboxXMinFieldName}""],""{BboxYMinFieldName}"":[""{bboxColumnName}"",""{BboxYMinFieldName}""],""{BboxXMaxFieldName}"":[""{bboxColumnName}"",""{BboxXMaxFieldName}""],""{BboxYMaxFieldName}"":[""{bboxColumnName}"",""{BboxYMaxFieldName}""]}}}}"
             : string.Empty;
-        // A geography layer's edges follow the sphere; projected output coordinates have planar edges.
-        var isSpherical = resource.HasGeodesicGeometry() && GeographicSridClassifier.IsGeographicSrid(srid);
         var edgesPart = isSpherical ? $@",""edges"":""{SphericalEdges}""" : string.Empty;
         var metadataVersion = version == GeoParquetOutputVersion.V2_0 ? NativeGeometryMetadataVersion : LegacyMetadataVersion;
         var geoJson = $@"{{""version"":""{metadataVersion}"",""primary_column"":""{geometryColumnName}"",""columns"":{{""{geometryColumnName}"":{{""encoding"":""{GeometryEncoding}"",""geometry_types"":{geometryTypesPart}{crsPart}{epochPart}{edgesPart}{coveringPart}}}}}}}";
@@ -352,6 +350,9 @@ public static partial class GeoParquetFeatureWriter
 
         return metadata;
     }
+
+    private static bool HasSphericalEdges(MetadataV2Object resource, int srid)
+        => resource.HasGeodesicGeometry() && GeographicSridClassifier.IsGeographicSrid(srid);
 
     private static double? ResolveCoordinateEpoch(MetadataV2Object resource, bool includeGeometry, int outputSrid)
     {
