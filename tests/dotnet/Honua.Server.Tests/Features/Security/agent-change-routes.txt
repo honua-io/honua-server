@@ -241,6 +241,7 @@ POST /api/v{version:apiVersion}/admin/oidc/providers/{id:guid}/test
 POST /api/v{version:apiVersion}/admin/oidc/providers/{id:guid}/undo
 POST /api/v{version:apiVersion}/admin/openapi.json
 POST /api/v{version:apiVersion}/admin/operations/cache/invalidate
+POST /api/v{version:apiVersion}/admin/operations/cache/warm
 POST /api/v{version:apiVersion}/admin/operations/{operationId}/cancel
 POST /api/v{version:apiVersion}/admin/packages/preview
 POST /api/v{version:apiVersion}/admin/packages/validate

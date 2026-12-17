@@ -63,3 +63,79 @@ internal sealed class CacheOperationsInvalidationResponse
 
     public string? Detail { get; init; }
 }
+
+internal sealed class CacheWarmingTriggerRequest
+{
+    public string? ServiceId { get; init; }
+
+    public int? LayerId { get; init; }
+
+    public int? MaxTiles { get; init; }
+
+    public IReadOnlyList<string>? Paths { get; init; }
+}
+
+internal sealed class CacheWarmingRunResponse
+{
+    public required string Trigger { get; init; }
+
+    public required int Attempted { get; init; }
+
+    public required int Succeeded { get; init; }
+
+    public required int Failed { get; init; }
+
+    public required int Skipped { get; init; }
+
+    public string? SkippedReason { get; init; }
+
+    public required DateTimeOffset StartedAt { get; init; }
+
+    public required DateTimeOffset CompletedAt { get; init; }
+}
+
+internal sealed class CacheWarmingHotTileResponse
+{
+    public required string Path { get; init; }
+
+    public string? ServiceId { get; init; }
+
+    public string? LayerId { get; init; }
+
+    public required long HitCount { get; init; }
+
+    public required DateTimeOffset LastRequestedAt { get; init; }
+}
+
+internal sealed class CacheWarmingStatusResponse
+{
+    public required bool Enabled { get; init; }
+
+    public required bool BaseUrlConfigured { get; init; }
+
+    public required bool IsRunning { get; init; }
+
+    public required int MaxTilesPerWarm { get; init; }
+
+    public required int MaxRequestsPerSecond { get; init; }
+
+    public required int MaxConcurrency { get; init; }
+
+    public required int CooldownSeconds { get; init; }
+
+    public required long TotalRuns { get; init; }
+
+    public required long TotalWarmed { get; init; }
+
+    public required long TotalFailed { get; init; }
+
+    public required int TrackedTileCount { get; init; }
+
+    public required int MaxTrackedTiles { get; init; }
+
+    public required long TotalTrackedRequests { get; init; }
+
+    public CacheWarmingRunResponse? LastRun { get; init; }
+
+    public required IReadOnlyList<CacheWarmingHotTileResponse> TopHotTiles { get; init; }
+}

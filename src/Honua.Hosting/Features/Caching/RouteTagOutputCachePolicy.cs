@@ -69,6 +69,9 @@ internal sealed class RouteTagOutputCachePolicy : IOutputCachePolicy
             context.CacheVaryByRules.VaryByValues[CatalogRevisionKey] = snapshot.Etag;
             context.CacheVaryByRules.VaryByValues["honua-service-tenant"] = TenantScopeHelpers.ResolveRequestTenantId(context.HttpContext) ?? string.Empty;
             OutputCacheStatus.UseCatalogRevision(context.HttpContext, snapshot.Etag);
+            context.HttpContext.RequestServices
+                .GetService<Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker>()?
+                .RecordRevisionServed(snapshot.Revision, snapshot.Graph.GeneratedAt);
         }
     }
 

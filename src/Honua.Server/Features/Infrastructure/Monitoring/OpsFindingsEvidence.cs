@@ -51,6 +51,9 @@ internal static class OpsFindingEvidenceMap
     private static readonly IReadOnlyList<string> CatalogRollbackSources =
         [EvidencePostureVocabulary.SourceIds.FindingsCatalogRollbacks];
 
+    private static readonly IReadOnlyList<string> CacheObservabilitySources =
+        [EvidencePostureVocabulary.SourceIds.FindingsCacheObservability];
+
     private static readonly IReadOnlyList<string> ReleaseDivergenceSources =
     [
         EvidencePostureVocabulary.SourceIds.FindingsControlPlane,
@@ -75,6 +78,13 @@ internal static class OpsFindingEvidenceMap
         OpsFindingsService.RuleServingLatencySlo => ServingLatencySources,
         OpsFindingsService.RulePlatformReleaseRuntimeDivergence => ReleaseDivergenceSources,
         OpsFindingsService.RuleCatalogActivationRolledBack => CatalogRollbackSources,
+        OpsFindingsService.RuleCacheHitRatioLow => CacheObservabilitySources,
+        OpsFindingsService.RuleCacheInvalidationLag => CacheObservabilitySources,
+        OpsFindingsService.RuleCacheInProcessTtlExceedsCdn => CacheObservabilitySources,
+        OpsFindingsService.RuleCachePurgeStorm => CacheObservabilitySources,
+        OpsFindingsService.RuleCachePurgeFailed => CacheObservabilitySources,
+        OpsFindingsService.RuleCacheVariantExplosion => CacheObservabilitySources,
+        OpsFindingsService.RuleCacheSecurityViolation => CacheObservabilitySources,
         _ => [EvidencePostureVocabulary.SourceIds.Findings],
     };
 

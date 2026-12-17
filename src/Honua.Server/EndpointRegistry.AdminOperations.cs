@@ -12,7 +12,9 @@ public static partial class EndpointRegistry
         // v1 admin operational monitoring endpoints
         new("GET", "/api/v1/admin/operations/cache/health"),
         new("GET", "/api/v1/admin/operations/cache/statistics"),
+        new("GET", "/api/v1/admin/operations/cache/warming"),
         new("POST", "/api/v1/admin/operations/cache/invalidate"),
+        new("POST", "/api/v1/admin/operations/cache/warm"),
         new("GET", "/api/v1/admin/operations/streaming/subscribers"),
         new("GET", "/api/v1/admin/operations/streaming/alerts"),
         new("DELETE", "/api/v1/admin/operations/streaming/subscribers/{subscriberId}"),

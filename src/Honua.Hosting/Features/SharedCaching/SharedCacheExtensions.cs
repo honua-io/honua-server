@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
+using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Caching;
 using Microsoft.Extensions.Configuration;
@@ -21,6 +22,43 @@ internal static class SharedCacheExtensions
         services.TryAddSingleton<ICdnInvalidator, NoCdnInvalidator>();
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(static provider =>
+            new CatalogRevisionLagTracker(provider.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton(static provider =>
+            new SharedCacheObservabilityTracker(provider.GetRequiredService<TimeProvider>()));
+        AddPostPurgeTileWarming(services);
+        AddCdnPurgeCoordination(services);
+        services.TryAddSingleton<CdnInvalidationService>();
+        services.AddHostedService<CdnPendingPurgeFlush>();
+        return services;
+    }
+
+    private static void AddPostPurgeTileWarming(IServiceCollection services)
+    {
+        services.TryAddSingleton(static provider => new HotTileTracker(
+            provider.GetService<IOptionsMonitor<SharedCacheOptions>>(),
+            provider.GetRequiredService<TimeProvider>()));
+        services.AddHttpClient(HttpTileCacheWarmRequester.HttpClientName, static client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Honua-Cache-Warmer/1.0");
+            })
+            .ConfigurePrimaryHttpMessageHandler(static () => new HttpClientHandler { AllowAutoRedirect = false });
+        services.TryAddSingleton<ITileCacheWarmRequester, HttpTileCacheWarmRequester>();
+        services.TryAddSingleton(static provider => new PostPurgeTileWarmingService(
+            provider.GetRequiredService<HotTileTracker>(),
+            provider.GetRequiredService<ITileCacheWarmRequester>(),
+            new PostPurgeTileWarmingDependencies
+            {
+                Options = provider.GetService<IOptionsMonitor<SharedCacheOptions>>(),
+                TimeProvider = provider.GetRequiredService<TimeProvider>(),
+                Logger = provider.GetService<ILogger<PostPurgeTileWarmingService>>(),
+                ApplicationStopping = provider.GetService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None,
+            }));
+    }
+
+    private static void AddCdnPurgeCoordination(IServiceCollection services)
+    {
+        services.TryAddSingleton(static provider =>
         {
             var shared = new CdnPurgeCoordination
             {
@@ -29,6 +67,8 @@ internal static class SharedCacheExtensions
                 Options = provider.GetService<IOptionsMonitor<SharedCacheOptions>>(),
                 LeaseStore = provider.GetService<ILeaseStore>(),
                 Budget = provider.GetService<ICdnPurgeBudget>(),
+                Observability = provider.GetRequiredService<SharedCacheObservabilityTracker>(),
+                TileWarmer = provider.GetRequiredService<PostPurgeTileWarmingService>(),
                 ApplicationStopping = provider.GetService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None,
             };
             var reliability = new CdnPurgeReliability(
@@ -38,9 +78,6 @@ internal static class SharedCacheExtensions
             return shared with { Reliability = reliability };
         });
         services.TryAddSingleton(static provider => provider.GetRequiredService<CdnPurgeCoordination>().Reliability!);
-        services.TryAddSingleton<CdnInvalidationService>();
-        services.AddHostedService<CdnPendingPurgeFlush>();
-        return services;
     }
 
     internal static TBuilder WithSharedCacheClass<TBuilder>(this TBuilder builder, ResponseCacheClass cacheClass)

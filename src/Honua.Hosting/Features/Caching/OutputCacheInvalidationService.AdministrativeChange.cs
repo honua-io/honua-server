@@ -41,6 +41,8 @@ internal sealed partial class OutputCacheInvalidationService
     // exports behind a change that may already be saved. The caller still learns that its request ended.
     private async Task CompleteAdministrativeInvalidationAsync(string? normalizedServiceId, int[] layerIdList, CancellationToken requestAborted)
     {
+        _revisionLagTracker?.RecordInvalidationInitiated();
+        _cacheObservability?.RecordAccessChange();
         await EvictServiceCatalogAsync(normalizedServiceId, layerIdList, CancellationToken.None).ConfigureAwait(false);
         await InvalidateCdnForAdministrativeChangeAsync(CancellationToken.None).ConfigureAwait(false);
         await NotifyPublicExportAccessChangeAsync(normalizedServiceId, layerIdList, CancellationToken.None).ConfigureAwait(false);

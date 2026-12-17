@@ -395,7 +395,8 @@ internal static partial class ServiceCollectionExtensions
                     Environment = metadataEnvironment,
                     LoadScopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>(),
                     ResolveLoader = static loadScope => loadScope.GetRequiredService<IMetadataV2GraphStore>(),
-                    GenerationSource = serviceProvider.GetService<IConfigurationGenerationSource>()
+                    GenerationSource = serviceProvider.GetService<IConfigurationGenerationSource>(),
+                    RevisionLagTracker = serviceProvider.GetService<Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker>()
                 });
         });
         // Legacy V1 catalog -> Metadata v2 graph projector. Lets compat
