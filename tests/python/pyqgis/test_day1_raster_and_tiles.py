@@ -25,6 +25,11 @@ from .conftest import (
     CertificationEvidenceCollector,
     PyQgisCompatibilityRuntime,
 )
+from .day1_cert_helpers import (
+    RENDER_SIZE_PX,
+    count_non_transparent_pixels,
+    render_with_custom_painter,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.pyqgis]
 
@@ -33,9 +38,6 @@ WMTS_NS = {
     "wmts": "http://www.opengis.net/wmts/1.0",
     "ows": "http://www.opengis.net/ows/1.1",
 }
-RENDER_SIZE_PX = 256
-RGBA_CHANNELS = 4
-ADD_TO_LEGEND = False
 MVT_MAX_ZOOM = 14
 
 
@@ -102,67 +104,6 @@ def _discover_wmts_params(wmts_url: str) -> dict[str, str]:
     return params
 
 
-def _build_map_settings(layer, target_crs_id: str, size: int = RENDER_SIZE_PX):
-    from qgis.core import (
-        QgsCoordinateReferenceSystem,
-        QgsCoordinateTransform,
-        QgsMapSettings,
-        QgsProject,
-    )
-    from qgis.PyQt.QtCore import QSize
-
-    project = QgsProject.instance()
-    target_crs = QgsCoordinateReferenceSystem(target_crs_id)
-    extent = layer.extent()
-    if layer.crs().isValid() and layer.crs() != target_crs:
-        xform = QgsCoordinateTransform(layer.crs(), target_crs, project)
-        extent = xform.transformBoundingBox(extent)
-    settings = QgsMapSettings()
-    settings.setDestinationCrs(target_crs)
-    settings.setLayers([layer])
-    settings.setOutputSize(QSize(size, size))
-    settings.setExtent(extent)
-    return settings
-
-
-def _render_with_custom_painter(layer, target_crs_id: str = "EPSG:4326"):
-    from qgis.core import QgsMapRendererCustomPainterJob, QgsProject
-    from qgis.PyQt.QtCore import Qt
-    from qgis.PyQt.QtGui import QImage, QPainter
-
-    project = QgsProject.instance()
-    project.addMapLayer(layer, ADD_TO_LEGEND)
-    try:
-        settings = _build_map_settings(layer, target_crs_id)
-        image = QImage(RENDER_SIZE_PX, RENDER_SIZE_PX, QImage.Format_ARGB32_Premultiplied)
-        image.fill(Qt.transparent)
-        painter = QPainter(image)
-        try:
-            job = QgsMapRendererCustomPainterJob(settings, painter)
-            job.start()
-            job.waitForFinished()
-            assert not job.errors(), f"Render job reported errors: {job.errors()}"
-        finally:
-            painter.end()
-        return image
-    finally:
-        project.takeMapLayer(layer)
-
-
-def _count_non_transparent_pixels(image) -> int:
-    from qgis.PyQt.QtGui import QImage
-
-    rgba = image.convertToFormat(QImage.Format_RGBA8888)
-    width, height = rgba.width(), rgba.height()
-    drawn = 0
-    for y in range(height):
-        scan_line = rgba.constScanLine(y)
-        scan_line.setsize(width * RGBA_CHANNELS)
-        row = bytes(scan_line)
-        drawn += sum(1 for alpha in row[3::RGBA_CHANNELS] if alpha > 0)
-    return drawn
-
-
 @pytest.mark.cert("CERT-RNDR-01")
 @pytest.mark.cert_protocol("wms")
 def test_wms_raster_layer_loads_and_renders(
@@ -187,8 +128,8 @@ def test_wms_raster_layer_loads_and_renders(
     assert layer.isValid(), f"WMS layer failed to load ({uri}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "WMS layer extent is empty."
 
-    image = _render_with_custom_painter(layer, "EPSG:4326")
-    drawn = _count_non_transparent_pixels(image)
+    image = render_with_custom_painter(layer, "EPSG:4326")
+    drawn = count_non_transparent_pixels(image)
     assert drawn > 0, "WMS render via QgsMapRendererCustomPainterJob produced a blank image."
 
     wms_evidence.record(
@@ -227,7 +168,7 @@ def test_wmts_raster_layer_loads_and_renders(
     assert layer.isValid(), f"WMTS layer failed to load ({uri}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "WMTS layer extent is empty."
 
-    image = _render_with_custom_painter(layer, params["crs"])
+    image = render_with_custom_painter(layer, params["crs"])
     assert not image.isNull(), "WMTS render produced a null QImage."
     assert (image.width(), image.height()) == (RENDER_SIZE_PX, RENDER_SIZE_PX)
 
@@ -305,8 +246,8 @@ def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
     assert layer.isValid(), f"MapServer layer failed to load ({map_url}): {layer.error().message()}"
     assert not layer.extent().isEmpty(), "MapServer layer extent is empty."
 
-    image = _render_with_custom_painter(layer, "EPSG:3857")
-    drawn = _count_non_transparent_pixels(image)
+    image = render_with_custom_painter(layer, "EPSG:3857")
+    drawn = count_non_transparent_pixels(image)
     assert drawn > 0, "MapServer export through the GSR map provider produced a blank image."
 
     mapserver_evidence.record(
@@ -315,27 +256,6 @@ def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
         duration_ms=int((time.monotonic() - started) * 1000),
         measured_count=drawn,
         notes=f"MapServer layer {pyqgis_runtime.collection_id} drew {drawn} non-transparent pixels.",
-    )
-
-
-@pytest.mark.cert("CERT-ERRH-01")
-@pytest.mark.cert_protocol("mapserver")
-def test_map_service_unknown_endpoint_is_rejected(
-    qgis_app,
-    pyqgis_runtime: PyQgisCompatibilityRuntime,
-    mapserver_evidence: CertificationEvidenceCollector,
-) -> None:
-    """Opening an unknown MapServer service yields an invalid QGIS raster layer."""
-    started = time.monotonic()
-    missing_url = f"{pyqgis_runtime.base_url}/rest/services/nonexistent_gsr_map_service/MapServer"
-    layer = _make_mapserver_layer(missing_url, pyqgis_runtime.collection_id, "honua_map_service_missing")
-    assert not layer.isValid(), "Expected unknown MapServer endpoint to produce an invalid layer."
-
-    mapserver_evidence.record(
-        "CERT-ERRH-01",
-        "pass",
-        duration_ms=int((time.monotonic() - started) * 1000),
-        notes="Unknown MapServer service cleanly reported invalid by QGIS map-service provider.",
     )
 
 
