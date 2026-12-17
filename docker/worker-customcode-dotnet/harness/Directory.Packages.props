@@ -18,13 +18,13 @@
       (OSGeo.GDAL / OSGeo.OGR / OSGeo.OSR). MaxRev.Gdal.* is the maintained
       cross-platform binding that bundles its OWN self-contained native GDAL — so
       there is no ABI risk against the base image's libgdal. The pinned
-      3.13.4.685 build bundles native GDAL 3.13.4 (same GDAL 3.13 line as the
+      3.13.4.700 build bundles native GDAL 3.13.4 (same GDAL 3.13 line as the
       GDAL-full base image). LinuxRuntime.Minimal carries the native payload for
       linux-x64. Init via GdalBase.ConfigureAll() (see the RasterTool sample +
       the README).
     -->
-    <PackageVersion Include="MaxRev.Gdal.Core" Version="3.13.4.685" />
-    <PackageVersion Include="MaxRev.Gdal.LinuxRuntime.Minimal" Version="3.13.4.685" />
+    <PackageVersion Include="MaxRev.Gdal.Core" Version="3.13.4.700" />
+    <PackageVersion Include="MaxRev.Gdal.LinuxRuntime.Minimal" Version="3.13.4.700" />
   </ItemGroup>
 
   <ItemGroup>

@@ -4,7 +4,8 @@
     Restore-only project: the runtime image restores it in locked mode into the shared
     NuGet cache (/opt/nuget/packages), so a common user tool builds with no network restore.
     The RuntimeIdentifier pulls the linux-x64 native GDAL runtime asset into the cache too.
-    Not part of Honua.CustomCode.slnx; it has no code.
+    Included in Honua.CustomCode.slnx (it has no code) so solution restores and
+    Dependabot keep warm/packages.lock.json synchronized with Directory.Packages.props.
   -->
   <PropertyGroup>
     <RuntimeIdentifier>linux-x64</RuntimeIdentifier>

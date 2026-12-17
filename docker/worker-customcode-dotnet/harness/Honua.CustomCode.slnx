@@ -10,4 +10,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Honua.CustomCode.Harness.Tests/Honua.CustomCode.Harness.Tests.csproj" />
   </Folder>
+  <Folder Name="/warm/">
+    <Project Path="warm/Honua.CustomCode.Warm.csproj" />
+  </Folder>
 </Solution>

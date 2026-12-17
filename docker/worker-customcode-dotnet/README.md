@@ -39,7 +39,7 @@ using var ds = Gdal.Open(path, Access.GA_ReadOnly);
 ```
 
 - **Binding:** `MaxRev.Gdal.Core` + `MaxRev.Gdal.LinuxRuntime.Minimal`, pinned to
-  **`3.13.4.685`** (bundles native GDAL **3.13.4**). MaxRev bundles its **own
+  **`3.13.4.700`** (bundles native GDAL **3.13.4**). MaxRev bundles its **own
   self-contained native GDAL**, so there is **no ABI dependence** on the base image's
   `libgdal` — and the pinned version stays on the same GDAL 3.13 line as the base
   image so the in-process binding and the `gdal*` CLIs agree on driver behavior.
@@ -188,7 +188,6 @@ or adding a project, regenerate the locks with the SDK of the image's `DOTNET_SD
 ```bash
 cd docker/worker-customcode-dotnet/harness
 dotnet restore Honua.CustomCode.slnx -p:RestoreLockedMode=false -p:RestoreForceEvaluate=true
-dotnet restore warm/Honua.CustomCode.Warm.csproj -p:RestoreLockedMode=false -p:RestoreForceEvaluate=true
 ```
 
 Before the first typed SDK operation, the harness authenticates the job capability at `/healthz/live` with a 30-second startup budget. This waits for the provider-to-server Running transition using ordinary HTTP status codes, including when the eventual operation uses GeoServices error envelopes. Only the read-only readiness probe is retried; the SDK operation is sent once.
