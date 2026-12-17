@@ -25,6 +25,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
     private MetadataV2Bbox? _publishedExtent;
     private bool _forceCustomPlanForPointViewports;
     private int? _layerDiscriminator;
+    private MetadataV2GeometryType _geometryType = MetadataV2GeometryType.Point;
     private NpgsqlDataSource _source = null!;
     private readonly IAdoNetDatabaseConnectionProvider _provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
 
@@ -338,7 +339,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             Metadata = new MetadataV2ObjectMetadata { Id = "first-page-total", Name = "first-page-total" },
             Spatial = new MetadataV2ObjectSpatial
             {
-                GeometryType = MetadataV2GeometryType.Point,
+                GeometryType = _geometryType,
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
                 Bbox = _publishedExtent
             },

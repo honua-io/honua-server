@@ -32,9 +32,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         !query.IncludeNullGeometry;
 
     private bool CanUseScopedPointViewportPlan(FeatureQuery query) =>
+        _resource.ReadGeometryType() == MetadataV2GeometryType.Point && CanUseScopedViewportPlan(query);
+
+    // Generic plans can underestimate broad viewports and sort every matching
+    // geometry on disk. Keep parallelism available and plan against the bounds.
+    private bool ShouldReplanOrderedViewport(FeatureQuery query, int maxLimit = MaxBoundedSpatialPlanLimit) =>
+        _resource.ReadGeometryType() is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
+            or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon &&
+        CanUseScopedViewportPlan(query) && _layerDiscriminatorColumn is null &&
+        query.Limit is > 0 && query.Limit <= maxLimit && query.Offset.GetValueOrDefault() == 0 &&
+        query.StatementBudget is null && !query.IncludeNullGeometry && !query.IncludeReadStateToken &&
+        query.SpatialFilter is { ReturnDistance: false } && HasOnlySpatialPredicate(query) &&
+        HasDefaultPlannerOrder(query);
+
+    private bool CanUseScopedViewportPlan(FeatureQuery query) =>
         _mapping.IsSourceBacked &&
         _geometryColumn != null &&
-        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
         !query.Distinct &&
         query.VersionContext is not { IsDefault: false } &&
         query.SpatialFilter is
@@ -75,6 +88,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private static readonly ScopedPlannerStatement SerialSpatialPlan = new(SerialSpatialPlanSettings, "SELECT ALL");
 
+    private static readonly ScopedPlannerStatement CustomOrderedViewportPlan = new(
+        "SELECT CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
+        "THEN pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true) END",
+        "SELECT ALL /* honua:custom-ordered-viewport */");
+
     // Keep forced-custom samples out of the prepared cost history shared by other page sizes.
     private static readonly ScopedPlannerStatement CustomPointViewportPlan = new(
         SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
@@ -90,6 +108,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
     {
+        // Streaming callers can request one extra row to detect the next page.
+        var maxLimit = options.PlanMode == FeatureReadPlanMode.Default
+            ? MaxBoundedSpatialPlanLimit + 1
+            : MaxBoundedSpatialPlanLimit;
+        if (options.PagingMode == FeatureReadPagingMode.Exact &&
+            options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(query, maxLimit))
+        {
+            return CustomOrderedViewportPlan;
+        }
+
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
         {
             if (options.PagingMode == FeatureReadPagingMode.ProbeNextPage &&
