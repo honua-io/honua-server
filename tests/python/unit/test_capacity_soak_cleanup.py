@@ -196,6 +196,7 @@ def test_actual_compose_render_retains_required_inputs_for_later_cleanup(substra
     database_mount = next(mount for mount in services["postgres"]["volumes"]
                           if mount["target"] == "/docker-entrypoint-initdb.d/20_soak.sql")
     assert database_mount["source"] == str(ROOT / "scripts/soak/init-db.sql")
+    assert int(services["postgres"]["shm_size"]) >= 512 * 1024 * 1024
     assert services["honua"]["image"] == "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64
     # `config` emits reusable Compose data: its serializer escapes every literal
     # dollar as $$, including in JSON. The second parse must serialize exactly
@@ -212,3 +213,10 @@ def test_actual_compose_render_retains_required_inputs_for_later_cleanup(substra
     assert services["honua"]["environment"]["ExecutionAdmission__MaxConcurrentJobsGlobal"] == "101"
     assert services["honua"]["environment"]["ExecutionAdmission__MaxConcurrentJobsPerPartition"] == "101"
     assert run("cleanup").returncode == 0
+
+
+def test_postgres_service_configures_shared_memory_above_docker_default():
+    """Avoid /dev/shm exhaustion (64 MB default) under 170-VU parallel queries."""
+    compose = yaml.safe_load((ROOT / "docker/compose/docker-compose.soak.yml").read_text(encoding="utf-8"))
+    shm_size = compose["services"]["postgres"].get("shm_size")
+    assert shm_size == "1gb"

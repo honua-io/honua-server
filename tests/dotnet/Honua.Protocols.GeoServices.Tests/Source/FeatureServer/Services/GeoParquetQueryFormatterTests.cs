@@ -254,6 +254,31 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Should().Equal(returnZ ? "GeometryCollection Z" : "GeometryCollection");
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.Geography, 4326, "spherical")]
+    [InlineData(MetadataV2FieldType.Geography, 3857, null)]
+    [InlineData(MetadataV2FieldType.Geometry, 4326, null)]
+    public async Task FormatAsGeoParquet_PrimaryGeometryFieldType_DeclaresSphericalEdgesOnlyForGeography(
+        MetadataV2FieldType geometryFieldType, int outputSrid, string? expectedEdges)
+    {
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false).Write(new Point(-122.4194, 37.7749));
+        var resource = CreateResource(Field("shape", geometryFieldType));
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(
+                QueryResult<Feature>.Create(1, [Feature.Create(1, wkb, ImmutableDictionary<string, object?>.Empty)]),
+                resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = outputSrid });
+
+        using var reader = ArrowParquetTestReader.Open(payload);
+        using var geo = JsonDocument.Parse(reader.Schema.Metadata["geo"]);
+        var column = geo.RootElement.GetProperty("columns").GetProperty("geometry");
+        var actualEdges = column.TryGetProperty("edges", out var edges) ? edges.GetString() : null;
+        actualEdges.Should().Be(expectedEdges);
+        var expectCovering = expectedEdges is null;
+        column.TryGetProperty("covering", out _).Should().Be(expectCovering);
+        reader.Schema.FieldsList.Any(static field => field.Name == "bbox").Should().Be(expectCovering);
+    }
+
     [UnitTest]
     public async Task FormatAsGeoParquet_EmptyXyzPoint_PreservesEmptyGeometryDistinctFromNull()
     {

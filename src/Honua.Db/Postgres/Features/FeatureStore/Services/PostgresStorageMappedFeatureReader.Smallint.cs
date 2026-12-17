@@ -308,6 +308,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
         public long? MatchedTotal { get; set; }
+
+        public long OmittedGeometryCount { get; set; }
         public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()

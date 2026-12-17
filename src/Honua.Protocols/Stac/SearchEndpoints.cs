@@ -1311,7 +1311,7 @@ internal static partial class SearchEndpoints
         out string? error)
     {
         var availableFields = resource.VisibleSchemaFields()
-            .Where(field => field.Type != MetadataV2FieldType.Geometry)
+            .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
             .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
         // `datetime` and `id` are STAC canonical properties. They are included in
         // validation only; include-all must continue to select physical schema fields

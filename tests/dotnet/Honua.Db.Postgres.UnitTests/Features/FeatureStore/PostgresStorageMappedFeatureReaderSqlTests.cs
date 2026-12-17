@@ -799,13 +799,23 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     }
 
     [UnitTest]
+    public void BuildFeatureSelect_WithGeometry_CoalescesOmittedGeometryToEmptyByteaSentinel()
+    {
+        var sql = BuildFeatureSelect(new FeatureQuery { Limit = 10 }, storageSrid: 4326);
+
+        sql.Should().Contain(
+            $"COALESCE(ST_AsBinary(CASE WHEN {FiniteGeometrySql.IsFinite("\"geom\"::geometry")} THEN \"geom\"::geometry END), CASE WHEN \"geom\" IS NOT NULL THEN {FiniteGeometrySql.OmittedByteaSentinel} END) AS geometry");
+    }
+
+    [UnitTest]
     public void BuildRawPointSelect_PointPage_GuardsWithPointOrdinatesOnly()
     {
         var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000 });
 
         const string geometry = "\"geom\"::geometry";
-        sql.Should().Contain($"CASE WHEN GeometryType({geometry}) = 'POINT' THEN (CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} THEN {geometry} END)::pg_catalog.point END AS xy",
-            "the finite-coordinate guard must run only for points before casting both coordinates");
+        sql.Should().Contain(
+            $"CASE WHEN GeometryType({geometry}) = 'POINT' THEN CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} THEN ({geometry})::pg_catalog.point WHEN {geometry} IS NOT NULL THEN {FiniteGeometrySql.OmittedPointSentinel} END END AS xy",
+            "the finite-coordinate guard must run only for points before casting both coordinates and flag omitted points");
         sql.Should().NotContain("ST_3DPerimeter", "its planner cost moves a page of points onto a parallel plan");
         sql.Should().NotContain("ST_Centroid");
     }
@@ -816,7 +826,8 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000, OutputSrid = 32604 }, storageSrid: 4326);
 
         const string geometry = "\"geom\"::geometry";
-        sql.Should().Contain($"CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} AND {FiniteGeometrySql.IsInsideGeographicRange(geometry)} THEN ST_Transform({geometry}, 32604) END");
+        sql.Should().Contain(
+            $"CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} AND {FiniteGeometrySql.IsInsideGeographicRange(geometry)} THEN (ST_Transform({geometry}, 32604))::pg_catalog.point WHEN {geometry} IS NOT NULL THEN {FiniteGeometrySql.OmittedPointSentinel} END");
         sql.Should().NotContain("ST_3DPerimeter");
     }
 

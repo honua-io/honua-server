@@ -141,19 +141,29 @@ internal static class ParquetGeospatialSchemaReader
                 });
             }
 
-            index = AdvancePastDescendants(schemaElements, index, element.NumChildren);
+            index = AdvancePastDescendants(schemaElements, index, element);
         }
 
         return result;
     }
 
-    private static int AdvancePastDescendants(List<RawSchemaElement> elements, int index, int remainingChildren)
+    // GeoParquet geometry is a top-level column; a geospatial leaf inside a struct has no `geo`
+    // column entry and no row-level geometry the importer could map, so the file is refused.
+    private static int AdvancePastDescendants(List<RawSchemaElement> elements, int index, RawSchemaElement topLevel)
     {
-        var pending = remainingChildren;
+        var pending = topLevel.NumChildren;
         while (pending > 0 && index < elements.Count)
         {
+            var descendant = elements[index];
+            if (descendant.Geospatial is not null)
+            {
+                throw new InvalidDataException(
+                    $"Parquet geospatial column '{descendant.Name}' is nested inside struct '{topLevel.Name}'; "
+                    + "only top-level GEOMETRY or GEOGRAPHY columns can be imported.");
+            }
+
             pending--;
-            pending += elements[index].NumChildren;
+            pending += descendant.NumChildren;
             index++;
         }
 

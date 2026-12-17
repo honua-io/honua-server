@@ -44,7 +44,6 @@ using Honua.Io.Export;
 #if !HONUA_EXCLUDE_GEOSERVICES
 using Honua.Server.Features.PrintingTools;
 #endif
-using Honua.Server.Features.Provisioner;
 using Honua.ControlPlane;
 using Honua.FileStorage;
 using Honua.Server.Features.HealthCheck;
@@ -972,12 +971,6 @@ if (offlineSyncEnabled)
 //      (Startup/ImportExportTileOperationsRegistration.cs)
 builder.Services.AddHonuaImportExportAndTileOperations(builder.Configuration);
 // ---- End extracted block
-
-// ---- Per-area geocoder/router build jobs (provisioner GP-on-Batch jobs)
-//      (Features/Provisioner/ProvisionerServiceCollectionExtensions.cs)
-builder.Services.AddHonuaProvisionerBuildJobs(builder.Configuration);
-// ---- End block
-
 
 // ---- Extracted: feature-change events, streaming, transactional outbox
 //      (Startup/FeatureEventsAndStreamingRegistration.cs)

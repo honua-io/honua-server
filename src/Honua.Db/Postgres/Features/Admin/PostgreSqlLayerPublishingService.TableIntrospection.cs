@@ -254,10 +254,28 @@ internal sealed partial class PostgreSqlLayerPublishingService
                || name.Equals("fid", StringComparison.OrdinalIgnoreCase);
     }
 
+    private readonly record struct PublishedGeometryField(string Name, MetadataV2FieldType FieldType)
+    {
+        public static PublishedGeometryField? Planar(string? column)
+            => string.IsNullOrWhiteSpace(column)
+                ? null
+                : new PublishedGeometryField(column, MetadataV2FieldType.Geometry);
+
+        public static PublishedGeometryField? ForSource(string? column, TableInfo tableInfo)
+            => string.IsNullOrWhiteSpace(column)
+                ? null
+                : new PublishedGeometryField(
+                    column,
+                    tableInfo.IsGeography
+                    && string.Equals(column, tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase)
+                        ? MetadataV2FieldType.Geography
+                        : MetadataV2FieldType.Geometry);
+    }
+
     private static List<LayerFieldInsert> BuildLayerFields(
         List<ColumnInfo> selectedColumns,
         ColumnInfo primaryKeyColumn,
-        string? geometryColumn,
+        PublishedGeometryField? geometry,
         IReadOnlyDictionary<string, MetadataV2FieldDomain> fieldDomains)
     {
         var fields = new List<LayerFieldInsert>();
@@ -293,14 +311,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
             _ = added.Add(column.Name);
         }
 
-        if (!string.IsNullOrWhiteSpace(geometryColumn) && !added.Contains(geometryColumn))
+        if (geometry is { } spatial && !added.Contains(spatial.Name))
         {
             fields.Add(new LayerFieldInsert(
-                geometryColumn,
-                MetadataV2FieldType.Geometry,
+                spatial.Name,
+                spatial.FieldType,
                 null,
                 true,
-                "Geometry"));
+                spatial.FieldType == MetadataV2FieldType.Geography ? "Geography" : "Geometry"));
         }
 
         return fields;
@@ -320,7 +338,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var warnings = new List<string>();
         var named = fields.Select(field =>
         {
-            if (field.Type is MetadataV2FieldType.Geometry
+            if (field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography
                 || field.Name.Equals(primaryKeyColumn, StringComparison.OrdinalIgnoreCase))
             {
                 return field;

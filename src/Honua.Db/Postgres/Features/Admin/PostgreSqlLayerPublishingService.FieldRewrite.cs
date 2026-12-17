@@ -44,9 +44,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
 
         var tableInfo = await ResolveTableInfoForValidationAsync(
-                connectionString,
-                request.Schema,
-                request.Table,
+                databases.Source,
+                new PostGisTableLookup { Schema = request.Schema, Table = request.Table, GeometryColumn = request.GeometryColumn },
                 cancellationToken)
             .ConfigureAwait(false)
             ?? throw new LayerPublishingException(
@@ -86,9 +85,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var exactLayerDateTimeFields = await ReadExactLayerDateTimeFieldsAsync(databases.Catalog, layerId, cancellationToken)
             .ConfigureAwait(false);
+        var geometryField = PublishedGeometryField.ForSource(geometryColumn, tableInfo);
         var fields = WithPublishableFieldNames(
             WithExactFieldTypes(
-                BuildLayerFields(selectedColumns, primaryKeyColumn, geometryColumn, request.FieldDomains),
+                BuildLayerFields(selectedColumns, primaryKeyColumn, geometryField, request.FieldDomains),
                 selectedColumns,
                 PublishFieldTypePolicy.ForRewrite(request, exactLayerDateTimeFields, primaryKeyColumn.Name)),
             primaryKeyColumn.Name,

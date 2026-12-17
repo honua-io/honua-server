@@ -187,4 +187,58 @@ public sealed class PostgreSqlTableDiscoveryServiceTests
             await _fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    [Fact]
+    public async Task DiscoverPostGisTables_GeographyAndGeometryColumns_DistinguishesIsGeography()
+    {
+        var schema = await _fixture.CreateIsolatedSchemaAsync("geog_discovery");
+        try
+        {
+            await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+            await CreateGeographyDiscoveryTablesAsync(connection, schema);
+            var service = new PostgreSqlTableDiscoveryService(
+                NullLogger<PostgreSqlTableDiscoveryService>.Instance,
+                schemaConfiguration: new PostgresSchemaConfiguration("honua", schema, [schema, "public"]));
+
+            var allTables = await service.DiscoverPostGisTablesAsync(connection, CancellationToken.None);
+            allTables.Single(table => table.Schema == schema && table.Table == "planar_sites").IsGeography.Should().BeFalse();
+            allTables.Single(table => table.Schema == schema && table.Table == "geodesic_sites").IsGeography.Should().BeTrue();
+
+            var planarLookup = await service.DiscoverPostGisTableAsync(
+                connection, new PostGisTableLookup { Schema = schema, Table = "planar_sites" }, CancellationToken.None);
+            planarLookup!.IsGeography.Should().BeFalse();
+
+            var geodesicLookup = await service.DiscoverPostGisTableAsync(
+                connection, new PostGisTableLookup { Schema = schema, Table = "geodesic_sites" }, CancellationToken.None);
+            geodesicLookup!.IsGeography.Should().BeTrue();
+            geodesicLookup.GeometryColumn.Should().Be("geog");
+
+            var dualGeom = await service.DiscoverPostGisTableAsync(
+                connection, new PostGisTableLookup { Schema = schema, Table = "dual_spatial_sites", GeometryColumn = "geom" }, CancellationToken.None);
+            dualGeom!.IsGeography.Should().BeFalse();
+
+            var dualGeog = await service.DiscoverPostGisTableAsync(
+                connection, new PostGisTableLookup { Schema = schema, Table = "dual_spatial_sites", GeometryColumn = "geog" }, CancellationToken.None);
+            dualGeog!.IsGeography.Should().BeTrue();
+        }
+        finally
+        {
+            await _fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static async Task CreateGeographyDiscoveryTablesAsync(NpgsqlConnection connection, string schema)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE TABLE "{schema}".planar_sites (id integer PRIMARY KEY, name text, geom geometry(Point, 4326));
+            CREATE TABLE "{schema}".geodesic_sites (id integer PRIMARY KEY, name text, geog geography(Point, 4326));
+            CREATE TABLE "{schema}".dual_spatial_sites (
+                id integer PRIMARY KEY,
+                geom geometry(Point, 4326),
+                geog geography(Point, 4326)
+            );
+            """;
+        await command.ExecuteNonQueryAsync();
+    }
 }

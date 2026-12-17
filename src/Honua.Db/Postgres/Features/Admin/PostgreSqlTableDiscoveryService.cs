@@ -211,7 +211,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
             ORDER BY schema, table_name
             """;
 
-        var discoveredTables = new Dictionary<string, (string Schema, string Table, string GeometryColumn, string GeometryType, int Srid)>();
+        var discoveredTables = new Dictionary<string, (string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography)>();
 
         await using (var command = new NpgsqlCommand(sql, connection))
         {
@@ -221,18 +221,13 @@ internal sealed class PostgreSqlTableDiscoveryService(
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                string schema = reader.GetString(0);
-                string tableName = reader.GetString(1);
-                string geometryColumn = reader.GetString(2);
-                string geometryType = reader.GetString(3);
-                int srid = reader.GetInt32(4);
-
-                string qualifiedName = $"{schema}.{tableName}";
-
+                string schema = reader.GetString(0), tableName = reader.GetString(1), qualifiedName = $"{schema}.{tableName}";
                 if (discoveredTables.ContainsKey(qualifiedName))
                     continue;
 
-                discoveredTables[qualifiedName] = (schema, tableName, geometryColumn, geometryType, srid);
+                discoveredTables[qualifiedName] = (
+                    schema, tableName, reader.GetString(2), reader.GetString(3), reader.GetInt32(4),
+                    string.Equals(reader.GetString(5), "geography", StringComparison.OrdinalIgnoreCase));
             }
         }
 
@@ -243,7 +238,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     private async Task<List<TableInfo>> DescribeCustomerTablesAsync(
         NpgsqlConnection connection,
-        IEnumerable<(string Schema, string Table, string GeometryColumn, string GeometryType, int Srid)> discovered,
+        IEnumerable<(string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography)> discovered,
         CancellationToken cancellationToken)
     {
         var serverOwned = await FindServerOwnedTablesAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -257,6 +252,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 GeometryColumn = table.GeometryColumn,
                 GeometryType = table.GeometryType,
                 Srid = table.Srid,
+                IsGeography = table.IsGeography,
                 EstimatedRows = await GetEstimatedRowCountAsync(connection, table.Schema, table.Table, cancellationToken),
                 Columns = await GetTableColumnsAsync(connection, table.Schema, table.Table, cancellationToken)
             });
@@ -378,14 +374,15 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     private const string PostGisTableLookupSql = """
         SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
-               candidate.geometry_type, candidate.srid
+               candidate.geometry_type, candidate.srid, candidate.is_geography
         FROM (
             SELECT
                 f_table_schema as schema,
                 f_table_name as table_name,
                 f_geometry_column as geometry_column,
                 type as geometry_type,
-                srid
+                srid,
+                false as is_geography
             FROM geometry_columns
             WHERE f_table_schema = @schema
               AND lower(f_table_name) = lower(@table)
@@ -400,7 +397,8 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 f_table_name as table_name,
                 f_geography_column as geometry_column,
                 type as geometry_type,
-                srid
+                srid,
+                true as is_geography
             FROM geography_columns
             WHERE f_table_schema = @schema
               AND lower(f_table_name) = lower(@table)
@@ -430,11 +428,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
         var discoverySchemas = CommittedSinkSchemaGate.DiscoverySchemas(
             _schemaConfiguration, _schemaContext?.CurrentSchema, schema);
 
-        string resolvedSchema;
-        string resolvedTable;
-        string geometryColumn;
-        string geometryType;
-        int srid;
+        (string Schema, string Table, string GeometryColumn, string GeometryType, int Srid, bool IsGeography) found;
 
         await using (var command = new NpgsqlCommand(PostGisTableLookupSql, connection, transaction))
         {
@@ -451,22 +445,19 @@ internal sealed class PostgreSqlTableDiscoveryService(
                 return null;
             }
 
-            resolvedSchema = reader.GetString(0);
-            resolvedTable = reader.GetString(1);
-            geometryColumn = reader.GetString(2);
-            geometryType = reader.GetString(3);
-            srid = reader.GetInt32(4);
+            found = (reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetInt32(4), reader.GetBoolean(5));
         }
 
         return new TableInfo
         {
-            Schema = resolvedSchema,
-            Table = resolvedTable,
-            GeometryColumn = geometryColumn,
-            GeometryType = geometryType,
-            Srid = srid,
-            EstimatedRows = await GetEstimatedRowCountAsync(connection, resolvedSchema, resolvedTable, cancellationToken, transaction),
-            Columns = await GetTableColumnsAsync(connection, resolvedSchema, resolvedTable, cancellationToken, transaction)
+            Schema = found.Schema,
+            Table = found.Table,
+            GeometryColumn = found.GeometryColumn,
+            GeometryType = found.GeometryType,
+            Srid = found.Srid,
+            IsGeography = found.IsGeography,
+            EstimatedRows = await GetEstimatedRowCountAsync(connection, found.Schema, found.Table, cancellationToken, transaction),
+            Columns = await GetTableColumnsAsync(connection, found.Schema, found.Table, cancellationToken, transaction)
         };
     }
 
