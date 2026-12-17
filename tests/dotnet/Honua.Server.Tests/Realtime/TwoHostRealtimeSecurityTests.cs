@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -140,7 +141,7 @@ public sealed class TwoHostRealtimeSecurityTests
             Service = "*",
             Layer = "*",
             Attribute = "name",
-            ClaimType = "preferred_username",
+            ClaimType = ClaimTypes.Name,
             Comparison = RlsComparison.Equals
         }, ct);
         return created.PolicyId;
