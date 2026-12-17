@@ -20,7 +20,7 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Realtime;
 
-internal enum TaskStopMode
+public enum TaskStopMode
 {
     Graceful,
     MidStream
@@ -93,7 +93,13 @@ internal sealed class TwoHostPair : IAsyncDisposable
         var taskA = BuildHost(setup, HostRole.Primary, leaseSchema);
         await taskA.InitializeAsync();
         await PrepareSharedSchemaAsync(taskA, setup.Profile, leaseSchema);
-        var taskB = BuildHost(setup, HostRole.Secondary, leaseSchema).ShareSchemaWith(taskA);
+        var taskB = BuildHost(setup, HostRole.Secondary, leaseSchema);
+        if (setup.Profile == TwoHostProfile.SensorThings)
+        {
+            taskB = taskB.UseDatabaseOf(taskA.Postgres);
+        }
+
+        taskB = taskB.ShareSchemaWith(taskA);
         await taskB.InitializeAsync();
         AssertIndependentCrossNodeHosts(taskA, taskB);
         await WaitForListenersAsync(taskA, taskB, ct);

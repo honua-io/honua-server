@@ -32,8 +32,8 @@ public sealed class RealtimeBackpressureTests
         using var cts = new CancellationTokenSource(TestTimeout);
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.Standard), cts.Token);
         var scope = $"bp-{Guid.NewGuid():N}";
-        long slowClosedCount = 0;
-        using var meter = WatchSlowConsumerMetric(() => Interlocked.Increment(ref slowClosedCount));
+        var slowClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var meter = WatchSlowConsumerMetric(() => slowClosed.TrySetResult());
 
         var providerA = pair.TaskA.GetService<IRealtimeFanoutProvider>();
         var providerB = pair.TaskB.GetService<IRealtimeFanoutProvider>();
@@ -49,10 +49,11 @@ public sealed class RealtimeBackpressureTests
                 cts.Token);
             await OverflowSlowConsumerAsync(
                 new ProviderOverflow { Publisher = providerA, Channel = slowChannel, Scope = scope, Committed = committed },
+                slowClosed.Task,
                 cts.Token);
         }
 
-        Volatile.Read(ref slowClosedCount).Should().BeGreaterThanOrEqualTo(1);
+        slowClosed.Task.IsCompletedSuccessfully.Should().BeTrue();
         var resumed = await ResumeAllAfterAsync(providerB, new(scope, lastReadSeq, OverflowEvents), cts.Token);
         resumed.Select(item => item.Sequence).Should().Equal(committed.Skip(InitialEvents));
     }
@@ -70,7 +71,7 @@ public sealed class RealtimeBackpressureTests
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.Standard, overrides), cts.Token);
         TwoHostFeatureHarness.EnableEditing(pair.TaskA);
         TwoHostFeatureHarness.EnableEditing(pair.TaskB);
-        await WarmFeatureRelaysAsync(pair, cts.Token);
+        await TwoHostRealtimeSupport.WarmFeatureRelaysAsync(pair, cts.Token);
 
         var marker = $"bpfeat-{Guid.NewGuid():N}";
         var sessionsB = pair.TaskB.GetService<FeatureStreamSessionManager>();
@@ -172,7 +173,8 @@ public sealed class RealtimeBackpressureTests
         return lastSeq;
     }
 
-    private static async Task OverflowSlowConsumerAsync(ProviderOverflow overflow, CancellationToken ct)
+    private static async Task OverflowSlowConsumerAsync(
+        ProviderOverflow overflow, Task slowClosedMetric, CancellationToken ct)
     {
         for (var i = 0; i < OverflowEvents; i++)
         {
@@ -182,21 +184,30 @@ public sealed class RealtimeBackpressureTests
                 ChannelCapacity, "buffered frames must stay strictly bounded");
         }
 
-        var error = await WaitForSlowConsumerClosureAsync(overflow.Channel.Reader, ct);
+        await slowClosedMetric.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        var error = await DrainUntilClosedAsync(overflow.Channel.Reader, ct);
         error.Should().BeOfType<RealtimeSubscriptionClosedException>()
             .Which.Reason.Should().Be(RealtimeResetReasons.SlowConsumer);
     }
 
-    private static async Task<Exception?> WaitForSlowConsumerClosureAsync(
+    private static async Task<Exception?> DrainUntilClosedAsync(
         ChannelReader<RealtimeDelivery> reader, CancellationToken ct)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var drained = 0;
         try
         {
-            await reader.Completion.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            await foreach (var _ in reader.ReadAllAsync(deadline.Token))
+            {
+                drained++;
+            }
+
             return null;
         }
         catch (RealtimeSubscriptionClosedException ex)
         {
+            drained.Should().BeLessThanOrEqualTo(ChannelCapacity, "a stalled consumer never buffers past capacity");
             return ex;
         }
     }
@@ -230,14 +241,6 @@ public sealed class RealtimeBackpressureTests
                 JsonSerializer.SerializeToElement(new { ordinal = item.Ordinal })),
             null,
             ct);
-
-    private static async Task WarmFeatureRelaysAsync(TwoHostPair pair, CancellationToken ct)
-    {
-        using var admin = pair.TaskA.CreateAdminClient();
-        await TwoHostFeatureHarness.AddAsync(admin, $"warmup-{Guid.NewGuid():N}", ct);
-        await TwoHostFeatureHarness.WaitForRelayAsync(pair.TaskA, ct);
-        await TwoHostFeatureHarness.WaitForRelayAsync(pair.TaskB, ct);
-    }
 
     private static async Task<long> ReadInitialFeatureEditsAsync(FeatureBatch batch, CancellationToken ct)
     {

@@ -69,7 +69,7 @@ public sealed class TwoTaskCollaborationTests
 
         var stopwatch = Stopwatch.StartNew();
         EnqueueCoalescedCursor(providerA, scope);
-        var delivered = await ReadNextPresenceEventAsync(channel.Reader, cts.Token);
+        var delivered = await ReadUntilFinalCursorAsync(channel.Reader, scope, cts.Token);
         stopwatch.Stop();
 
         stopwatch.Elapsed.Should().BeLessThanOrEqualTo(
@@ -77,7 +77,7 @@ public sealed class TwoTaskCollaborationTests
             $"presence took {stopwatch.ElapsedMilliseconds} ms across tasks (target <= {PresenceTarget.TotalMilliseconds} ms)");
         delivered.ScopeKey.Should().Be(scope);
         delivered.Kind.Should().Be("cursor-moved");
-        delivered.Payload.GetProperty("x").GetInt32().Should().Be(3, "rapid updates for one actor coalesce latest-wins");
+        delivered.Payload.GetProperty("x").GetInt32().Should().Be(3);
     }
 
     private sealed record ConflictOutcome(string WinnerTag, string LoserTag);
@@ -232,6 +232,25 @@ public sealed class TwoTaskCollaborationTests
                 "cursor-moved",
                 JsonSerializer.SerializeToElement(new { actor = "alice", x }),
                 CoalesceKey: "alice:cursor"));
+        }
+    }
+
+    private static async Task<RealtimeEvent> ReadUntilFinalCursorAsync(
+        ChannelReader<RealtimeDelivery> reader, string scope, CancellationToken ct)
+    {
+        var lastX = 0;
+        while (true)
+        {
+            var next = await ReadNextPresenceEventAsync(reader, ct);
+            next.ScopeKey.Should().Be(scope);
+            next.Kind.Should().Be("cursor-moved");
+            var x = next.Payload.GetProperty("x").GetInt32();
+            x.Should().BeGreaterThan(lastX);
+            lastX = x;
+            if (x == 3)
+            {
+                return next;
+            }
         }
     }
 

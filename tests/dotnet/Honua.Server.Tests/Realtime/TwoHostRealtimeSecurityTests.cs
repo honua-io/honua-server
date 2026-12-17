@@ -35,7 +35,7 @@ public sealed class TwoHostRealtimeSecurityTests
         using var cts = new CancellationTokenSource(TestTimeout);
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.SecurityTriggers), cts.Token);
         ConfigureLayers(pair);
-        await WarmFeatureRelaysAsync(pair, cts.Token);
+        await TwoHostRealtimeSupport.WarmFeatureRelaysAsync(pair, cts.Token);
         await AssertAnonymousRejectedOnSecuredRoutesAsync(pair.TaskB, cts.Token);
 
         var marker = $"sec-{Guid.NewGuid():N}";
@@ -59,8 +59,8 @@ public sealed class TwoHostRealtimeSecurityTests
     {
         using var cts = new CancellationTokenSource(TestTimeout);
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.SecurityTriggers), cts.Token);
-        ConfigureReaderLayer(pair);
-        await WarmFeatureRelaysAsync(pair, cts.Token);
+        TwoHostRealtimeSupport.ConfigureAuthenticatedLayerZero(pair);
+        await TwoHostRealtimeSupport.WarmFeatureRelaysAsync(pair, cts.Token);
         var role = $"rls-{Guid.NewGuid():N}";
         var alice = $"alice-{Guid.NewGuid():N}";
         var policyId = await CreateRlsPolicyAsync(pair.TaskA, role, cts.Token);
@@ -80,17 +80,17 @@ public sealed class TwoHostRealtimeSecurityTests
     {
         using var cts = new CancellationTokenSource(TestTimeout);
         await using var pair = await TwoHostPair.StartAsync(new(TwoHostProfile.SecurityTriggers), cts.Token);
-        ConfigureReaderLayer(pair);
-        await WarmFeatureRelaysAsync(pair, cts.Token);
+        TwoHostRealtimeSupport.ConfigureAuthenticatedLayerZero(pair);
+        await TwoHostRealtimeSupport.WarmFeatureRelaysAsync(pair, cts.Token);
         var role = $"mask-{Guid.NewGuid():N}";
-        var policyId = await CreateFieldMaskPolicyAsync(pair.TaskA, role, cts.Token);
+        var policyId = await TwoHostRealtimeSupport.CreateFieldMaskPolicyAsync(pair.TaskA, role, cts.Token);
         try
         {
             await AssertFieldMaskAcrossHostsAsync(pair, role, cts.Token);
         }
         finally
         {
-            await DeleteFieldMaskPolicyAsync(pair.TaskA, policyId, CancellationToken.None);
+            await TwoHostRealtimeSupport.DeleteFieldMaskPolicyAsync(pair.TaskA, policyId, CancellationToken.None);
         }
     }
 
@@ -106,23 +106,6 @@ public sealed class TwoHostRealtimeSecurityTests
         pair.TaskB.UpdateV2ResourceMetadata(0, accessPolicy: publicPolicy);
         pair.TaskA.UpdateV2ResourceMetadata(1, accessPolicy: securedPolicy);
         pair.TaskB.UpdateV2ResourceMetadata(1, accessPolicy: securedPolicy);
-    }
-
-    private static void ConfigureReaderLayer(TwoHostPair pair)
-    {
-        TwoHostFeatureHarness.EnableEditing(pair.TaskA);
-        TwoHostFeatureHarness.EnableEditing(pair.TaskB);
-        var policy = new AccessPolicy { AllowAnonymous = false };
-        pair.TaskA.UpdateV2ResourceMetadata(0, accessPolicy: policy);
-        pair.TaskB.UpdateV2ResourceMetadata(0, accessPolicy: policy);
-    }
-
-    private static async Task WarmFeatureRelaysAsync(TwoHostPair pair, CancellationToken ct)
-    {
-        using var admin = pair.TaskA.CreateAdminClient();
-        await TwoHostFeatureHarness.AddAsync(admin, $"warmup-{Guid.NewGuid():N}", ct);
-        await TwoHostFeatureHarness.WaitForRelayAsync(pair.TaskA, ct);
-        await TwoHostFeatureHarness.WaitForRelayAsync(pair.TaskB, ct);
     }
 
     private static async Task AssertAnonymousRejectedOnSecuredRoutesAsync(WebAppFixture taskB, CancellationToken ct)
@@ -188,26 +171,6 @@ public sealed class TwoHostRealtimeSecurityTests
         var frames = await ReadFeatureFramesAsync(reader, 2, ct);
         frames.Should().OnlyContain(frame => frame.Data.Contains(rls.Subject, StringComparison.Ordinal));
         frames.Should().NotContain(frame => frame.Data.Contains("bob-", StringComparison.Ordinal));
-    }
-
-    private static async Task<Guid> CreateFieldMaskPolicyAsync(WebAppFixture host, string role, CancellationToken ct)
-    {
-        await using var scope = host.Services.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
-        var created = await store.CreatePolicyAsync(new FieldMaskPolicy
-        {
-            Role = role,
-            Service = "*",
-            Layer = "*",
-            Attribute = "description"
-        }, ct);
-        return created.PolicyId;
-    }
-
-    private static async Task DeleteFieldMaskPolicyAsync(WebAppFixture host, Guid policyId, CancellationToken ct)
-    {
-        await using var scope = host.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(policyId, ct);
     }
 
     private static async Task AssertFieldMaskAcrossHostsAsync(
