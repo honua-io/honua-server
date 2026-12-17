@@ -6,8 +6,8 @@
 # shipped, so existing databases need no extension update. The privilege-drop helper the official
 # entrypoint uses is rebuilt from pinned source with the pinned Go toolchain, and the weekly
 # rebuild in .github/workflows/install-images.yml takes Debian security updates.
-ARG GO_IMAGE=golang:1.27.4-alpine3.23@sha256:f70850ef6ce341e8b6427f677049145d63c0b7ce002d4d7e3d464828b1b96dcd
-ARG POSTGRES_IMAGE=postgres:17-trixie@sha256:b60e90042aa6b8dbecd58e224b3e36114dbf8ad754465264c2476ad58a86e45c
+ARG GO_IMAGE=golang:1.27.5-alpine3.25@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d
+ARG POSTGRES_IMAGE=postgres:17-trixie@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS gosu
 ARG TARGETOS
