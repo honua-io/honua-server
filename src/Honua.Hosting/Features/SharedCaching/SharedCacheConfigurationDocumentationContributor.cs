@@ -50,6 +50,7 @@ internal sealed class SharedCacheConfigurationDocumentationContributor(IOptionsM
                         (string.Empty, current.CacheTagHeader ?? string.Empty)),
                     .. PurgeBudgetProperties(current.PurgeBudget),
                     .. PurgeBackedProperties(current.PurgeBacked),
+                    .. WarmingProperties(current.Warming),
                 ],
             },
         ];
@@ -79,6 +80,30 @@ internal sealed class SharedCacheConfigurationDocumentationContributor(IOptionsM
             (string.Empty, string.Join(',', purgeBacked.Layers))),
         .. Lifetime("PurgeBacked:Tile", "public tiles of purge-backed layers", (ProductDefaults.PurgeBacked.Tile, purgeBacked.Tile)),
         .. Lifetime("PurgeBacked:FeatureQuery", "public feature queries of purge-backed layers", (ProductDefaults.PurgeBacked.FeatureQuery, purgeBacked.FeatureQuery)),
+    ];
+
+    private static ConfigurationProperty[] WarmingProperties(SharedCacheWarmingOptions warming) =>
+    [
+        Property(
+            "Warming:Enabled",
+            "Re-request the most requested public tiles after a CDN purge at a bounded rate",
+            (false, warming.Enabled)),
+        Property(
+            "Warming:WarmBaseUrl",
+            "Absolute http(s) origin or CDN base URL used for hot-tile warming requests",
+            (string.Empty, warming.WarmBaseUrl ?? string.Empty)),
+        Property(
+            "Warming:MaxTrackedTiles",
+            "Maximum distinct public tile paths kept in the in-process hot-tile tracker",
+            (SharedCacheWarmingOptions.DefaultMaxTrackedTiles, warming.MaxTrackedTiles)),
+        Property(
+            "Warming:MaxTilesPerWarm",
+            "Maximum hot tiles re-requested per warming run",
+            (SharedCacheWarmingOptions.DefaultMaxTilesPerWarm, warming.MaxTilesPerWarm)),
+        Property(
+            "Warming:MaxRequestsPerSecond",
+            "Maximum warm requests issued per second during a warming run",
+            (SharedCacheWarmingOptions.DefaultMaxRequestsPerSecond, warming.MaxRequestsPerSecond)),
     ];
 
     public IReadOnlyList<EnvironmentVariableInfo> GetEnvironmentVariables() =>

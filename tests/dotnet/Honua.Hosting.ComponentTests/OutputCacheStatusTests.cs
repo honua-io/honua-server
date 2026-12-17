@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -103,15 +105,66 @@ public sealed class OutputCacheStatusTests
         response.Headers.Contains(OutputCacheStatus.HeaderName).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task CachedRoute_RecordsEntryAgeVariantsHotTilesAndSecurityGuardViolations()
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        var ages = new ConcurrentBag<double>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meterListener) =>
+        {
+            if (instrument.Meter.Name == "Honua" && instrument.Name == "honua_shared_cache_entry_age_seconds")
+            {
+                meterListener.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<double>((_, value, _, _) => ages.Add(value));
+        listener.Start();
+
+        using var first = await client.GetAsync("/ogc/collections/parcels/tiles/0/0/0");
+        using var second = await client.GetAsync("/ogc/collections/parcels/tiles/0/0/0");
+
+        ages.Should().NotBeEmpty("serving a cached response must emit honua_shared_cache_entry_age_seconds");
+        var tracker = app.Services.GetRequiredService<SharedCacheObservabilityTracker>();
+        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
+        snapshot.RouteClasses.Should().Contain(item => item.CacheClass == "Tile" && item.Hits >= 1 && item.Misses >= 1);
+        snapshot.KeyVariants.Should().Contain(item => item.CacheClass == "Tile" && item.VariantCount >= 1);
+
+        var hotTiles = app.Services.GetRequiredService<HotTileTracker>().GetSnapshot(topLimit: 10);
+        hotTiles.TopTiles.Should().Contain(tile => tile.PathAndQuery == "/ogc/collections/parcels/tiles/0/0/0" && tile.HitCount >= 2);
+
+        using var unsafeRequest = new HttpRequestMessage(HttpMethod.Get, "/unsafe-credentialed");
+        unsafeRequest.Headers.Add("X-API-Key", "secret");
+        using var unsafeResponse = await client.SendAsync(unsafeRequest);
+        unsafeResponse.Headers.CacheControl.Should().NotBeNull();
+        unsafeResponse.Headers.CacheControl!.Private.Should().BeTrue();
+        unsafeResponse.Headers.CacheControl.NoStore.Should().BeTrue();
+
+        var afterSecurity = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
+        afterSecurity.SecurityViolations.Should().Contain(v => v.Reason == "credentialed-shared-cacheable");
+    }
+
     private static async Task<WebApplication> StartAsync()
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddETags();
+        ConfigureOutputCacheServices(builder.Services);
+        var app = builder.Build();
+        app.UseMiddleware<AuthenticationResponseCacheMiddleware>();
+        app.UseOutputCache();
+        MapTestRoutes(app);
+        await app.StartAsync();
+        return app;
+    }
+
+    private static void ConfigureOutputCacheServices(IServiceCollection services)
+    {
+        services.AddETags();
         var generation = Substitute.For<IConfigurationGenerationSource>();
         generation.GetGenerationAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(42L));
-        builder.Services.AddSingleton(generation);
-        builder.Services.AddOutputCache(options => options.AddBasePolicy(policy =>
+        services.AddSingleton(generation);
+        services.AddOutputCache(options => options.AddBasePolicy(policy =>
         {
             policy.AddPolicy<RouteTagOutputCachePolicy>();
             policy.AddPolicy<BypassOutputCacheOnCredentialedRequestPolicy>();
@@ -122,11 +175,14 @@ public sealed class OutputCacheStatusTests
         var provider = Substitute.For<IMetadataV2GraphProvider>();
         provider.GetCurrentAsync(Arg.Any<CancellationToken>())
             .Returns(new MetadataV2GraphSnapshot(new MetadataV2Graph(), "revision-one", DateTimeOffset.UnixEpoch));
-        builder.Services.AddSingleton(provider);
-        builder.Services.AddSingleton(Substitute.For<IPerformanceMonitor>());
-        var app = builder.Build();
-        app.UseMiddleware<AuthenticationResponseCacheMiddleware>();
-        app.UseOutputCache();
+        services.AddSingleton(provider);
+        services.AddSingleton(Substitute.For<IPerformanceMonitor>());
+        services.AddSingleton(new SharedCacheObservabilityTracker());
+        services.AddSingleton(new HotTileTracker());
+    }
+
+    private static void MapTestRoutes(WebApplication app)
+    {
         app.MapGet("/ogc/collections/{collectionId}/tiles/{z}/{y}/{x}", (HttpContext context) =>
             {
                 ResponseAccessVerdict.Record(context, Honua.Core.Features.Security.Domain.AccessDecision.Allowed());
@@ -137,7 +193,10 @@ public sealed class OutputCacheStatusTests
         app.MapGet("/unshared", () => Results.Text("unshared"))
             .CacheOutput(policy => policy.Expire(TimeSpan.FromHours(1)));
         app.MapGet("/plain", () => Results.Text("plain"));
-        await app.StartAsync();
-        return app;
+        app.MapGet("/unsafe-credentialed", (HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "public, s-maxage=300";
+            return Results.Text("secret");
+        });
     }
 }

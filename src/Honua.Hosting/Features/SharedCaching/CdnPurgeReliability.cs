@@ -203,6 +203,15 @@ internal sealed partial class CdnPurgeReliability(
         }
     }
 
+    internal bool IsInFailureHoldOff()
+    {
+        var now = _clock.GetUtcNow();
+        lock (_gate)
+        {
+            return FailingLocked(now);
+        }
+    }
+
     private bool FailingLocked(DateTimeOffset now) => _failing || now - _lastFailure < FailureHoldOff;
 
     // Keeps the shared failure lease held from the first failure until a purge is delivered, renewing it every read

@@ -22,5 +22,9 @@ internal sealed record CdnPurgeCoordination
 
     public CdnPurgeReliability? Reliability { get; init; }
 
+    public SharedCacheObservabilityTracker? Observability { get; init; }
+
+    public PostPurgeTileWarmingService? TileWarmer { get; init; }
+
     public CancellationToken ApplicationStopping { get; init; }
 }

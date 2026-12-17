@@ -57,4 +57,19 @@ public sealed class OpsFindingsOptions
     // The cache hit ratio is not judged until the cache has seen this many lookups.
     [Range(1, long.MaxValue)]
     public long CacheHitRatioMinLookups { get; set; } = 200;
+
+    [Range(0.01, 1.0)]
+    public double CacheHitRatioTarget { get; set; } = 0.5;
+
+    [Range(1, 3600)]
+    public double CacheInvalidationLagThresholdSeconds { get; set; } = 30;
+
+    [Range(1, 10000)]
+    public int CacheWildcardPurgesPerHourThreshold { get; set; } = 10;
+
+    [Range(1, 10000)]
+    public int CacheFailedPurgesThreshold { get; set; } = 1;
+
+    [Range(2, 10000)]
+    public int CacheVariantsPerKeyThreshold { get; set; } = 64;
 }

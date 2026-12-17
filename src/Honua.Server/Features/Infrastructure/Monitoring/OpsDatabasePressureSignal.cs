@@ -75,6 +75,8 @@ internal sealed class OpsFindingsExtendedSignals
 
     public ICdnPurgeBudget? CdnPurgeBudget { get; init; }
 
+    public IOpsCacheObservabilitySignal? CacheObservability { get; init; }
+
     public IOpsDatabasePressureSignal? DatabasePressureSignal { get; init; }
 
     public IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }

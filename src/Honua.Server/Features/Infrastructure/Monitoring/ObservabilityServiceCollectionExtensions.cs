@@ -92,6 +92,7 @@ internal static class ObservabilityServiceCollectionExtensions
         // Singleton: the scoped engine must still report a store source's last successful collection
         // after a failed read in a later scope.
         services.AddSingleton(sp => new OpsFindingsCollectionLedger(sp.GetService<ILogger<OpsFindingsCollectionLedger>>()));
+        AddOpsCacheObservabilitySignal(services);
         services.AddScoped(sp => new OpsFindingsExtendedSignals
         {
             DatabasePressureSignal = sp.GetService<IOpsDatabasePressureSignal>(),
@@ -104,6 +105,7 @@ internal static class ObservabilityServiceCollectionExtensions
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
             SelfChecks = sp.GetRequiredService<OpsSelfChecks>(),
             CdnPurgeBudget = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICdnPurgeBudget>(),
+            CacheObservability = sp.GetService<IOpsCacheObservabilitySignal>(),
         });
         // One scoped instance behind both seams: callers that only need findings keep the domain
         // abstraction, while the read/proposal surfaces resolve the evidence-carrying view.
@@ -150,6 +152,26 @@ internal static class ObservabilityServiceCollectionExtensions
         services.AddSupportTelemetryPush(configuration);
 
         return services;
+    }
+
+    private static void AddOpsCacheObservabilitySignal(IServiceCollection services)
+    {
+        services.TryAddSingleton<IOpsCacheObservabilitySignal>(static sp =>
+        {
+            var tracker = sp.GetService<Honua.Infrastructure.SharedCaching.SharedCacheObservabilityTracker>()
+                ?? new Honua.Infrastructure.SharedCaching.SharedCacheObservabilityTracker(sp.GetService<TimeProvider>());
+            var lagTracker = sp.GetService<CatalogRevisionLagTracker>()
+                ?? new CatalogRevisionLagTracker(sp.GetService<TimeProvider>());
+            return new LiveOpsCacheObservabilitySignal(new LiveOpsCacheSignalDependencies
+            {
+                ObservabilityTracker = tracker,
+                RevisionLagTracker = lagTracker,
+                CdnInvalidator = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICdnInvalidator>(),
+                PurgeReliability = sp.GetService<Honua.Infrastructure.SharedCaching.CdnPurgeReliability>(),
+                OutputCacheTtl = sp.GetService<IOptions<OutputCacheTtlOptions>>(),
+                SharedCacheOptions = sp.GetService<IOptionsMonitor<Honua.Infrastructure.SharedCaching.SharedCacheOptions>>(),
+            });
+        });
     }
 
     private static void AddOperateObservability(IServiceCollection services)

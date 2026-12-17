@@ -181,6 +181,7 @@ internal static class AdminMutationInventory
         new("validateFormDraft", Classification.MigrationBacklog, "Pending ADR 0089 migration (Forms family)."),
         new("validatePackage", Classification.ReadOnlyPost, "Read-only package validation via PackageReviewService (ADR 0089)."),
         new("validateToolboxTranslation", Classification.ReadOnlyPost, "Read-only toolbox translation validation; persists no state."),
+        new("warmOperationsCache", Classification.MigrationBacklog, "Pending ADR 0089 migration (Operations family)."),
     ];
 
     public static IReadOnlyList<string> Evaluate(

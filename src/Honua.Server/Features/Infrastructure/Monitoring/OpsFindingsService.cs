@@ -81,6 +81,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         _managedComposeObserver = extendedSignals?.ManagedComposeObserver;
         _selfChecks = extendedSignals?.SelfChecks;
         _cdnPurgeBudget = extendedSignals?.CdnPurgeBudget;
+        _cacheObservability = extendedSignals?.CacheObservability;
         _options = options;
         _controlPlaneOptions = controlPlaneOptions;
         _alertHealth = alertHealth;
@@ -140,7 +141,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         {
             findings.AddRange(selfCheckEvaluation.Findings);
         }
-        await EvaluateCdnPurgeBudgetAsync(now, findings, cancellationToken).ConfigureAwait(false);
+        var cacheSource = await EvaluateCacheSignalsAsync(new CacheEvaluationContext(now, options, findings), cancellationToken).ConfigureAwait(false);
         var catalogSource = await EvaluateCatalogRollbacksAsync(findings, cancellationToken).ConfigureAwait(false);
         var workflowSource = workflowCollection?.Publish(_collectionLedger, SignalValidity)
             ?? EvidencePostureFactory.NotConfigured(
@@ -149,6 +150,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 WorkflowOperationStoreBackendId);
 
         var storeSources = new List<EvidenceSourceEnvelope> { workflowSource, catalogSource };
+        if (cacheSource is not null) storeSources.Add(cacheSource);
         if (selfCheckEvaluation is not null)
         {
             storeSources.AddRange(selfCheckEvaluation.Sources);

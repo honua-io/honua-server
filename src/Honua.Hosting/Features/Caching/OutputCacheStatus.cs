@@ -41,12 +41,91 @@ internal static class OutputCacheStatus
             {
                 var outcome = Outcome(context)!;
                 SharedCacheMetrics.RecordOutput(context, outcome);
-                if (CountsTowardHitRatio(context, outcome) &&
-                    ResponseCacheUtilities.TryGetRequestServices(context, out var services))
-                {
-                    services.GetService<IPerformanceMonitor>()?.RecordCacheMetrics("output-cache", outcome);
-                }
+                RecordTelemetry(context, outcome);
             }
+        }
+    }
+
+    private static void RecordTelemetry(HttpContext context, string outcome)
+    {
+        var age = outcome == "hit" ? EntryAge(context.Response) : TimeSpan.Zero;
+        if (outcome == "hit")
+        {
+            SharedCacheMetrics.RecordEntryAge(context, age);
+        }
+
+        if (!ResponseCacheUtilities.TryGetRequestServices(context, out var services))
+        {
+            return;
+        }
+
+        if (CountsTowardHitRatio(context, outcome))
+        {
+            services.GetService<IPerformanceMonitor>()?.RecordCacheMetrics("output-cache", outcome);
+        }
+
+        var tracker = services.GetService<SharedCacheObservabilityTracker>();
+        if (tracker is not null)
+        {
+            RecordObservability(context, outcome, (tracker, age, services));
+        }
+
+        services.GetService<HotTileTracker>()?.RecordHttpRequest(context);
+    }
+
+    private static void RecordObservability(
+        HttpContext context,
+        string outcome,
+        (SharedCacheObservabilityTracker Tracker, TimeSpan Age, IServiceProvider Services) state)
+    {
+        var cacheClass = SharedCacheMetrics.ResolveCacheClass(context);
+        var tracked = context.Items.TryGetValue(TrackedKey, out var value) ? value as OutputCacheContext : null;
+        var effectiveOutcome = ResolveObservabilityOutcome(context, outcome, tracked);
+        state.Tracker.RecordOutcome(cacheClass, effectiveOutcome);
+
+        if (effectiveOutcome is "hit" or "miss")
+        {
+            state.Tracker.RecordVariant(SharedCacheObservabilityTracker.BuildVariantSample(context, tracked));
+        }
+
+        if (outcome == "hit")
+        {
+            DetectStaleAccessHit(context, state);
+        }
+    }
+
+    // Routes whose origin storage is deliberately disabled (purge-backed or generation-addressed) must not skew hit-ratio findings.
+    private static string ResolveObservabilityOutcome(HttpContext context, string outcome, OutputCacheContext? tracked)
+        => outcome == "miss"
+           && (tracked is not { AllowCacheLookup: true, AllowCacheStorage: true }
+               || SharedCacheResponse.IsGenerationAddressed(context)
+               || SharedCacheResponse.IsPurgeBacked(context))
+            ? "bypass"
+            : outcome;
+
+    private static void DetectStaleAccessHit(
+        HttpContext context,
+        (SharedCacheObservabilityTracker Tracker, TimeSpan Age, IServiceProvider Services) state)
+    {
+        var restricted = ResponseAccessVerdict.Restricted(context);
+        var now = state.Services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+        var staleAfterChange = state.Tracker.LastAccessChangeAt is { } changedAt
+            && state.Age > TimeSpan.Zero
+            && (now - state.Age) < changedAt;
+
+        if (!restricted && !staleAfterChange)
+        {
+            return;
+        }
+
+        var routeOrPath = SharedCacheObservabilityTracker.ResolveLogicalKey(context);
+        state.Tracker.RecordSecurityViolation(new CacheSecurityViolationInput("stale-after-access-change", routeOrPath));
+        SharedCacheResponse.DoNotShare(context);
+
+        var path = context.Request.Path.Value;
+        if (!string.IsNullOrWhiteSpace(path) && state.Services.GetService<CdnInvalidationService>() is { } cdn)
+        {
+            _ = cdn.InvalidateNowAsync([path], CancellationToken.None, CdnPurgeCause.Operation("security-stale-evict"));
         }
     }
 
