@@ -75,7 +75,7 @@ public sealed partial class OpsFindingsServiceTests
 
         var withCdn = CreateCacheFindingsService(new CacheFindingsTestSetup(clock, tracker)
         {
-            Runtime = new SharedCacheRuntimeContext(CdnConfigured: true, ReliabilityInFailureHoldOff: false),
+            Runtime = new SharedCacheRuntimeContext { CdnConfigured = true },
             OutputTtl = outputTtl,
             SharedOptions = sharedOptions,
         });
@@ -99,7 +99,7 @@ public sealed partial class OpsFindingsServiceTests
 
         var service = CreateCacheFindingsService(new CacheFindingsTestSetup(clock, tracker)
         {
-            Runtime = new SharedCacheRuntimeContext(CdnConfigured: true, ReliabilityInFailureHoldOff: true),
+            Runtime = new SharedCacheRuntimeContext { CdnConfigured = true, ReliabilityInFailureHoldOff = true },
         });
         var findings = await service.EvaluateAsync();
 

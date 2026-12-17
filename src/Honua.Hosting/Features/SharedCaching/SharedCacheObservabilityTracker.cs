@@ -113,7 +113,13 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
         var now = _clock.GetUtcNow();
         lock (_gate)
         {
-            _ttlMismatches[normalizedClass] = new CacheTtlMismatchObservation(normalizedClass, inProcessTtl, cdnTtl, now);
+            _ttlMismatches[normalizedClass] = new CacheTtlMismatchObservation
+            {
+                CacheClass = normalizedClass,
+                InProcessTtl = inProcessTtl,
+                CdnTtl = cdnTtl,
+                ObservedAt = now,
+            };
         }
     }
 
@@ -183,7 +189,13 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
             var (hits, misses, bypasses) = ring.SumSince(minMinute);
             if (hits + misses + bypasses > 0)
             {
-                result.Add(new CacheClassHitRatioObservation(cacheClass, hits, misses, bypasses));
+                result.Add(new CacheClassHitRatioObservation
+                {
+                    CacheClass = cacheClass,
+                    Hits = hits,
+                    Misses = misses,
+                    Bypasses = bypasses,
+                });
             }
         }
 
@@ -228,7 +240,13 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
         {
             if (bucket.LastObservedAt >= cutoff)
             {
-                result.Add(new CacheSecurityViolationObservation(bucket.Reason, bucket.RouteOrPath, bucket.Count, bucket.LastObservedAt));
+                result.Add(new CacheSecurityViolationObservation
+                {
+                    Reason = bucket.Reason,
+                    RouteOrPath = bucket.RouteOrPath,
+                    Count = bucket.Count,
+                    LastObservedAt = bucket.LastObservedAt,
+                });
             }
         }
 
@@ -253,7 +271,13 @@ internal sealed partial class SharedCacheObservabilityTracker(TimeProvider? time
             }
         }
 
-        return new CachePurgeWindowSummary(wildcards, failed, _purges.Count, runtime.ReliabilityInFailureHoldOff);
+        return new CachePurgeWindowSummary
+        {
+            WildcardPurgesLastHour = wildcards,
+            FailedPurgesLastHour = failed,
+            TotalPurgesLastHour = _purges.Count,
+            ReliabilityInFailureHoldOff = runtime.ReliabilityInFailureHoldOff,
+        };
     }
 
     private void PrunePurgesLocked(DateTimeOffset now)

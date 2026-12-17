@@ -65,33 +65,39 @@ internal static partial class CacheOperationsEndpoints
 
         try
         {
-            var result = await warmingService.WarmNowAsync(
-                new TileWarmRequest
-                {
-                    Trigger = TileWarmTriggerKind.Admin,
-                    ServiceId = body.ServiceId,
-                    LayerId = body.LayerId?.ToString(CultureInfo.InvariantCulture),
-                    ExplicitPaths = body.Paths,
-                    MaxTiles = body.MaxTiles,
-                },
-                context.RequestAborted).ConfigureAwait(false);
-
+            var result = await warmingService
+                .WarmNowAsync(CreateWarmRequest(body), context.RequestAborted)
+                .ConfigureAwait(false);
             return Results.Json(
                 ApiResponse<CacheWarmingRunResponse>.CreateSuccess(ToWarmRunResponse(result)),
                 CacheOperationsJsonContext.Default.ApiResponseCacheWarmingRunResponse);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var logger = context.RequestServices.GetService<ILogger<CacheOperationsEndpointsLog>>();
-            if (logger is not null)
-            {
-                AdminLog.CacheOperationInvalidationFailed(logger, ex, "warm");
-            }
-
+            LogWarmFailure(context, ex);
             return ProblemDetailsHelpers.CreateAdminProblem(
                 context,
                 StatusCodes.Status500InternalServerError,
                 CacheWarmingFailedMessage);
+        }
+    }
+
+    private static TileWarmRequest CreateWarmRequest(CacheWarmingTriggerRequest body)
+        => new()
+        {
+            Trigger = TileWarmTriggerKind.Admin,
+            ServiceId = body.ServiceId,
+            LayerId = body.LayerId?.ToString(CultureInfo.InvariantCulture),
+            ExplicitPaths = body.Paths,
+            MaxTiles = body.MaxTiles,
+        };
+
+    private static void LogWarmFailure(HttpContext context, Exception ex)
+    {
+        var logger = context.RequestServices.GetService<ILogger<CacheOperationsEndpointsLog>>();
+        if (logger is not null)
+        {
+            AdminLog.CacheOperationInvalidationFailed(logger, ex, "warm");
         }
     }
 

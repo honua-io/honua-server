@@ -71,7 +71,12 @@ internal sealed class RouteTagOutputCachePolicy : IOutputCachePolicy
             OutputCacheStatus.UseCatalogRevision(context.HttpContext, snapshot.Etag);
             context.HttpContext.RequestServices
                 .GetService<Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker>()?
-                .RecordRevisionServed(snapshot.Revision, snapshot.Graph.GeneratedAt);
+                .RecordRevisionServed(new Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionObservation
+                {
+                    Revision = snapshot.Revision,
+                    GeneratedAt = snapshot.Graph.GeneratedAt,
+                    LoadedAt = snapshot.LoadedAt,
+                });
         }
     }
 

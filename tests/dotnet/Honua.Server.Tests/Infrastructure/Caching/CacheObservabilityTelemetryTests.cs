@@ -54,6 +54,30 @@ public sealed class CacheObservabilityTelemetryTests
     }
 
     [UnitTest]
+    public void CatalogRevisionLagTracker_WhenUnchangedRevisionReloadsAfterInvalidation_ClearsPendingLag()
+    {
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
+        var tracker = new CatalogRevisionLagTracker(clock, taskId: "task-gamma");
+        var originalGeneratedAt = clock.GetUtcNow();
+
+        tracker.RecordRevisionServed(5, originalGeneratedAt);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        tracker.RecordInvalidationInitiated(clock.GetUtcNow());
+        clock.Advance(TimeSpan.FromSeconds(3));
+        tracker.RecordRevisionServed(new CatalogRevisionObservation
+        {
+            Revision = 5,
+            GeneratedAt = originalGeneratedAt,
+            LoadedAt = clock.GetUtcNow(),
+        });
+
+        var snapshot = tracker.GetSnapshot(clock.GetUtcNow(), TimeSpan.FromMinutes(15));
+        snapshot.PendingLag.Should().Be(TimeSpan.Zero);
+        snapshot.MaxObservedLag.Should().Be(TimeSpan.FromSeconds(3));
+        snapshot.SampleCount.Should().Be(1);
+    }
+
+    [UnitTest]
     public void SharedCacheObservabilityTracker_RecordVariant_EmitsMetricAndBoundsDistinctVariants()
     {
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
@@ -71,7 +95,7 @@ public sealed class CacheObservabilityTelemetryTests
         variantListener.Values.Should().Contain(1);
         variantListener.Values.Should().Contain(2);
 
-        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext(CdnConfigured: true, ReliabilityInFailureHoldOff: false));
+        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
         snapshot.KeyVariants.Should().ContainSingle(item =>
             item.CacheClass == "Tile"
             && item.LogicalKey == "/tiles/{layerId}/{z}/{x}/{y}.mvt"
@@ -89,7 +113,7 @@ public sealed class CacheObservabilityTelemetryTests
         tracker.RecordPurge(new CachePurgeEvent("tags", "failed", "edit"));
         tracker.RecordSecurityViolation(new CacheSecurityViolationInput("credentialed-shared-cacheable", "/rest/services/private/FeatureServer/0"));
 
-        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext(CdnConfigured: true, ReliabilityInFailureHoldOff: true));
+        var snapshot = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true, ReliabilityInFailureHoldOff = true });
         snapshot.Purges.WildcardPurgesLastHour.Should().Be(1);
         snapshot.Purges.FailedPurgesLastHour.Should().Be(1);
         snapshot.Purges.ReliabilityInFailureHoldOff.Should().BeTrue();
@@ -98,7 +122,7 @@ public sealed class CacheObservabilityTelemetryTests
         securityListener.Values.Should().Contain(1);
 
         clock.Advance(TimeSpan.FromHours(2));
-        var expired = tracker.GetSnapshot(new SharedCacheRuntimeContext(CdnConfigured: true, ReliabilityInFailureHoldOff: false));
+        var expired = tracker.GetSnapshot(new SharedCacheRuntimeContext { CdnConfigured = true });
         expired.Purges.TotalPurgesLastHour.Should().Be(0);
         expired.SecurityViolations.Should().BeEmpty();
     }

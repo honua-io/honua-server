@@ -75,7 +75,12 @@ public sealed class CachingMetadataV2GraphProvider : IMetadataV2GraphProvider
             snapshot = await cache.GetOrLoadAsync(_environment, _loadCurrent, cancellationToken).ConfigureAwait(false);
         }
 
-        _revisionLagTracker?.RecordRevisionServed(snapshot.Revision, snapshot.Graph.GeneratedAt);
+        _revisionLagTracker?.RecordRevisionServed(new CatalogRevisionObservation
+        {
+            Revision = snapshot.Revision,
+            GeneratedAt = snapshot.Graph.GeneratedAt,
+            LoadedAt = snapshot.LoadedAt,
+        });
         return snapshot;
     }
 

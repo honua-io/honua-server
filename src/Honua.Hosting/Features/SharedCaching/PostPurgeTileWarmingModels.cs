@@ -37,7 +37,11 @@ internal sealed class HttpTileCacheWarmRequester(IHttpClientFactory httpClientFa
                 .ConfigureAwait(false);
             return response.IsSuccessStatusCode ? TileWarmOutcome.Warmed : TileWarmOutcome.Failed;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return TileWarmOutcome.Failed;
         }
@@ -114,4 +118,32 @@ internal sealed record PostPurgeTileWarmingStatus
     public TileWarmRunResult? LastRun { get; init; }
 
     public required HotTileTrackerSnapshot Tracker { get; init; }
+}
+
+internal sealed class WarmCounters
+{
+    public int Succeeded;
+    public int Failed;
+}
+
+internal readonly record struct WarmDispatchItem
+{
+    public required Uri TargetUri { get; init; }
+
+    public required string Trigger { get; init; }
+
+    public required SemaphoreSlim Gate { get; init; }
+
+    public required WarmCounters Counters { get; init; }
+}
+
+internal readonly record struct WarmBatchContext
+{
+    public required Uri BaseUri { get; init; }
+
+    public required string[] Paths { get; init; }
+
+    public required SharedCacheWarmingOptions Options { get; init; }
+
+    public required string TriggerName { get; init; }
 }

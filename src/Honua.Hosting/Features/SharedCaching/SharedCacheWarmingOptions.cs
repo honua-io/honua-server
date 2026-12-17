@@ -43,26 +43,24 @@ internal sealed class SharedCacheWarmingOptions
 
     internal TimeSpan EffectiveCooldown => TimeSpan.FromSeconds(Math.Clamp(CooldownSeconds, 0, 3_600));
 
-    internal bool TryGetBaseUri(out Uri? baseUri)
+    internal Uri? ResolveBaseUri()
     {
-        baseUri = null;
         if (string.IsNullOrWhiteSpace(WarmBaseUrl))
         {
-            return false;
+            return null;
         }
 
         if (!Uri.TryCreate(WarmBaseUrl.Trim(), UriKind.Absolute, out var parsed))
         {
-            return false;
+            return null;
         }
 
         if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
             && !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            return null;
         }
 
-        baseUri = parsed;
-        return true;
+        return parsed;
     }
 }

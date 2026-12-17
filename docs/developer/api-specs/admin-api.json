@@ -12672,6 +12672,81 @@
         }
       }
     },
+    "/operations/cache/warm": {
+      "post": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Warm Hot Tile Cache",
+        "description": "Triggers a bounded, rate-limited warm pass over the most requested public tiles or explicit relative tile paths.",
+        "operationId": "warmOperationsCache",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsCacheWarmingTriggerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The cache warming run completed or was skipped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseOpsCacheWarmingRunResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/operations/cache/warming": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Get Cache Warming Status",
+        "description": "Returns the current post-purge hot-tile warming configuration, run statistics, and the top tracked public tiles on this node.",
+        "operationId": "getOperationsCacheWarmingStatus",
+        "responses": {
+          "200": {
+            "description": "Hot-tile warming status and tracker snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseOpsCacheWarmingStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/operations/geocoding/providers": {
       "get": {
         "tags": [
@@ -45257,6 +45332,199 @@
           },
           "data": {
             "$ref": "#/components/schemas/OpsCacheInvalidationResponse"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OpsCacheWarmingTriggerRequest": {
+        "type": "object",
+        "description": "Optional filters or explicit relative tile paths for a bounded hot-tile warming pass.",
+        "properties": {
+          "serviceId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Restrict warming to hot tiles for a specific service."
+          },
+          "layerId": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Restrict warming to hot tiles for a specific layer index."
+          },
+          "maxTiles": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "Maximum number of tiles to warm (1-1000)."
+          },
+          "paths": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Explicit relative tile paths starting with '/' to warm instead of tracked hot tiles (at most 100)."
+          }
+        }
+      },
+      "OpsCacheWarmingRunResponse": {
+        "type": "object",
+        "properties": {
+          "trigger": {
+            "type": "string"
+          },
+          "attempted": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "skippedReason": {
+            "type": "string",
+            "nullable": true
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OpsCacheWarmingHotTileResponse": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "serviceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "layerId": {
+            "type": "string",
+            "nullable": true
+          },
+          "hitCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastRequestedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OpsCacheWarmingStatusResponse": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "baseUrlConfigured": {
+            "type": "boolean"
+          },
+          "isRunning": {
+            "type": "boolean"
+          },
+          "maxTilesPerWarm": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxRequestsPerSecond": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxConcurrency": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "cooldownSeconds": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalRuns": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalWarmed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalFailed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "trackedTileCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxTrackedTiles": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalTrackedRequests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastRun": {
+            "$ref": "#/components/schemas/OpsCacheWarmingRunResponse",
+            "nullable": true
+          },
+          "topHotTiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsCacheWarmingHotTileResponse"
+            }
+          }
+        }
+      },
+      "ApiResponseOpsCacheWarmingRunResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/OpsCacheWarmingRunResponse"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApiResponseOpsCacheWarmingStatusResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/OpsCacheWarmingStatusResponse"
           },
           "message": {
             "type": "string",

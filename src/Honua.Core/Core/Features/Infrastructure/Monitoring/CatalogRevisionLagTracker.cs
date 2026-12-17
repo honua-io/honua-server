@@ -18,6 +18,15 @@ public readonly record struct CatalogRevisionLagSnapshot
     public TimeSpan EffectiveLag => PendingLag > MaxObservedLag ? PendingLag : MaxObservedLag;
 }
 
+public readonly record struct CatalogRevisionObservation
+{
+    public required long Revision { get; init; }
+
+    public required DateTimeOffset GeneratedAt { get; init; }
+
+    public DateTimeOffset LoadedAt { get; init; }
+}
+
 // Thread-safe, bounded in-process tracker for per-task catalog revision and invalidation convergence lag.
 public sealed class CatalogRevisionLagTracker
 {
@@ -54,39 +63,27 @@ public sealed class CatalogRevisionLagTracker
     }
 
     public void RecordRevisionServed(long revision, DateTimeOffset generatedAt)
+        => RecordRevisionServed(new CatalogRevisionObservation
+        {
+            Revision = revision,
+            GeneratedAt = generatedAt,
+            LoadedAt = DateTimeOffset.UnixEpoch,
+        });
+
+    public void RecordRevisionServed(CatalogRevisionObservation observation)
     {
-        if (revision < 0)
+        if (observation.Revision < 0)
         {
             return;
         }
 
-        HonuaCacheMetrics.RecordCatalogRevision(revision);
+        HonuaCacheMetrics.RecordCatalogRevision(observation.Revision);
         var now = _clock.GetUtcNow();
-        TimeSpan? observedLag = null;
+        TimeSpan? observedLag;
 
         lock (_gate)
         {
-            var previous = _currentRevision;
-            if (revision > previous)
-            {
-                observedLag = ComputeConvergenceLag(now, previous, generatedAt);
-                _currentRevision = revision;
-                _pendingInvalidationSince = null;
-                _pendingBaselineRevision = -1;
-                if (observedLag is { } lag)
-                {
-                    EnqueueSampleLocked(now, lag);
-                }
-            }
-            else if (_pendingInvalidationSince is { } pendingSince
-                && generatedAt > DateTimeOffset.UnixEpoch
-                && generatedAt >= pendingSince)
-            {
-                observedLag = ClampNonNegative(now - pendingSince);
-                _pendingInvalidationSince = null;
-                _pendingBaselineRevision = -1;
-                EnqueueSampleLocked(now, observedLag.Value);
-            }
+            observedLag = RecordRevisionLocked(observation, now);
         }
 
         if (observedLag is { } recorded)
@@ -94,6 +91,40 @@ public sealed class CatalogRevisionLagTracker
             HonuaCacheMetrics.RecordInvalidationLag(recorded);
         }
     }
+
+    private TimeSpan? RecordRevisionLocked(CatalogRevisionObservation observation, DateTimeOffset now)
+    {
+        var previous = _currentRevision;
+        if (observation.Revision > previous)
+        {
+            var lag = ComputeConvergenceLag(now, previous, observation.GeneratedAt);
+            _currentRevision = observation.Revision;
+            _pendingInvalidationSince = null;
+            _pendingBaselineRevision = -1;
+            if (lag is { } measured)
+            {
+                EnqueueSampleLocked(now, measured);
+            }
+
+            return lag;
+        }
+
+        if (_pendingInvalidationSince is { } pendingSince
+            && HasReloadedSincePending(observation, pendingSince))
+        {
+            var lag = ClampNonNegative(now - pendingSince);
+            _pendingInvalidationSince = null;
+            _pendingBaselineRevision = -1;
+            EnqueueSampleLocked(now, lag);
+            return lag;
+        }
+
+        return null;
+    }
+
+    private static bool HasReloadedSincePending(CatalogRevisionObservation observation, DateTimeOffset pendingSince)
+        => (observation.LoadedAt > DateTimeOffset.UnixEpoch && observation.LoadedAt >= pendingSince)
+           || (observation.GeneratedAt > DateTimeOffset.UnixEpoch && observation.GeneratedAt >= pendingSince);
 
     public CatalogRevisionLagSnapshot GetSnapshot(DateTimeOffset now, TimeSpan window)
     {

@@ -79,10 +79,11 @@ internal static class OutputCacheStatus
         (SharedCacheObservabilityTracker Tracker, TimeSpan Age, IServiceProvider Services) state)
     {
         var cacheClass = SharedCacheMetrics.ResolveCacheClass(context);
-        state.Tracker.RecordOutcome(cacheClass, outcome);
-
         var tracked = context.Items.TryGetValue(TrackedKey, out var value) ? value as OutputCacheContext : null;
-        if (outcome is "hit" or "miss")
+        var effectiveOutcome = ResolveObservabilityOutcome(context, outcome, tracked);
+        state.Tracker.RecordOutcome(cacheClass, effectiveOutcome);
+
+        if (effectiveOutcome is "hit" or "miss")
         {
             state.Tracker.RecordVariant(SharedCacheObservabilityTracker.BuildVariantSample(context, tracked));
         }
@@ -92,6 +93,15 @@ internal static class OutputCacheStatus
             DetectStaleAccessHit(context, state);
         }
     }
+
+    // Routes whose origin storage is deliberately disabled (purge-backed or generation-addressed) must not skew hit-ratio findings.
+    private static string ResolveObservabilityOutcome(HttpContext context, string outcome, OutputCacheContext? tracked)
+        => outcome == "miss"
+           && (tracked is not { AllowCacheLookup: true, AllowCacheStorage: true }
+               || SharedCacheResponse.IsGenerationAddressed(context)
+               || SharedCacheResponse.IsPurgeBacked(context))
+            ? "bypass"
+            : outcome;
 
     private static void DetectStaleAccessHit(
         HttpContext context,

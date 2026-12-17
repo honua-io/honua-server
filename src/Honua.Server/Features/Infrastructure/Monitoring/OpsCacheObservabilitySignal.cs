@@ -49,8 +49,11 @@ internal sealed class LiveOpsCacheObservabilitySignal(LiveOpsCacheSignalDependen
             && dependencies.CdnInvalidator is not NoCdnInvalidator;
         var reliabilityFailing = dependencies.PurgeReliability?.IsInFailureHoldOff() == true;
 
-        var shared = dependencies.ObservabilityTracker.GetSnapshot(
-            new SharedCacheRuntimeContext(cdnConfigured, reliabilityFailing));
+        var shared = dependencies.ObservabilityTracker.GetSnapshot(new SharedCacheRuntimeContext
+        {
+            CdnConfigured = cdnConfigured,
+            ReliabilityInFailureHoldOff = reliabilityFailing,
+        });
         var revisionLag = dependencies.RevisionLagTracker.GetSnapshot(now, LagLookbackWindow);
         var configuredMismatches = cdnConfigured
             ? AuditConfiguredTtls(now, dependencies.OutputCacheTtl?.Value, dependencies.SharedCacheOptions?.CurrentValue)
@@ -89,7 +92,13 @@ internal sealed class LiveOpsCacheObservabilitySignal(LiveOpsCacheSignalDependen
         var cdnTtl = TimeSpan.FromSeconds(Math.Max(0, candidate.CdnLifetime.SharedMaxAgeSeconds));
         if (cdnTtl > TimeSpan.Zero && candidate.InProcessTtl > cdnTtl)
         {
-            mismatches.Add(new CacheTtlMismatchObservation(candidate.CacheClass, candidate.InProcessTtl, cdnTtl, now));
+            mismatches.Add(new CacheTtlMismatchObservation
+            {
+                CacheClass = candidate.CacheClass,
+                InProcessTtl = candidate.InProcessTtl,
+                CdnTtl = cdnTtl,
+                ObservedAt = now,
+            });
         }
     }
 

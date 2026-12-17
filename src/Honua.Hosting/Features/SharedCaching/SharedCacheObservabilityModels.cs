@@ -3,12 +3,16 @@
 
 namespace Honua.Infrastructure.SharedCaching;
 
-internal readonly record struct CacheClassHitRatioObservation(
-    string CacheClass,
-    long Hits,
-    long Misses,
-    long Bypasses)
+internal readonly record struct CacheClassHitRatioObservation
 {
+    public required string CacheClass { get; init; }
+
+    public required long Hits { get; init; }
+
+    public required long Misses { get; init; }
+
+    public required long Bypasses { get; init; }
+
     internal long Lookups => Hits + Misses;
 
     internal double HitRatio => Lookups > 0 ? (double)Hits / Lookups : 0d;
@@ -19,23 +23,38 @@ internal readonly record struct CacheKeyVariantObservation(
     string LogicalKey,
     int VariantCount);
 
-internal readonly record struct CacheTtlMismatchObservation(
-    string CacheClass,
-    TimeSpan InProcessTtl,
-    TimeSpan CdnTtl,
-    DateTimeOffset ObservedAt);
+internal readonly record struct CacheTtlMismatchObservation
+{
+    public required string CacheClass { get; init; }
 
-internal readonly record struct CacheSecurityViolationObservation(
-    string Reason,
-    string RouteOrPath,
-    int Count,
-    DateTimeOffset LastObservedAt);
+    public required TimeSpan InProcessTtl { get; init; }
 
-internal readonly record struct CachePurgeWindowSummary(
-    int WildcardPurgesLastHour,
-    int FailedPurgesLastHour,
-    int TotalPurgesLastHour,
-    bool ReliabilityInFailureHoldOff);
+    public required TimeSpan CdnTtl { get; init; }
+
+    public required DateTimeOffset ObservedAt { get; init; }
+}
+
+internal readonly record struct CacheSecurityViolationObservation
+{
+    public required string Reason { get; init; }
+
+    public required string RouteOrPath { get; init; }
+
+    public required int Count { get; init; }
+
+    public required DateTimeOffset LastObservedAt { get; init; }
+}
+
+internal readonly record struct CachePurgeWindowSummary
+{
+    public required int WildcardPurgesLastHour { get; init; }
+
+    public required int FailedPurgesLastHour { get; init; }
+
+    public required int TotalPurgesLastHour { get; init; }
+
+    public required bool ReliabilityInFailureHoldOff { get; init; }
+}
 
 internal sealed record SharedCacheObservabilitySnapshot
 {
@@ -68,6 +87,9 @@ internal readonly record struct CacheSecurityViolationInput(
     string Reason,
     string RouteOrPath);
 
-internal readonly record struct SharedCacheRuntimeContext(
-    bool CdnConfigured,
-    bool ReliabilityInFailureHoldOff);
+internal readonly record struct SharedCacheRuntimeContext
+{
+    public bool CdnConfigured { get; init; }
+
+    public bool ReliabilityInFailureHoldOff { get; init; }
+}

@@ -210,7 +210,7 @@ internal sealed partial class CdnInvalidationService(
         else if (result.Outcome is CdnInvalidationOutcome.Submitted)
         {
             _reliability?.RecordDeliveredPurge();
-            if (cause.Kind is CdnPurgeKind.Change)
+            if (cause.Kind is CdnPurgeKind.Change or CdnPurgeKind.Settle)
             {
                 _tileWarmer?.NotifyPurgeSubmitted(paths);
             }

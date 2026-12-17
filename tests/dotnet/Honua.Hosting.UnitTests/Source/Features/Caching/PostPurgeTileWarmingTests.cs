@@ -82,22 +82,13 @@ public sealed class PostPurgeTileWarmingTests
     public async Task PostPurgeTileWarmingService_WarmNowAsync_WarmsTopHotTilesAndTracksOutcomes()
     {
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new SharedCacheOptions
-        {
-            Warming = new SharedCacheWarmingOptions
-            {
-                Enabled = true,
-                WarmBaseUrl = "https://tiles.example.test",
-                MaxTilesPerWarm = 2,
-                MaxRequestsPerSecond = 500,
-                MaxConcurrency = 2,
-            },
-        });
+        var options = CreateWarmingOptions(maxTilesPerWarm: 2, maxConcurrency: 2);
         var tracker = new HotTileTracker(options, clock);
-        tracker.Record(new HotTileObservation("/tiles/1/0/0/0.mvt", new SharedCacheSubject("parcels", "1"), []));
-        tracker.Record(new HotTileObservation("/tiles/1/0/0/0.mvt", new SharedCacheSubject("parcels", "1"), []));
-        tracker.Record(new HotTileObservation("/tiles/1/0/0/1.mvt", new SharedCacheSubject("parcels", "1"), []));
-        tracker.Record(new HotTileObservation("/tiles/1/0/0/2.mvt", new SharedCacheSubject("parcels", "1"), []));
+        var subject = new SharedCacheSubject("parcels", "1");
+        tracker.Record(new HotTileObservation("/tiles/1/0/0/0.mvt", subject, []));
+        tracker.Record(new HotTileObservation("/tiles/1/0/0/0.mvt", subject, []));
+        tracker.Record(new HotTileObservation("/tiles/1/0/0/1.mvt", subject, []));
+        tracker.Record(new HotTileObservation("/tiles/1/0/0/2.mvt", subject, []));
 
         var requester = new RecordingWarmRequester(uri =>
             uri.AbsolutePath.EndsWith("/1.mvt", StringComparison.Ordinal) ? TileWarmOutcome.Failed : TileWarmOutcome.Warmed);
@@ -120,6 +111,51 @@ public sealed class PostPurgeTileWarmingTests
         status.TotalFailed.Should().Be(1);
         status.LastRun.Should().NotBeNull();
     }
+
+    [UnitTest]
+    public async Task PostPurgeTileWarmingService_WarmNowAsync_WhenCancelledMidBatch_DrainsInFlightBeforeDispose()
+    {
+        var options = CreateWarmingOptions(maxTilesPerWarm: 10, maxConcurrency: 1);
+        var tracker = new HotTileTracker(options);
+        using var cts = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var requester = new AsyncWarmRequester(async (_, _) =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+            return TileWarmOutcome.Warmed;
+        });
+        using var service = new PostPurgeTileWarmingService(
+            tracker,
+            requester,
+            new PostPurgeTileWarmingDependencies { Options = options });
+
+        var runTask = service.WarmNowAsync(
+            new TileWarmRequest { ExplicitPaths = ["/tiles/1/0/0/0.mvt", "/tiles/1/0/0/1.mvt"] },
+            cts.Token);
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await cts.CancelAsync();
+        release.TrySetResult();
+
+        Func<Task> act = async () => await runTask;
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static StaticOptionsMonitor CreateWarmingOptions(int maxTilesPerWarm, int maxConcurrency)
+        => new(new SharedCacheOptions
+        {
+            Warming = new SharedCacheWarmingOptions
+            {
+                Enabled = true,
+                WarmBaseUrl = "https://tiles.example.test",
+                MaxTilesPerWarm = maxTilesPerWarm,
+                MaxRequestsPerSecond = 500,
+                MaxConcurrency = maxConcurrency,
+            },
+        });
 
     [UnitTest]
     public async Task PostPurgeTileWarmingService_NotifyPurgeSubmitted_WarmsMatchingTilesAndHonorsCooldown()
@@ -167,6 +203,13 @@ public sealed class PostPurgeTileWarmingTests
         context.Response.StatusCode = StatusCodes.Status200OK;
         SharedCacheResponse.UseClass(context, ResponseCacheClass.Tile);
         return context;
+    }
+
+    private sealed class AsyncWarmRequester(Func<Uri, CancellationToken, Task<TileWarmOutcome>> handler)
+        : ITileCacheWarmRequester
+    {
+        public Task<TileWarmOutcome> RequestAsync(Uri targetUri, CancellationToken cancellationToken)
+            => handler(targetUri, cancellationToken);
     }
 
     private sealed class RecordingWarmRequester(Func<Uri, TileWarmOutcome>? handler = null) : ITileCacheWarmRequester

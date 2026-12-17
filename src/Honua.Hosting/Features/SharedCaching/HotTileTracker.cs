@@ -21,18 +21,29 @@ internal sealed record HotTileQuery
     public int MaxResults { get; init; } = SharedCacheWarmingOptions.DefaultMaxTilesPerWarm;
 }
 
-internal sealed record HotTileEntrySnapshot(
-    string PathAndQuery,
-    string? ServiceId,
-    string? LayerId,
-    long HitCount,
-    DateTimeOffset LastRequestedAt);
+internal sealed record HotTileEntrySnapshot
+{
+    public required string PathAndQuery { get; init; }
 
-internal sealed record HotTileTrackerSnapshot(
-    int TrackedCount,
-    int MaxTrackedTiles,
-    long TotalRecordedRequests,
-    IReadOnlyList<HotTileEntrySnapshot> TopTiles);
+    public string? ServiceId { get; init; }
+
+    public string? LayerId { get; init; }
+
+    public required long HitCount { get; init; }
+
+    public required DateTimeOffset LastRequestedAt { get; init; }
+}
+
+internal sealed record HotTileTrackerSnapshot
+{
+    public required int TrackedCount { get; init; }
+
+    public required int MaxTrackedTiles { get; init; }
+
+    public required long TotalRecordedRequests { get; init; }
+
+    public required IReadOnlyList<HotTileEntrySnapshot> TopTiles { get; init; }
+}
 
 // Bounded, anonymous-only tracker of the most requested tile URLs for post-purge warming.
 internal sealed class HotTileTracker(
@@ -137,11 +148,13 @@ internal sealed class HotTileTracker(
                     .Select(static entry => entry.ToSnapshot())
                     .ToArray();
 
-            return new HotTileTrackerSnapshot(
-                active.Length,
-                warming.EffectiveMaxTrackedTiles,
-                _totalRecordedRequests,
-                top);
+            return new HotTileTrackerSnapshot
+            {
+                TrackedCount = active.Length,
+                MaxTrackedTiles = warming.EffectiveMaxTrackedTiles,
+                TotalRecordedRequests = _totalRecordedRequests,
+                TopTiles = top,
+            };
         }
     }
 
@@ -326,6 +339,13 @@ internal sealed class HotTileTracker(
         }
 
         public HotTileEntrySnapshot ToSnapshot()
-            => new(PathAndQuery, ServiceId, LayerId, HitCount, LastRequestedAt);
+            => new()
+            {
+                PathAndQuery = PathAndQuery,
+                ServiceId = ServiceId,
+                LayerId = LayerId,
+                HitCount = HitCount,
+                LastRequestedAt = LastRequestedAt,
+            };
     }
 }

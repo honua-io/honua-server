@@ -36,7 +36,7 @@ internal sealed partial class PostPurgeTileWarmingService(
         }
 
         var warming = CurrentWarmingOptions();
-        if (!warming.Enabled || !warming.TryGetBaseUri(out _))
+        if (!warming.Enabled || warming.ResolveBaseUri() is null)
         {
             return;
         }
@@ -62,7 +62,8 @@ internal sealed partial class PostPurgeTileWarmingService(
         var startedAt = _clock.GetUtcNow();
         var triggerName = request.Trigger == TileWarmTriggerKind.Purge ? "purge" : "admin";
         var warming = CurrentWarmingOptions();
-        if (!warming.TryGetBaseUri(out var baseUri) || baseUri is null)
+        var baseUri = warming.ResolveBaseUri();
+        if (baseUri is null)
         {
             return CreateSkippedResult(triggerName, startedAt, "SharedCache:Warming:WarmBaseUrl is not configured.");
         }
@@ -73,19 +74,31 @@ internal sealed partial class PostPurgeTileWarmingService(
             return CreateSkippedResult(triggerName, startedAt, "No hot tiles matched the warming target.");
         }
 
+        var batch = new WarmBatchContext
+        {
+            BaseUri = baseUri,
+            Paths = paths,
+            Options = warming,
+            TriggerName = triggerName,
+        };
+        return await RunLockedWarmBatchAsync(batch, startedAt, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<TileWarmRunResult> RunLockedWarmBatchAsync(
+        WarmBatchContext batch,
+        DateTimeOffset startedAt,
+        CancellationToken cancellationToken)
+    {
         await _runGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         MarkRunning();
         var startedTicks = Stopwatch.GetTimestamp();
         try
         {
-            var (succeeded, failed) = await ExecuteBoundedWarmAsync(
-                new WarmBatchContext(baseUri, paths, warming, triggerName),
-                cancellationToken).ConfigureAwait(false);
-
+            var (succeeded, failed) = await ExecuteBoundedWarmAsync(batch, cancellationToken).ConfigureAwait(false);
             var result = new TileWarmRunResult
             {
-                Trigger = triggerName,
-                Attempted = paths.Length,
+                Trigger = batch.TriggerName,
+                Attempted = batch.Paths.Length,
                 Succeeded = succeeded,
                 Failed = failed,
                 Skipped = 0,
@@ -93,7 +106,7 @@ internal sealed partial class PostPurgeTileWarmingService(
                 CompletedAt = _clock.GetUtcNow(),
             };
             RecordCompletedRun(result);
-            SharedCacheMetrics.RecordWarmDuration(triggerName, Stopwatch.GetElapsedTime(startedTicks));
+            SharedCacheMetrics.RecordWarmDuration(batch.TriggerName, Stopwatch.GetElapsedTime(startedTicks));
             return result;
         }
         finally
@@ -106,7 +119,7 @@ internal sealed partial class PostPurgeTileWarmingService(
     internal PostPurgeTileWarmingStatus GetStatus()
     {
         var warming = CurrentWarmingOptions();
-        var baseConfigured = warming.TryGetBaseUri(out _);
+        var baseConfigured = warming.ResolveBaseUri() is not null;
         lock (_stateGate)
         {
             return new PostPurgeTileWarmingStatus
@@ -200,24 +213,69 @@ internal sealed partial class PostPurgeTileWarmingService(
         var counters = new WarmCounters();
         var tasks = new List<Task>(batch.Paths.Length);
 
-        foreach (var relativePath in batch.Paths)
+        try
+        {
+            foreach (var relativePath in batch.Paths)
+            {
+                nextDispatchAt = await AcquirePermitAndRateSlotAsync(
+                    new WarmSlotRequest(concurrency, nextDispatchAt, minSpacing),
+                    cancellationToken).ConfigureAwait(false);
+                var item = new WarmDispatchItem
+                {
+                    TargetUri = new Uri(batch.BaseUri, relativePath),
+                    Trigger = batch.TriggerName,
+                    Gate = concurrency,
+                    Counters = counters,
+                };
+                tasks.Add(ExecuteSingleWarmAsync(item, cancellationToken));
+            }
+        }
+        finally
+        {
+            await AwaitAllQuietlyAsync(tasks).ConfigureAwait(false);
+        }
+
+        return (Volatile.Read(ref counters.Succeeded), Volatile.Read(ref counters.Failed));
+    }
+
+    private async Task<DateTimeOffset> AcquirePermitAndRateSlotAsync(
+        WarmSlotRequest slot,
+        CancellationToken cancellationToken)
+    {
+        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
             cancellationToken.ThrowIfCancellationRequested();
             var now = _clock.GetUtcNow();
-            if (nextDispatchAt > now)
+            if (slot.NextDispatchAt > now)
             {
-                await Task.Delay(nextDispatchAt - now, _clock, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(slot.NextDispatchAt - now, _clock, cancellationToken).ConfigureAwait(false);
             }
 
-            nextDispatchAt = _clock.GetUtcNow() + minSpacing;
-            await concurrency.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return _clock.GetUtcNow() + slot.MinSpacing;
+        }
+        catch
+        {
+            slot.Gate.Release();
+            throw;
+        }
+    }
 
-            var targetUri = new Uri(batch.BaseUri, relativePath);
-            tasks.Add(ExecuteSingleWarmAsync(new WarmDispatchItem(targetUri, batch.TriggerName, concurrency, counters), cancellationToken));
+    private static async Task AwaitAllQuietlyAsync(List<Task> tasks)
+    {
+        if (tasks.Count == 0)
+        {
+            return;
         }
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
-        return (Volatile.Read(ref counters.Succeeded), Volatile.Read(ref counters.Failed));
+        try
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when cancellation aborts in-flight warm requests.
+        }
     }
 
     private async Task ExecuteSingleWarmAsync(WarmDispatchItem item, CancellationToken cancellationToken)
@@ -288,25 +346,12 @@ internal sealed partial class PostPurgeTileWarmingService(
     private SharedCacheWarmingOptions CurrentWarmingOptions()
         => _options?.CurrentValue.Warming ?? new SharedCacheWarmingOptions();
 
-    private sealed class WarmCounters
-    {
-        public int Succeeded;
-        public int Failed;
-    }
-
-    private readonly record struct WarmDispatchItem(
-        Uri TargetUri,
-        string Trigger,
-        SemaphoreSlim Gate,
-        WarmCounters Counters);
-
     public void Dispose() => _runGate.Dispose();
 
-    private readonly record struct WarmBatchContext(
-        Uri BaseUri,
-        string[] Paths,
-        SharedCacheWarmingOptions Options,
-        string TriggerName);
+    private readonly record struct WarmSlotRequest(
+        SemaphoreSlim Gate,
+        DateTimeOffset NextDispatchAt,
+        TimeSpan MinSpacing);
 
     private static partial class Log
     {
