@@ -31,6 +31,7 @@ FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
 ARG HONUA_STORE_PROFILE
 ARG HONUA_INCLUDE_SQLSERVER
 WORKDIR /src
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY docker/runtime/cut-rootfs*.sh docker/runtime/apt-update-retry.sh docker/runtime/
 # The security pocket indexes Chisel reads (archive for amd64, ports for arm64) are part of
 # the cut's cache key, so a registry-cached cut is redone when Ubuntu publishes a security update.
@@ -62,8 +63,11 @@ COPY --from=chiseled-publisher-full --chown=1654:1654 /home/app/ /home/app/
 ENV APP_UID=1654 ASPNETCORE_HTTP_PORTS=8080 DOTNET_RUNNING_IN_CONTAINER=true
 USER 1654
 
+# Local build stages selected by profile/opt-in args (not external registry images).
+# hadolint ignore=DL3006
 FROM chiseled-base-${HONUA_STORE_PROFILE:-postgis} AS chiseled-sqlserver-false
 FROM chiseled-base-full AS chiseled-sqlserver-true
+# hadolint ignore=DL3006
 FROM chiseled-sqlserver-${HONUA_INCLUDE_SQLSERVER:-false} AS chiseled-base
 
 # Extract restore inputs with their directory structure. Ordinary source edits,

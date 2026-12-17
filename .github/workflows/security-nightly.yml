@@ -787,7 +787,9 @@ jobs:
         if: always() && hashFiles('release-image.sarif') != ''
         with:
           sarif_file: release-image.sarif
-          category: trivy-release-${{ matrix.key }}
+          # Use a stable per-platform category rather than matrix.key (which embeds release + digest)
+          # so retiring a release from supported-images.json does not orphan Code Scanning alerts.
+          category: trivy-release-${{ matrix.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
       - name: Bind inventory and classify findings
         run: |
           set -euo pipefail

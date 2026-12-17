@@ -12,11 +12,35 @@ ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:6a14e
 ARG LAMBDA_ADAPTER_IMAGE=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1@sha256:46d6625e68cbbdd2efab4a20245977664513f13ffef47915b000d431adcea0b4
 ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled-extra@sha256:f1d332168cb99b8c15449961c44b9336f76784ac6410cc19f772757f25f64f6d
 
-FROM ${DOTNET_RUNTIME_DEPS_IMAGE} AS chiseled-base
+FROM ${DOTNET_RUNTIME_DEPS_IMAGE} AS chiseled-publisher
+
+# Recut the publisher's Ubuntu slices from the security archive (matching Dockerfile and
+# docker/Dockerfile.aot), so libc and the package manifest track Ubuntu security fixes
+# between publisher rebuilds.
+FROM ${DOTNET_SDK_IMAGE} AS chiseled-rootfs
+WORKDIR /src
+COPY docker/runtime/cut-rootfs*.sh docker/runtime/apt-update-retry.sh docker/runtime/
+# The security pocket indexes Chisel reads (archive for amd64, ports for arm64) are part of
+# the cut's cache key, so a registry-cached cut is redone when Ubuntu publishes a security update.
+ADD https://archive.ubuntu.com/ubuntu/dists/resolute-security/InRelease /tmp/archive-security.InRelease
+ADD https://ports.ubuntu.com/ubuntu-ports/dists/resolute-security/InRelease /tmp/ports-security.InRelease
+# hadolint ignore=DL3008
+RUN sh docker/runtime/apt-update-retry.sh && apt-get install -y --no-install-recommends curl ca-certificates file && \
+    sh docker/runtime/cut-rootfs.sh /rootfs runtime-deps-extra && \
+    rm -rf /var/lib/apt/lists/*
+
+FROM scratch AS chiseled-base
+COPY --from=chiseled-rootfs /rootfs/ /
+COPY --from=chiseled-publisher /etc/passwd /etc/passwd
+COPY --from=chiseled-publisher /etc/group /etc/group
+COPY --from=chiseled-publisher --chown=1654:1654 /home/app/ /home/app/
+ENV APP_UID=1654 ASPNETCORE_HTTP_PORTS=8080 DOTNET_RUNNING_IN_CONTAINER=true
+USER 1654
 
 FROM ${DOTNET_SDK_IMAGE} AS restore
 WORKDIR /src
 
+# hadolint ignore=DL3008
 RUN apt-get update && \
     apt-get install -y --no-install-recommends clang lld zlib1g-dev && \
     rm -rf /var/lib/apt/lists/*

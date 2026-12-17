@@ -98,7 +98,7 @@ public sealed class RuntimeImageCveTests
     public void ServingImages_KeyTheRootfsCutOnTheSecurityPocketIndexes()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        foreach (var relativePath in new[] { "Dockerfile", "docker/Dockerfile.aot" })
+        foreach (var relativePath in new[] { "Dockerfile", "docker/Dockerfile.aot", "docker/Dockerfile.lambda.aot" })
         {
             var dockerfile = File.ReadAllText(Path.Join(repositoryRoot, relativePath)).ReplaceLineEndings("\n");
             var cutStage = dockerfile[dockerfile.IndexOf("AS chiseled-rootfs\n", StringComparison.Ordinal)..];
@@ -142,6 +142,9 @@ public sealed class RuntimeImageCveTests
         var runtimeStage = dockerfile[dockerfile.LastIndexOf("AS runtime", StringComparison.Ordinal)..];
 
         dockerfile.Should().Contain("11.0.1-resolute-chiseled-extra@sha256:");
+        dockerfile.Should().Contain("sh docker/runtime/cut-rootfs.sh /rootfs runtime-deps-extra");
+        dockerfile.ReplaceLineEndings("\n").Should().Contain("FROM scratch AS chiseled-base\nCOPY --from=chiseled-rootfs /rootfs/ /\n",
+            "the Lambda AOT base must recut Ubuntu slices from the security archive between publisher rebuilds");
         dockerfile.Should().Contain("sh docker/runtime/verify-native.sh /runtime-root /var/task");
         runtimeStage.Should().NotContain("RUN ");
         runtimeStage.Should().NotContain("apt-get");

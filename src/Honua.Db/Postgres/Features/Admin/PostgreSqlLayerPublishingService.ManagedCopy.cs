@@ -21,6 +21,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         _ => geometryType
     };
 
+    internal static string QualifyManagedFeaturesTable(string featuresSchema)
+        => $"{SchemaSearchPath.ValidateAndQuote(featuresSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}";
+
     // Every row of a multi-type copy is stored as that type, so strict readers of any export see one type. A repair
     // that left another family, such as a line collapsed to a point, keeps only the parts of the published family.
     private static async Task NormalizeManagedRowsToMultiAsync(
@@ -40,7 +43,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var command = new NpgsqlCommand(
             $"""
-            UPDATE {SqlIdentifier.QuoteIdentifier(rows.FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}
+            UPDATE {QualifyManagedFeaturesTable(rows.FeaturesSchema)}
             SET geometry = ST_Multi(ST_CollectionExtract(geometry, @family))
             WHERE layer_id = @layerId AND ST_GeometryType(geometry) <> @multiType
             """,
@@ -117,7 +120,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         CancellationToken cancellationToken)
     {
         var rows = copy.Rows;
-        var featuresTable = $"{SqlIdentifier.QuoteIdentifier(rows.FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}";
+        var featuresTable = QualifyManagedFeaturesTable(rows.FeaturesSchema);
         var sql = $$"""
             UPDATE {{featuresTable}}
             SET attributes = (COALESCE(attributes, '{}'::jsonb) - @primaryKey::text)

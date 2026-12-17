@@ -3,13 +3,14 @@
 
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private sealed record ManagedGlobalIdIndex
+    internal sealed record ManagedGlobalIdIndex
     {
         public required string FeaturesSchema { get; init; }
 
@@ -20,7 +21,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public required string Field { get; init; }
 
         public string QualifiedTable =>
-            $"{SqlIdentifier.QuoteIdentifier(FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(FeaturesTable)}";
+            $"{SchemaSearchPath.ValidateAndQuote(FeaturesSchema)}.{SchemaSearchPath.ValidateAndQuote(FeaturesTable)}";
     }
 
     // Null when the publish is not managed or declares no global-ID field.
