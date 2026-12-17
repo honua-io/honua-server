@@ -35,8 +35,8 @@ docker compose -f docker/proj-grids/compose.yml up -d --build
 To build the same base as the customer deployment:
 
 ```bash
-docker build --build-arg BASE_IMAGE=ghcr.io/honua-io/honua-server@sha256:b9c7992c3cba4bc3925e2c879e71febab46029b8afb448336874caa5324cc718 \
-  -t honua-postgis-proj-grids:17-honua-b9c7992c docker/proj-grids
+docker build --build-arg BASE_IMAGE=ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822 \
+  -t honua-postgis-proj-grids:17-honua-10d8f32e docker/proj-grids
 ```
 
 ## Integration coverage

@@ -305,11 +305,11 @@ services:
       - ${HONUA_IDENTITY_DIRECTORY:-./identity}:/run/honua/identity:ro
     secrets: [postgres_password, honua_admin_password, honua_audit_chain_key]
   postgres:
-    image: honua-postgis-proj-grids:17-honua-b9c7992c
+    image: honua-postgis-proj-grids:17-honua-10d8f32e
     build:
       context: ./docker/proj-grids
       args:
-        BASE_IMAGE: ghcr.io/honua-io/honua-server@sha256:b9c7992c3cba4bc3925e2c879e71febab46029b8afb448336874caa5324cc718
+        BASE_IMAGE: ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822
     pull_policy: missing
     environment:
       POSTGRES_DB: honua
