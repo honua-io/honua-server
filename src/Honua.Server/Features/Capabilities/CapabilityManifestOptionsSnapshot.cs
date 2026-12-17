@@ -104,12 +104,7 @@ internal sealed class CapabilityManifestOptionsSnapshot
     {
         ArgumentNullException.ThrowIfNull(configuration);
         SurfacePlane = ServerSurfacePlaneSelection.Resolve(configuration);
-        var resolvedModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
-        EnabledProtocolModules = SurfacePlane.IncludesPublic
-            ? resolvedModules
-            : resolvedModules
-                .Where(static module => module is "mcp" or "grpc")
-                .ToHashSet(StringComparer.Ordinal);
+        EnabledProtocolModules = Honua.Infrastructure.Hosting.ProtocolProfile.ResolveEnabledModules(configuration);
         McpEnabled = SurfacePlane.IncludesAdmin && (mcpOptions?.Enabled ?? McpOptions.IsEnabled(configuration));
     }
 
@@ -122,8 +117,22 @@ internal sealed class CapabilityManifestOptionsSnapshot
             return false;
         }
 
+        if (!IsCapabilityEnabledOnPlane(capabilityId))
+        {
+            return false;
+        }
+
         return !string.Equals(capabilityId, "transport.mcp", StringComparison.Ordinal) || McpEnabled;
     }
+
+    private bool IsCapabilityEnabledOnPlane(string capabilityId) => capabilityId switch
+    {
+        "transport.mcp" or "scene.bim-ingest" or "scene.pointcloud-ingest" => SurfacePlane.IncludesAdmin,
+        "transport.grpc" or "transport.grpc-web" or "transport.native-grpc" => true,
+        _ when Honua.Infrastructure.Hosting.ProtocolProfile.ModuleForCapability(capabilityId) is not null =>
+            SurfacePlane.IncludesPublic,
+        _ => true
+    };
 
     public Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? BackgroundImportRunner { get; }
 

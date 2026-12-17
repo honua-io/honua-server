@@ -89,7 +89,7 @@ internal static class ServerSurfacePlaneApiDocs
 
         ## Also supported — standards-native discovery
         Fully supported; each describes itself through its own standard endpoint:
-        - **Esri GeoServices REST** — FeatureServer · MapServer · ImageServer · GeocodeServer · GPServer → [`/rest/services`](/rest/services?f=json)
+        - **GeoServices REST** — FeatureServer · MapServer · ImageServer · GeocodeServer · GPServer → [`/rest/services`](/rest/services?f=json)
         - **OData v4** → [`/odata/$metadata`](/odata/$metadata)
         - **OGC WFS 2.0** → [`GetCapabilities`](/wfs?service=WFS&request=GetCapabilities)
         - **OGC WMS** → [`GetCapabilities`](/wms?service=WMS&request=GetCapabilities)

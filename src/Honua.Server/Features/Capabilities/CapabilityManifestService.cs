@@ -980,6 +980,20 @@ internal sealed class CapabilityManifestService(
         return capabilities;
     }
 
+    private CapabilityManifestTransportState PublicProtocolTransport(
+        string id,
+        string module,
+        string? contractVersion = null)
+    {
+        var enabled = options.SurfacePlane.IncludesPublic && options.IsProtocolModuleEnabled(module);
+        return Transport(
+            id,
+            supported: true,
+            available: enabled,
+            reasonCode: enabled ? null : CapabilityReasonCodes.DisabledByConfiguration,
+            contractVersion: contractVersion);
+    }
+
     private CapabilityManifestTransportState ProtocolTransport(
         string id,
         string module,
@@ -999,8 +1013,11 @@ internal sealed class CapabilityManifestService(
         var clientCertificate = options.ClientCertificate;
         var mtlsAvailable = clientCertificate.Mode != ClientCertificateAuthenticationMode.Disabled &&
             options.ExperimentalCapabilityFlags.IsExperimentalEnabled("security.mtls");
-        var ogcHttpEnabled = options.IsProtocolModuleEnabled("ogc-api") || options.IsProtocolModuleEnabled("ogc-classic");
-        var mcpTransportEnabled = options.IsProtocolModuleEnabled("mcp") && options.McpEnabled;
+        var ogcHttpEnabled = options.SurfacePlane.IncludesPublic
+            && (options.IsProtocolModuleEnabled("ogc-api") || options.IsProtocolModuleEnabled("ogc-classic"));
+        var mcpTransportEnabled = options.SurfacePlane.IncludesAdmin
+            && options.IsProtocolModuleEnabled("mcp")
+            && options.McpEnabled;
         return new CapabilityManifestTransports
         {
             MtlsMode = ToWireValue(clientCertificate.Mode),
@@ -1016,7 +1033,7 @@ internal sealed class CapabilityManifestService(
                 Transport("geoservices-rest", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                ProtocolTransport("geoservices-rest", "geoservices", contractVersion: GeoServicesContract.Version),
+                PublicProtocolTransport("geoservices-rest", "geoservices", contractVersion: GeoServicesContract.Version),
 #endif
 #if HONUA_EXCLUDE_OGC_API && HONUA_EXCLUDE_OGC_CLASSIC
                 Transport("ogc-http", supported: false, available: false,
@@ -1030,13 +1047,13 @@ internal sealed class CapabilityManifestService(
                 Transport("odata", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                ProtocolTransport("odata", "odata"),
+                PublicProtocolTransport("odata", "odata"),
 #endif
 #if HONUA_EXCLUDE_STAC
                 Transport("stac", supported: false, available: false,
                     Core.Features.Capabilities.CapabilityReasonCodes.ProtocolProfileExcluded),
 #else
-                ProtocolTransport("stac", "stac", contractVersion: StacContract.Version),
+                PublicProtocolTransport("stac", "stac", contractVersion: StacContract.Version),
 #endif
                 Transport("tiles", supported: true, available: options.SurfacePlane.IncludesPublic,
                     reasonCode: options.SurfacePlane.IncludesPublic ? null : CapabilityReasonCodes.DisabledByConfiguration),

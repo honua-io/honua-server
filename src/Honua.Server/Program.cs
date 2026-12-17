@@ -994,7 +994,7 @@ builder.Services.AddHonuaImportExportAndTileOperations(builder.Configuration, su
 
 // ---- Extracted: feature-change events, streaming, transactional outbox
 //      (Startup/FeatureEventsAndStreamingRegistration.cs)
-builder.Services.AddHonuaFeatureEventsAndStreaming(builder.Configuration);
+builder.Services.AddHonuaFeatureEventsAndStreaming(builder.Configuration, surfacePlane);
 // ---- End extracted block
 
 // ---- Cross-node realtime: event log and fan-out provider (ADR-0085)

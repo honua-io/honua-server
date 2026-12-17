@@ -362,6 +362,8 @@ internal static class FeatureRegistrationExtensions
             MapCoreAdminFeatureEndpoints(endpoints);
         }
 
+        endpoints.MapCogEndpoints(plane);
+        endpoints.MapZarrEndpoints(plane);
         Honua.Server.Features.Protocols.Rasters.CogArtifacts.CogArtifactEndpoints.MapCogArtifactEndpoints(endpoints, plane);
         endpoints.MapDataEnrichmentEndpoints(plane);
         endpoints.MapCapabilityManifestEndpoints();
@@ -391,9 +393,7 @@ internal static class FeatureRegistrationExtensions
         endpoints.MapFieldReviewEndpoints();
         endpoints.MapAssetProfileEndpoints();
         endpoints.MapFieldExportEndpoints();
-        endpoints.MapCogEndpoints();
         endpoints.MapMultidimensionalCoverageEndpoints();
-        endpoints.MapZarrEndpoints();
         endpoints.MapNetworkDatasetAdminEndpoints();
         endpoints.MapNetworkTopologyEditAdminEndpoints();
         Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildAdminEndpoints.MapNetworkTopologyRebuildAdminEndpoints(endpoints);

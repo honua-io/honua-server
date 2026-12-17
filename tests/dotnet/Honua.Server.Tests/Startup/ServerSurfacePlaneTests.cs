@@ -7,10 +7,14 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Configuration;
+using Honua.Infrastructure.Events.Outbox;
 using Honua.Infrastructure.Monitoring;
 using Honua.Migration;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.Server.Features.Capabilities;
+using Honua.Server.Features.Streaming.Conformance;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -18,6 +22,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -30,24 +35,12 @@ public sealed class ServerSurfacePlaneTests
 {
     private static readonly string[] AdminOnlyRoutePrefixes =
     [
-        "/api/v{version:apiVersion}/admin",
-        "/api/v1/admin",
-        "/api/v{version:apiVersion}/console",
-        "/api/v1/console",
-        "/admin/",
-        "/rest/admin/",
-        "/mcp",
-        "/.well-known/oauth-protected-resource/mcp",
-        "/scim/",
-        "/saml",
-        "/monitoring",
-        "/v1/spec",
-        "/v1/grounding/spec",
-        "/healthz/metrics",
-        "/api/v{version:apiVersion}/operations",
-        "/api/v{version:apiVersion}/operate",
-        "/api/v{version:apiVersion}/agent",
-        "/api/v{version:apiVersion}/metrics",
+        "/api/v{version:apiVersion}/admin", "/api/v1/admin",
+        "/api/v{version:apiVersion}/console", "/api/v1/console",
+        "/admin/", "/rest/admin/", "/mcp", "/.well-known/oauth-protected-resource/mcp",
+        "/scim/", "/saml", "/monitoring", "/v1/spec", "/v1/grounding/spec", "/healthz/metrics",
+        "/api/v{version:apiVersion}/operations", "/api/v{version:apiVersion}/operate",
+        "/api/v{version:apiVersion}/agent", "/api/v{version:apiVersion}/metrics",
     ];
 
     private static readonly Type[] AdminOnlyHostedServiceTypes =
@@ -60,6 +53,9 @@ public sealed class ServerSurfacePlaneTests
         typeof(TileCacheWarmingHostedService),
         typeof(TileCacheExpiryHostedService),
         typeof(ExecutionJobReconcilerBackgroundService),
+        typeof(OutboxDispatcherBackgroundService),
+        typeof(EditedLayerExtentRefreshService),
+        typeof(FeatureStreamConformanceSweepService),
     ];
 
     [IntegrationTest]
@@ -98,7 +94,9 @@ public sealed class ServerSurfacePlaneTests
         await AssertPublicRoutesActiveAsync(client);
         await AssertAdminRoutesNotFoundAsync(client);
         AssertNoAdminRouteRegistered(fixture.Services);
-        AssertReadOnlyStartupPosture(fixture.Services);
+        AssertRasterServingRoutesRegistered(fixture.Services);
+        await AssertReadOnlyStartupPostureAsync(fixture.Services);
+        AssertPublicPlaneCapabilities(fixture.Services);
 
         await AssertTransportAvailableAsync(client, "geoservices-rest");
         await AssertTransportAvailableAsync(client, "ogc-http");
@@ -130,6 +128,8 @@ public sealed class ServerSurfacePlaneTests
         (await client.SendAsync(mcpInit)).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
 
         await AssertPublicRoutesNotFoundAsync(client);
+        AssertRasterServingRoutesAbsent(fixture.Services);
+        AssertAdminPlaneCapabilities(fixture.Services);
         await AssertTransportAvailableAsync(client, "mcp");
         await AssertTransportUnavailableAsync(client, "geoservices-rest");
         await AssertTransportUnavailableAsync(client, "ogc-http");
@@ -227,26 +227,14 @@ public sealed class ServerSurfacePlaneTests
 
     private static readonly string[] AdminGetPaths =
     [
-        "/api/v1/admin/capabilities",
-        "/api/v1/admin/version",
-        "/api/v1/admin/config",
-        "/api/v1/admin/openapi.json",
-        "/api/v1/admin/auth/config",
-        "/api/v1/admin/connections//layers",
-        "/admin/auth/callback",
-        "/api/v1/console/session",
-        "/api/v1/console/content",
-        "/api/v1/console/share/link/test-token",
-        "/scim/v2/ServiceProviderConfig",
-        "/scim/v2/Users",
-        "/saml/metadata",
-        "/api/v1/operations",
-        "/api/v1/operate/status",
-        "/healthz/metrics",
-        "/api/v1/metrics/health",
-        "/monitoring/health/production",
-        "/admin/services/demo.FeatureServer",
-        "/rest/admin/demo.FeatureServer",
+        "/api/v1/admin/capabilities", "/api/v1/admin/version", "/api/v1/admin/config",
+        "/api/v1/admin/openapi.json", "/api/v1/admin/auth/config", "/api/v1/admin/connections//layers",
+        "/api/v1/admin/cloud-rasters", "/api/v1/admin/zarr-stores",
+        "/admin/auth/callback", "/api/v1/console/session", "/api/v1/console/content",
+        "/api/v1/console/share/link/test-token", "/scim/v2/ServiceProviderConfig", "/scim/v2/Users",
+        "/saml/metadata", "/api/v1/operations", "/api/v1/operate/status",
+        "/healthz/metrics", "/api/v1/metrics/health", "/monitoring/health/production",
+        "/admin/services/demo.FeatureServer", "/rest/admin/demo.FeatureServer",
         "/.well-known/oauth-protected-resource/mcp",
     ];
 
@@ -295,15 +283,46 @@ public sealed class ServerSurfacePlaneTests
         }
     }
 
-    private static void AssertNoAdminRouteRegistered(IServiceProvider services)
+    private static void AssertRasterServingRoutesRegistered(IServiceProvider services)
     {
-        var registeredPatterns = services.GetServices<EndpointDataSource>()
+        var routes = GetRegisteredRoutePatterns(services);
+        routes.Should().Contain(p => p.Contains("/cloud-rasters/{id:long}/tiles/", StringComparison.OrdinalIgnoreCase));
+        routes.Should().Contain(p => p.Contains("/datacubes/{layerId:int}/tiles/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void AssertRasterServingRoutesAbsent(IServiceProvider services)
+    {
+        var routes = GetRegisteredRoutePatterns(services);
+        routes.Should().NotContain(p => p.Contains("/cloud-rasters/{id:long}/tiles/", StringComparison.OrdinalIgnoreCase));
+        routes.Should().NotContain(p => p.Contains("/datacubes/{layerId:int}/tiles/", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void AssertPublicPlaneCapabilities(IServiceProvider services)
+    {
+        var snapshot = services.GetRequiredService<CapabilityManifestOptionsSnapshot>();
+        snapshot.IsCapabilityEnabledByProtocols("scene.catalog").Should().BeTrue();
+        snapshot.IsCapabilityEnabledByProtocols("scene.bim-ingest").Should().BeFalse();
+        snapshot.IsCapabilityEnabledByProtocols("scene.pointcloud-ingest").Should().BeFalse();
+    }
+
+    private static void AssertAdminPlaneCapabilities(IServiceProvider services)
+    {
+        var snapshot = services.GetRequiredService<CapabilityManifestOptionsSnapshot>();
+        snapshot.IsCapabilityEnabledByProtocols("scene.catalog").Should().BeFalse();
+        snapshot.IsCapabilityEnabledByProtocols("scene.bim-ingest").Should().BeTrue();
+        snapshot.IsCapabilityEnabledByProtocols("scene.pointcloud-ingest").Should().BeTrue();
+    }
+
+    private static string[] GetRegisteredRoutePatterns(IServiceProvider services)
+        => services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
             .Select(endpoint => "/" + (endpoint.RoutePattern.RawText ?? string.Empty).TrimStart('/'))
             .ToArray();
 
-        var leaked = registeredPatterns
+    private static void AssertNoAdminRouteRegistered(IServiceProvider services)
+    {
+        var leaked = GetRegisteredRoutePatterns(services)
             .Where(pattern => AdminOnlyRoutePrefixes.Any(prefix =>
                 pattern.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
             .ToArray();
@@ -311,13 +330,10 @@ public sealed class ServerSurfacePlaneTests
         leaked.Should().BeEmpty("Public plane route table must not contain any admin, Console, MCP, SCIM, or operator route");
     }
 
-    private static void AssertReadOnlyStartupPosture(IServiceProvider services)
+    private static async Task AssertReadOnlyStartupPostureAsync(IServiceProvider services)
     {
-        var selection = services.GetRequiredService<ServerSurfacePlaneSelection>();
-        selection.IsPublicOnly.Should().BeTrue();
-
-        var migrationState = services.GetRequiredService<MigrationState>();
-        migrationState.Status.Should().Be(MigrationLifecycleStatus.Skipped);
+        services.GetRequiredService<ServerSurfacePlaneSelection>().IsPublicOnly.Should().BeTrue();
+        services.GetRequiredService<MigrationState>().Status.Should().Be(MigrationLifecycleStatus.Skipped);
 
         var hostedServiceTypes = services.GetServices<IHostedService>()
             .Select(service => service.GetType())
@@ -329,6 +345,9 @@ public sealed class ServerSurfacePlaneTests
                 adminLoopType,
                 $"Public plane must not host admin write/reconciliation loop {adminLoopType.Name}");
         }
+
+        var health = await services.GetRequiredService<HealthCheckService>().CheckHealthAsync();
+        health.Entries.Should().NotContainKey("feature-change-outbox");
     }
 
     private static async Task AssertTransportAvailableAsync(HttpClient client, string transportId)

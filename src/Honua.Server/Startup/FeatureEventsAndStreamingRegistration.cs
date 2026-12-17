@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.ControlPlane;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
@@ -26,7 +27,8 @@ internal static class FeatureEventsAndStreamingRegistration
 {
     public static IServiceCollection AddHonuaFeatureEventsAndStreaming(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
         services.Configure<FeatureChangeEventOptions>(
             configuration.GetSection(FeatureChangeEventOptions.SectionName));
@@ -146,43 +148,60 @@ internal static class FeatureEventsAndStreamingRegistration
         services.AddSingleton<OutboxDispatcherBackgroundService>();
         services.AddSingleton<IOutboxHealth>(sp =>
             sp.GetRequiredService<OutboxDispatcherBackgroundService>());
-        // The dispatcher opens a database connection on each pass. On a control-plane event
-        // Lambda that exhausts the pool of 2 and pins the connection across freeze. The
-        // singleton stays so health can read it.
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
+        AddFeatureEventBackgroundServices(services, configuration, plane);
+        AddFeatureStreamConformanceAndWebhookServices(services, configuration, plane);
+        return services;
+    }
+
+    private static void AddFeatureEventBackgroundServices(
+        IServiceCollection services,
+        IConfiguration configuration,
+        ServerSurfacePlaneSelection surfacePlane)
+    {
+        var includeAdminWriters = surfacePlane.IncludesAdmin;
+        var hostDatabasePollingLoops = ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration);
+        if (includeAdminWriters && hostDatabasePollingLoops)
         {
-            services.AddHostedService(sp =>
-                sp.GetRequiredService<OutboxDispatcherBackgroundService>());
-        }
-        services.AddScoped<FeatureStreamDependencies>();
-        services.AddHostedService<FeatureStreamHeartbeatService>();
-        if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))
-        {
-            services.AddHostedService(FeatureStreamRealtimeRelay.Create);
-            services.AddHostedService<EditedLayerExtentRefreshService>();
+            services.AddHostedService(sp => sp.GetRequiredService<OutboxDispatcherBackgroundService>());
         }
 
-        // Controlled-conformance mutation workflow. Options are bound and validated
-        // unconditionally so a misconfigured source fails at startup, but the lease registry,
-        // workflow, and TTL sweeper only participate when an operator has deliberately
-        // provisioned a dedicated conformance source: the surface fails closed otherwise.
+        services.AddScoped<FeatureStreamDependencies>();
+        services.AddHostedService<FeatureStreamHeartbeatService>();
+        if (hostDatabasePollingLoops)
+        {
+            services.AddHostedService(FeatureStreamRealtimeRelay.Create);
+            if (includeAdminWriters)
+            {
+                services.AddHostedService<EditedLayerExtentRefreshService>();
+            }
+        }
+    }
+
+    private static void AddFeatureStreamConformanceAndWebhookServices(
+        IServiceCollection services,
+        IConfiguration configuration,
+        ServerSurfacePlaneSelection surfacePlane)
+    {
         services.AddOptions<FeatureStreamConformanceOptions>()
             .Bind(configuration.GetSection(FeatureStreamConformanceOptions.SectionName))
             .ValidateOnStart();
-        services.AddSingleton<
-            IValidateOptions<FeatureStreamConformanceOptions>,
-            FeatureStreamConformanceOptionsValidator>();
+        services.AddSingleton<IValidateOptions<FeatureStreamConformanceOptions>, FeatureStreamConformanceOptionsValidator>();
         services.AddSingleton<FeatureStreamConformanceRunRegistry>();
         services.AddScoped<FeatureStreamConformanceStore>();
         services.AddScoped<FeatureStreamConformanceService>();
-        services.AddHostedService<FeatureStreamConformanceSweepService>();
+        if (surfacePlane.IncludesAdmin)
+        {
+            services.AddHostedService<FeatureStreamConformanceSweepService>();
+        }
+
         services.AddResilientHttpClient(
             "feature-change-webhook",
             "feature-change-webhook",
             HttpResiliencePolicies.FastApiDefaults,
             configureHandler: static () => Honua.Core.Features.Infrastructure.Validation.PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
                 WebhookDeliveryHelper.PinnedDnsOptions));
-        if (configuration.GetValue<bool>($"{FeatureChangeWebhookOptions.SectionName}:Enabled"))
+        if (surfacePlane.IncludesAdmin && configuration.GetValue<bool>($"{FeatureChangeWebhookOptions.SectionName}:Enabled"))
         {
             services.AddHostedService(sp =>
                 new FeatureChangeWebhookDispatcher(
@@ -196,8 +215,6 @@ internal static class FeatureEventsAndStreamingRegistration
                     Notices = sp.GetService<IOpsNoticeSink>()
                 });
         }
-
-        return services;
     }
 
 #if HONUA_EXCLUDE_EVENT_BROKERS

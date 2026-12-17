@@ -5,6 +5,7 @@ using System.Globalization;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Npgsql;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
@@ -60,13 +61,11 @@ internal static class ProductionHealthChecks
             HealthStatus.Degraded,
             MetricsTags);
 
-        // Feature-change transactional outbox dispatcher. Surfaces dispatch backlog
-        // and dead-letter accumulation on the readiness endpoint so deployments observe
-        // CDC durability regressions before they cause silent event loss.
-        healthChecksBuilder.AddCheck<Honua.Infrastructure.Events.Outbox.OutboxHealthCheck>(
-            "feature-change-outbox",
-            HealthStatus.Degraded,
-            OutboxTags);
+        if (ServerSurfacePlaneSelection.Resolve(configuration).IncludesAdmin)
+        {
+            healthChecksBuilder.AddCheck<Honua.Infrastructure.Events.Outbox.OutboxHealthCheck>(
+                "feature-change-outbox", HealthStatus.Degraded, OutboxTags);
+        }
 
         // Alert delivery outbox: surfaces dispatch backlog growth and dead-letter
         // accumulation through the HealthCheckService roll-up / ops-health snapshot
