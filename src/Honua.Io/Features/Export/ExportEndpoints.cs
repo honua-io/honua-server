@@ -230,6 +230,7 @@ internal static partial class ExportEndpoints
                 StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
                 ObjectIdFieldName = objectIdFieldName,
                 GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null,
+                HasGeodesicGeometry = resource.HasGeodesicGeometry(),
                 SubmitterHasPlatformAdminAuthority = HasCrossTenantAdminAuthority(httpContext)
             };
 
@@ -314,6 +315,7 @@ internal static partial class ExportEndpoints
                             GeometryType = geometryType,
                             OutputSrid = outputSrid,
                             SourceSpatial = resource.Spatial,
+                            HasGeodesicGeometry = resource.HasGeodesicGeometry(),
                             Limits = httpContext.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions(),
                             Logger = logger,
                             Version = BuiltInExportFormats.GeoParquetVersion(format)
@@ -788,5 +790,6 @@ internal sealed record ExportJob(
     public string? StorageBindingId { get; init; }
     public string? ObjectIdFieldName { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
+    public bool HasGeodesicGeometry { get; init; }
     public bool SubmitterHasPlatformAdminAuthority { get; init; }
 }

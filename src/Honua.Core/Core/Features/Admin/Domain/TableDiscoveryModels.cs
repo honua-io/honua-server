@@ -18,6 +18,9 @@ public sealed class TableInfo
     public long? EstimatedRows { get; init; }
 
     public List<ColumnInfo> Columns { get; init; } = new();
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsGeography { get; init; }
 }
 
 public sealed class ColumnInfo

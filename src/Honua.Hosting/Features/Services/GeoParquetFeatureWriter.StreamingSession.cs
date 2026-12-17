@@ -22,7 +22,7 @@ public static partial class GeoParquetFeatureWriter
             encoding.Resource.SchemaFields.Select(static f => f.Name), StringComparer.OrdinalIgnoreCase);
         private readonly bool _isMixedGeometry = encoding.Resource.ReadGeometryType() == MetadataV2GeometryType.Mixed;
 
-        private bool _includeCovering = true;
+        private bool _includeCovering = !HasSphericalEdges(encoding.Resource, encoding.Srid);
         private bool _hasWrittenRows;
         private Schema? _schema;
         private List<MetadataV2Field>? _fieldsToInclude;
