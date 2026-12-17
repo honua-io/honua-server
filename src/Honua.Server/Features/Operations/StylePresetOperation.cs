@@ -3,7 +3,6 @@
 
 using System.Diagnostics;
 using System.Globalization;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -60,19 +59,19 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
         using var activity = StartActivity(request, "prepare");
         try
         {
-            var target = await ResolveTargetAsync(request, cancellationToken).ConfigureAwait(false);
-            if (StylePresetTargetPin.HasPin(request) || !string.IsNullOrWhiteSpace(context.ApprovedProposalId))
+            var pin = await StylePresetPinResolver.ResolveAsync(services, request, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(context.ApprovedProposalId))
             {
-                target.Verify(request, required: true);
+                pin.VerifyRequired(request);
                 return request;
             }
 
-            var parameters = new Dictionary<string, string?>(request.Parameters, StringComparer.Ordinal);
-            foreach (var (key, value) in target.Parameters())
+            if (StylePresetTargetPin.HasPin(request))
             {
-                parameters[key] = value;
+                pin.VerifyRequired(request);
             }
-            return request with { Parameters = parameters };
+
+            return pin.ApplyTo(request);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -83,12 +82,13 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
 
     public async Task<OperationValidation> ValidateAsync(OperationRequest request, CancellationToken cancellationToken = default)
     {
-        _ = await ResolveStorageLayerAsync(request, cancellationToken).ConfigureAwait(false);
+        var pin = await StylePresetPinResolver.ResolveAsync(services, request, cancellationToken).ConfigureAwait(false);
+        pin.VerifyIfPresent(request);
         var styleId = Required(request, "styleId");
         var catalog = services.GetRequiredService<IStyleCatalog>();
         var exists = await catalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false) is not null
-            || await services.GetRequiredService<IOgcStyleProjection>()
-                .GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false) is not null;
+            || (services.GetService<IOgcStyleProjection>() is { } projection
+                && await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false) is not null);
         _ = services.GetRequiredService<IMetadataV2StyleGraphSync>();
         return new OperationValidation
         {
@@ -104,7 +104,9 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
         using var activity = StartActivity(request, "execute");
         try
         {
-            var storageLayerId = await ResolveStorageLayerAsync(request, cancellationToken, requirePin: true).ConfigureAwait(false);
+            var pin = await StylePresetPinResolver.ResolveAsync(services, request, cancellationToken).ConfigureAwait(false);
+            pin.VerifyRequired(request);
+            var storageLayerId = pin.StorageLayerId;
             activity?.SetTag("storage.layer.id", storageLayerId);
             var catalog = services.GetRequiredService<IStyleCatalog>();
             var graphSync = services.GetRequiredService<IMetadataV2StyleGraphSync>();
@@ -112,7 +114,7 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             var associated = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false);
             var applied = associated is not null
                 ? new AppliedStyle(associated, Previous: null)
-                : await WriteLayerStyleAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false);
+                : await WriteLayerStyleAsync(pin, styleId, cancellationToken).ConfigureAwait(false);
 
             string? warning = null;
             try
@@ -166,19 +168,30 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
     // A style OGC API - Styles serves outside the catalog, such as another layer's own style, is
     // written as the target layer's own style, addressed by its storage layer id and only over the
     // revision it read, which the receipt records so the change can be reviewed and undone.
-    private async Task<AppliedStyle> WriteLayerStyleAsync(int storageLayerId, string styleId, CancellationToken cancellationToken)
+    private async Task<AppliedStyle> WriteLayerStyleAsync(StylePresetTargetPin pin, string styleId, CancellationToken cancellationToken)
     {
+        var storageLayerId = pin.StorageLayerId;
         var projection = services.GetRequiredService<IOgcStyleProjection>();
         var source = await projection.GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
         var previous = await projection.GetLayerStyleRevisionAsync(storageLayerId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The target layer no longer exists; no style was applied.");
+        var expectedVersion = pin.BeforeLayerStyleVersion ?? previous.Version;
+        if (previous.Version != expectedVersion)
+        {
+            throw new ArgumentException(StylePresetProposalTargetChanged.ProposalReason);
+        }
+
         var document = source.CanonicalMapLibreJson ?? source.Content;
         var written = await projection.UpdateLayerStyleAsync(
-                new OgcLayerStyleWrite(storageLayerId, document, new OgcStyleWriteOptions { ExpectedVersion = previous.Version }),
+                new OgcLayerStyleWrite(storageLayerId, document, new OgcStyleWriteOptions { ExpectedVersion = expectedVersion }),
                 cancellationToken)
             .ConfigureAwait(false);
+        if (written.Status == OgcStyleUpdateStatus.PreconditionFailed)
+        {
+            throw new ArgumentException(StylePresetProposalTargetChanged.ProposalReason);
+        }
         if (written.Status != OgcStyleUpdateStatus.Updated)
         {
             throw new ArgumentException(written.ErrorMessage ?? $"Style '{styleId}' could not be applied to this layer.");
@@ -204,7 +217,15 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             ["styleId"] = preset.StyleId,
             ["styleVersion"] = preset.StyleVersion.ToString(CultureInfo.InvariantCulture),
         };
-        foreach (var key in new[] { "expectedPublicationId", "expectedResourceId", "expectedStorageBindingId", "expectedStorageLayerId" })
+        foreach (var key in new[]
+        {
+            StylePresetTargetPin.PublicationIdKey,
+            StylePresetTargetPin.ResourceIdKey,
+            StylePresetTargetPin.StorageBindingIdKey,
+            StylePresetTargetPin.StorageLayerIdKey,
+            StylePresetTargetPin.BeforeStyleFingerprintKey,
+            StylePresetTargetPin.AfterStyleFingerprintKey,
+        })
         {
             details[key] = Required(request, key);
         }
@@ -261,85 +282,6 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             Reason = handle.Reason,
         });
 
-    private async Task<int> ResolveStorageLayerAsync(OperationRequest request, CancellationToken cancellationToken,
-        bool requirePin = false)
-    {
-        var target = await ResolveTargetAsync(request, cancellationToken).ConfigureAwait(false);
-        target.Verify(request, requirePin);
-        return target.StorageLayerId;
-    }
-
-    private async Task<StylePresetTargetPin> ResolveTargetAsync(OperationRequest request, CancellationToken cancellationToken)
-    {
-        var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>()
-            .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var serviceId = Required(request, "serviceId");
-        if (!snapshot.Index.ServicesById.ContainsKey(serviceId))
-        {
-            throw new ArgumentException("The published service does not exist.", nameof(request));
-        }
-
-        if (!int.TryParse(Required(request, "serviceLayerIndex"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var serviceLayerIndex))
-        {
-            throw new ArgumentException("The service layer index must be a 32-bit integer.", nameof(request));
-        }
-
-        var publication = snapshot.FindPublicationByLayerIndex(serviceId, serviceLayerIndex);
-        if (publication is null || !snapshot.IsRoutable(publication))
-        {
-            throw new ArgumentException("The published layer is not routable.", nameof(request));
-        }
-
-        var resource = snapshot.ResolveResource(publication)!;
-        var binding = snapshot.ResolveStorageBinding(publication);
-        var storageLayerId = binding?.StorageLayerId
-            ?? throw new ArgumentException("The published layer has no storage binding.", nameof(request));
-        return new StylePresetTargetPin(publication.Metadata.Id, resource.Metadata.Id,
-            binding!.Metadata.Id, storageLayerId);
-    }
-
     private static string Required(OperationRequest request, string name)
-        => request.Parameters.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value : throw new ArgumentException($"Required operation parameter '{name}' is missing.");
-}
-
-
-internal sealed record StylePresetTargetPin(string PublicationId, string ResourceId, string StorageBindingId, int StorageLayerId)
-{
-    private static readonly string[] PinKeys =
-        ["expectedPublicationId", "expectedResourceId", "expectedStorageBindingId", "expectedStorageLayerId"];
-
-    public Dictionary<string, string?> Parameters() => new(StringComparer.Ordinal)
-    {
-        [PinKeys[0]] = PublicationId,
-        [PinKeys[1]] = ResourceId,
-        [PinKeys[2]] = StorageBindingId,
-        [PinKeys[3]] = StorageLayerId.ToString(CultureInfo.InvariantCulture),
-    };
-
-    public static bool HasPin(OperationRequest request) => PinKeys.Any(request.Parameters.ContainsKey);
-
-    public static void RequirePin(OperationRequest request)
-    {
-        if (!PinKeys.All(request.Parameters.ContainsKey))
-        {
-            throw new ArgumentException("The style preset request is missing its approved target identity.", nameof(request));
-        }
-    }
-
-    public void Verify(OperationRequest request, bool required)
-    {
-        if (!required && !HasPin(request))
-        {
-            return;
-        }
-        RequirePin(request);
-        foreach (var (key, value) in Parameters())
-        {
-            if (!string.Equals(request.Parameters[key], value, StringComparison.Ordinal))
-            {
-                throw new ArgumentException("The style preset target changed; create a new approval request.", nameof(request));
-            }
-        }
-    }
+        => StylePresetPinResolver.RequiredParameter(request, name);
 }

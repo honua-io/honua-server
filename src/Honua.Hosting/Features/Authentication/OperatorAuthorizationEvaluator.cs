@@ -54,9 +54,11 @@ internal sealed class OperatorAuthorizationEvaluator(
         // scoped read (or approve, which implies read) key is not double-gated by a
         // second, unrelated authorization model. Mutating operations stay excluded:
         // only admin:write/admin:manage confer the "admin" role that isAdmin bypasses.
-        if (request.Operation == OperatorOperation.Read
-            && roleNames.Any(role => string.Equals(role, AdminApiKeyPermission.ScopedAdminRole, StringComparison.OrdinalIgnoreCase))
-            && AdminApiKeyPermission.ResolveAccessLevel(principal) >= AdminApiKeyPermission.AdminAccessLevel.Read)
+        if (roleNames.Any(role => string.Equals(role, AdminApiKeyPermission.ScopedAdminRole, StringComparison.OrdinalIgnoreCase))
+            && ((request.Operation == OperatorOperation.Read
+                    && AdminApiKeyPermission.ResolveAccessLevel(principal) >= AdminApiKeyPermission.AdminAccessLevel.Read)
+                || (request is { ResourceType: OperatorResourceType.PublishedService, Operation: OperatorOperation.Publish }
+                    && AdminApiKeyPermission.ResolveAccessLevel(principal) == AdminApiKeyPermission.AdminAccessLevel.Write)))
         {
             OperatorAuthorizationLog.ScopedAdminReadBypassed(logger, userId, request.ResourceType, request.Operation);
             return AccessDecision.Allowed();

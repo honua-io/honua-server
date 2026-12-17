@@ -783,9 +783,9 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         CancellationToken cancellationToken)
     {
         var totalTiles = 0;
-        // Geographic ±90 corners fail bare ST_Transform to EPSG:3857. Clip through the
-        // shared geometry chokepoint before the tile-index math and the raster warp.
-        var mercatorEnvelope = RasterWebMercatorSql.BuildEnvelopeExpression("r.envelope", sourceSrid);
+        // Geographic +-90 corners fail bare ST_Transform to EPSG:3857, and projected rasters
+        // crossing the antimeridian wrap across both edges unless split at +-180 first.
+        var tileCandidates = RasterGridFrameSql.MercatorTileCandidates("r.envelope", sourceSrid);
 
         // Import has already persisted all band statistics in this transaction. Use the same
         // display stretch as dynamic tiles, without rescanning the raster for every tile.
@@ -878,17 +878,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     SELECT @rasterId, @zoom, t.x, t.y,
                         encoded.tile_data, 'image/png', @rendererVersion, sha256(encoded.tile_data)
                     FROM {_rasterDataTable} r
-                    CROSS JOIN LATERAL (
-                        SELECT x, y
-                        FROM generate_series(
-                            GREATEST(0, floor(ST_XMin({mercatorEnvelope}) / (40075016.686 / (1 << @zoom)))::int + (1 << (@zoom - 1))),
-                            LEAST((1 << @zoom) - 1, floor(ST_XMax({mercatorEnvelope}) / (40075016.686 / (1 << @zoom)))::int + (1 << (@zoom - 1)))
-                        ) AS x,
-                        generate_series(
-                            GREATEST(0, ((1 << (@zoom - 1)) - floor(ST_YMax({mercatorEnvelope}) / (40075016.686 / (1 << @zoom)))::int - 1)),
-                            LEAST((1 << @zoom) - 1, ((1 << (@zoom - 1)) - floor(ST_YMin({mercatorEnvelope}) / (40075016.686 / (1 << @zoom)))::int))
-                        ) AS y
-                    ) t
+                    CROSS JOIN LATERAL ({tileCandidates}) t
                     CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
                     CROSS JOIN LATERAL {encodedTile} encoded
                     WHERE r.id = @rasterId

@@ -7,5 +7,9 @@ public static class OperationSystemActors
 {
     public const string PublicationTargetGuard = "system:publication-target-guard";
 
-    public static bool IsSystem(string? actor) => string.Equals(actor, PublicationTargetGuard, StringComparison.Ordinal);
+    public const string StyleTargetGuard = "system:style-target-guard";
+
+    public static bool IsSystem(string? actor)
+        => string.Equals(actor, PublicationTargetGuard, StringComparison.Ordinal)
+            || string.Equals(actor, StyleTargetGuard, StringComparison.Ordinal);
 }

@@ -117,8 +117,13 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             ?? throw new GeoprocessingStoreUnavailableException("The metadata catalog is not available on this server.");
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var isAgent = AgentPrincipal.IsAgent(httpContext);
+        var canPropose = !argument.DryRun && (approval.IsRequired || isAgent) && invoker is IOperationProposalSubmitter;
+        var targetAccess = argument.DryRun || approval.IsRequired || canPropose
+            ? AuthorizationOperation.Metadata
+            : AuthorizationOperation.Admin;
         var layer = await MapToolLayerResolver.ResolveForReadAsync(
-            httpContext, snapshot, argument.ServiceId, argument.ServiceLayerIndex, AuthorizationOperation.Admin, cancellationToken)
+            httpContext, snapshot, argument.ServiceId, argument.ServiceLayerIndex, targetAccess, cancellationToken)
             .ConfigureAwait(false);
 
         var styleId = argument.StyleId!.Trim();
@@ -143,17 +148,19 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             Tier = httpContext.RequestServices.GetService<ILicenseEntitlementService>()?
                 .GetSnapshot().Edition.ToString().ToLowerInvariant(),
             SchemaName = httpContext.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
-            Roles = AgentPrincipal.EffectiveRoles(principal),
+            Roles = AgentPrincipal.EffectiveRoles(httpContext),
             ScopeGoverned = OperatorScopeCatalog.IsScopeGoverned(principal),
             RecognizedScopes = OperatorScopeCatalog.CollectRecognizedScopes(principal)
                 .OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),
         };
         OperationHandle operation;
-        if (approval.IsRequired && !request.DryRun)
+        if (canPropose && invoker is IOperationProposalSubmitter proposer)
         {
-            var proposer = invoker as IOperationProposalSubmitter
-                ?? throw new GeoprocessingStoreUnavailableException("The style proposal runtime is not available on this server.");
             operation = await proposer.ProposeAsync(request, policyContext, cancellationToken).ConfigureAwait(false);
+        }
+        else if (approval.IsRequired && !request.DryRun)
+        {
+            throw new GeoprocessingStoreUnavailableException("The style proposal runtime is not available on this server.");
         }
         else
         {

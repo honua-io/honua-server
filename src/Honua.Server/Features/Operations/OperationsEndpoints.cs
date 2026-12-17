@@ -249,7 +249,7 @@ internal static class OperationsEndpoints
                     .GetSnapshot().Edition.ToString().ToLowerInvariant(),
                 SchemaName = context.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
                 AuthorizationOutcome = authorization.AuthorizationOutcome,
-                Roles = AgentPrincipal.EffectiveRoles(context.User),
+                Roles = AgentPrincipal.EffectiveRoles(context),
                 ScopeGoverned = OperatorScopeCatalog.IsScopeGoverned(context.User),
                 RecognizedScopes = OperatorScopeCatalog.CollectRecognizedScopes(context.User)
                     .OrderBy(scope => scope, StringComparer.Ordinal)
@@ -450,7 +450,7 @@ internal static class OperationsEndpoints
     // OperatorApproval settings.
     private static IResult? OperatorGateRefusal(HttpContext context, OperationDescriptor descriptor)
     {
-        var roles = AgentPrincipal.EffectiveRoles(context.User);
+        var roles = AgentPrincipal.EffectiveRoles(context);
         if (AgentApprovalRule.Applies(descriptor, roles))
         {
             return null;

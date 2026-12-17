@@ -107,6 +107,32 @@ public sealed class McpMrtrStyleToolTests
         await _invoker.DidNotReceiveWithAnyArgs().SubmitAsync(default!, default!, default);
     }
 
+    [UnitTest]
+    public async Task CompletedRetry_ScopedAdminWriteAgentKey_ReturnsRecordedStyleOutput()
+    {
+        var scopedPrincipal = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "agent-1"),
+            new Claim(ClaimTypes.Role, AdminApiKeyPermission.ScopedAdminRole),
+            new Claim("auth_type", "admin-api-key"),
+            new Claim("permission", AgentPrincipal.AgentGrant),
+            new Claim("permission", "admin:write"),
+            new Claim("permission", "read:Parcels/*"),
+        ], "Test"));
+        var actorId = McpAuthorizationHelper.ResolveActorId(scopedPrincipal);
+        _proposals.GetAsync("prop-publish-1", Arg.Any<CancellationToken>())
+            .Returns(Proposal(OperationProposalStatus.Succeeded) with { RequestedBy = actorId });
+        _operations.GetAsync("opinst-1", Arg.Any<CancellationToken>()).Returns(Handle(OperationHandleStatus.Completed));
+        await using var services = Services();
+        var context = McpMrtrPublishToolTests.Attach(services, (_tool, Arguments), ("accept", McpMrtrPublishToolTests.UrlCapable));
+        context.User = scopedPrincipal;
+        var result = await _tool.InvokeAsync(context, Arguments, CancellationToken.None);
+
+        result.IsError.Should().BeFalse();
+        result.StructuredContent!.Value.GetProperty("applied").GetBoolean().Should().BeTrue();
+        result.StructuredContent.Value.GetProperty("styleId").GetString().Should().Be("parcels");
+    }
+
     private ServiceProvider Services()
     {
         var catalog = Substitute.For<IStyleCatalog>();

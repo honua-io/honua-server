@@ -24,7 +24,7 @@ internal sealed partial class ApplyStylePresetTool
             .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var layer = await MapToolLayerResolver.ResolveForReadAsync(
             httpContext, graph, completion.ServiceId, completion.Argument.ServiceLayerIndex,
-            AuthorizationOperation.Admin, cancellationToken).ConfigureAwait(false);
+            AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
         if (layer.Publication.Metadata.Id != RequiredDetail(details, "expectedPublicationId")
             || layer.Resource.Metadata.Id != RequiredDetail(details, "expectedResourceId")
             || graph.ResolveStorageBinding(layer.Publication)?.Metadata.Id != RequiredDetail(details, "expectedStorageBindingId")

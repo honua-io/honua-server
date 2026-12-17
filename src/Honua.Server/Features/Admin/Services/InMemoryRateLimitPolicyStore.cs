@@ -7,9 +7,10 @@ using Honua.Core.Features.RateLimiting.Domain;
 
 namespace Honua.Server.Features.Admin.Services;
 
-internal sealed class InMemoryRateLimitPolicyStore : IRateLimitPolicyStore
+internal sealed class InMemoryRateLimitPolicyStore : IUniqueRateLimitPolicyStore
 {
     private readonly ConcurrentDictionary<Guid, RateLimitPolicy> _policies = new();
+    private readonly Lock _writeGate = new();
 
     public Task<IReadOnlyList<RateLimitPolicy>> ListPoliciesAsync(CancellationToken cancellationToken = default)
     {
@@ -25,9 +26,32 @@ internal sealed class InMemoryRateLimitPolicyStore : IRateLimitPolicyStore
 
     public Task<RateLimitPolicy> CreatePolicyAsync(RateLimitPolicy policy, CancellationToken cancellationToken = default)
     {
-        if (!_policies.TryAdd(policy.PolicyId, policy))
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_writeGate)
         {
-            throw new InvalidOperationException($"Policy with ID '{policy.PolicyId}' already exists.");
+            if (!_policies.TryAdd(policy.PolicyId, policy))
+            {
+                throw new InvalidOperationException($"Policy with ID '{policy.PolicyId}' already exists.");
+            }
+        }
+
+        return Task.FromResult(policy);
+    }
+
+    public Task<RateLimitPolicy> CreateUniquePolicyAsync(RateLimitPolicy policy, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_writeGate)
+        {
+            if (RateLimitPolicyUniqueness.FindConflictingEnabled(_policies.Values, policy) is { } existing)
+            {
+                throw new DuplicateRateLimitPolicyException(existing);
+            }
+
+            if (!_policies.TryAdd(policy.PolicyId, policy))
+            {
+                throw new InvalidOperationException($"Policy with ID '{policy.PolicyId}' already exists.");
+            }
         }
 
         return Task.FromResult(policy);
@@ -35,20 +59,49 @@ internal sealed class InMemoryRateLimitPolicyStore : IRateLimitPolicyStore
 
     public Task<RateLimitPolicy?> UpdatePolicyAsync(Guid policyId, Func<RateLimitPolicy, RateLimitPolicy> update, CancellationToken cancellationToken = default)
     {
-        while (_policies.TryGetValue(policyId, out var current))
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_writeGate)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var updated = update(current);
-            if (_policies.TryUpdate(policyId, updated, current))
+            if (!_policies.TryGetValue(policyId, out var current))
             {
-                return Task.FromResult<RateLimitPolicy?>(updated);
+                return Task.FromResult<RateLimitPolicy?>(null);
             }
+
+            var updated = update(current);
+            _policies[policyId] = updated;
+            return Task.FromResult<RateLimitPolicy?>(updated);
         }
-        return Task.FromResult<RateLimitPolicy?>(null);
+    }
+
+    public Task<RateLimitPolicy?> UpdateUniquePolicyAsync(Guid policyId, Func<RateLimitPolicy, RateLimitPolicy> update, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_writeGate)
+        {
+            if (!_policies.TryGetValue(policyId, out var current))
+            {
+                return Task.FromResult<RateLimitPolicy?>(null);
+            }
+
+            var updated = update(current);
+            if (RateLimitPolicyUniqueness.FindConflictingEnabled(_policies.Values, updated) is { } existing)
+            {
+                throw new DuplicateRateLimitPolicyException(existing);
+            }
+
+            _policies[policyId] = updated;
+            return Task.FromResult<RateLimitPolicy?>(updated);
+        }
     }
 
     public Task<bool> DeletePolicyAsync(Guid policyId, CancellationToken cancellationToken = default)
-        => Task.FromResult(_policies.TryRemove(policyId, out _));
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_writeGate)
+        {
+            return Task.FromResult(_policies.TryRemove(policyId, out _));
+        }
+    }
 
     public Task<RateLimitStatus?> GetStatusAsync(string key, CancellationToken cancellationToken = default)
     {

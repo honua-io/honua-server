@@ -714,6 +714,21 @@ public sealed class OperatorAuthorizationEvaluatorTests
     }
 
     [UnitTest]
+    public async Task Evaluate_ScopedAdminWriteKey_AllowedForPublishedServicePublish_ReadKeyDenied()
+    {
+        var writePrincipal = CreateScopedAdminKeyPrincipal("admin:write", "agent");
+        var readPrincipal = CreateScopedAdminKeyPrincipal("admin:read", "agent");
+        var request = new OperatorAuthorizationRequest
+        {
+            ResourceType = OperatorResourceType.PublishedService,
+            Operation = OperatorOperation.Publish
+        };
+
+        (await _evaluator.EvaluateAsync(writePrincipal, request)).IsAllowed.Should().BeTrue();
+        (await _evaluator.EvaluateAsync(readPrincipal, request)).IsAllowed.Should().BeFalse();
+    }
+
+    [UnitTest]
     public async Task Evaluate_ScopedNonAdminKey_DeniedForJobRead()
     {
         // A genuinely non-admin scoped key (e.g. layer-scoped write) carries neither

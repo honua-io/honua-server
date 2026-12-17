@@ -48,6 +48,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.192_CreateWfsStoredQueries.sql",
         "Honua.Server.Migrations.201_CreateEmbedKeyUsage.sql",
         "Honua.Server.Migrations.212_CreateConfigurationDocumentRevisions.sql",
+        "Honua.Server.Migrations.267_PreserveConfigurationDocumentRevisions.sql",
         "Honua.Server.Migrations.221_CreateProposalEvidenceConsumptions.sql",
         "Honua.Server.Migrations.230_CreateAuthenticationFailureWindows.sql",
         "Honua.Server.Migrations.245_CreateEmbedAnalyticsEvents.sql"
@@ -121,6 +122,10 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
 
     public Task ReplayRevisionMigrationAsync()
         => ExecuteAsync(ReadMigration("Honua.Server.Migrations.212_CreateConfigurationDocumentRevisions.sql")
+            .Replace("$HonuaSchema$", $"\"{_jobs.Schema}\"", StringComparison.Ordinal));
+
+    public Task ReplayRevisionWatermarkMigrationAsync()
+        => ExecuteAsync(ReadMigration("Honua.Server.Migrations.267_PreserveConfigurationDocumentRevisions.sql")
             .Replace("$HonuaSchema$", $"\"{_jobs.Schema}\"", StringComparison.Ordinal));
 
     public async Task InstallSceneAndPolicyTablesAsync()

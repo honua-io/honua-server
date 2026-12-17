@@ -270,6 +270,67 @@ public sealed class PostgresConsoleStateStoreTests(DatabaseFixtureAdapter databa
             "a write through any store on the task refreshes every collection cache on it");
     }
 
+    [IntegrationTest]
+    public async Task ConditionalDelete_DeleteAndRecreateBetweenReadAndWrite_DoesNotRemoveRecreatedItemOrDependents()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var created = await Content(harness).CreateAsync(Item("marsh", ConsoleVisibility.Public) with { OwnerId = "owner-a" });
+        var collectionStore = new ConfigurationCollectionStore<ConsoleContentItem>(
+            harness.CreateConfigurationDocuments(), ConsoleContentCollection());
+
+        using var verifiedOriginal = new ManualResetEventSlim(false);
+        using var recreatedWithShare = new ManualResetEventSlim(false);
+        var verifyCalls = 0;
+
+        var staleDelete = Task.Run(() => collectionStore.DeleteVerifiedAsync(created.Id, existing =>
+        {
+            if (Interlocked.Increment(ref verifyCalls) == 1)
+            {
+                verifiedOriginal.Set();
+                recreatedWithShare.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+                return;
+            }
+
+            if (!string.Equals(existing.OwnerId, "owner-a", StringComparison.Ordinal))
+            {
+                throw new ConsoleContentStaleGenerationException();
+            }
+        }, CancellationToken.None));
+
+        verifiedOriginal.Wait(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        ConsolePublicLinkToken newLink;
+        try { newLink = await RecreateItemWithShareAsync(harness, created.Id); }
+        finally { recreatedWithShare.Set(); }
+
+        await FluentActions.Awaiting(() => staleDelete).Should().ThrowAsync<ConsoleContentStaleGenerationException>(
+            "the stale delete must miss the recreated revision, re-read the new item, and re-run verification");
+        verifyCalls.Should().Be(2);
+        (await Content(harness).GetAsync(created.Id))!.OwnerId.Should().Be("owner-b");
+        (await Shares(harness).ResolvePublicLinkAsync(newLink.Token!))
+            .Should().NotBeNull("dependents of the recreated item must not be deleted by a stale delete");
+    }
+
+    private static ConfigurationCollection<ConsoleContentItem> ConsoleContentCollection() => new(
+        "console-content",
+        Honua.Server.Features.Console.Models.ConsoleJsonContext.Default.ConsoleContentItem)
+    {
+        DependentKinds =
+        [
+            PostgresConsoleShareStore.Kind,
+            PostgresConsoleOpenDataStore.PageKind,
+            PostgresConsoleOpenDataStore.PublicationKind,
+        ],
+    };
+
+    private static async Task<ConsolePublicLinkToken> RecreateItemWithShareAsync(
+        ControlPlaneStateHarness harness, string itemId)
+    {
+        var content = Content(harness);
+        (await content.DeleteAsync(itemId)).Should().BeTrue();
+        await content.CreateAsync(Item("marsh (new)", ConsoleVisibility.Public) with { Id = itemId, OwnerId = "owner-b" });
+        return await Shares(harness).MintPublicLinkAsync(itemId, ConsoleShareAccessTier.PublicLink, null, "owner-b");
+    }
+
     // A request that captured the generation at its start. Synchronous on purpose: the accessor's context is
     // async-local, and a value set inside an async method would not reach the caller.
     private static HttpContextAccessor Request(long generation)
