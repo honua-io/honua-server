@@ -23,13 +23,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using var features = new PooledFeatureBuffer();
+        var omittedGeometryCount = 0L;
         var batch = new RasterRows(batchSize, FeatureSelectProjection.RasterGeometry,
-            (id, reader) => features.Add(Feature.Create(id, reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1))));
-        await foreach (var count in StreamRasterRowsAsync(query, batch, cancellationToken).ConfigureAwait(false))
+            (id, reader) =>
+            {
+                var geometry = ReadGeometryBytes(reader, 1, out var geometryOmitted);
+                if (geometryOmitted)
+                {
+                    omittedGeometryCount++;
+                }
+
+                features.Add(Feature.Create(id, geometry));
+            });
+        try
         {
-            var page = features.ToImmutable(count);
-            features.Clear();
-            yield return page;
+            await foreach (var count in StreamRasterRowsAsync(query, batch, cancellationToken).ConfigureAwait(false))
+            {
+                var page = features.ToImmutable(count);
+                features.Clear();
+                yield return page;
+            }
+        }
+        finally
+        {
+            ReportOmittedGeometries(omittedGeometryCount, query);
         }
     }
 
@@ -42,10 +59,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // distinguishes larger geometries without allocating a buffer for each row.
         var buffer = new byte[1 + 4 + 4 + (4 * sizeof(double)) + 1];
         var project = (query.OutputSrid ?? _advertisedSrid) == 3857;
+        var omittedGeometryCount = 0L;
         var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, AddPoint);
-        await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
+        try
         {
-            yield return count;
+            await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
+            {
+                yield return count;
+            }
+        }
+        finally
+        {
+            ReportOmittedGeometries(omittedGeometryCount, query);
         }
 
         void AddPoint(long _, NpgsqlDataReader reader)
@@ -53,7 +78,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
             if (!reader.IsDBNull(1))
             {
                 var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
-                if (length < buffer.Length)
+                if (length == 0)
+                {
+                    omittedGeometryCount++;
+                }
+                else if (length < buffer.Length)
                 {
                     batch.AddGeometry(buffer.AsSpan(0, length));
                 }

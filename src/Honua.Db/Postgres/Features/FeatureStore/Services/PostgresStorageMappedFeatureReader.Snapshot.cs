@@ -46,7 +46,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return null;
         }
 
-        return ReadManagedSnapshotFeature(reader, ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.Uncached);
+        var feature = ReadManagedSnapshotFeature(reader, ResolveSnapshotOrdinals(reader), FeatureAttributeReadContext.Uncached, out var geometryOmitted);
+        ReportOmittedGeometries(geometryOmitted ? 1 : 0, query);
+        return feature;
     }
 
     private async Task<QueryResult<Feature>> QueryManagedSnapshotsAsync(
@@ -57,6 +59,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var sql = BuildFeatureSelectCore(query, (FeatureSelectProjection.ManagedSnapshot, hasLimit), comparison: null);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var items = ImmutableArray.CreateBuilder<Feature>();
+        var omittedGeometryCount = 0L;
         await using (var command = CreateReadCommand(connection, sql))
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -64,9 +67,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             var attributesReader = new FeatureAttributeReadContext(_jsonFields);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                items.Add(ReadManagedSnapshotFeature(reader, ordinals, attributesReader));
+                var feature = ReadManagedSnapshotFeature(reader, ordinals, attributesReader, out var geometryOmitted);
+                if (geometryOmitted && (!hasLimit || items.Count < query.Limit!.Value))
+                {
+                    omittedGeometryCount++;
+                }
+
+                items.Add(feature);
             }
         }
+
+        ReportOmittedGeometries(omittedGeometryCount, query);
 
         var hasMore = hasLimit && items.Count > query.Limit!.Value;
         if (hasMore)
@@ -117,11 +128,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private Feature ReadManagedSnapshotFeature(
         NpgsqlDataReader reader,
         ManagedSnapshotOrdinals ordinals,
-        FeatureAttributeReadContext attributesReader)
+        FeatureAttributeReadContext attributesReader,
+        out bool geometryOmitted)
     {
         // The displayed schema projection can add nulls or hide stored fields. Only
         // the original row from this same authorized snapshot can match the writer.
-        var visible = ReadFeature(reader, new MappedFeatureRowContext { AttributesReader = attributesReader });
+        var visible = ReadFeature(reader, new MappedFeatureRowContext { AttributesReader = attributesReader }, out geometryOmitted);
         var attributes = _dictionaryPool.Get();
         try
         {
