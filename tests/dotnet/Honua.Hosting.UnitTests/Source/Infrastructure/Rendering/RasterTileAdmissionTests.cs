@@ -7,6 +7,7 @@ using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Rendering;
 
@@ -107,6 +108,26 @@ public sealed class RasterTileAdmissionTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => AcquireExportAsync(services, prior).AsTask());
 
         prior.DisposeCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task Dispose_HeavyLeaseThrows_StillReleasesRendererAndPriorLeaseOnce()
+    {
+        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, TimeSpan.Zero);
+        using var prior = new CountingLease();
+        var heavy = Substitute.For<IDisposable>();
+        heavy.When(lease => lease.Dispose()).Do(_ => throw new InvalidOperationException());
+        var render = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
+        render.Should().NotBeNull();
+        using var scope = new RasterAdmissionLeaseScope(prior, render, heavy);
+
+        Assert.Throws<InvalidOperationException>(scope.Dispose);
+        scope.Dispose();
+
+        heavy.Received(1).Dispose();
+        prior.DisposeCount.Should().Be(1);
+        using var next = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
+        next.Should().NotBeNull();
     }
 
     private static ValueTask<(RasterAdmissionLeaseScope? Lease, IResult? Error)> AcquireExportAsync(
