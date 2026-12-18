@@ -98,7 +98,6 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
     private static List<IFeature> ParseCsv(string body, char delimiter, CancellationToken cancellationToken)
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);
-        var wktReader = new WKTReader();
 
         using var reader = new StringReader(body);
         string[]? headers = null;
@@ -160,7 +159,7 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                 }
             }
 
-            var geometry = ParseGeometry(fields, wktIndex, lonIndex, latIndex, factory, wktReader);
+            var geometry = ParseGeometry(fields, wktIndex, lonIndex, latIndex, factory);
             if (geometry is null && attributes.Count == 0)
             {
                 continue;
@@ -177,8 +176,7 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         int? wktIndex,
         int? lonIndex,
         int? latIndex,
-        GeometryFactory factory,
-        WKTReader wktReader)
+        GeometryFactory factory)
     {
         if (wktIndex.HasValue && wktIndex.Value < fields.Count)
         {
@@ -187,7 +185,7 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
             {
                 try
                 {
-                    return wktReader.Read(wkt.Trim());
+                    return GeometryExecutorSupport.ReadBoundedWkt(wkt.Trim(), "CSV WKT geometry");
                 }
                 catch (Exception ex) when (ex is ParseException or ArgumentException)
                 {

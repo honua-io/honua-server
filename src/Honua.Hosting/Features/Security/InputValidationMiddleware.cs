@@ -283,7 +283,8 @@ internal sealed class InputValidationMiddleware
         }
 
         var anonymousFormOptions = RequiresAnonymousFormCap(context, endpoint) ? _preAuthFormOptions : null;
-        if (!context.Request.HasFormContentType
+        if (!LimitsEnforcementMiddleware.HasRequestBody(context)
+            || !context.Request.HasFormContentType
             || IsHandlerOwnedMultipartUpload(context.Request, endpoint)
             || ExceedsAnonymousBodyCap(context.Request, anonymousFormOptions))
         {
@@ -336,8 +337,7 @@ internal sealed class InputValidationMiddleware
 
     private static bool ExceedsAnonymousBodyCap(HttpRequest request, FormOptions? anonymousFormOptions)
         => anonymousFormOptions is not null
-           && (!request.ContentLength.HasValue
-               || request.ContentLength.Value > PreAuthMaxFormBodyBytes);
+           && request.ContentLength > PreAuthMaxFormBodyBytes;
 
     private static bool RequiresAnonymousFormCap(HttpContext context, Endpoint endpoint)
         => (endpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>() is not null
@@ -364,7 +364,8 @@ internal sealed class InputValidationMiddleware
         HttpRequest request,
         GeometryParameterMetadata? geometryMetadata)
     {
-        if (!request.HasFormContentType
+        if (!LimitsEnforcementMiddleware.HasRequestBody(request.HttpContext)
+            || !request.HasFormContentType
             || (InputValidationRules.IsMultipartFormData(request.ContentType)
                 && InputValidationRules.IsHandlerOwnedMultipartUploadPath(request.Path.Value))
             || (HttpMethods.IsPost(request.Method) && geometryMetadata != null)

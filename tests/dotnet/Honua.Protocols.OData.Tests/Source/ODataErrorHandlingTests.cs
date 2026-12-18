@@ -865,7 +865,7 @@ public sealed class ODataErrorHandlingTests : IClassFixture<ODataProHost>, IAsyn
     [Endpoint("POST /odata/$batch with oversized multipart section")]
     public async Task Batch_MultipartSectionTooLarge_ReturnsBadRequest()
     {
-        var fixture = await StartMutableFixtureAsync();
+        var fixture = _mutableFixture = await ODataProHost.StartPrivateWithAuthorizationAsync();
         const string boundary = "batch_oversized";
         var oversizedBody = new string('a', 10 * 1024 * 1024 + 1);
         var payload = string.Join("\r\n",

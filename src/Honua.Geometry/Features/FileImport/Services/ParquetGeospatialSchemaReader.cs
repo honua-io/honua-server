@@ -28,7 +28,7 @@ internal static class ParquetGeospatialSchemaReader
     private const int MagicLength = 4;
     private const int FooterLengthFieldBytes = 4;
     private const int MinimumParquetLength = MagicLength + FooterLengthFieldBytes + MagicLength;
-    private const int MaximumFooterBytes = 16 * 1024 * 1024;
+    private const int MaximumFooterBytes = ParquetFooter.MaxFooterBytes;
     private const int MaximumSchemaElements = 10_000;
     private const int MaximumCrsStringBytes = 262_144;
 

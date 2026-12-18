@@ -43,7 +43,11 @@ internal static class GpxFormatReader
         settings.MaxCharactersInDocument = limits.MaxCharactersInDocument;
 
         using var innerReader = XmlReader.Create(stream, settings);
-        using var reader = new BoundedDepthXmlReader(innerReader, limits.MaxXmlDepth);
+        var xmlLimits = new XmlReaderLimits(
+            limits.MaxXmlDepth,
+            int.MaxValue,
+            BoundedDepthXmlReader.DefaultMaxNamespaceDeclarations);
+        using var reader = new BoundedDepthXmlReader(innerReader, xmlLimits);
         var geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
         var featureIndex = 0;
 

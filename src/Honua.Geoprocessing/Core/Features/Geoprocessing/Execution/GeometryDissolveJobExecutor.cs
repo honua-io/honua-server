@@ -61,7 +61,6 @@ internal sealed partial class GeometryDissolveJobExecutor : IProcessExecutor
             return JobExecutionResult.InvalidInput($"Invalid dissolve inputs: {inputError}");
         }
 
-        var reader = new WKBReader { HandleSRID = true };
         var groupedGeometries = new Dictionary<string, List<Geometry>>(StringComparer.Ordinal);
         var orderedKeys = new List<string>();
 
@@ -91,7 +90,7 @@ internal sealed partial class GeometryDissolveJobExecutor : IProcessExecutor
             Geometry geometry;
             try
             {
-                geometry = reader.Read(bytes);
+                geometry = GeometryExecutorSupport.ReadBoundedWkb(bytes);
             }
             catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
             {

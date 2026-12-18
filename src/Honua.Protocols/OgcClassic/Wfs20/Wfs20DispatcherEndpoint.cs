@@ -5,6 +5,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -21,6 +22,7 @@ internal static class Wfs20DispatcherEndpoint
     internal const string ParsedXmlDocumentItemKey = "__honua_wfs20_parsed_xml_document";
     internal const string ParsedXmlQueriesItemKey = "__honua_wfs20_parsed_xml_queries";
     internal const string RequestParameterValuesItemKey = "__honua_wfs20_request_parameter_values";
+    internal const long MaxXmlRequestBodyBytes = 1_048_576;
     private const string Wfs11Version = "1.1.0";
     private const string Wfs10Version = "1.0.0";
 
@@ -1206,9 +1208,10 @@ internal static class Wfs20DispatcherEndpoint
         }
 
         context.Request.EnableBuffering();
+        var maxXmlBodyBytes = Math.Min(MaxXmlRequestBodyBytes, RequestBodySizeGuard.ResolveMaxBodyBytes(context));
         var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
             context,
-            RequestBodySizeGuard.ResolveMaxBodyBytes(context),
+            maxXmlBodyBytes,
             cancellationToken).ConfigureAwait(false);
         if (context.Request.Body.CanSeek)
         {
@@ -1232,7 +1235,7 @@ internal static class Wfs20DispatcherEndpoint
         XDocument document;
         try
         {
-            document = SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace);
+            document = SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace, maxXmlBodyBytes);
         }
         catch (XmlException ex)
         {
@@ -1291,27 +1294,8 @@ internal static class Wfs20DispatcherEndpoint
             .ToArray();
         if (queries.Length > 0)
         {
-            context.Items[ParsedXmlQueriesItemKey] = queries
-                .Select(query => new Wfs20XmlQueryParameters(
-                    NormalizeXmlTypeNames(query, query.Attributes()
-                        .FirstOrDefault(attribute =>
-                            string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                        ?.Value),
-                    string.Join(",", query.Elements()
-                        .Where(element => string.Equals(element.Name.LocalName, "PropertyName", StringComparison.OrdinalIgnoreCase))
-                        .Select(element => element.Value.Trim())
-                        .Where(value => value.Length > 0)),
-                    query.Attributes()
-                        .Where(attribute => string.Equals(attribute.Name.LocalName, "srsName", StringComparison.OrdinalIgnoreCase))
-                        .Select(attribute => attribute.Value.Trim())
-                        .FirstOrDefault(value => value.Length > 0),
-                    query.Elements()
-                        .Where(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase))
-                        .Select(element => element.ToString(SaveOptions.DisableFormatting))
-                        .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
-                    ParseXmlSortBy(query)))
-                .ToArray();
+            var parsedQueries = ParseXmlQueries(queries);
+            context.Items[ParsedXmlQueriesItemKey] = parsedQueries;
 
             var queryTypeNames = queries
                 .SelectMany(query => query.Attributes()
@@ -1349,18 +1333,16 @@ internal static class Wfs20DispatcherEndpoint
                 SetValue(values, Wfs20Utilities.ParameterNames.SrsName, srsName);
             }
 
-            var filter = queries
-                .SelectMany(query => query.Elements()
-                    .Where(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase))
-                    .Select(element => element.ToString(SaveOptions.DisableFormatting)))
+            var filter = parsedQueries
+                .Select(query => query.Filter)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
             if (!string.IsNullOrWhiteSpace(filter))
             {
                 SetValue(values, Wfs20Utilities.ParameterNames.Filter, filter);
             }
 
-            var sortBy = queries
-                .Select(ParseXmlSortBy)
+            var sortBy = parsedQueries
+                .Select(query => query.SortBy)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
             if (!string.IsNullOrWhiteSpace(sortBy))
             {
@@ -1400,6 +1382,67 @@ internal static class Wfs20DispatcherEndpoint
 
         CopyElementValue(root, values, Wfs20Utilities.ParameterNames.ValueReference, "ValueReference");
         return queries.Length;
+    }
+
+    private static Wfs20XmlQueryParameters[] ParseXmlQueries(XElement[] queries)
+    {
+        var remainingFilterBudget = (int)MaxXmlRequestBodyBytes;
+        var parsed = new Wfs20XmlQueryParameters[queries.Length];
+        for (var i = 0; i < queries.Length; i++)
+        {
+            var query = queries[i];
+            var filterXml = SerializeQueryFilter(query, remainingFilterBudget);
+            if (filterXml is not null)
+            {
+                remainingFilterBudget -= filterXml.Length;
+            }
+
+            parsed[i] = new Wfs20XmlQueryParameters(
+                NormalizeXmlTypeNames(query, query.Attributes()
+                    .FirstOrDefault(attribute =>
+                        string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
+                    ?.Value),
+                string.Join(",", query.Elements()
+                    .Where(element => string.Equals(element.Name.LocalName, "PropertyName", StringComparison.OrdinalIgnoreCase))
+                    .Select(element => element.Value.Trim())
+                    .Where(value => value.Length > 0)),
+                query.Attributes()
+                    .Where(attribute => string.Equals(attribute.Name.LocalName, "srsName", StringComparison.OrdinalIgnoreCase))
+                    .Select(attribute => attribute.Value.Trim())
+                    .FirstOrDefault(value => value.Length > 0),
+                filterXml,
+                ParseXmlSortBy(query));
+        }
+
+        return parsed;
+    }
+
+    private static string? SerializeQueryFilter(XElement query, int remainingFilterBudget)
+    {
+        var filterElement = query.Elements()
+            .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase));
+        if (filterElement is null)
+        {
+            return null;
+        }
+
+        if (remainingFilterBudget <= 0)
+        {
+            throw new InvalidDataException("WFS XML filter content exceeds the maximum allowed size.");
+        }
+
+        try
+        {
+            var serialized = BoundedXmlElementSerializer.SerializeElementWithReferencedNamespaces(
+                filterElement,
+                remainingFilterBudget);
+            return string.IsNullOrWhiteSpace(serialized) ? null : serialized;
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidDataException("WFS XML filter content exceeds the maximum allowed size.", ex);
+        }
     }
 
     private static void ApplyLegacyXmlDefaults(XElement root, Dictionary<string, string> values)

@@ -60,7 +60,6 @@ internal sealed partial class GeometryUnionJobExecutor : IProcessExecutor
         }
 
         var geometries = new List<Geometry>(inputs.WkbItems.Count);
-        var reader = new WKBReader { HandleSRID = true };
         for (var i = 0; i < inputs.WkbItems.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -86,7 +85,7 @@ internal sealed partial class GeometryUnionJobExecutor : IProcessExecutor
             Geometry geometry;
             try
             {
-                geometry = reader.Read(bytes);
+                geometry = GeometryExecutorSupport.ReadBoundedWkb(bytes);
             }
             catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
             {

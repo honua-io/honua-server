@@ -39,6 +39,9 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
     public SqlFragment Translate(FilterExpression filter, MetadataV2Object resource)
         => Translate(filter, FilterTranslationContext.FromResource(resource));
 
+    protected override void ValidateFilterBeforeTranslate(FilterExpression filter)
+        => FilterStringAmplificationGuard.EnsureWithinBounds(filter);
+
     protected override string TranslateBinary(BinaryExpression binary, FilterTranslationContext context)
     {
         if (binary.Right is ValueList valueList && valueList.Values.Count == 0)

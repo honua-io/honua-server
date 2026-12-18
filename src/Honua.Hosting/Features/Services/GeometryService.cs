@@ -95,7 +95,7 @@ internal sealed class GeometryService : IGeometryService
             var processed = GeometryOutputProcessor.ApplyLimits(geometry, _geometryLimits);
             return processed == null ? null : RingWindingNormalizer.WriteGeoJson(NewGeoJsonWriter(), processed);
         }
-        catch (Exception ex) when (ex is ParseException or FormatException or JsonException)
+        catch (Exception ex) when (ex is ParseException or FormatException or JsonException or ArgumentException)
         {
             throw new ArgumentException("Invalid WKB geometry format.", ex);
         }

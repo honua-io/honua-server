@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -238,7 +239,7 @@ internal static partial class ODataEndpoints
             .Produces<Dictionary<string, object?>>(201, "application/json")
             .Produces(400)
             .Produces(404);
-        createFeature.AllowAnonymous();
+        createFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // POST - Create a new feature for a layer
         var createLayerFeature = endpoints.MapPost("/odata/Layers({layerId:int})/Features",
@@ -251,7 +252,7 @@ internal static partial class ODataEndpoints
             .Produces<Dictionary<string, object?>>(201, "application/json")
             .Produces(400)
             .Produces(404);
-        createLayerFeature.AllowAnonymous();
+        createLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // GET - Get a single feature
         endpoints.MapGet("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
@@ -342,7 +343,7 @@ internal static partial class ODataEndpoints
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
             .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        updateFeature.AllowAnonymous();
+        updateFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var updateLayerFeature = endpoints.MapPatch("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -356,7 +357,7 @@ internal static partial class ODataEndpoints
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
             .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        updateLayerFeature.AllowAnonymous();
+        updateLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var legacyUpdateFeature = endpoints.MapPatch("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -370,7 +371,7 @@ internal static partial class ODataEndpoints
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
             .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        legacyUpdateFeature.AllowAnonymous();
+        legacyUpdateFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // PUT - Replace an existing feature
         var replaceFeature = endpoints.MapPut("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
@@ -385,7 +386,7 @@ internal static partial class ODataEndpoints
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
             .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        replaceFeature.AllowAnonymous();
+        replaceFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var replaceLayerFeature = endpoints.MapPut("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -399,7 +400,7 @@ internal static partial class ODataEndpoints
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
             .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        replaceLayerFeature.AllowAnonymous();
+        replaceLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var legacyReplaceFeature = endpoints.MapPut("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -413,7 +414,7 @@ internal static partial class ODataEndpoints
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
             .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        legacyReplaceFeature.AllowAnonymous();
+        legacyReplaceFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // DELETE - Delete a feature
         var deleteFeature = endpoints.MapDelete("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
@@ -449,7 +450,6 @@ internal static partial class ODataEndpoints
             .Produces(404);
         legacyDeleteFeature.AllowAnonymous();
 
-        // POST - Batch operations
         // The batch handler performs per-operation authorization checks so read-only
         // requests to public layers can succeed while writes remain protected.
         var batch = endpoints.MapPost("/odata/$batch",
@@ -462,7 +462,7 @@ internal static partial class ODataEndpoints
             .Produces<Models.ODataBatchResponse>(200, "application/json")
             .Produces<string>(200, "multipart/mixed")
             .Produces(400);
-        batch.AllowAnonymous();
+        batch.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // GET - Aggregation with $apply (legacy)
         endpoints.MapGet("/odata/Features({layerId:int})/$apply",
