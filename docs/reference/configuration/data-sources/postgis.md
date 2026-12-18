@@ -413,25 +413,28 @@ and tail latency under representative concurrent traffic, using an explicit
 `false` as the control. No global database setting or migration is required;
 these SQL planner policies are independent of Honua's JIT or Native AOT build.
 
-### Counts during database contention
+### Pages and counts during database contention
 
 For line and polygon layers, Honua checks the shared database queue before
-running an exact count for a bounded first page. If multiple requests occupy
-all available slots and another is waiting, Honua disables parallel workers
-and JIT for that count. This reduces competition for CPU while the queue is
-full. The next count checks the queue again. Page reads keep their usual
-parallelism and the connection limit and acquisition timeout stay the same.
+each eligible page or exact count. If multiple requests occupy all available
+slots and another is waiting, Honua disables parallel workers and JIT for
+that batch. This reduces competition for CPU. The connection limit and
+acquisition timeout stay the same. Both primary and source-bound connections
+share the queue.
 
-This applies to standalone and associated counts for simple bounding boxes
-on a single source layer with the default ID order, offset zero and a limit
-of 1 to 1,000. Additional filters and caller-owned transactions are excluded. Both primary
-and source-bound connections share the queue. The count keeps the original intersection
-predicate and respects explicit PostgreSQL plan modes. Both settings expire
-with the count batch.
+This policy applies to non-streamed first pages, standalone counts and
+associated counts for simple bounding boxes on a single source layer with
+the default ID order, offset zero and a limit of 1 to 1,000. Additional
+filters and caller-owned transactions are excluded. Next-page probes can
+include a literal match-all condition. Honua plans eligible reads for the
+current bounds even when no one is waiting. It preserves the original
+intersection predicate and explicit PostgreSQL plan modes. All local
+settings expire with the batch.
 
-Set `Database__PreferSerialSourceSpatialCounts=false` to opt out. Setting
-it to `true` leaves the queue condition in effect for lines and polygons.
-`Database__DisableJitForSourceSpatialCounts` controls only the point policy.
+Set `Database__PreferSerialBoundedSpatialReads=false` to opt out for pages
+and `Database__PreferSerialSourceSpatialCounts=false` to opt out for counts.
+Setting either to `true` leaves the queue condition in effect for lines and
+polygons. `Database__DisableJitForSourceSpatialCounts` controls only the point policy.
 
 See PostgreSQL's [JIT decision documentation](https://www.postgresql.org/docs/17/jit-decision.html)
 and Npgsql's [batch transaction behavior](https://www.npgsql.org/doc/basic-usage.html#batching)

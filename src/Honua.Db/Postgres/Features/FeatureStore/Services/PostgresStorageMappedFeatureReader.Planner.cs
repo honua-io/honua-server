@@ -100,6 +100,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         ", pg_catalog.set_config('jit', 'off', true)",
         "SELECT ALL /* honua:serial-ordered-viewport-count */");
 
+    private static readonly ScopedPlannerStatement SerialOrderedViewportPagePlan = new(
+        SerialOrderedViewportCountPlan.Settings, "SELECT ALL /* honua:serial-ordered-viewport-page */");
+
     // Keep forced-custom samples out of the prepared cost history shared by other page sizes.
     private static readonly ScopedPlannerStatement CustomPointViewportPlan = new(
         SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
@@ -128,7 +131,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         if (options.PagingMode is FeatureReadPagingMode.Exact or FeatureReadPagingMode.ProbeNextPage &&
             options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(viewport, maxLimit))
         {
-            return CustomOrderedViewportPlan;
+            return options.PlanMode == FeatureReadPlanMode.AllowSerial &&
+                _preferSerialBoundedSpatialReads is not false && IsAdmissionSaturated()
+                ? SerialOrderedViewportPagePlan
+                : CustomOrderedViewportPlan;
         }
 
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))

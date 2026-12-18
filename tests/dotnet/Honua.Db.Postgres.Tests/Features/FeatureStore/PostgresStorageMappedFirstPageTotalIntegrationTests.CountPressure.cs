@@ -26,7 +26,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     [IntegrationTheory]
     [InlineData(MetadataV2GeometryType.Polygon)]
     [InlineData(MetadataV2GeometryType.LineString)]
-    public async Task QueryAsync_QueuedOrderedViewport_OnlyCountConservesWorkersWhileSaturated(
+    public async Task QueryAsync_QueuedOrderedViewport_PageAndCountConserveWorkersWhileSaturated(
         MetadataV2GeometryType geometryType)
     {
         await CreateCountProbeAsync(geometryType);
@@ -43,7 +43,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
             page.TotalCount.Should().Be(150);
             page.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(1, 100).Select(id => (long)id));
-            page.Items[0].Attributes["name"].Should().Be("force_custom_plan 2 on");
+            page.Items[0].Attributes["name"].Should().Be(waiting == 1 ? "force_custom_plan 0 off" : "force_custom_plan 2 on");
             (await ReadCountProbeAsync()).Should().Be(waiting == 1 ? "force_custom_plan 0 off" : "force_custom_plan 2 on");
             await AssertSessionRestoredAsync();
             (await ReadBackendSettingsAsync()).Should().Be(backend);
@@ -52,6 +52,34 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var statements = await PreparedStatementsAsync();
         statements.Should().Contain(sql => sql.Contains("/* honua:custom-ordered-viewport */ COUNT(*)", StringComparison.Ordinal));
         statements.Should().Contain(sql => sql.Contains("/* honua:serial-ordered-viewport-count */ COUNT(*)", StringComparison.Ordinal));
+        statements.Should().Contain(sql => sql.Contains("/* honua:serial-ordered-viewport-page */", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    public async Task QueryPageAsync_QueuedViewport_RespectsReadPolicyIndependentlyOfCountPolicy()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        _preferSerialSourceSpatialCounts = false;
+        SetAdmissionPressure(1);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 2);
+        var probe = query with { Where = "1=1" };
+
+        var page = await reader.QueryPageAsync(1, probe);
+        page.Items[0].Attributes["name"].Should().Be("force_custom_plan 0 off");
+        page.HasMoreResults.Should().BeTrue();
+        await AssertSessionRestoredAsync();
+
+        var optedOut = CreateReader("shapes", Reads.PageThenCount);
+        var ordinary = await optedOut.QueryPageAsync(1, probe);
+        ordinary.Items[0].Attributes["name"].Should().Be("force_custom_plan 2 on");
+        ordinary.Items.Select(row => row.Id).Should().Equal(page.Items.Select(row => row.Id));
+        await using (var stream = reader.StreamFeaturesAsync(1, query).GetAsyncEnumerator())
+        {
+            (await stream.MoveNextAsync()).Should().BeTrue();
+            stream.Current.Attributes["name"].Should().Be("force_custom_plan 2 on");
+        }
+        await AssertSessionRestoredAsync();
     }
 
     [IntegrationTest]
