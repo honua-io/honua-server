@@ -27,7 +27,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
     private int? _layerDiscriminator;
     private MetadataV2GeometryType _geometryType = MetadataV2GeometryType.Point;
     private NpgsqlDataSource _source = null!;
-    private readonly IAdoNetDatabaseConnectionProvider _provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
+    private IAdoNetDatabaseConnectionProvider _provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
 
     private enum Reads
     {
@@ -53,7 +53,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             ANALYZE {{_schema}}.points;
             ANALYZE {{_schema}}.repeated_points;
             """);
-        var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
+        var settings = new NpgsqlConnectionStringBuilder(PlannerBaselineConnectionString())
         {
             MaxPoolSize = 1,
             MinPoolSize = 0,
@@ -65,9 +65,13 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
         _source = NpgsqlDataSource.Create(settings.ConnectionString);
         _provider.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
             (DbConnection)await _source.OpenConnectionAsync(call.Arg<CancellationToken>()));
-        await using var setup = await _source.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand("SET jit = on; SET max_parallel_workers_per_gather = 2", setup);
-        await command.ExecuteNonQueryAsync();
+    }
+
+    private string PlannerBaselineConnectionString()
+    {
+        var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString);
+        settings.Options = $"{settings.Options} -c plan_cache_mode=auto -c jit=on -c max_parallel_workers_per_gather=2".Trim();
+        return settings.ConnectionString;
     }
 
     public async Task DisposeAsync()

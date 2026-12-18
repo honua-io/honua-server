@@ -14,6 +14,8 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
     private const string OrderedViewportTag = "honua:custom-ordered-viewport";
+    private const string PlannerSettingsSql = "current_setting('plan_cache_mode') || ' ' || " +
+        "current_setting('max_parallel_workers_per_gather') || ' ' || current_setting('jit')";
 
     [IntegrationTheory]
     [InlineData(MetadataV2GeometryType.Polygon)]
@@ -80,15 +82,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CountAsync_OrderedViewportSqlError_RestoresPlanModeOnSameBackend(bool queued)
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task CountAsync_OrderedViewportSqlError_RestoresPlanModeOnSameBackend(int queuedWaiters)
     {
-        if (queued)
-        {
-            QueueDatabaseRequests();
-        }
-
+        SetAdmissionPressure(queuedWaiters);
         _geometryType = MetadataV2GeometryType.Polygon;
         await fixture.ExecuteAsync($"""
             CREATE FUNCTION {_schema}.check_plan() RETURNS bool LANGUAGE plpgsql VOLATILE AS $$
@@ -126,15 +124,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task QueryAsync_BorrowedTransaction_KeepsCallerPlanMode(bool queued)
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueryAsync_BorrowedTransaction_KeepsCallerPlanMode(int queuedWaiters)
     {
-        if (queued)
-        {
-            QueueDatabaseRequests();
-        }
-
+        SetAdmissionPressure(queuedWaiters);
         await CreateShapesAsync(MetadataV2GeometryType.LineString);
         await PostgresMutationTransaction.ExecuteAsync(_provider, async () =>
         {
@@ -152,15 +146,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task QueryAsync_AmbientTransaction_KeepsCallerPlanMode(bool queued)
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueryAsync_AmbientTransaction_KeepsCallerPlanMode(int queuedWaiters)
     {
-        if (queued)
-        {
-            QueueDatabaseRequests();
-        }
-
+        SetAdmissionPressure(queuedWaiters);
         await CreateShapesAsync(MetadataV2GeometryType.Polygon);
         using (var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
         {
@@ -222,12 +212,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         };
     }
 
-    private async Task<string> ReadBackendSettingsAsync()
+    private async Task<(int Pid, string Settings)> ReadBackendSettingsAsync()
     {
         await using var connection = await _source.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand(
-            "SELECT pg_backend_pid() || ' ' || current_setting('plan_cache_mode')", connection);
-        return (string)(await command.ExecuteScalarAsync())!;
+        await using var command = new NpgsqlCommand($"SELECT {PlannerSettingsSql}", connection);
+        return (connection.ProcessID, (string)(await command.ExecuteScalarAsync())!);
     }
 
     private async Task AssertNoOrderedViewportPlanAsync() =>
@@ -243,9 +232,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             : "ST_MakeLine(geom, ST_Translate(geom, 0.1, 0.1))";
         await fixture.ExecuteAsync($"""
             CREATE VIEW {_schema}.shapes AS
-            SELECT id, current_setting('plan_cache_mode') || ' ' ||
-                       current_setting('max_parallel_workers_per_gather') || ' ' ||
-                       current_setting('jit') AS name, {geometry} AS geom
+            SELECT id, {PlannerSettingsSql} AS name, {geometry} AS geom
             FROM {_schema}.points WHERE id <= 250;
             """);
     }

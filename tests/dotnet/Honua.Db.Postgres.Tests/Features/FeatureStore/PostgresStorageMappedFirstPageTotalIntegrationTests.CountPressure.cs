@@ -62,35 +62,62 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             CREATE VIEW {_schema}.serial_shapes AS SELECT * FROM {_schema}.shapes
             WHERE current_setting('max_parallel_workers_per_gather') = '0' AND current_setting('jit') = 'off';
             """);
-        using var gate = new QueryConcurrencyGate(new ConnectionLimits
-        {
-            MaxConcurrentQueries = 2,
-            AdaptiveConcurrencyEnabled = false,
-            ConnectionAcquisitionTimeoutSeconds = 30
-        });
-        using var primary = new CachingDatabaseConnectionProvider(_source,
-            NullLogger<CachingDatabaseConnectionProvider>.Instance, concurrencyGate: gate);
+        using var gate = CreateCountGate();
+        using var primary = CreateGatedProvider(gate);
         using var cache = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
         _boundProvider = new PostgresBoundConnectionProvider(cache, primary);
-        _boundConnection = new DataConnection { Id = _schema, IsEncrypted = false, ConnectionString = fixture.ConnectionString };
-        _admissionGate = gate;
+        _boundConnection = new DataConnection
+        {
+            Id = _schema,
+            IsEncrypted = false,
+            ConnectionString = PlannerBaselineConnectionString()
+        };
         var reader = CreateReader("serial_shapes", Reads.OnePass);
         var query = OrderedViewport(49, 2);
 
         (await reader.CountAsync(1, query)).Should().Be(0);
-        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
-        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
-        var count = reader.CountAsync(1, query);
-        gate.GetPressure().QueuedWaiters.Should().Be(1);
-        var next = gate.WaitAsync(CancellationToken.None);
-        gate.GetPressure().QueuedWaiters.Should().Be(2);
-
-        // The count acquires the first released slot with another request still waiting.
-        gate.Release();
+        var (count, next) = await StartQueuedCountAsync(gate, () => reader.CountAsync(1, query));
         (await count).Should().Be(150);
-        (await next).Should().BeTrue();
-        gate.Release(2);
+        await AssertCountSlotReleasedAsync(gate, next);
         (await reader.CountAsync(1, query)).Should().Be(0);
+        gate.GetPressure().InFlight.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_CancelActiveQueuedCount_ReleasesSlotAndRestoresSameBackend()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        using var gate = CreateCountGate();
+        using var primary = CreateGatedProvider(gate);
+        _provider = primary;
+        var reader = CreateReader("blocking_shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 2);
+        var backend = await ReadBackendSettingsAsync();
+        backend.Settings.Should().Be("auto 2 on");
+        await using var blocker = await fixture.DataSource.OpenConnectionAsync();
+        await CreateBlockingViewAsync(blocker);
+        await using var transaction = await blocker.BeginTransactionAsync();
+        await using var acquire = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(pg_backend_pid(), pg_backend_pid())", blocker, transaction);
+        await acquire.ExecuteNonQueryAsync();
+
+        using var cancellation = new CancellationTokenSource();
+        var (count, next) = await StartQueuedCountAsync(gate, () => reader.CountAsync(1, query, cancellation.Token));
+        try
+        {
+            await WaitForBlockedCountAsync(transaction, backend.Pid, count);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            Func<Task> result = () => count;
+            await result.Should().ThrowAsync<OperationCanceledException>();
+        }
+
+        await AssertCountSlotReleasedAsync(gate, next);
+        await transaction.RollbackAsync();
+        (await ReadBackendSettingsAsync()).Should().Be(backend);
+        (await reader.CountAsync(1, query)).Should().Be(150);
         gate.GetPressure().InFlight.Should().Be(0);
     }
 
@@ -99,7 +126,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         await CreateCountProbeAsync(MetadataV2GeometryType.LineString);
         await ForceGenericPlanAsync();
-        QueueDatabaseRequests();
+        SetAdmissionPressure(1);
         var reader = CreateReader("probed_shapes", Reads.OnePass);
         var backend = await ReadBackendSettingsAsync();
 
@@ -110,26 +137,97 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(5, 6, null)]
-    [InlineData(1, 1, null)]
-    [InlineData(6, 6, false)]
-    public async Task CountAsync_QueuedOrderedViewport_RespectsHeadroomSingleReaderAndOptOut(
-        int inFlight, int limit, bool? preference)
+    [InlineData(5, 6)]
+    [InlineData(1, 1)]
+    public async Task CountAsync_QueuedOrderedViewport_RespectsHeadroomAndSingleReader(int inFlight, int limit)
+    {
+        SetAdmissionPressure(1, inFlight, limit);
+        await AssertOrdinaryCountAsync();
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_QueuedOrderedViewport_RespectsOptOut()
+    {
+        _preferSerialSourceSpatialCounts = false;
+        SetAdmissionPressure(1);
+        await AssertOrdinaryCountAsync();
+    }
+
+    private async Task AssertOrdinaryCountAsync()
     {
         await CreateCountProbeAsync(MetadataV2GeometryType.Polygon);
-        _preferSerialSourceSpatialCounts = preference;
-        _admissionGate = Substitute.For<IRuntimeTunableAdmissionGate>();
-        _admissionGate.GetPressure().Returns(new DatabaseAdmissionPressure(inFlight, limit, 1, 0, 0));
         var reader = CreateReader("probed_shapes", Reads.OnePass);
 
         (await reader.CountAsync(1, OrderedViewport(49, 2))).Should().Be(150);
         (await ReadCountProbeAsync()).Should().Be("force_custom_plan 2 on");
     }
 
-    private void QueueDatabaseRequests()
+    private void SetAdmissionPressure(int queuedWaiters, int inFlight = 6, int limit = 6)
     {
         _admissionGate = Substitute.For<IRuntimeTunableAdmissionGate>();
-        _admissionGate.GetPressure().Returns(new DatabaseAdmissionPressure(6, 6, 12, 0, 0));
+        _admissionGate.GetPressure().Returns(new DatabaseAdmissionPressure(inFlight, limit, queuedWaiters, 0, 0));
+    }
+
+    private static QueryConcurrencyGate CreateCountGate() => new(new ConnectionLimits
+    {
+        MaxConcurrentQueries = 2,
+        AdaptiveConcurrencyEnabled = false,
+        ConnectionAcquisitionTimeoutSeconds = 30
+    });
+
+    private CachingDatabaseConnectionProvider CreateGatedProvider(QueryConcurrencyGate gate)
+    {
+        _admissionGate = gate;
+        return new CachingDatabaseConnectionProvider(_source,
+            NullLogger<CachingDatabaseConnectionProvider>.Instance, concurrencyGate: gate);
+    }
+
+    private static async Task<(Task<long> Count, Task<bool> Next)> StartQueuedCountAsync(
+        QueryConcurrencyGate gate, Func<Task<long>> startCount)
+    {
+        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        var count = startCount();
+        gate.GetPressure().QueuedWaiters.Should().Be(1);
+        var next = gate.WaitAsync(CancellationToken.None);
+        gate.GetPressure().QueuedWaiters.Should().Be(2);
+
+        // The count acquires the first released slot with another request still waiting.
+        gate.Release();
+        return (count, next);
+    }
+
+    private static async Task AssertCountSlotReleasedAsync(QueryConcurrencyGate gate, Task<bool> next)
+    {
+        (await next.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        gate.GetPressure().InFlight.Should().Be(2);
+        gate.Release(2);
+        gate.GetPressure().InFlight.Should().Be(0);
+    }
+
+    private async Task CreateBlockingViewAsync(NpgsqlConnection blocker)
+    {
+        // Block only after the count has applied all three transaction-local planner settings.
+        await using var create = new NpgsqlCommand($"""
+            CREATE VIEW {_schema}.blocking_shapes AS SELECT * FROM {_schema}.shapes
+            WHERE CASE WHEN name = 'force_custom_plan 0 off'
+                THEN pg_advisory_xact_lock({blocker.ProcessID}, {blocker.ProcessID}) IS NOT NULL
+                ELSE true END;
+            """, blocker);
+        await create.ExecuteNonQueryAsync();
+    }
+
+    private static async Task WaitForBlockedCountAsync(NpgsqlTransaction transaction, int backendPid, Task count)
+    {
+        await using var observe = new NpgsqlCommand(
+            "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", transaction.Connection, transaction);
+        observe.Parameters.AddWithValue(backendPid);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!(bool)(await observe.ExecuteScalarAsync(timeout.Token))!)
+        {
+            count.IsCompleted.Should().BeFalse("the serial count must reach the advisory lock before cancellation");
+            await Task.Delay(20, timeout.Token);
+        }
     }
 
     private async Task CreateCountProbeAsync(MetadataV2GeometryType geometryType)
