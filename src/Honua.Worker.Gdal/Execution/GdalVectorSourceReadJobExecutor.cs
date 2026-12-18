@@ -111,6 +111,7 @@ internal sealed partial class GdalVectorSourceReadJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.Allow(staged.InputDrivers.Append("GeoJSON"));
                 result = await runner.RunAsync("ogr2ogr", args, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

@@ -99,7 +99,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // Second segment is a fixed relative literal filename, so it can never be
             // rooted and silently discard workspace.
             var outputPath = Path.Join(workspace, "output.tif");
-            var firstInputPath = "";
+            string? firstInputInfoJson = null;
             var inputPaths = new List<string>(sources.Count);
             var args = new List<string>(sources.Count * 2 + 8);
             for (var i = 0; i < sources.Count; i++)
@@ -109,10 +109,25 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
                 // user input), so it can never be rooted and silently discard workspace.
                 var inputPath = Path.Join(workspace, $"input{i.ToString(CultureInfo.InvariantCulture)}.tif");
                 await File.WriteAllBytesAsync(inputPath, sources[i], cancellationToken).ConfigureAwait(false);
+                var probe = await GdalRasterInputProbe.VerifyAsync(
+                    new RasterInputProbeRequest
+                    {
+                        Runner = runner,
+                        InputPath = inputPath,
+                        Workspace = workspace,
+                        Options = opts,
+                        ErrorPrefix = "Invalid map-algebra inputs",
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (!probe.IsAdmitted)
+                {
+                    return probe.Failure!;
+                }
+
                 inputPaths.Add(inputPath);
                 if (i == 0)
                 {
-                    firstInputPath = inputPath;
+                    firstInputInfoJson = probe.RawJson;
                 }
                 args.Add($"-{letter}");
                 args.Add(inputPath);
@@ -125,11 +140,11 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             }
 
             // Propagate NoData: explicit override, else the first source's band NoData
-            // (best-effort). Passing a real --NoDataValue tags the output band and fills
-            // gdal_calc's default-masked cells with it; --hideNoData is never used.
+            // extracted from the post-open gdalinfo inspection. Passing a real
+            // --NoDataValue tags the output band and fills gdal_calc's default-masked
+            // cells with it; --hideNoData is never used.
             var effectiveNoData = explicitNoData
-                ?? await GdalNoData.TryReadSourceNoDataAsync(
-                    runner, firstInputPath, workspace, opts.ToolTimeout, cancellationToken, options: opts).ConfigureAwait(false);
+                ?? (firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson));
             var noDataCliLiteral = effectiveNoData?.ToString("R", CultureInfo.InvariantCulture);
             var noDataCalcLiteral = effectiveNoData.HasValue
                 ? GdalNoData.FormatBareCalcLiteral(effectiveNoData.Value)
@@ -148,6 +163,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
                 GdalCommandResult defaults;
                 try
                 {
+                    using var defaultsScope = GdalDriverAllowlistScope.AllowRasterRead(opts);
                     defaults = await runner.RunAsync("python3", defaultsArgs, workspace, defaultsLinked.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (defaultsTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -185,6 +201,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_calc map algebra", cancellationToken).ConfigureAwait(false);
 
+            using var calcScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_calc.py", args, workspace, outputPath,

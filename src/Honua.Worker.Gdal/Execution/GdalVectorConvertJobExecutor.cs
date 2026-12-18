@@ -118,6 +118,7 @@ internal sealed partial class GdalVectorConvertJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.Allow(sourceSpec.Value.Drivers.Append(targetFormat));
                 result = await runner.RunAsync("ogr2ogr", args, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

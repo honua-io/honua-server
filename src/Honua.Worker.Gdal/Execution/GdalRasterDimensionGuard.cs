@@ -8,12 +8,23 @@ namespace Honua.Worker.Gdal.Execution;
 
 internal static class GdalRasterDimensionGuard
 {
-    internal readonly record struct RasterDimensions(long Width, long Height, int Bands, int BitsPerSample)
+    internal readonly record struct RasterDimensions(
+        long Width,
+        long Height,
+        int Bands,
+        int BitsPerSample,
+        long BlockWidth = 0,
+        long BlockHeight = 0)
     {
         public long PixelCount => checked(Width * Height);
 
         public long EstimatedDecodedBytes =>
             checked(Width * Height * Bands * ((BitsPerSample + 7) / 8));
+
+        public long BlockPixelCount => checked(BlockWidth * BlockHeight);
+
+        public long EstimatedDecodedBlockBytes =>
+            checked(BlockWidth * BlockHeight * Bands * ((BitsPerSample + 7) / 8));
     }
 
     public static bool TryAdmit(ReadOnlySpan<byte> raster, GdalWorkerOptions options, out string error)
@@ -266,6 +277,60 @@ internal static class GdalRasterDimensionGuard
         if (decodedBytes > options.MaxDecodedRasterBytes)
         {
             error = $"estimated decoded raster size {decodedBytes.ToString(CultureInfo.InvariantCulture)} bytes (width×height×bands×dtype) exceeds configured MaxDecodedRasterBytes={options.MaxDecodedRasterBytes.ToString(CultureInfo.InvariantCulture)}";
+            return false;
+        }
+
+        return IsBlockWithinLimits(dims, options, out error);
+    }
+
+    private static bool IsBlockWithinLimits(RasterDimensions dims, GdalWorkerOptions options, out string error)
+    {
+        error = "";
+        if (dims.BlockWidth == 0 && dims.BlockHeight == 0)
+        {
+            return true;
+        }
+
+        if (dims.BlockWidth <= 0 || dims.BlockHeight <= 0)
+        {
+            error = "declared raster block dimensions must both be positive";
+            return false;
+        }
+
+        if (dims.BlockWidth > options.MaxRasterWidth)
+        {
+            error = $"declared raster block width {dims.BlockWidth.ToString(CultureInfo.InvariantCulture)} exceeds configured MaxRasterWidth={options.MaxRasterWidth.ToString(CultureInfo.InvariantCulture)}";
+            return false;
+        }
+
+        if (dims.BlockHeight > options.MaxRasterHeight)
+        {
+            error = $"declared raster block height {dims.BlockHeight.ToString(CultureInfo.InvariantCulture)} exceeds configured MaxRasterHeight={options.MaxRasterHeight.ToString(CultureInfo.InvariantCulture)}";
+            return false;
+        }
+
+        long blockPixels;
+        long blockBytes;
+        try
+        {
+            blockPixels = dims.BlockPixelCount;
+            blockBytes = dims.EstimatedDecodedBlockBytes;
+        }
+        catch (OverflowException)
+        {
+            error = "declared raster block dimensions overflow the pixel-count bound";
+            return false;
+        }
+
+        if (blockPixels > options.MaxRasterPixels)
+        {
+            error = $"declared raster block pixel count {blockPixels.ToString(CultureInfo.InvariantCulture)} (blockWidth×blockHeight) exceeds configured MaxRasterPixels={options.MaxRasterPixels.ToString(CultureInfo.InvariantCulture)}";
+            return false;
+        }
+
+        if (blockBytes > options.MaxDecodedRasterBytes)
+        {
+            error = $"estimated decoded raster block size {blockBytes.ToString(CultureInfo.InvariantCulture)} bytes (blockWidth×blockHeight×bands×dtype) exceeds configured MaxDecodedRasterBytes={options.MaxDecodedRasterBytes.ToString(CultureInfo.InvariantCulture)}";
             return false;
         }
 

@@ -81,31 +81,39 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {noDataError}");
         }
 
+        var rasterInputs = new List<GdalRasterInput>(roles.Count);
+        for (var i = 0; i < roles.Count; i++)
+        {
+            if (!GdalJobInputReader.TryGetRasterInput(parameters, roles[i], opts, out var rasterInput, out var roleError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, roleError);
+                return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {roleError}");
+            }
+
+            // Bound the DECLARED pixel footprint before writing any file or
+            // invoking GDAL so a compressible GeoTIFF declaring enormous
+            // dimensions cannot force a decompression-bomb allocation.
+            if (!rasterInput.TryAdmit(opts, out var dimensionError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, dimensionError);
+                return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {dimensionError}");
+            }
+
+            rasterInputs.Add(rasterInput);
+        }
+
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
         try
         {
             // Second segment is a fixed relative literal filename, so it can never be
             // rooted and silently discard workspace.
             var outputPath = Path.Join(workspace, "output.tif");
-            var firstInputPath = "";
+            string? firstInputInfoJson = null;
             var args = new List<string>(roles.Count * 2 + 8);
             for (var i = 0; i < roles.Count; i++)
             {
                 var letter = (char)('A' + i);
-                if (!GdalJobInputReader.TryGetRasterInput(parameters, roles[i], opts, out var rasterInput, out var roleError))
-                {
-                    Log.InvalidInputs(logger, job.OperationId, roleError);
-                    return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {roleError}");
-                }
-
-                // Bound the DECLARED pixel footprint before writing the file or
-                // invoking GDAL so a compressible GeoTIFF declaring enormous
-                // dimensions cannot force a decompression-bomb allocation.
-                if (!rasterInput.TryAdmit(opts, out var dimensionError))
-                {
-                    Log.InvalidInputs(logger, job.OperationId, dimensionError);
-                    return JobExecutionResult.InvalidInput($"Invalid spectral-index inputs: {dimensionError}");
-                }
+                var rasterInput = rasterInputs[i];
 
                 // Second segment is built from roles[i], which is always one of the
                 // fixed band-role literals ("red", "nir", "green", "swir", "blue")
@@ -135,6 +143,7 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
                     GdalCommandResult stageResult;
                     try
                     {
+                        using var stageDriverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
                         stageResult = await GdalRasterDriverAllowlist
                             .RunAsync(runner, "gdal_translate", stageArgs, opts, workspace, stageLinked.Token)
                             .ConfigureAwait(false);
@@ -152,9 +161,24 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
                             + GdalErrorSanitizer.Sanitize(stageResult.StandardError, workspace));
                     }
                 }
+                var probe = await GdalRasterInputProbe.VerifyAsync(
+                    new RasterInputProbeRequest
+                    {
+                        Runner = runner,
+                        InputPath = inputPath,
+                        Workspace = workspace,
+                        Options = opts,
+                        ErrorPrefix = "Invalid spectral-index inputs",
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (!probe.IsAdmitted)
+                {
+                    return probe.Failure!;
+                }
+
                 if (i == 0)
                 {
-                    firstInputPath = inputPath;
+                    firstInputInfoJson = probe.RawJson;
                 }
                 args.Add($"-{letter}");
                 args.Add(inputPath);
@@ -164,11 +188,9 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             args.Add("Float32");
 
             // Propagate NoData: explicit override, else the first band-role raster's
-            // band NoData (best-effort). --hideNoData is never used (it would DISABLE
-            // gdal_calc's per-input masking).
+            // band NoData from post-open inspection. --hideNoData is never used.
             var effectiveNoData = explicitNoData
-                ?? await GdalNoData.TryReadSourceNoDataAsync(
-                    runner, firstInputPath, workspace, opts.ToolTimeout, cancellationToken, options: opts).ConfigureAwait(false)
+                ?? (firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson))
                 ?? double.NaN;
             // Undefined indices must be invalid to raster consumers, not merely
             // NaN pixels tagged as valid under a different nodata sentinel.
@@ -185,6 +207,7 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, $"Running gdal_calc {index}", cancellationToken).ConfigureAwait(false);
 
+            using var calcScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_calc.py", args, workspace, outputPath,

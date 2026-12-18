@@ -101,6 +101,21 @@ internal sealed partial class GdalContourJobExecutor(
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
             }
 
+            var probe = await GdalRasterInputProbe.VerifyAsync(
+                new RasterInputProbeRequest
+                {
+                    Runner = runner,
+                    InputPath = inputPath,
+                    Workspace = workspace,
+                    Options = opts,
+                    ExpectedETag = sourceInput.ExpectedETag,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
+            {
+                return probe.Failure!;
+            }
+
             var args = new List<string>
             {
                 "-a", "ELEV",
@@ -119,6 +134,7 @@ internal sealed partial class GdalContourJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_contour", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GeoJSON");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_contour", args, workspace, outputPath,

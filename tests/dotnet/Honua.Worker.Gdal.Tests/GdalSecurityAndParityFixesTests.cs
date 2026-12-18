@@ -325,7 +325,7 @@ public sealed class GdalSecurityAndParityFixesTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "python3");
             invocation.Arguments[0].Should().StartWith(scratch);
             invocation.Arguments[0].Should().EndWith("gdal_euclidean_distance.py");
         }

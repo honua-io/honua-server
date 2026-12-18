@@ -102,6 +102,21 @@ internal sealed partial class GdalSurfaceJobExecutor(
                 .PreparePathAsync(workspace, "input.tif", cancellationToken)
                 .ConfigureAwait(false);
 
+            var probe = await GdalRasterInputProbe.VerifyAsync(
+                new RasterInputProbeRequest
+                {
+                    Runner = runner,
+                    InputPath = inputPath,
+                    Workspace = workspace,
+                    Options = opts,
+                    ExpectedETag = sourceInput.ExpectedETag,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
+            {
+                return probe.Failure!;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, $"Running gdaldem {subcommand}", cancellationToken).ConfigureAwait(false);
 
@@ -128,6 +143,7 @@ internal sealed partial class GdalSurfaceJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
                 result = await runner.RunAsync("gdaldem", args, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

@@ -91,6 +91,25 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
             }
 
+            if (isHistogram)
+            {
+                var inputProbe = await GdalRasterInputProbe.VerifyAsync(
+                    new RasterInputProbeRequest
+                    {
+                        Runner = runner,
+                        InputPath = inputPath,
+                        Workspace = workspace,
+                        Options = opts,
+                        ExpectedETag = sourceInput.ExpectedETag,
+                        ErrorPrefix = $"Invalid {processId} inputs",
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (!inputProbe.IsAdmitted)
+                {
+                    return inputProbe.Failure!;
+                }
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdalinfo", cancellationToken).ConfigureAwait(false);
 
@@ -111,6 +130,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var infoScope = GdalDriverAllowlistScope.AllowRasterRead(opts);
                 result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalinfo", args, opts, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -124,6 +144,18 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
                 Log.ToolFailed(logger, job.OperationId, result.ExitCode, GdalErrorSanitizer.TruncateForLog(result.StandardError));
                 return JobExecutionResult.Failed(
                     $"gdalinfo exited with code {result.ExitCode}: {GdalErrorSanitizer.Sanitize(result.StandardError, workspace)}");
+            }
+
+            if (!isHistogram)
+            {
+                var admitted = GdalRasterInputProbe.ParseAndAdmitJson(
+                    result.StandardOutput,
+                    opts,
+                    $"Invalid {processId} inputs");
+                if (!admitted.IsAdmitted)
+                {
+                    return admitted.Failure!;
+                }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -190,6 +222,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
         GdalCommandResult result;
         try
         {
+            using var statsScope = GdalDriverAllowlistScope.AllowRasterRead(opts);
             result = await runner.RunAsync("python3", args, workspace, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

@@ -48,7 +48,7 @@ public sealed class GdalProximityExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/tiff");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "python3");
             invocation.Tool.Should().Be("python3");
             invocation.Arguments[0].Should().EndWith("gdal_euclidean_distance.py");
             invocation.Arguments.Should().ContainInOrder("-nodata", "-9999");
@@ -104,7 +104,7 @@ public sealed class GdalProximityExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/tiff");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "python3");
             invocation.Tool.Should().Be("python3");
             invocation.Arguments[0].Should().EndWith(GdalProximityJobExecutor.AllocationScriptName);
             invocation.Arguments[1].Should().EndWith("input.tif");
@@ -134,7 +134,7 @@ public sealed class GdalProximityExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "python3");
             invocation.Tool.Should().Be("python3");
             invocation.Arguments.Should().ContainInOrder("--dist-units", "PIXEL");
             invocation.Arguments.Should().ContainInOrder("--max-distance", "750");
@@ -171,8 +171,13 @@ public sealed class GdalProximityExecutorTests
     }
 
     private static FakeGdalCommandRunner SucceedingWritingOutputTif(byte[] outputBytes)
-        => new((_, args, _) =>
+        => new((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             var outputPath = args.First(a => a.EndsWith("output.tif", StringComparison.Ordinal));
             File.WriteAllBytes(outputPath, outputBytes);
             return new GdalCommandResult { ExitCode = 0 };

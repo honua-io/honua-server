@@ -122,6 +122,7 @@ internal sealed partial class GdalRasterizeJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_rasterize", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.Allow("GeoJSON", "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_rasterize", args, workspace, outputPath,

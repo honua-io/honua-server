@@ -27,13 +27,18 @@ internal static class GdalRuntimeHardening
     {
         ArgumentNullException.ThrowIfNull(options);
 
+        var skipValue = GdalRegisteredDriverCatalog.FormatSkipEnvironmentValue(
+            EffectiveSkipDrivers(options, allowVrtOutputProbe));
+
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            // Exclude the indirection / network / archive drivers so a content-sniffed
-            // VRT / OGR VRT / WMS / … is never registered and cannot open, no matter
-            // what bytes an untrusted input claims to be. Only an explicit
-            // GdalVrtProbeScope-authorized gdalwarp -of VRT probe omits "VRT".
-            ["GDAL_SKIP"] = string.Join(' ', EffectiveSkipDrivers(options, allowVrtOutputProbe)),
+            // Positive driver allowlist enforced through GDAL_SKIP / OGR_SKIP:
+            // every registered driver outside the active allowlist (plus explicit
+            // SkipDrivers denials) is unregistered before GDAL opens any input.
+            // Only an explicit GdalVrtProbeScope-authorized gdalwarp -of VRT probe
+            // omits "VRT".
+            ["GDAL_SKIP"] = skipValue,
+            ["OGR_SKIP"] = skipValue,
 
             // Never negotiate around an invalid TLS certificate.
             ["GDAL_HTTP_UNSAFESSL"] = "NO",
@@ -87,24 +92,19 @@ internal static class GdalRuntimeHardening
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var skipped = new List<string>();
-        foreach (var driver in options.SkipDrivers)
+        var scopedAllowed = GdalDriverAllowlistScope.CurrentAllowedDrivers;
+        var allowed = scopedAllowed is { Count: > 0 }
+            ? (IReadOnlyCollection<string>)scopedAllowed
+            : (IReadOnlyCollection<string>)(options.AllowedDrivers ?? []);
+
+        return GdalRegisteredDriverCatalog.ComputeSkipList(new GdalDriverSkipRequest
         {
-            if (string.IsNullOrWhiteSpace(driver))
-            {
-                continue;
-            }
-
-            var trimmed = driver.Trim();
-            if (allowVrtOutputProbe && string.Equals(trimmed, "VRT", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            skipped.Add(trimmed);
-        }
-
-        return skipped;
+            AllowedDrivers = allowed,
+            ExplicitSkipDrivers = (IReadOnlyCollection<string>)(options.SkipDrivers ?? []),
+            VrtProbeMode = allowVrtOutputProbe
+                ? GdalVrtProbeMode.AllowVrtOutputProbe
+                : GdalVrtProbeMode.DisallowVrt,
+        });
     }
 
     private static void AddAmbientS3Credentials(

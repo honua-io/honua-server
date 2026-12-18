@@ -112,6 +112,22 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
             }
 
+            var probe = await GdalRasterInputProbe.VerifyAsync(
+                new RasterInputProbeRequest
+                {
+                    Runner = runner,
+                    InputPath = inputPath,
+                    Workspace = workspace,
+                    Options = opts,
+                    ExpectedETag = sourceInput.ExpectedETag,
+                    ErrorPrefix = "Invalid reclassify inputs",
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
+            {
+                return probe.Failure!;
+            }
+
             var args = new List<string>
             {
                 "--calc", calc,
@@ -126,10 +142,10 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             }
 
             // Propagate NoData: explicit override, else the source's band NoData
-            // (best-effort). --hideNoData is never used (it would DISABLE masking).
+            // extracted from the post-open gdalinfo inspection. --hideNoData is
+            // never used (it would DISABLE masking).
             var effectiveNoData = explicitNoData
-                ?? await GdalNoData.TryReadSourceNoDataAsync(
-                    runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
+                ?? (probe.RawJson is null ? null : GdalNoData.ParseBandNoData(probe.RawJson));
             GdalNoData.AppendNoDataArg(args, effectiveNoData);
 
             args.Add("--overwrite");
@@ -140,6 +156,7 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_calc reclassify", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_calc.py", args, workspace, outputPath,

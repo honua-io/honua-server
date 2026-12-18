@@ -109,6 +109,21 @@ internal sealed partial class GdalViewshedJobExecutor(
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
             }
 
+            var probe = await GdalRasterInputProbe.VerifyAsync(
+                new RasterInputProbeRequest
+                {
+                    Runner = runner,
+                    InputPath = inputPath,
+                    Workspace = workspace,
+                    Options = opts,
+                    ExpectedETag = sourceInput.ExpectedETag,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
+            {
+                return probe.Failure!;
+            }
+
             var args = new List<string>
             {
                 "-of", "GTiff",
@@ -134,6 +149,7 @@ internal sealed partial class GdalViewshedJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_viewshed", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_viewshed", args, workspace, outputPath,

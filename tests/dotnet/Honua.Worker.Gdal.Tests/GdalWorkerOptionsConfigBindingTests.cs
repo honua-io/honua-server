@@ -41,21 +41,26 @@ public sealed class GdalWorkerOptionsConfigBindingTests
     {
         using var provider = BuildProvider(new Dictionary<string, string?>
         {
-            // A deliberately narrower denial set that OMITS JP2OpenJPEG (the operator is
-            // opting to open JPEG 2000). Without replacement semantics Bind would append,
-            // leaving JP2OpenJPEG denied anyway.
+            // Opting into JPEG 2000 under the positive allowlist model requires
+            // adding JP2OpenJPEG to AllowedDrivers and omitting it from SkipDrivers.
+            ["GdalWorker:Hardening:AllowedDrivers:0"] = "GTiff",
+            ["GdalWorker:Hardening:AllowedDrivers:1"] = "JP2OpenJPEG",
             ["GdalWorker:Hardening:SkipDrivers:0"] = "VRT",
             ["GdalWorker:Hardening:SkipDrivers:1"] = "WMS",
         });
 
         var options = provider.GetRequiredService<IOptions<GdalHardeningOptions>>().Value;
 
+        options.AllowedDrivers.Should().BeEquivalentTo(new[] { "GTiff", "JP2OpenJPEG" });
         options.SkipDrivers.Should().BeEquivalentTo(new[] { "VRT", "WMS" });
         options.SkipDrivers.Should().NotContain("JP2OpenJPEG");
 
         var env = GdalRuntimeHardening.BuildEnvironment(options, inputReferencesRemoteVsi: false);
-        env["GDAL_SKIP"].Should().NotContain("JP2OpenJPEG");
-        env["GDAL_SKIP"].Should().Contain("VRT");
+        var skipped = env["GDAL_SKIP"].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        skipped.Should().NotContain("JP2OpenJPEG");
+        skipped.Should().NotContain("GTiff");
+        skipped.Should().Contain("VRT");
+        skipped.Should().Contain("PDS");
     }
 
     [UnitTest]

@@ -127,6 +127,21 @@ internal sealed partial class GdalProximityJobExecutor(
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
             }
 
+            var probe = await GdalRasterInputProbe.VerifyAsync(
+                new RasterInputProbeRequest
+                {
+                    Runner = runner,
+                    InputPath = inputPath,
+                    Workspace = workspace,
+                    Options = opts,
+                    ExpectedETag = sourceInput.ExpectedETag,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
+            {
+                return probe.Failure!;
+            }
+
             if (isAllocation)
             {
                 // Copy the script into the mounted workspace so container execution can read it.
@@ -159,6 +174,7 @@ internal sealed partial class GdalProximityJobExecutor(
                 cancellationToken.ThrowIfCancellationRequested();
                 await context.ReportProgressAsync(40, "Running euclidean allocation", cancellationToken).ConfigureAwait(false);
 
+                using var allocScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
                 return await GdalToolExecution.RunAndPublishAsync(
                     runner, context, opts, logger, job.OperationId,
                     "python3", allocArgs, workspace, outputPath,
@@ -173,6 +189,7 @@ internal sealed partial class GdalProximityJobExecutor(
             var args = new List<string>
             {
                 distanceScriptPath,
+                "--allowed-drivers", GdalRasterDriverAllowlist.FormatAllowedDriversOption(opts),
                 "-of", "GTiff",
                 "-ot", "Float32",
                 "-distunits", distUnits,
@@ -198,6 +215,7 @@ internal sealed partial class GdalProximityJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_proximity", cancellationToken).ConfigureAwait(false);
 
+            using var distScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "python3", args, workspace, outputPath,

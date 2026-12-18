@@ -447,7 +447,7 @@ public sealed class GdalWorkerExecutorTests
             context.Artifacts.Should().ContainSingle();
             context.Artifacts[0].Should().StartWith("data:image/tiff");
 
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
             args.Should().ContainInOrder("-t_srs", "EPSG:3857");
             args.Should().ContainInOrder("-s_srs", "EPSG:4326");
         }

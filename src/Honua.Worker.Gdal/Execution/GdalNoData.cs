@@ -69,6 +69,7 @@ internal static class GdalNoData
             IReadOnlyList<string> commandArgs = options is null
                 ? args
                 : GdalRasterDriverAllowlist.Prefix("gdalinfo", args, options);
+            using var driverScope = options is null ? null : GdalDriverAllowlistScope.AllowRasterRead(options);
             result = await runner.RunAsync("gdalinfo", commandArgs, workspace, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

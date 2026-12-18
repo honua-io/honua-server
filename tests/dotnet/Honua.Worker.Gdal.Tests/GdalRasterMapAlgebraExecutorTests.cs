@@ -278,7 +278,7 @@ public sealed class GdalRasterMapAlgebraExecutorTests
     public async Task MapAlgebra_MissingNativeDefaultDetection_FailsWithoutPublishing()
     {
         var runner = new FakeGdalCommandRunner((tool, _, _) => tool == "gdalinfo"
-            ? new GdalCommandResult { ExitCode = 0, StandardOutput = """{"bands":[{}]}""" }
+            ? new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson }
             : new GdalCommandResult { ExitCode = 1, StandardError = "missing native script" });
         var executor = NewExecutor(runner, out var scratch);
         try
@@ -304,7 +304,7 @@ public sealed class GdalRasterMapAlgebraExecutorTests
         {
             if (tool == "gdalinfo")
             {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"bands":[{}]}""" };
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
             }
             if (tool == "python3")
             {
@@ -339,7 +339,7 @@ public sealed class GdalRasterMapAlgebraExecutorTests
         var runner = new FakeGdalCommandRunner((tool, _, _) => new GdalCommandResult
         {
             ExitCode = 0,
-            StandardOutput = tool == "gdalinfo" ? """{"bands":[{}]}""" : "null",
+            StandardOutput = tool == "gdalinfo" ? FakeGdalCommandRunner.DefaultGdalInfoJson : "null",
         });
         var executor = NewExecutor(runner, out var scratch);
         try
@@ -361,7 +361,11 @@ public sealed class GdalRasterMapAlgebraExecutorTests
     {
         if (tool == "gdalinfo")
         {
-            return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"bands":[{"noDataValue":-9999}]}""" };
+            return new GdalCommandResult
+            {
+                ExitCode = 0,
+                StandardOutput = """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"noDataValue":-9999}]}""",
+            };
         }
         File.WriteAllBytes(args[^1], output);
         return new GdalCommandResult { ExitCode = 0 };

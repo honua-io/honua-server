@@ -26,9 +26,17 @@ internal sealed class FakeGdalCommandRunner : IGdalCommandRunner
         return Task.FromResult(_behavior(tool, arguments, workingDirectory));
     }
 
+    internal const string DefaultGdalInfoJson =
+        """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""";
+
     public static FakeGdalCommandRunner Succeeding(byte[] outputBytes, int outputArgIndexFromEnd = 0)
-        => new((_, args, _) =>
+        => new((tool, args, _) =>
         {
+            if (string.Equals(tool, "gdalinfo", StringComparison.Ordinal))
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = DefaultGdalInfoJson };
+            }
+
             var outputPath = args[^(outputArgIndexFromEnd + 1)];
             File.WriteAllBytes(outputPath, outputBytes);
             return new GdalCommandResult { ExitCode = 0 };
@@ -36,4 +44,9 @@ internal sealed class FakeGdalCommandRunner : IGdalCommandRunner
 
     public static FakeGdalCommandRunner Failing(int exitCode, string stderr)
         => new((_, _, _) => new GdalCommandResult { ExitCode = exitCode, StandardError = stderr });
+
+    public static FakeGdalCommandRunner FailingAfterProbe(int exitCode, string stderr)
+        => new((tool, _, _) => string.Equals(tool, "gdalinfo", StringComparison.Ordinal)
+            ? new GdalCommandResult { ExitCode = 0, StandardOutput = DefaultGdalInfoJson }
+            : new GdalCommandResult { ExitCode = exitCode, StandardError = stderr });
 }

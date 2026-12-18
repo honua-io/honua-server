@@ -117,7 +117,7 @@ public sealed class GdalRasterAdmissionExecutorTests
         {
             if (tool == "gdalinfo")
             {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" };
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
             }
             if (tool == "python3")
             {
@@ -192,6 +192,11 @@ public sealed class GdalRasterAdmissionExecutorTests
                 // gdalwarp writes the clipped raster as its last argument.
                 File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("clipped"));
                 return new GdalCommandResult { ExitCode = 0 };
+            }
+
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
             }
 
             // gdalinfo -stats returns the per-band JSON the executor projects.
