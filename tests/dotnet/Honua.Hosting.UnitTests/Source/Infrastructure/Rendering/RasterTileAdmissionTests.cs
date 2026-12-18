@@ -67,8 +67,8 @@ public sealed class RasterTileAdmissionTests
         using var services = CreateServices(gate, limiter);
         using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
-        var waiting = new CountingLease();
-        var rejected = new CountingLease();
+        using var waiting = new CountingLease();
+        using var rejected = new CountingLease();
         var pending = AcquireExportAsync(services, waiting, cancellation.Token).AsTask();
         gate.WaitingOperations.Should().Be(1);
         gate.ActiveOperations.Should().Be(0);
@@ -86,7 +86,7 @@ public sealed class RasterTileAdmissionTests
         gate.ActiveOperations.Should().Be(0);
 
         held!.Dispose();
-        var prior = new CountingLease();
+        using var prior = new CountingLease();
         var (acquired, retryError) = await AcquireExportAsync(services, prior);
         retryError.Should().BeNull();
         prior.DisposeCount.Should().Be(0);
