@@ -63,6 +63,8 @@ public sealed class OperatorJourneyMcpIntegrationTests
             var key = await fixture.Services.GetRequiredService<IAdminApiKeyStore>().CreateAsync(
                 $"roster-admin-{suffix}", ["admin:*"], DateTimeOffset.UtcNow.AddMinutes(30), "test", CancellationToken.None);
             using var admin = fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
+            using var personAdmin = fixture.CreateAdminClient();
+            var operatorClients = new OperatorClients(admin, personAdmin);
             var deniedName = $"denied{suffix}";
 
             using var createdKey = await admin.PostAsJsonAsync(
@@ -109,7 +111,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
             inlineSecret.GetRawText().Should().NotContain("inline-value-must-not-be-echoed");
             (await ConnectionNamesAsync(admin)).Should().NotContain(inlineName);
             await AssertReferenceOutsideAllowlistFilesNothingAsync(admin, builder, $"refused{suffix}");
-            using var connectionBody = await ProposeThenApplyAsync(admin, ("honua_admin_connections_create", "connections"), new
+            using var connectionBody = await ProposeThenApplyAsync(operatorClients, ("honua_admin_connections_create", "connections"), new
             {
                 name = connectionName,
                 host = builder.Host,
@@ -131,7 +133,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
                 .Should().Be(connectionId);
 
             var tableName = $"roster{suffix}";
-            using var importBody = await ProposeThenApplyAsync(admin, ("honua_admin_import_upload_url", "import/upload-url"), new
+            using var importBody = await ProposeThenApplyAsync(operatorClients, ("honua_admin_import_upload_url", "import/upload-url"), new
             {
                 sourceUrl = SourceUrl,
                 fileName = "parcels.geojson",
@@ -262,13 +264,15 @@ public sealed class OperatorJourneyMcpIntegrationTests
         structured.GetProperty("proposalId").GetString().Should().NotBeNullOrWhiteSpace(structured.GetRawText());
     }
 
+    private sealed record OperatorClients(HttpClient McpAdmin, HttpClient PersonAdmin);
+
     // MCP callers are agents, so a change over MCP is only a proposal and creates nothing. The
     // administrator then makes the same change in the admin API, as a person in Console would.
     private static async Task<JsonDocument> ProposeThenApplyAsync(
-        HttpClient admin, (string Tool, string AdminRoute) change, object arguments)
+        OperatorClients clients, (string Tool, string AdminRoute) change, object arguments)
     {
-        await CallProposalAsync(admin, change.Tool, arguments);
-        using var response = await admin.PostAsJsonAsync($"/api/v1/admin/{change.AdminRoute}", arguments);
+        await CallProposalAsync(clients.McpAdmin, change.Tool, arguments);
+        using var response = await clients.PersonAdmin.PostAsJsonAsync($"/api/v1/admin/{change.AdminRoute}", arguments);
         var body = await response.Content.ReadAsStringAsync();
         response.IsSuccessStatusCode.Should().BeTrue(body);
         return JsonDocument.Parse(body);

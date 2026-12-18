@@ -388,14 +388,14 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                 // Recheck after claim/scope/replay preparation, immediately before canonical dispatch.
                 await ValidateCurrentProposerAsync(proposal.RequestedBy, cancellationToken).ConfigureAwait(false);
                 await ValidateCurrentProposerPlatformAuthorityAsync(proposal, cancellationToken).ConfigureAwait(false);
-                if (FolderOperationCredential.IsFolderMutation(proposal.OperationId ?? string.Empty) &&
-                    await FolderApprovalAuthorization.ValidateCurrentAsync(proposal, scope.ServiceProvider, cancellationToken).ConfigureAwait(false) is { } folderFailure)
+                var (replayRoles, folderFailureDetail) = await ResolveFolderAndReplayRolesAsync(
+                    proposal, scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
+                if (folderFailureDetail is not null)
                 {
-                    failureMessage = folderFailure.Detail;
+                    failureMessage = folderFailureDetail;
                 }
                 else
                 {
-                    var replayRoles = await ReplayRolesAsync(proposal, scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
                     canonicalDispatchStarted = true;
                     handle = await invoker.SubmitAsync(
                         replay?.Request ?? new OperationRequest
@@ -515,13 +515,31 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         await _notifier.NotifyResolvedAsync(resolved, cancellationToken).ConfigureAwait(false);
     }
 
-    private Task<string[]> ReplayRolesAsync(
+    private async Task<(string[] ReplayRoles, string? FailureDetail)> ResolveFolderAndReplayRolesAsync(
         OperationProposal proposal,
         IServiceProvider services,
         CancellationToken cancellationToken)
-        => OperationProposalRoleAuthority.ResolveReplayRolesAsync(
-            new ProposalReplayRoleContext(proposal, _proposerKeyAuthority, services),
-            cancellationToken);
+    {
+        var folderCheck = FolderOperationCredential.IsFolderMutation(proposal.OperationId ?? string.Empty)
+            ? await FolderApprovalAuthorization.ResolveCurrentRequesterAsync(proposal, services, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (folderCheck?.Failure is { } folderFailure)
+        {
+            return ([], folderFailure.Detail);
+        }
+
+        var verifiedRoles = folderCheck?.Requester is { } folderRequester
+            ? AgentPrincipal.EffectiveRoles(folderRequester)
+            : null;
+        var replayRoles = await OperationProposalRoleAuthority.ResolveReplayRolesAsync(
+                new ProposalReplayRoleContext(proposal, _proposerKeyAuthority, services)
+                {
+                    VerifiedCurrentRoles = verifiedRoles,
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return (replayRoles, null);
+    }
 
     private async Task ValidateCurrentProposerAsync(string? actor, CancellationToken cancellationToken)
     {

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Operations.Policy;
@@ -18,7 +19,10 @@ internal enum ProposalActorClassification
 internal sealed record ProposalReplayRoleContext(
     OperationProposal Proposal,
     OperationProposerApiKeyAuthority? ApiKeyAuthority,
-    IServiceProvider Services);
+    IServiceProvider Services)
+{
+    public IReadOnlyList<string>? VerifiedCurrentRoles { get; init; }
+}
 
 // Preserves sealed non-agent proposer roles across approved replay for every authentication scheme,
 // keeping agent classification separate and intersecting with current credential/membership state
@@ -128,6 +132,11 @@ internal static class OperationProposalRoleAuthority
         string[] sealedRoles,
         CancellationToken cancellationToken)
     {
+        if (replayContext.VerifiedCurrentRoles is { } verifiedCurrentRoles)
+        {
+            return IntersectSubjectRoles(sealedRoles, verifiedCurrentRoles);
+        }
+
         var actor = replayContext.Proposal.RequestedBy ?? replayContext.Proposal.RequestedByAgent;
         var membershipSource = replayContext.Services.GetService<IPrincipalMembershipSource>();
         if (membershipSource is null || !OperationGateway.TryParseSubjectActor(actor, out var subjectId, out var subjectIssuer))
@@ -149,15 +158,20 @@ internal static class OperationProposalRoleAuthority
             throw new InvalidOperationException(InactiveProposerRefusal);
         }
 
+        return IntersectSubjectRoles(sealedRoles, membership.Roles);
+    }
+
+    private static string[] IntersectSubjectRoles(string[] sealedRoles, IReadOnlyList<string> currentRoles)
+    {
         if (sealedRoles.Length == 0)
         {
             return [];
         }
 
-        var currentRoles = new HashSet<string>(
-            NormalizeNonAgentRoles(membership.Roles),
+        var currentSet = new HashSet<string>(
+            NormalizeNonAgentRoles(currentRoles),
             StringComparer.OrdinalIgnoreCase);
-        return sealedRoles.Where(currentRoles.Contains).ToArray();
+        return sealedRoles.Where(currentSet.Contains).ToArray();
     }
 
     private readonly record struct SubjectLookup(string SubjectId, string? SubjectIssuer);
@@ -174,6 +188,10 @@ internal static class OperationProposalRoleAuthority
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (ServiceUnavailableException)
         {
             throw;
         }

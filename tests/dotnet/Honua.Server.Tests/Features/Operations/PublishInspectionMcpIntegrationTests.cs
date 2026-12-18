@@ -40,12 +40,12 @@ public sealed class PublishInspectionMcpIntegrationTests
         try
         {
             using var admin = fixture.CreateAdminClient();
+            using var reader = await ReaderClientAsync(fixture, admin);
             var completed = await CallAsync(admin, tool);
             var structured = completed.GetProperty("result").GetProperty("structuredContent");
             structured.GetProperty("status").GetString().Should().Be("Completed", structured.GetRawText());
             structured.GetProperty("details").GetProperty("response").GetString().Should().NotBeNullOrWhiteSpace();
 
-            using var reader = await ReaderClientAsync(fixture, admin);
             var denied = await CallAsync(reader, tool);
             denied.GetRawText().Should().Contain("permission_denied");
         }

@@ -22,6 +22,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 [Protocol(TestProtocols.Mcp)]
 public sealed class McpJobToolsInstalledClientTests
 {
+    private static readonly string[] OwnerPermissions = ["admin:*"];
     private static readonly string[] ReaderPermissions = ["admin:read"];
 
     [ExternalServiceTest("HONUA_MCP_JOB_CLIENT")]
@@ -41,16 +42,10 @@ public sealed class McpJobToolsInstalledClientTests
             .ConfigureServices(services => services.AddJobWorker());
         await fixture.InitializeAsync();
         using var admin = fixture.CreateAdminClient();
-        using var keyResponse = await admin.PostAsJsonAsync("/api/v1/admin/api-keys", new
-        {
-            name = "job-result-reader",
-            permissions = ReaderPermissions
-        });
-        keyResponse.StatusCode.Should().Be(HttpStatusCode.Created);
-        using var keyBody = JsonDocument.Parse(await keyResponse.Content.ReadAsStringAsync());
-        var readerKey = keyBody.RootElement.GetProperty("data").GetProperty("key").GetString()!;
+        var ownerKey = await CreateApiKeyAsync(admin, "job-result-owner", OwnerPermissions);
+        var readerKey = await CreateApiKeyAsync(admin, "job-result-reader", ReaderPermissions);
 
-        using var receipt = await RunInstalledClientAsync(admin.BaseAddress!, readerKey);
+        using var receipt = await RunInstalledClientAsync(admin.BaseAddress!, ownerKey, readerKey);
         var result = receipt.RootElement;
         result.GetProperty("schema").GetString().Should().Be("honua.mcp-job-tools-journey/v1");
         result.GetProperty("sdkVersion").GetString().Should().Be("1.32.1");
@@ -64,7 +59,15 @@ public sealed class McpJobToolsInstalledClientTests
         await File.WriteAllTextAsync(Path.Join(receipts, "installed-client.json"), result.GetRawText());
     }
 
-    private static async Task<JsonDocument> RunInstalledClientAsync(Uri baseAddress, string readerKey)
+    private static async Task<string> CreateApiKeyAsync(HttpClient admin, string name, string[] permissions)
+    {
+        using var keyResponse = await admin.PostAsJsonAsync("/api/v1/admin/api-keys", new { name, permissions });
+        keyResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var keyBody = JsonDocument.Parse(await keyResponse.Content.ReadAsStringAsync());
+        return keyBody.RootElement.GetProperty("data").GetProperty("key").GetString()!;
+    }
+
+    private static async Task<JsonDocument> RunInstalledClientAsync(Uri baseAddress, string ownerKey, string readerKey)
     {
         var start = new ProcessStartInfo("node")
         {
@@ -75,7 +78,8 @@ public sealed class McpJobToolsInstalledClientTests
         };
         start.ArgumentList.Add(RepositoryPaths.Resolve("scripts", "qualification", "mcp", "job-results-journey.mjs"));
         start.ArgumentList.Add(baseAddress.ToString());
-        start.Environment["HONUA_MCP_JOB_OWNER_KEY"] = WebAppFixture.SharedAdminPassword;
+        start.Environment["HONUA_MCP_JOB_OWNER_KEY"] = ownerKey;
+        start.Environment["HONUA_MCP_JOB_SUBMIT_KEY"] = WebAppFixture.SharedAdminPassword;
         start.Environment["HONUA_MCP_JOB_OTHER_KEY"] = readerKey;
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
