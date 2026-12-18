@@ -26,6 +26,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer;
 
+[Collection(MapServerTileGenerationCacheTestGroup.Name)]
 [Protocol(TestProtocols.MapServer)]
 public sealed class MapServerImageContractTests
 {
