@@ -9,6 +9,7 @@ using Honua.Core.Queries.Filters;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -95,6 +96,43 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             coordinates[i].Y.Should().BeApproximately(expected[i].Y, 0.000001);
         }
         await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task RasterPoints_AlternatingMercatorZooms_UsesTileBoundsAndRestoresPlannerSettings()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var world = MercatorViewport();
+        var small = MercatorViewport(new Envelope(-1, 1, -1, 1));
+        for (var i = 0; i < 8; i++)
+        {
+            var query = i % 2 == 0 ? small : world;
+            var points = new List<(double X, double Y)>();
+            var batch = new RasterPointBatch(64,
+                _ => throw new InvalidOperationException("Expected two-dimensional WGS84 points."),
+                (x, y) => points.Add((x, y)));
+            var total = 0;
+            await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+            {
+                total += count;
+            }
+
+            total.Should().Be(i % 2 == 0 ? 1 : 250);
+            points.Should().HaveCount(total);
+            points[0].Should().Be((0d, 0d));
+        }
+
+        await AssertSessionRestoredAsync();
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT current_setting('plan_cache_mode'), sum(custom_plans)::int, sum(generic_plans)::int
+            FROM pg_prepared_statements WHERE statement LIKE 'SELECT ALL /* honua:projected-grid-points */%'
+            """, connection);
+        await using var plans = await command.ExecuteReaderAsync();
+        (await plans.ReadAsync()).Should().BeTrue();
+        plans.GetString(0).Should().Be("auto");
+        plans.GetInt32(1).Should().Be(8);
+        plans.GetInt32(2).Should().Be(0);
     }
 
     private async Task<List<(long Id, double X, double Y)>> ReadProjectedTilePointsAsync(double edge)

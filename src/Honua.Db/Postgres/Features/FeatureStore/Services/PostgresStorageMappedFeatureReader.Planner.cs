@@ -116,6 +116,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private static readonly ScopedPlannerStatement ProjectedPointPlan = new(
         DisableJitSettings, "SELECT ALL /* honua:projected-point-viewport */");
 
+    // World tiles and street-level tiles reuse the same SQL with very different selectivity.
+    private static readonly ScopedPlannerStatement ProjectedGridPointPlan = new(
+        CustomOrderedViewportPlan.Settings + ", pg_catalog.set_config('jit', 'off', true)",
+        "SELECT ALL /* honua:projected-grid-points */");
+
     private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
     {
         // Streaming callers can request one extra row to detect the next page.
@@ -157,13 +162,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
-        return (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints) &&
-               query.StatementBudget is null &&
-               GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
-               SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
-               CanUseScopedPointViewportPlan(query)
-            ? ProjectedPointPlan
-            : null;
+        if (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints &&
+            query.StatementBudget is null &&
+            GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
+            SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
+            CanUseScopedPointViewportPlan(query))
+        {
+            return options.Projection == FeatureSelectProjection.RasterPoints &&
+                   CanStreamRasterPoints(query) && CanReadMercatorGridPoints(query)
+                ? ProjectedGridPointPlan
+                : ProjectedPointPlan;
+        }
+
+        return null;
     }
 
     // In tiny windows, planning can cost more than the indexed read. Wider windows can
