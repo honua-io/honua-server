@@ -125,7 +125,7 @@ public sealed class ProposalTenantOwnershipTests
     }
 
     [Fact]
-    public async Task ProposalResource_ViewerDataRoleReadingOtherUsersProposal_IsForbidden()
+    public async Task ProposalResource_ViewerDataRoleReadingOtherUsersProposal_ReturnsNotFoundWithoutExistenceOracle()
     {
         var now = DateTimeOffset.UtcNow;
         var proposal = new OperationProposal
@@ -160,9 +160,11 @@ public sealed class ProposalTenantOwnershipTests
         var context = new DefaultHttpContext { User = viewer, RequestServices = provider };
         var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
 
-        var exception = await Assert.ThrowsAsync<GeoprocessingAuthorizationException>(() => resource.ReadAsync(
+        // Both an existing non-owned proposal and a nonexistent proposal must produce the same 404 outcome.
+        await Assert.ThrowsAsync<GeoprocessingNotFoundException>(() => resource.ReadAsync(
             context, "honua://proposals/proposal-other", CancellationToken.None));
-        Assert.False(exception.RequiresAuthentication);
+        await Assert.ThrowsAsync<GeoprocessingNotFoundException>(() => resource.ReadAsync(
+            context, "honua://proposals/proposal-missing", CancellationToken.None));
     }
 
     internal static OperationProposalEvidence Evidence(string tenantId) => new()

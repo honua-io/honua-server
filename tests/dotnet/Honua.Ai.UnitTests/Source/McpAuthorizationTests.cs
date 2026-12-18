@@ -438,7 +438,7 @@ public sealed class McpAuthorizationTests
                 Roles = call.ArgAt<IReadOnlyList<string>>(1),
                 Permissions =
                 [
-                    new PermissionGrant { Service = "workspace", Layer = "*", Operation = "read" }
+                    new PermissionGrant { Service = "operator:workspace", Layer = "*", Operation = "read" }
                 ]
             });
 

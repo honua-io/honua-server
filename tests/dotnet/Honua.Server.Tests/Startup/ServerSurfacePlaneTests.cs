@@ -38,7 +38,7 @@ public sealed class ServerSurfacePlaneTests
         "/api/v{version:apiVersion}/admin", "/api/v1/admin",
         "/api/v{version:apiVersion}/console", "/api/v1/console",
         "/admin/", "/rest/admin/", "/mcp", "/.well-known/oauth-protected-resource/mcp",
-        "/scim/", "/saml", "/monitoring", "/v1/spec", "/v1/grounding/spec", "/healthz/metrics",
+        "/scim/", "/saml", "/monitoring", "/metrics", "/v1/spec", "/v1/grounding/spec", "/healthz/metrics",
         "/api/v{version:apiVersion}/operations", "/api/v{version:apiVersion}/operate",
         "/api/v{version:apiVersion}/agent", "/api/v{version:apiVersion}/metrics",
     ];
@@ -74,6 +74,7 @@ public sealed class ServerSurfacePlaneTests
         (await client.GetAsync("/api/v1/admin/auth/config")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.GetAsync("/api/v1/admin/openapi.json")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.GetAsync("/scim/v2/ServiceProviderConfig")).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
+        (await client.GetAsync("/metrics")).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
         (await client.GetAsync("/api/v1/console/session")).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
 
         using var mcpInit = BuildMcpInitializeRequest();
@@ -123,6 +124,7 @@ public sealed class ServerSurfacePlaneTests
         (await client.GetAsync("/api/v1/admin/openapi.json")).StatusCode.Should().Be(HttpStatusCode.OK);
         (await client.GetAsync("/api/v1/console/session")).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
         (await client.GetAsync("/scim/v2/ServiceProviderConfig")).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
+        (await client.GetAsync("/metrics")).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
 
         using var mcpInit = BuildMcpInitializeRequest();
         (await client.SendAsync(mcpInit)).StatusCode.Should().NotBe(HttpStatusCode.NotFound);
@@ -233,7 +235,7 @@ public sealed class ServerSurfacePlaneTests
         "/admin/auth/callback", "/api/v1/console/session", "/api/v1/console/content",
         "/api/v1/console/share/link/test-token", "/scim/v2/ServiceProviderConfig", "/scim/v2/Users",
         "/saml/metadata", "/api/v1/operations", "/api/v1/operate/status",
-        "/healthz/metrics", "/api/v1/metrics/health", "/monitoring/health/production",
+        "/healthz/metrics", "/metrics", "/api/v1/metrics/health", "/monitoring/health/production",
         "/admin/services/demo.FeatureServer", "/rest/admin/demo.FeatureServer",
         "/.well-known/oauth-protected-resource/mcp",
     ];

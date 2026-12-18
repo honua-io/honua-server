@@ -32,7 +32,8 @@ internal sealed class LayerPolicyQuery<TPolicy>
 internal sealed record LayerPolicyScope(
     string Table,
     IReadOnlyCollection<string> Services,
-    string Layer);
+    string Layer,
+    string RoleScopeFilter = "NOT (service = '*' AND layer = '*' AND role <> '*')");
 
 internal static class PostgresPolicyStoreHelpers
 {
@@ -60,7 +61,22 @@ internal static class PostgresPolicyStoreHelpers
         }
     }
 
-    public static async Task<bool> HasPoliciesForLayerAsync(
+    public static Task<bool> HasPoliciesForLayerAsync(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        LayerPolicyScope scope,
+        CancellationToken cancellationToken)
+        => HasMatchingLayerPoliciesAsync(connectionProvider, scope, cancellationToken);
+
+    public static Task<bool> HasScopedNamedRolePoliciesForLayerAsync(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        LayerPolicyScope scope,
+        CancellationToken cancellationToken)
+        => HasMatchingLayerPoliciesAsync(
+            connectionProvider,
+            scope with { RoleScopeFilter = "role <> '*' AND NOT (service = '*' AND layer = '*')" },
+            cancellationToken);
+
+    private static async Task<bool> HasMatchingLayerPoliciesAsync(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         LayerPolicyScope scope,
         CancellationToken cancellationToken)
@@ -75,6 +91,7 @@ internal static class PostgresPolicyStoreHelpers
                 SELECT 1
                 FROM {scope.Table}
                 WHERE {LayerPredicate(services)}
+                  AND {scope.RoleScopeFilter}
             )
             """;
 

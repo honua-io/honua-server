@@ -39,10 +39,14 @@ public sealed class ScimAuthenticationSecurityTests
             response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         }
 
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         using var refused = await client.GetAsync("/scim/v2/ServiceProviderConfig");
         refused.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
         refused.Headers.RetryAfter!.Delta.Should().BeGreaterThan(TimeSpan.Zero);
+
+        // A valid high-entropy SCIM bearer token must remain accepted from the same source IP.
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        using var admitted = await client.GetAsync("/scim/v2/ServiceProviderConfig");
+        admitted.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     private sealed class ClientAddressFilter : IStartupFilter

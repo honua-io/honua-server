@@ -23,10 +23,30 @@ internal sealed class AuthenticationAttemptGate(
     private int _untrustedProxyReported;
 
     internal static bool HasUntrustedForwardingHeaders(HttpContext? context)
-        => context is not null
-            && !context.Items.ContainsKey(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress)
-            && (context.Request.Headers.ContainsKey("X-Forwarded-For")
-                || context.Request.Headers.ContainsKey("Forwarded"));
+    {
+        if (context is null)
+        {
+            return false;
+        }
+
+        var hasForwardingHeader = context.Request.Headers.ContainsKey("X-Forwarded-For")
+            || context.Request.Headers.ContainsKey("Forwarded");
+        if (!hasForwardingHeader)
+        {
+            return false;
+        }
+
+        if (!context.Items.TryGetValue(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress, out var recorded))
+        {
+            return true;
+        }
+
+        return recorded is IPAddress originalPeer
+            && Equals(NormalizeAddress(originalPeer), NormalizeAddress(context.Connection.RemoteIpAddress));
+    }
+
+    private static IPAddress? NormalizeAddress(IPAddress? address)
+        => address is { IsIPv4MappedToIPv6: true } ? address.MapToIPv4() : address;
 
     internal void ReportUntrustedProxyIfPresent(HttpContext? context)
     {

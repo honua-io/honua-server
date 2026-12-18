@@ -68,15 +68,22 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
     {
         ArgumentNullException.ThrowIfNull(resource);
 
+        var layerName = resource.Metadata.Name;
+        if (string.IsNullOrWhiteSpace(layerName))
+        {
+            return [];
+        }
+
         var principal = ResolvePrincipal();
+        var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         if (principal is null)
         {
-            // No request context and no job-security scope (e.g. tile seeding, an import
-            // worker, a scheduler) — there is no caller to constrain, so RLS has nothing to
-            // enforce here. The metadata permanent filter still applies independently.
-            // Geoprocessing reads never land here: JobSecurityScope is active for the whole
-            // job dispatch, so they either resolve the submitter or fail closed below.
-            return [];
+            // Background reads with no caller principal (e.g. tile seeding, scene publishing)
+            // still proceed freely on policy-free layers, but fail closed when the layer carries
+            // RLS policies so restricted rows are never baked into shared artifacts.
+            return await HasAnyLayerPolicyAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false)
+                ? [BuildFailClosedPredicate()]
+                : [];
         }
 
         var roles = RbacRoleClaims.Enumerate(
@@ -84,38 +91,28 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
             _rbacOptions,
             _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
 
-        var layerName = resource.Metadata.Name;
-        if (string.IsNullOrWhiteSpace(layerName))
-        {
-            return [];
-        }
-
-        // A resource can be published through several services; collect the candidate
-        // service names so a service-scoped policy matches regardless of which
-        // protocol surface served the request. "*" service policies match all.
-        var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         var policies = await CollectPoliciesAsync(roles, serviceNames, layerName, cancellationToken).ConfigureAwait(false);
-        if (policies.Count > 0)
+        var exempt = IsExemptFromUnmatchedFallback(principal, roles);
+        if (policies.Count == 0)
         {
-            return policies.Select(policy => BuildPredicate(policy, principal, resource)).ToArray();
+            return !exempt && await HasAnyLayerPolicyAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false)
+                ? [BuildFailClosedPredicate()]
+                : [];
         }
 
-        return await ResolveUnmatchedPredicatesAsync(principal, (serviceNames, layerName), cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<IReadOnlyList<(FilterExpression Expression, SqlFragment Sql)>> ResolveUnmatchedPredicatesAsync(
-        ClaimsPrincipal principal,
-        (IReadOnlyCollection<string> ServiceNames, string LayerName) scope,
-        CancellationToken cancellationToken)
-    {
-        if (!IsFullAdmin(principal) &&
-            await HasAnyLayerPolicyAsync(scope.ServiceNames, scope.LayerName, cancellationToken).ConfigureAwait(false))
+        // A role='*' policy must not disable fail-closed enforcement when named-role policies also protect the layer.
+        if (!exempt
+            && !ReadPolicyScopeRules.HasNamedRoleMatch(policies)
+            && await HasScopedNamedRoleLayerPolicyAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false))
         {
             return [BuildFailClosedPredicate()];
         }
 
-        return [];
+        return policies.Select(policy => BuildPredicate(policy, principal, resource)).ToArray();
     }
+
+    private bool IsExemptFromUnmatchedFallback(ClaimsPrincipal principal, IReadOnlyList<string> roles)
+        => IsFullAdmin(principal) || ReadPolicyScopeRules.HasUnrestrictedReadRole(roles, _rbacOptions);
 
     private bool IsFullAdmin(ClaimsPrincipal principal)
         => ServiceDataEditorAuthorization.IsFullAdmin(
@@ -138,7 +135,29 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
 
         var allPolicies = await _policyStore.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
         return allPolicies is { Count: > 0 } &&
-               allPolicies.Any(policy => MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer)));
+               allPolicies.Any(policy =>
+                   MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer))
+                   && ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer));
+    }
+
+    private async Task<bool> HasScopedNamedRoleLayerPolicyAsync(
+        IReadOnlyCollection<string> serviceNames,
+        string layerName,
+        CancellationToken cancellationToken)
+    {
+        var lookupServices = ResolveLookupServices(serviceNames);
+        if (_policyStore is ILayerRlsPolicyLookup layerLookup)
+        {
+            return await layerLookup
+                .HasScopedNamedRolePoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var allPolicies = await _policyStore.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
+        return allPolicies is { Count: > 0 } &&
+               allPolicies.Any(policy =>
+                   MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer))
+                   && ReadPolicyScopeRules.IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer));
     }
 
     internal static HashSet<string> ResolveLookupServices(IReadOnlyCollection<string> serviceNames)

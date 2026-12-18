@@ -106,11 +106,14 @@ internal static class StartupConfigurationHelpers
         ResolveEnvironmentSecretReference(configuration, "ConnectionStrings:DefaultConnection");
         ResolveEnvironmentSecretReference(configuration, "HONUA_ADMIN_PASSWORD");
         ResolveEnvironmentSecretReference(configuration, AuditChainKeyConfigurationKey);
+        ResolveEnvironmentSecretReference(configuration, AuditChainPreviousKeyConfigurationKey);
         ResolveEnvironmentSecretReference(configuration, OidcSigningKeyConfigurationKey);
     }
 
-    // The audit-chain key must be resolved before its consumers snapshot it.
+    // The audit-chain keys must be resolved before their consumers snapshot them.
     internal const string AuditChainKeyConfigurationKey = "AuditLog:ChainVerification:Key";
+
+    internal const string AuditChainPreviousKeyConfigurationKey = "AuditLog:ChainVerification:PreviousKey";
 
     internal const string OidcSigningKeyConfigurationKey = "Oidc:TokenValidation:SymmetricSigningKey";
 
@@ -118,6 +121,7 @@ internal static class StartupConfigurationHelpers
     [
         "HONUA_ADMIN_PASSWORD",
         AuditChainKeyConfigurationKey,
+        AuditChainPreviousKeyConfigurationKey,
         OidcSigningKeyConfigurationKey
     ];
 

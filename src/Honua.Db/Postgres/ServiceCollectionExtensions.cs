@@ -257,22 +257,34 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<IAuditLogReader, PostgresAuditLogReader>();
 
         services.TryAddSingleton(new Honua.Core.Features.AuditLog.AuditChainKeySnapshot(
-            configuration["AuditLog:ChainVerification:Key"]));
+            configuration["AuditLog:ChainVerification:Key"],
+            configuration["AuditLog:ChainVerification:PreviousKey"]));
 
         // SIEM export + tamper-evidence surfaces over the audit trail
         services.AddScoped<IAuditLogExporter, PostgresAuditLogExporter>();
+        services.AddScoped<IAuditChainKeyStateProbe>(serviceProvider =>
+            new PostgresAuditChainKeyStateProbe(
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                configuration["Database:Schema"]));
         services.AddScoped<IAuditLogIntegrityVerifier>(serviceProvider =>
-            new PostgresAuditLogIntegrityVerifier(
+        {
+            var keys = serviceProvider.GetRequiredService<Honua.Core.Features.AuditLog.AuditChainKeySnapshot>();
+            return new PostgresAuditLogIntegrityVerifier(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 configuration["Database:Schema"],
-                serviceProvider.GetRequiredService<Honua.Core.Features.AuditLog.AuditChainKeySnapshot>().Key));
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey));
+        });
         services.AddScoped<IAuditChainGapAttestor>(serviceProvider =>
-            new PostgresAuditChainGapAttestor(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                serviceProvider.GetRequiredService<IAuditLog>(),
-                serviceProvider.GetRequiredService<IAuditLogIntegrityVerifier>(),
+        {
+            var keys = serviceProvider.GetRequiredService<Honua.Core.Features.AuditLog.AuditChainKeySnapshot>();
+            return new PostgresAuditChainGapAttestor(
+                new AuditChainGapAttestorDependencies(
+                    serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                    serviceProvider.GetRequiredService<IAuditLog>(),
+                    serviceProvider.GetRequiredService<IAuditLogIntegrityVerifier>()),
                 configuration["Database:Schema"],
-                serviceProvider.GetRequiredService<Honua.Core.Features.AuditLog.AuditChainKeySnapshot>().Key));
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey));
+        });
         services.AddScoped<IInvestigationStore, PostgresInvestigationStore>();
 
         // Persisted ops-health rollup store. Schema-qualified so it targets the configured

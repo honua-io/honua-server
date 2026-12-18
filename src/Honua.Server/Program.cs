@@ -1082,6 +1082,7 @@ builder.Services.AddHonuaJsonContexts();
 // Normalize the optional GSR application prefix before HEAD's endpoint inspection.
 builder.Services.AddSingleton<IStartupFilter, GeoServicesPathBaseStartupFilter>();
 builder.Services.AddSingleton<IStartupFilter, DoubleSlashPathNormalizationStartupFilter>();
+builder.Services.AddSingleton<IStartupFilter, CanonicalApiVersionPathStartupFilter>();
 builder.Services.AddSingleton<IStartupFilter, GeoServicesFolderPathStartupFilter>();
 builder.Services.AddHonuaHeadRequestSupport();
 

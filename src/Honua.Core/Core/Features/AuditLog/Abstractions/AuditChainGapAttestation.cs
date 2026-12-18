@@ -33,6 +33,8 @@ public sealed record AuditChainGapAttestation
 
     public string? ResumePreviousHash { get; init; }
 
+    public string? GapLastEntryHash { get; init; }
+
     public required string Reason { get; init; }
 
     public string ToDetails()
@@ -57,6 +59,11 @@ public sealed record AuditChainGapAttestation
                 writer.WriteString("resumePreviousHash", ResumePreviousHash);
             }
 
+            if (GapLastEntryHash is not null)
+            {
+                writer.WriteString("gapLastEntryHash", GapLastEntryHash);
+            }
+
             writer.WriteString("reason", Reason);
             writer.WriteEndObject();
         }
@@ -74,48 +81,75 @@ public sealed record AuditChainGapAttestation
         try
         {
             using var document = JsonDocument.Parse(details);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !TryGetString(root, "schema", out var schema)
-                || !string.Equals(schema, Schema, StringComparison.Ordinal)
-                || !TryGetInt64(root, "anchorAuditId", out var anchorAuditId)
-                || !TryGetString(root, "anchorEntryHash", out var anchorEntryHash)
-                || !TryGetInt64(root, "gapFirstAuditId", out var gapFirst)
-                || !TryGetInt64(root, "gapLastAuditId", out var gapLast)
-                || !TryGetInt64(root, "gapRowCount", out var gapRowCount)
-                || !TryGetInt64(root, "resumeAuditId", out var resumeAuditId)
-                || !root.TryGetProperty("resumePreviousHash", out var resumePrevious)
-                || !TryGetString(root, "reason", out var reason))
-            {
-                return null;
-            }
-
-            string? resumePreviousHash = resumePrevious.ValueKind switch
-            {
-                JsonValueKind.Null => null,
-                JsonValueKind.String => resumePrevious.GetString(),
-                _ => string.Empty,
-            };
-
-            var attestation = new AuditChainGapAttestation
-            {
-                AttestationAuditId = attestationAuditId,
-                AnchorAuditId = anchorAuditId,
-                AnchorEntryHash = anchorEntryHash,
-                GapFirstAuditId = gapFirst,
-                GapLastAuditId = gapLast,
-                GapRowCount = gapRowCount,
-                ResumeAuditId = resumeAuditId,
-                ResumePreviousHash = resumePreviousHash,
-                Reason = reason,
-            };
-
-            return attestation.IsConsistent() ? attestation : null;
+            return ParseElement(attestationAuditId, document.RootElement);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    private static AuditChainGapAttestation? ParseElement(long attestationAuditId, JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !TryGetString(root, "schema", out var schema)
+            || !string.Equals(schema, Schema, StringComparison.Ordinal)
+            || !TryGetInt64(root, "anchorAuditId", out var anchorAuditId)
+            || !TryGetString(root, "anchorEntryHash", out var anchorEntryHash)
+            || !TryGetInt64(root, "gapFirstAuditId", out var gapFirst)
+            || !TryGetInt64(root, "gapLastAuditId", out var gapLast)
+            || !TryGetInt64(root, "gapRowCount", out var gapRowCount)
+            || !TryGetInt64(root, "resumeAuditId", out var resumeAuditId)
+            || !root.TryGetProperty("resumePreviousHash", out var resumePrevious)
+            || !TryGetString(root, "reason", out var reason))
+        {
+            return null;
+        }
+
+        var (hasValidGapLast, gapLastEntryHash) = ReadOptionalNonEmptyString(root, "gapLastEntryHash");
+        if (!hasValidGapLast)
+        {
+            return null;
+        }
+
+        string? resumePreviousHash = resumePrevious.ValueKind switch
+        {
+            JsonValueKind.Null => null,
+            JsonValueKind.String => resumePrevious.GetString(),
+            _ => string.Empty,
+        };
+
+        var attestation = new AuditChainGapAttestation
+        {
+            AttestationAuditId = attestationAuditId,
+            AnchorAuditId = anchorAuditId,
+            AnchorEntryHash = anchorEntryHash,
+            GapFirstAuditId = gapFirst,
+            GapLastAuditId = gapLast,
+            GapRowCount = gapRowCount,
+            ResumeAuditId = resumeAuditId,
+            ResumePreviousHash = resumePreviousHash,
+            GapLastEntryHash = gapLastEntryHash,
+            Reason = reason,
+        };
+
+        return attestation.IsConsistent() ? attestation : null;
+    }
+
+    private static (bool Valid, string? Value) ReadOptionalNonEmptyString(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var element) || element.ValueKind == JsonValueKind.Null)
+        {
+            return (true, null);
+        }
+
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            return (false, null);
+        }
+
+        var value = element.GetString();
+        return string.IsNullOrEmpty(value) ? (false, null) : (true, value);
     }
 
     private bool IsConsistent()
@@ -126,8 +160,13 @@ public sealed record AuditChainGapAttestation
            && GapRowCount <= GapLastAuditId - GapFirstAuditId + 1
            && GapLastAuditId < ResumeAuditId
            && ResumeAuditId < AttestationAuditId
-           && (ResumePreviousHash is null
-               || string.Equals(ResumePreviousHash, AnchorEntryHash, StringComparison.Ordinal));
+           && IsResumeLinkConsistent();
+
+    private bool IsResumeLinkConsistent()
+        => ResumePreviousHash is null
+           || string.Equals(ResumePreviousHash, AnchorEntryHash, StringComparison.Ordinal)
+           || (GapLastEntryHash is { Length: > 0 }
+               && string.Equals(ResumePreviousHash, GapLastEntryHash, StringComparison.Ordinal));
 
     private static bool TryGetString(JsonElement root, string name, out string value)
     {

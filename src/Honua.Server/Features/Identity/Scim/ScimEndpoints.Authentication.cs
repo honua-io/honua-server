@@ -21,16 +21,19 @@ internal static partial class ScimEndpoints
     private static IResult? AuthenticateWithAttemptLimit(HttpContext context)
     {
         var options = context.RequestServices.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+        // Validate the high-entropy SCIM bearer token before source-IP lockout refusal so failed
+        // attempts from a shared source IP or proxy cannot lock out legitimate IdP provisioning.
+        if (Authenticate(context, options))
+        {
+            return null;
+        }
+
         var gate = context.RequestServices.GetRequiredService<AuthenticationAttemptGate>();
+        gate.ReportUntrustedProxyIfPresent(context);
         using var attempt = gate.Begin(context.Connection.RemoteIpAddress, context.Request.Headers.Authorization.ToString());
         if (attempt.RetryAfter is { } retryAfter)
         {
             return TooManyAttemptsResponse.Create(context, retryAfter);
-        }
-
-        if (Authenticate(context, options))
-        {
-            return null;
         }
 
         attempt.CountFailure();

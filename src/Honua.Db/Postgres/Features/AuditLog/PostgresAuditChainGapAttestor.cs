@@ -2,12 +2,18 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.AuditLog;
+
+internal readonly record struct AuditChainGapAttestorDependencies(
+    IAdoNetDatabaseConnectionProvider ConnectionProvider,
+    IAuditLog AuditLog,
+    IAuditLogIntegrityVerifier Verifier);
 
 internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
 {
@@ -17,7 +23,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
     private readonly IAuditLog _auditLog;
     private readonly IAuditLogIntegrityVerifier _verifier;
     private readonly string _table;
-    private readonly bool _keyConfigured;
+    private readonly AuditChainKeySet _keys;
 
     public PostgresAuditChainGapAttestor(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -25,12 +31,23 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         IAuditLogIntegrityVerifier verifier,
         string? schemaName,
         ReadOnlyMemory<byte> chainKey)
+        : this(
+            new AuditChainGapAttestorDependencies(connectionProvider, auditLog, verifier),
+            schemaName,
+            new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty))
     {
-        _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
-        _auditLog = auditLog ?? throw new ArgumentNullException(nameof(auditLog));
-        _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
+    }
+
+    public PostgresAuditChainGapAttestor(
+        AuditChainGapAttestorDependencies dependencies,
+        string? schemaName,
+        AuditChainKeySet keys)
+    {
+        _connectionProvider = dependencies.ConnectionProvider ?? throw new ArgumentNullException(nameof(dependencies));
+        _auditLog = dependencies.AuditLog ?? throw new ArgumentNullException(nameof(dependencies));
+        _verifier = dependencies.Verifier ?? throw new ArgumentNullException(nameof(dependencies));
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
-        _keyConfigured = chainKey.Length >= AuditChainKeyMaterial.MinimumLength;
+        _keys = new AuditChainKeySet(keys.Current.ToArray(), keys.Previous.ToArray());
     }
 
     public async Task<AuditChainGapAttestationOutcome> AttestAsync(
@@ -47,7 +64,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
 
         // Only a keyed row proves who attested the gap; without a key the verifier
         // could not accept the attestation anyway.
-        if (!_keyConfigured)
+        if (!_keys.HasCurrent)
         {
             return new AuditChainGapAttestationOutcome
             {
@@ -71,22 +88,30 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             return Refused(shape.Refusal, before);
         }
 
-        var attestation = shape.Attestation! with { Reason = reason };
+        return await RecordAttestationAsync(
+            new AttestationWriteContext(request, shape.Attestation! with { Reason = reason }, before),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<AuditChainGapAttestationOutcome> RecordAttestationAsync(
+        AttestationWriteContext write,
+        CancellationToken cancellationToken)
+    {
         var receipt = await _auditLog.RecordAsync(
             new AuditEvent
             {
                 Timestamp = DateTimeOffset.UtcNow,
                 EventType = AuditEventType.AdminAction,
-                Actor = request.Actor,
+                Actor = write.Request.Actor,
                 ActorType = AuditActorType.UserId,
                 ResourceType = AuditChainGapAttestation.ResourceType,
-                ResourceId = attestation.ResourceId,
+                ResourceId = write.Attestation.ResourceId,
                 Action = AuditChainGapAttestation.Action,
                 Outcome = AuditOutcome.Success,
-                CorrelationId = request.CorrelationId,
-                RemoteIp = request.RemoteIp,
-                UserAgent = request.UserAgent,
-                Details = attestation.ToDetails(),
+                CorrelationId = write.Request.CorrelationId,
+                RemoteIp = write.Request.RemoteIp,
+                UserAgent = write.Request.UserAgent,
+                Details = write.Attestation.ToDetails(),
             },
             cancellationToken).ConfigureAwait(false);
 
@@ -96,7 +121,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             {
                 Status = AuditChainGapAttestationStatus.WriteFailed,
                 Detail = "the audit store did not accept the attestation row.",
-                Report = before,
+                Report = write.Before,
             };
         }
 
@@ -104,7 +129,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         return new AuditChainGapAttestationOutcome
         {
             Status = AuditChainGapAttestationStatus.Attested,
-            Attestation = attestation with { AttestationAuditId = auditId },
+            Attestation = write.Attestation with { AttestationAuditId = auditId },
             Report = after,
         };
     }
@@ -114,30 +139,36 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         await using var connection = await _connectionProvider
             .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-        var first = await ReadRowAsync(
-            connection,
-            $"SELECT audit_id, entry_hash, prev_hash FROM {_table} WHERE audit_id = @id",
-            gapFirst,
+        var first = await ReadLinkAsync(
+            new RowQuery(connection, $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} WHERE audit_id = @id", gapFirst),
             cancellationToken).ConfigureAwait(false);
-        if (first is null || first.Value.EntryHash is not null)
+        if (first is null)
         {
-            return GapShape.Refuse("gapFirstAuditId must name an existing row with no entry_hash.");
+            return GapShape.Refuse("gapFirstAuditId must name an existing unhashed or unkeyed row.");
         }
 
-        var anchor = await ReadRowAsync(
-            connection,
-            $"SELECT audit_id, entry_hash, prev_hash FROM {_table} WHERE audit_id < @id ORDER BY audit_id DESC LIMIT 1",
-            gapFirst,
+        var anchor = await ReadLinkAsync(
+            new RowQuery(connection, $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} WHERE audit_id < @id ORDER BY audit_id DESC LIMIT 1", gapFirst),
             cancellationToken).ConfigureAwait(false);
-        if (anchor?.EntryHash is not { } anchorHash)
+        if (anchor?.EntryHash is null)
         {
             return GapShape.Refuse("the row before gapFirstAuditId is not hashed, so this is not a downgrade gap.");
         }
 
-        var resume = await ReadRowAsync(
-            connection,
-            $"SELECT audit_id, entry_hash, prev_hash FROM {_table} WHERE audit_id > @id AND entry_hash IS NOT NULL ORDER BY audit_id ASC LIMIT 1",
-            gapFirst,
+        var gapStart = new GapStartContext(connection, anchor.Value, first.Value);
+        return first.Value.EntryHash is null
+            ? await ReadUnhashedGapShapeAsync(gapStart, cancellationToken).ConfigureAwait(false)
+            : await ReadUnkeyedGapShapeAsync(gapStart, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<GapShape> ReadUnhashedGapShapeAsync(
+        GapStartContext start,
+        CancellationToken cancellationToken)
+    {
+        var anchorHash = start.Anchor.EntryHash!;
+        var gapFirst = start.First.AuditId;
+        var resume = await ReadLinkAsync(
+            new RowQuery(start.Connection, $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} WHERE audit_id > @id AND entry_hash IS NOT NULL ORDER BY audit_id ASC LIMIT 1", gapFirst),
             cancellationToken).ConfigureAwait(false);
         if (resume is null)
         {
@@ -154,22 +185,20 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
 
         await using var command = new NpgsqlCommand(
             $"SELECT MAX(audit_id), COUNT(*) FROM {_table} WHERE audit_id >= @first AND audit_id < @resume",
-            connection);
+            start.Connection);
         command.Parameters.AddWithValue("@first", gapFirst);
         command.Parameters.AddWithValue("@resume", resume.Value.AuditId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        var gapLast = reader.GetInt64(0);
-        var gapRows = reader.GetInt64(1);
 
         return new GapShape(
             new AuditChainGapAttestation
             {
-                AnchorAuditId = anchor.Value.AuditId,
+                AnchorAuditId = start.Anchor.AuditId,
                 AnchorEntryHash = anchorHash,
                 GapFirstAuditId = gapFirst,
-                GapLastAuditId = gapLast,
-                GapRowCount = gapRows,
+                GapLastAuditId = reader.GetInt64(0),
+                GapRowCount = reader.GetInt64(1),
                 ResumeAuditId = resume.Value.AuditId,
                 ResumePreviousHash = resume.Value.PreviousHash,
                 Reason = string.Empty,
@@ -177,28 +206,114 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             Refusal: null);
     }
 
-    private static async Task<StoredRow?> ReadRowAsync(
-        NpgsqlConnection connection,
-        string sql,
-        long auditId,
+    private async Task<GapShape> ReadUnkeyedGapShapeAsync(
+        GapStartContext start,
         CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@id", auditId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        var anchor = start.Anchor;
+        var first = start.First;
+        if (!PostgresAuditLinkReader.IsKeyedMac(in anchor, _keys))
         {
-            return null;
+            return GapShape.Refuse("the row before gapFirstAuditId is not a keyed row, so this is not an unkeyed downgrade gap.");
         }
 
-        return new StoredRow(
-            reader.GetInt64(0),
-            Normalize(reader.IsDBNull(1) ? null : reader.GetString(1)),
-            Normalize(reader.IsDBNull(2) ? null : reader.GetString(2)));
+        if (PostgresAuditLinkReader.IsKeyedMac(in first, _keys) || !PostgresAuditLinkReader.IsLegacyDigest(in first))
+        {
+            return GapShape.Refuse("gapFirstAuditId must name an existing unhashed row or an unkeyed SHA-256 downgrade row.");
+        }
+
+        var anchorHash = anchor.EntryHash!;
+        if (first.PreviousHash is not null && !string.Equals(first.PreviousHash, anchorHash, StringComparison.Ordinal))
+        {
+            return GapShape.Refuse("gapFirstAuditId does not link to the keyed anchor or start a fresh unkeyed run.");
+        }
+
+        return await ScanUnkeyedRunAsync(start, cancellationToken).ConfigureAwait(false);
     }
 
-    private static string? Normalize(string? hash)
-        => string.IsNullOrWhiteSpace(hash) ? null : hash.Trim();
+    private async Task<GapShape> ScanUnkeyedRunAsync(
+        GapStartContext start,
+        CancellationToken cancellationToken)
+    {
+        var gapLastId = start.First.AuditId;
+        var gapLastHash = start.First.EntryHash!;
+        long gapRows = 1;
+
+        await using var command = new NpgsqlCommand(
+            $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} WHERE audit_id > @first ORDER BY audit_id ASC",
+            start.Connection);
+        command.Parameters.AddWithValue("@first", start.First.AuditId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var current = PostgresAuditLinkReader.ReadLink(reader);
+            if (PostgresAuditLinkReader.IsKeyedMac(in current, _keys))
+            {
+                return BuildUnkeyedAttestation(
+                    start.Anchor, start.First.AuditId, new UnkeyedRunSummary(gapLastId, gapLastHash, gapRows, current));
+            }
+
+            if (current.EntryHash is null
+                || !string.Equals(current.PreviousHash, gapLastHash, StringComparison.Ordinal)
+                || !PostgresAuditLinkReader.IsLegacyDigest(in current))
+            {
+                return GapShape.Refuse(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"audit_id {current.AuditId} breaks the unkeyed run before a keyed row resumes the chain."));
+            }
+
+            gapLastId = current.AuditId;
+            gapLastHash = current.EntryHash;
+            gapRows++;
+        }
+
+        return GapShape.Refuse("no keyed row follows the unkeyed run; restore the chain key and record a keyed row before attesting it.");
+    }
+
+    private static GapShape BuildUnkeyedAttestation(
+        AuditChainLink anchor,
+        long gapFirst,
+        UnkeyedRunSummary run)
+    {
+        var anchorHash = anchor.EntryHash!;
+        var resumePrev = run.Resume.PreviousHash;
+        if (resumePrev is not null
+            && !string.Equals(resumePrev, anchorHash, StringComparison.Ordinal)
+            && !string.Equals(resumePrev, run.GapLastHash, StringComparison.Ordinal))
+        {
+            return GapShape.Refuse(string.Create(
+                CultureInfo.InvariantCulture,
+                $"audit_id {run.Resume.AuditId} links to neither the anchor, the unkeyed run tail, nor a new chain."));
+        }
+
+        return new GapShape(
+            new AuditChainGapAttestation
+            {
+                AnchorAuditId = anchor.AuditId,
+                AnchorEntryHash = anchorHash,
+                GapFirstAuditId = gapFirst,
+                GapLastAuditId = run.GapLastId,
+                GapRowCount = run.GapRows,
+                GapLastEntryHash = run.GapLastHash,
+                ResumeAuditId = run.Resume.AuditId,
+                ResumePreviousHash = resumePrev,
+                Reason = string.Empty,
+            },
+            Refusal: null);
+    }
+
+    private static async Task<AuditChainLink?> ReadLinkAsync(
+        RowQuery query,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(query.Sql, query.Connection);
+        command.Parameters.AddWithValue("@id", query.AuditId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+            ? PostgresAuditLinkReader.ReadLink(reader)
+            : null;
+    }
 
     private static AuditChainGapAttestationOutcome Refused(string detail, AuditIntegrityReport? report)
         => new()
@@ -208,7 +323,23 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             Report = report,
         };
 
-    private readonly record struct StoredRow(long AuditId, string? EntryHash, string? PreviousHash);
+    private readonly record struct AttestationWriteContext(
+        AuditChainGapAttestationRequest Request,
+        AuditChainGapAttestation Attestation,
+        AuditIntegrityReport Before);
+
+    private readonly record struct RowQuery(NpgsqlConnection Connection, string Sql, long AuditId);
+
+    private readonly record struct GapStartContext(
+        NpgsqlConnection Connection,
+        AuditChainLink Anchor,
+        AuditChainLink First);
+
+    private readonly record struct UnkeyedRunSummary(
+        long GapLastId,
+        string GapLastHash,
+        long GapRows,
+        AuditChainLink Resume);
 
     private readonly record struct GapShape(AuditChainGapAttestation? Attestation, string? Refusal)
     {

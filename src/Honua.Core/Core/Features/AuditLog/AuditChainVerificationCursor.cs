@@ -5,52 +5,13 @@ using Honua.Core.Features.AuditLog.Abstractions;
 
 namespace Honua.Core.Features.AuditLog;
 
-internal readonly struct AuditChainLink
-{
-    public AuditChainLink()
-    {
-    }
-
-    public long AuditId { get; init; }
-
-    public DateTimeOffset Timestamp { get; init; }
-
-    public AuditEventType EventType { get; init; }
-
-    public string Actor { get; init; } = string.Empty;
-
-    public AuditActorType ActorType { get; init; }
-
-    // Agent identity is independent of the credential type stored in ActorType.
-    public string? ActorAgent { get; init; }
-
-    public string ResourceType { get; init; } = string.Empty;
-
-    public string? ResourceId { get; init; }
-
-    public string Action { get; init; } = string.Empty;
-
-    public AuditOutcome Outcome { get; init; }
-
-    public string CorrelationId { get; init; } = string.Empty;
-
-    public string? RemoteIp { get; init; }
-
-    public string? UserAgent { get; init; }
-
-    public string Details { get; init; } = string.Empty;
-
-    public string? PreviousHash { get; init; }
-
-    public string? EntryHash { get; init; }
-}
-
 internal sealed class AuditChainVerificationCursor
 {
     private readonly IReadOnlyList<AuditChainGapAttestation> _attestations;
     private readonly HashSet<long> _attestationsToConfirm = [];
     private bool _chainStarted;
     private bool _seenKeyed;
+    private bool _seenCurrentKey;
     private string? _expectedPreviousHash;
     private long _lastHashedAuditId;
     private long _rowsChecked;
@@ -65,90 +26,44 @@ internal sealed class AuditChainVerificationCursor
     {
     }
 
-    // An unhashed gap is accepted only when a declaration names the exact anchor, count, and resume row, and that declaration verifies as a keyed MAC.
+    // An unhashed or unkeyed gap is accepted only when a declaration names the exact anchor, count, and resume row, and that declaration verifies as a keyed MAC.
     public AuditChainVerificationCursor(IReadOnlyList<AuditChainGapAttestation> attestations)
     {
         _attestations = attestations ?? [];
     }
 
     public AuditIntegrityReport? Observe(in AuditChainLink link, ReadOnlyMemory<byte> chainKey)
-    {
-        var key = chainKey.Span;
-        _rowsChecked++;
+        => Observe(in link, new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty));
 
+    public AuditIntegrityReport? Observe(in AuditChainLink link, AuditChainKeySet keys)
+    {
+        _rowsChecked++;
         var entryHash = NormalizeHash(link.EntryHash);
         var previousHash = NormalizeHash(link.PreviousHash);
-
         if (entryHash is null)
         {
-            if (_chainStarted)
-            {
-                return ObserveGapRow(link.AuditId);
-            }
-
-            _firstUnhashedAuditId ??= link.AuditId;
-            _unhashedRows++;
-            return null;
+            return ObserveNullEntryHash(link.AuditId);
         }
 
-        if (_openGap is { } gap)
+        if (_openGap is { GapLastEntryHash: not null } unkeyedGap && link.AuditId <= unkeyedGap.GapLastAuditId)
         {
-            var resumeFailure = CloseGap(gap, link.AuditId, previousHash);
-            if (resumeFailure is not null)
-            {
-                return resumeFailure;
-            }
+            return ObserveOpenUnkeyedGapRow(in link, entryHash, previousHash);
         }
-        else if (_chainStarted)
+
+        var linkFailure = ValidateChainLink(link.AuditId, previousHash);
+        if (linkFailure is not null)
         {
-            if (!string.Equals(previousHash, _expectedPreviousHash, StringComparison.Ordinal))
-            {
-                return Failed(
-                    link.AuditId,
-                    $"prev_hash mismatch at audit_id {link.AuditId}: chain link broken (row deleted or reordered).");
-            }
-        }
-        else if (_unhashedRows > 0 && previousHash is not null)
-        {
-            return Failed(
-                link.AuditId,
-                $"prev_hash mismatch at audit_id {link.AuditId}: first hashed row references an unverified predecessor after leading unhashed rows (leading chain prefix stripped).");
+            return linkFailure;
         }
 
         _chainStarted = true;
-
-        var keyConfigured = key.Length >= AuditChainKeyMaterial.MinimumLength;
-        var matchedKeyed = keyConfigured && HashesMatch(Mac(key, previousHash, link), entryHash);
-        if (_attestationsToConfirm.Contains(link.AuditId) && !matchedKeyed)
-        {
-            return Failed(
-                link.AuditId,
-                $"gap attestation at audit_id {link.AuditId} is not a keyed row: only the chain key holder can attest a gap.");
-        }
-
-        if (matchedKeyed)
-        {
-            _seenKeyed = true;
-            _attestationsToConfirm.Remove(link.AuditId);
-        }
-        else if (!keyConfigured)
-        {
-            if (!HashesMatch(Legacy(previousHash, link), entryHash))
-            {
-                return HashMismatch(link.AuditId);
-            }
-        }
-        else if (_seenKeyed || !HashesMatch(Legacy(previousHash, link), entryHash))
-        {
-            return HashMismatch(link.AuditId);
-        }
-
-        _expectedPreviousHash = entryHash;
-        _lastHashedAuditId = link.AuditId;
-        return null;
+        return VerifyHashedRow(in link, new HashedRowContext(entryHash, previousHash, keys));
     }
 
     public AuditIntegrityReport Complete(ReadOnlyMemory<byte> chainKey)
+        => Complete(new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty));
+
+    public AuditIntegrityReport Complete(AuditChainKeySet keys)
     {
         if (_openGap is { } openGap)
         {
@@ -163,41 +78,19 @@ internal sealed class AuditChainVerificationCursor
             return Failed(missing, $"gap attestation at audit_id {missing} was not found in the chain.");
         }
 
-        if (_chainStarted && chainKey.Length < AuditChainKeyMaterial.MinimumLength)
+        if (_chainStarted && !keys.HasCurrent)
         {
-            return new AuditIntegrityReport
-            {
-                Verified = false,
-                RowsChecked = _rowsChecked,
-                UnhashedRows = _unhashedRows,
-                AttestedGapRows = _attestedGapRows,
-                FailureReason = "audit chain key is not configured.",
-            };
+            return Incomplete("audit chain key is not configured.");
         }
 
         if (_chainStarted && !_seenKeyed)
         {
-            return new AuditIntegrityReport
-            {
-                Verified = false,
-                RowsChecked = _rowsChecked,
-                UnhashedRows = _unhashedRows,
-                AttestedGapRows = _attestedGapRows,
-                FailureReason = "audit chain has no keyed row.",
-            };
+            return Incomplete("audit chain has no keyed row.");
         }
 
-        if (_rowsChecked > 0 && !_chainStarted && chainKey.Length >= AuditChainKeyMaterial.MinimumLength)
+        if (_rowsChecked > 0 && !_chainStarted && keys.HasCurrent)
         {
-            return new AuditIntegrityReport
-            {
-                Verified = false,
-                RowsChecked = _rowsChecked,
-                UnhashedRows = _unhashedRows,
-                AttestedGapRows = _attestedGapRows,
-                FirstBrokenAuditId = _firstUnhashedAuditId,
-                FailureReason = "audit log has no hashed rows while an audit chain key is configured.",
-            };
+            return Incomplete("audit log has no hashed rows while an audit chain key is configured.", _firstUnhashedAuditId);
         }
 
         return new AuditIntegrityReport
@@ -209,9 +102,147 @@ internal sealed class AuditChainVerificationCursor
         };
     }
 
-    private AuditIntegrityReport? ObserveGapRow(long auditId)
+    private AuditIntegrityReport? ObserveNullEntryHash(long auditId)
     {
-        if (_openGap is { } gap && auditId <= gap.GapLastAuditId)
+        if (_chainStarted)
+        {
+            return ObserveUnhashedGapRow(auditId);
+        }
+
+        _firstUnhashedAuditId ??= auditId;
+        _unhashedRows++;
+        return null;
+    }
+
+    private AuditIntegrityReport? ValidateChainLink(long auditId, string? previousHash)
+    {
+        if (_openGap is { } gap)
+        {
+            return CloseGap(gap, auditId, previousHash);
+        }
+
+        if (_chainStarted)
+        {
+            if (string.Equals(previousHash, _expectedPreviousHash, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (previousHash is null && FindUnkeyedGapCandidate(auditId) is not null)
+            {
+                return null;
+            }
+
+            return Failed(
+                auditId,
+                $"prev_hash mismatch at audit_id {auditId}: chain link broken (row deleted or reordered).");
+        }
+
+        if (_unhashedRows > 0 && previousHash is not null)
+        {
+            return Failed(
+                auditId,
+                $"prev_hash mismatch at audit_id {auditId}: first hashed row references an unverified predecessor after leading unhashed rows (leading chain prefix stripped).");
+        }
+
+        return null;
+    }
+
+    private AuditIntegrityReport? VerifyHashedRow(in AuditChainLink link, HashedRowContext context)
+    {
+        var matchedCurrent = context.Keys.HasCurrent
+            && HashesMatch(Mac(context.Keys.Current.Span, context.PreviousHash, link), context.EntryHash);
+        var matchedPrevious = !matchedCurrent
+            && !_seenCurrentKey
+            && context.Keys.HasPrevious
+            && HashesMatch(Mac(context.Keys.Previous.Span, context.PreviousHash, link), context.EntryHash);
+        var matchedKeyed = matchedCurrent || matchedPrevious;
+
+        if (_attestationsToConfirm.Contains(link.AuditId) && !matchedKeyed)
+        {
+            return Failed(
+                link.AuditId,
+                $"gap attestation at audit_id {link.AuditId} is not a keyed row: only the chain key holder can attest a gap.");
+        }
+
+        if (matchedKeyed)
+        {
+            _seenKeyed = true;
+            _seenCurrentKey |= matchedCurrent;
+            _attestationsToConfirm.Remove(link.AuditId);
+        }
+        else if (!TryAcceptUnkeyedRow(in link, context))
+        {
+            return HashMismatch(link.AuditId);
+        }
+
+        _expectedPreviousHash = context.EntryHash;
+        _lastHashedAuditId = link.AuditId;
+        return null;
+    }
+
+    private bool TryAcceptUnkeyedRow(in AuditChainLink link, HashedRowContext context)
+    {
+        if (!HashesMatch(Legacy(context.PreviousHash, link), context.EntryHash))
+        {
+            return false;
+        }
+
+        if (!context.Keys.HasCurrent || !_seenKeyed)
+        {
+            return true;
+        }
+
+        var candidate = FindUnkeyedGapCandidate(link.AuditId);
+        if (candidate is null)
+        {
+            return false;
+        }
+
+        if (link.AuditId == candidate.GapLastAuditId
+            && !string.Equals(context.EntryHash, candidate.GapLastEntryHash, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        _openGap = candidate;
+        _openGapRows = 1;
+        return true;
+    }
+
+    private AuditIntegrityReport? ObserveOpenUnkeyedGapRow(
+        in AuditChainLink link, string entryHash, string? previousHash)
+    {
+        var gap = _openGap!;
+        if (!string.Equals(previousHash, _expectedPreviousHash, StringComparison.Ordinal))
+        {
+            return Failed(
+                link.AuditId,
+                $"prev_hash mismatch at audit_id {link.AuditId}: chain link broken inside attested unkeyed gap.");
+        }
+
+        if (!HashesMatch(Legacy(previousHash, link), entryHash))
+        {
+            return HashMismatch(link.AuditId);
+        }
+
+        if (link.AuditId == gap.GapLastAuditId
+            && !string.Equals(entryHash, gap.GapLastEntryHash, StringComparison.Ordinal))
+        {
+            return Failed(
+                link.AuditId,
+                $"audit_id {link.AuditId} does not match the attested gap tail hash from audit_id {gap.AttestationAuditId}.");
+        }
+
+        _openGapRows++;
+        _expectedPreviousHash = entryHash;
+        _lastHashedAuditId = link.AuditId;
+        return null;
+    }
+
+    private AuditIntegrityReport? ObserveUnhashedGapRow(long auditId)
+    {
+        if (_openGap is { GapLastEntryHash: null } gap && auditId <= gap.GapLastAuditId)
         {
             _openGapRows++;
             return null;
@@ -221,9 +252,7 @@ internal sealed class AuditChainVerificationCursor
         {
             foreach (var candidate in _attestations)
             {
-                if (candidate.GapFirstAuditId == auditId
-                    && candidate.AnchorAuditId == _lastHashedAuditId
-                    && string.Equals(candidate.AnchorEntryHash, _expectedPreviousHash, StringComparison.Ordinal))
+                if (candidate.GapLastEntryHash is null && MatchesGapAnchor(candidate, auditId))
                 {
                     _openGap = candidate;
                     _openGapRows = 1;
@@ -237,6 +266,24 @@ internal sealed class AuditChainVerificationCursor
             $"entry_hash is missing at audit_id {auditId}: an unhashed row follows a hashed row.");
     }
 
+    private AuditChainGapAttestation? FindUnkeyedGapCandidate(long auditId)
+    {
+        foreach (var candidate in _attestations)
+        {
+            if (candidate.GapLastEntryHash is not null && MatchesGapAnchor(candidate, auditId))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private bool MatchesGapAnchor(AuditChainGapAttestation candidate, long auditId)
+        => candidate.GapFirstAuditId == auditId
+           && candidate.AnchorAuditId == _lastHashedAuditId
+           && string.Equals(candidate.AnchorEntryHash, _expectedPreviousHash, StringComparison.Ordinal);
+
     private AuditIntegrityReport? CloseGap(AuditChainGapAttestation gap, long auditId, string? previousHash)
     {
         if (auditId <= gap.GapLastAuditId)
@@ -246,8 +293,11 @@ internal sealed class AuditChainVerificationCursor
                 $"hashed row at audit_id {auditId} lies inside the gap attested at audit_id {gap.AttestationAuditId}.");
         }
 
+        var unkeyedTailMatches = gap.GapLastEntryHash is null
+            || string.Equals(_expectedPreviousHash, gap.GapLastEntryHash, StringComparison.Ordinal);
         if (auditId != gap.ResumeAuditId
             || _openGapRows != gap.GapRowCount
+            || !unkeyedTailMatches
             || !string.Equals(previousHash, gap.ResumePreviousHash, StringComparison.Ordinal))
         {
             return Failed(
@@ -266,56 +316,43 @@ internal sealed class AuditChainVerificationCursor
         => Failed(auditId, $"entry_hash mismatch at audit_id {auditId}: row contents were altered after write.");
 
     private AuditIntegrityReport Failed(long auditId, string reason)
+        => Incomplete(reason, auditId);
+
+    private AuditIntegrityReport Incomplete(string reason, long? firstBrokenAuditId = null)
         => new()
         {
             Verified = false,
             RowsChecked = _rowsChecked,
             UnhashedRows = _unhashedRows,
             AttestedGapRows = _attestedGapRows,
-            FirstBrokenAuditId = auditId,
+            FirstBrokenAuditId = firstBrokenAuditId,
             FailureReason = reason,
         };
 
     private static string Mac(ReadOnlySpan<byte> chainKey, string? previousHash, in AuditChainLink link)
-        => AuditEntryHasher.ComputeEntryMac(
-            chainKey,
-            new AuditEntryHashInput
-            {
-                PreviousHash = previousHash,
-                Timestamp = link.Timestamp,
-                EventType = link.EventType,
-                Actor = link.Actor,
-                ActorType = link.ActorType,
-                ResourceType = link.ResourceType,
-                ResourceId = link.ResourceId,
-                Action = link.Action,
-                Outcome = link.Outcome,
-                CorrelationId = link.CorrelationId,
-                RemoteIp = link.RemoteIp,
-                UserAgent = link.UserAgent,
-                Details = link.Details,
-                ActorAgent = link.ActorAgent,
-            });
+        => AuditEntryHasher.ComputeEntryMac(chainKey, ToHashInput(previousHash, link));
 
     private static string Legacy(string? previousHash, in AuditChainLink link)
-        => AuditEntryHasher.ComputeEntryHash(
-            new AuditEntryHashInput
-            {
-                PreviousHash = previousHash,
-                Timestamp = link.Timestamp,
-                EventType = link.EventType,
-                Actor = link.Actor,
-                ActorType = link.ActorType,
-                ResourceType = link.ResourceType,
-                ResourceId = link.ResourceId,
-                Action = link.Action,
-                Outcome = link.Outcome,
-                CorrelationId = link.CorrelationId,
-                RemoteIp = link.RemoteIp,
-                UserAgent = link.UserAgent,
-                Details = link.Details,
-                ActorAgent = link.ActorAgent,
-            });
+        => AuditEntryHasher.ComputeEntryHash(ToHashInput(previousHash, link));
+
+    private static AuditEntryHashInput ToHashInput(string? previousHash, in AuditChainLink link)
+        => new()
+        {
+            PreviousHash = previousHash,
+            Timestamp = link.Timestamp,
+            EventType = link.EventType,
+            Actor = link.Actor,
+            ActorType = link.ActorType,
+            ResourceType = link.ResourceType,
+            ResourceId = link.ResourceId,
+            Action = link.Action,
+            Outcome = link.Outcome,
+            CorrelationId = link.CorrelationId,
+            RemoteIp = link.RemoteIp,
+            UserAgent = link.UserAgent,
+            Details = link.Details,
+            ActorAgent = link.ActorAgent,
+        };
 
     private static bool HashesMatch(string computed, string stored)
         => string.Equals(computed, stored, StringComparison.Ordinal);
@@ -330,4 +367,6 @@ internal sealed class AuditChainVerificationCursor
         var trimmed = hash.Trim();
         return trimmed.Length == 0 ? null : trimmed;
     }
+
+    private readonly record struct HashedRowContext(string EntryHash, string? PreviousHash, AuditChainKeySet Keys);
 }

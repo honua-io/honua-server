@@ -101,8 +101,11 @@ internal static class ServerSurfacePlaneEndpoints
         }
 
         app.MapHealthEndpoints(surfacePlane);
-        app.MapPrometheusEndpoint(endpoint =>
-            endpoint.WithMetadata(TenantIndependentControlPlaneMetadata.Instance));
+        if (surfacePlane.IncludesAdmin)
+        {
+            app.MapPrometheusEndpoint(endpoint =>
+                endpoint.WithMetadata(TenantIndependentControlPlaneMetadata.Instance));
+        }
         app.MapCspViolationReportEndpoint();
     }
 

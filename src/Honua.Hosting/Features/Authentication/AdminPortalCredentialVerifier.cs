@@ -41,15 +41,23 @@ internal sealed class AdminPortalCredentialVerifier(
         CancellationToken cancellationToken)
     {
         var (username, password, client) = request;
-        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password) || gate?.RefusalFor(client) is not null)
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
         {
             return null;
         }
 
+        // Verify managed keys before source-IP lockout refusal so failed attempts from a shared
+        // source IP or proxy cannot lock out legitimate 256-bit API keys; unknown credentials and
+        // the break-glass admin password remain gated by the lockout below.
         var storedKey = await TryValidateStoredKeyAsync(password, cancellationToken).ConfigureAwait(false);
         if (storedKey is not null)
         {
             return CreateManagedKeyPrincipal(storedKey.Record);
+        }
+
+        if (gate?.RefusalFor(client) is not null)
+        {
+            return null;
         }
 
         // Reserved only after the managed-key lookup, so valid keys never contend for a slot.

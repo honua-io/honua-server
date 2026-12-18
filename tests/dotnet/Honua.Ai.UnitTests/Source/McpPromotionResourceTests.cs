@@ -15,6 +15,9 @@ using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -259,7 +262,7 @@ public sealed class McpPromotionResourceTests
 
         var resource = BuildDeploymentResource();
         var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
+            AdminAuthorizedHttpContext(),
             "honua://deployments/dep-1",
             CancellationToken.None);
 
@@ -283,11 +286,26 @@ public sealed class McpPromotionResourceTests
 
         var resource = BuildDeploymentResource();
         var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
+            AdminAuthorizedHttpContext(),
             "honua://deployments/missing",
             CancellationToken.None);
 
         await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
+    }
+
+    [UnitTest]
+    [Endpoint("POST /mcp resources/read honua://deployments/{deploymentId}")]
+    public async Task DeploymentResource_NonAdminCaller_ThrowsForbiddenWithoutReadingStore()
+    {
+        var resource = BuildDeploymentResource();
+        var act = async () => await resource.ReadAsync(
+            McpTestFactory.AuthenticatedHttpContext(),
+            "honua://deployments/dep-1",
+            CancellationToken.None);
+
+        var exception = await act.Should().ThrowAsync<GeoprocessingAuthorizationException>();
+        exception.Which.RequiresAuthentication.Should().BeFalse();
+        await _deployments.DidNotReceiveWithAnyArgs().GetAsync(default!, default);
     }
 
     [UnitTest]
@@ -635,6 +653,18 @@ public sealed class McpPromotionResourceTests
 
     private DeploymentResource BuildDeploymentResource()
         => new(_deployments, _jobService, NullLogger<DeploymentResource>.Instance);
+
+    private static DefaultHttpContext AdminAuthorizedHttpContext()
+        => McpTestFactory.AuthenticatedHttpContextWithServices(services =>
+        {
+            var authorization = Substitute.For<IAuthorizationService>();
+            authorization.AuthorizeAsync(
+                    Arg.Any<ClaimsPrincipal>(),
+                    Arg.Any<object?>(),
+                    Arg.Any<string>())
+                .Returns(AuthorizationResult.Success());
+            services.AddSingleton(authorization);
+        });
 
     private static PublishedServiceRecord BuildPublishedService(
         string serviceId,

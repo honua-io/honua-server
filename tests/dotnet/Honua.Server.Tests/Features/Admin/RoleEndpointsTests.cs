@@ -285,7 +285,7 @@ public class RoleEndpointsTests : IAsyncLifetime
                 new PermissionGrantRequest { Service = "*", Layer = "*", Operation = "query" },
                 new PermissionGrantRequest { Service = "__operations__", Layer = "*", Operation = "approve" },
                 new PermissionGrantRequest { Service = "operator:*", Layer = "*", Operation = "Discover" },
-                new PermissionGrantRequest { Service = "Catalog", Layer = "*", Operation = "read" },
+                new PermissionGrantRequest { Service = "operator:Catalog", Layer = "*", Operation = "read" },
                 new PermissionGrantRequest { Service = "console-access", Layer = "*", Operation = "workspace-membership" },
                 new PermissionGrantRequest { Service = "console-access", Layer = "alpha", Operation = "query" },
                 new PermissionGrantRequest { Service = $" {WebAppFixture.TestServiceId} ", Layer = "*", Operation = " READ " },

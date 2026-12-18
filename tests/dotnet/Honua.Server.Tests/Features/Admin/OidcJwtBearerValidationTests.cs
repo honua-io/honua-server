@@ -176,16 +176,14 @@ public sealed class OidcJwtBearerValidationTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/oidc/providers")]
-    public async Task AdminEndpoint_VersionOnePointZeroValidJwt_IsAccepted()
+    public async Task AdminEndpoint_VersionOnePointZeroAlias_ReturnsNotFound()
     {
         var response = await SendWithTokenAsync(
             CreateToken(),
             "/api/v1.0/admin/oidc/providers");
-        var body = await response.Content.ReadAsStringAsync();
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "every accepted spelling of API version 1.0 must reach the same explicitly tenant-independent endpoint. Body: {0}",
-            body);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "non-canonical version spellings like /api/v1.0/admin/... must not alias admin endpoints");
     }
 
     [IntegrationTest]

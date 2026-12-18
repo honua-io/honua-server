@@ -10,6 +10,7 @@ using Honua.Infrastructure.AuditLog;
 using Honua.Server.Features.Infrastructure.AuditLog;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.HealthCheck;
@@ -18,6 +19,7 @@ namespace Honua.Server.Tests.Features.HealthCheck;
 public sealed class AuditChainLinkTests
 {
     private static readonly byte[] Key = Enumerable.Repeat((byte)0x21, 32).ToArray();
+    private static readonly byte[] PreviousKey = Enumerable.Repeat((byte)0x19, 32).ToArray();
     private static readonly DateTimeOffset When = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -333,6 +335,101 @@ public sealed class AuditChainLinkTests
         snapshot.Key.ToArray().Should().Equal(Key);
     }
 
+    [Fact]
+    public void KeyRotation_PreviousKeyPrefixFollowedByCurrentKey_Verifies()
+    {
+        var oldRow = LinkWithKey(1, "auth.failure", previous: null, PreviousKey);
+        var rotatedRow = LinkWithKey(2, "auth.token.issue", previous: oldRow.EntryHash, Key);
+
+        var report = Walk(new AuditChainKeySet(Key, PreviousKey), [], [oldRow, rotatedRow]);
+
+        report.Verified.Should().BeTrue(report.FailureReason);
+        report.RowsChecked.Should().Be(2);
+    }
+
+    [Fact]
+    public void KeyRotation_RevertingToPreviousKeyAfterCurrentKey_DoesNotVerify()
+    {
+        var oldRow = LinkWithKey(1, "auth.failure", previous: null, PreviousKey);
+        var rotatedRow = LinkWithKey(2, "auth.token.issue", previous: oldRow.EntryHash, Key);
+        var revertedRow = LinkWithKey(3, "auth.failure", previous: rotatedRow.EntryHash, PreviousKey);
+
+        var report = Walk(new AuditChainKeySet(Key, PreviousKey), [], [oldRow, rotatedRow, revertedRow]);
+
+        report.Verified.Should().BeFalse();
+        report.FirstBrokenAuditId.Should().Be(3);
+    }
+
+    [Fact]
+    public void KeyRotation_PreviousKeyWithoutCurrentKey_ThrowsOnSnapshot()
+    {
+        var act = () => new AuditChainKeySnapshot(null, Convert.ToBase64String(PreviousKey));
+        act.Should().Throw<InvalidOperationException>().WithMessage("*PreviousKey*");
+    }
+
+    [Fact]
+    public void UnkeyedRunAfterKeyedRow_WithAttestation_VerifiesAndRejectsTampering()
+    {
+        var first = Link(1, "auth.failure", previous: null, keyed: true);
+        var anchor = Link(2, "auth.token.issue", previous: first.EntryHash, keyed: true);
+        var unkeyed1 = Link(3, "auth.failure", previous: anchor.EntryHash, keyed: false);
+        var unkeyed2 = Link(4, "auth.failure", previous: unkeyed1.EntryHash, keyed: false);
+        var resume = Link(5, "auth.token.issue", previous: unkeyed2.EntryHash, keyed: true);
+        var gap = new AuditChainGapAttestation
+        {
+            AttestationAuditId = 6,
+            AnchorAuditId = 2,
+            AnchorEntryHash = anchor.EntryHash!,
+            GapFirstAuditId = 3,
+            GapLastAuditId = 4,
+            GapRowCount = 2,
+            GapLastEntryHash = unkeyed2.EntryHash!,
+            ResumeAuditId = 5,
+            ResumePreviousHash = unkeyed2.EntryHash!,
+            Reason = "restored host started without audit chain key",
+        };
+        var attestation = AttestationRow(gap, previous: resume.EntryHash, keyed: true);
+
+        Walk(Key, [first, anchor, unkeyed1, unkeyed2, resume]).Verified.Should().BeFalse();
+
+        var verified = Walk(Key, [gap], [first, anchor, unkeyed1, unkeyed2, resume, attestation]);
+        verified.Verified.Should().BeTrue(verified.FailureReason);
+        verified.AttestedGapRows.Should().Be(2);
+
+        var tampered = unkeyed1 with { Action = "forged" };
+        Walk(Key, [gap], [first, anchor, tampered, unkeyed2, resume, attestation]).Verified.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("Production", true)]
+    [InlineData("Staging", true)]
+    [InlineData("Development", false)]
+    [InlineData("Test", false)]
+    public async Task StartupCheck_MissingKeyWhenKeyedRowsExist_RefusesOutsideDevAndTest(
+        string environmentName,
+        bool shouldRefuse)
+    {
+        var probe = Substitute.For<IAuditChainKeyStateProbe>();
+        probe.HasKeyedRowsAsync(Arg.Any<CancellationToken>()).Returns(true);
+        var env = Substitute.For<IHostEnvironment>();
+        env.EnvironmentName.Returns(environmentName);
+        using var provider = new ServiceCollection().AddScoped(_ => probe).BuildServiceProvider();
+        var check = new AuditChainKeyStartupCheck(
+            new AuditChainKeySnapshot(null),
+            env,
+            provider.GetRequiredService<IServiceScopeFactory>());
+
+        var act = () => check.StartAsync(CancellationToken.None);
+        if (shouldRefuse)
+        {
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*keyed rows*");
+        }
+        else
+        {
+            await act.Should().NotThrowAsync();
+        }
+    }
+
     private static AuditIntegrityReport Walk(ReadOnlyMemory<byte> chainKey, params AuditChainLink[] rows)
         => Walk(chainKey, [], rows);
 
@@ -340,9 +437,15 @@ public sealed class AuditChainLinkTests
         ReadOnlyMemory<byte> chainKey,
         IReadOnlyList<AuditChainGapAttestation> attestations,
         AuditChainLink[] rows)
+        => Walk(new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty), attestations, rows);
+
+    private static AuditIntegrityReport Walk(
+        AuditChainKeySet keys,
+        IReadOnlyList<AuditChainGapAttestation> attestations,
+        AuditChainLink[] rows)
     {
         var cursor = new AuditChainVerificationCursor(attestations);
-        foreach (var failed in rows.Select(row => cursor.Observe(row, chainKey)))
+        foreach (var failed in rows.Select(row => cursor.Observe(row, keys)))
         {
             if (failed is not null)
             {
@@ -350,7 +453,19 @@ public sealed class AuditChainLinkTests
             }
         }
 
-        return cursor.Complete(chainKey);
+        return cursor.Complete(keys);
+    }
+
+    private static AuditChainLink LinkWithKey(long id, string action, string? previous, byte[] key)
+    {
+        var bare = Link(id, action, previous, keyed: false);
+        return bare with
+        {
+            EntryHash = AuditEntryHasher.ComputeEntryMac(
+                key, bare.PreviousHash, bare.Timestamp, bare.EventType, bare.Actor, bare.ActorType,
+                bare.ResourceType, bare.ResourceId, bare.Action, bare.Outcome, bare.CorrelationId,
+                bare.RemoteIp, bare.UserAgent, bare.Details),
+        };
     }
 
     private static AuditChainLink AttestationRow(AuditChainGapAttestation gap, string? previous, bool keyed)

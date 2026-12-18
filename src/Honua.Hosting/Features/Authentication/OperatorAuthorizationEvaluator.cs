@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Security.Claims;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
@@ -186,16 +187,36 @@ internal sealed class OperatorAuthorizationEvaluator(
         return string.Equals(grant.Layer, request.ResourceId, StringComparison.Ordinal);
     }
 
+    internal const string OperatorServicePrefix = "operator:";
     internal const string OperatorWildcardService = "operator:*";
+
+    private static readonly FrozenDictionary<string, OperatorResourceType> ResourceTypesByService =
+        Enum.GetValues<OperatorResourceType>()
+            .ToFrozenDictionary(
+                static resourceType => OperatorServicePrefix + resourceType,
+                static resourceType => resourceType,
+                StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenDictionary<string, OperatorOperation> OperationsByName =
+        Enum.GetValues<OperatorOperation>()
+            .ToFrozenDictionary(
+                static operation => operation.ToString(),
+                static operation => operation,
+                StringComparer.OrdinalIgnoreCase);
+
+    internal static IEnumerable<string> ReservedOperatorServices
+        => ResourceTypesByService.Keys.Append(OperatorWildcardService);
 
     private bool IsResourceTypeMatch(string service, OperatorResourceType requested)
     {
-        // Data-plane wildcard grants ("*", e.g. viewer's (*,*,read)) never authorize
-        // operator resources; only explicit operator grants or the explicit operator:* wildcard match.
+        // Operator grants live strictly under the "operator:" namespace ("operator:*" or
+        // "operator:<ResourceType>"). Exact dictionary lookup rejects numeric strings, comma
+        // flags, wildcard data grants ("*"), and data-plane service names that happen to match
+        // an OperatorResourceType enum member (such as "job", "process", or "catalog").
         if (string.Equals(service, OperatorWildcardService, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        if (!Enum.TryParse<OperatorResourceType>(service, ignoreCase: true, out var parsed))
+        if (!ResourceTypesByService.TryGetValue(service, out var parsed))
         {
             OperatorAuthorizationLog.UnrecognizedResourceType(logger, service);
             return false;
@@ -209,7 +230,7 @@ internal sealed class OperatorAuthorizationEvaluator(
         if (operation.Length == 1 && operation[0] == '*')
             return true;
 
-        return Enum.TryParse<OperatorOperation>(operation, ignoreCase: true, out var parsed)
+        return OperationsByName.TryGetValue(operation, out var parsed)
             && parsed == requested;
     }
 

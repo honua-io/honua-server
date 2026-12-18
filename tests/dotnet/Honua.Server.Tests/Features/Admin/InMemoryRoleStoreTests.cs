@@ -111,4 +111,18 @@ public sealed class InMemoryRoleStoreTests
         await recreate.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*already exists*");
     }
+
+    [Fact]
+    public async Task BuiltInViewerRole_MatchesPostgresQueryAndMetadataGrants()
+    {
+        var store = new InMemoryRoleStore();
+        var effective = await store.GetEffectivePermissionsAsync("viewer-1", ["viewer"]);
+
+        effective.Permissions.Select(static p => (p.Service, p.Layer, p.Operation))
+            .Should().BeEquivalentTo(new[]
+            {
+                ("*", "*", "query"),
+                ("*", "*", "metadata"),
+            });
+    }
 }

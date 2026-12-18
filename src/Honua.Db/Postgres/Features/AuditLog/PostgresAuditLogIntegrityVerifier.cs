@@ -13,23 +13,30 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
 {
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _table;
-    private readonly byte[] _chainKey;
+    private readonly AuditChainKeySet _keys;
 
     public PostgresAuditLogIntegrityVerifier(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string? schemaName = null,
         ReadOnlyMemory<byte> chainKey = default)
+        : this(connectionProvider, schemaName, new AuditChainKeySet(chainKey.ToArray(), ReadOnlyMemory<byte>.Empty))
+    {
+    }
+
+    public PostgresAuditLogIntegrityVerifier(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        string? schemaName,
+        AuditChainKeySet keys)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
-        _chainKey = chainKey.ToArray();
+        _keys = new AuditChainKeySet(keys.Current.ToArray(), keys.Previous.ToArray());
     }
 
     public async Task<AuditIntegrityReport> VerifyAsync(CancellationToken cancellationToken = default)
     {
         var sql = $"""
-            SELECT audit_id, timestamp, event_type, actor, actor_type, resource_type, resource_id,
-                   action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash, actor_agent
+            SELECT {PostgresAuditLinkReader.LinkSelectColumns}
             FROM {_table}
             ORDER BY audit_id ASC
             """;
@@ -44,34 +51,15 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
 
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var link = new AuditChainLink
-            {
-                AuditId = reader.GetInt64(0),
-                Timestamp = reader.GetFieldValue<DateTimeOffset>(1),
-                EventType = ParseEnum(reader.GetString(2), AuditEventType.AdminAction),
-                Actor = reader.GetString(3),
-                ActorType = ParseEnum(reader.GetString(4), AuditActorType.Anonymous),
-                ResourceType = reader.GetString(5),
-                ResourceId = reader.IsDBNull(6) ? null : reader.GetString(6),
-                Action = reader.GetString(7),
-                Outcome = ParseEnum(reader.GetString(8), AuditOutcome.Failure),
-                CorrelationId = reader.GetString(9),
-                RemoteIp = reader.IsDBNull(10) ? null : reader.GetString(10),
-                UserAgent = reader.IsDBNull(11) ? null : reader.GetString(11),
-                Details = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
-                PreviousHash = reader.IsDBNull(13) ? null : reader.GetString(13),
-                EntryHash = reader.IsDBNull(14) ? null : reader.GetString(14),
-                ActorAgent = reader.IsDBNull(15) ? null : reader.GetString(15),
-            };
-
-            var failure = cursor.Observe(link, _chainKey);
+            var link = PostgresAuditLinkReader.ReadLink(reader);
+            var failure = cursor.Observe(in link, _keys);
             if (failure is not null)
             {
                 return failure;
             }
         }
 
-        return cursor.Complete(_chainKey);
+        return cursor.Complete(_keys);
     }
 
     // Gap attestations are read before the walk because they follow the gap they
@@ -105,7 +93,4 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
 
         return attestations;
     }
-
-    private static TEnum ParseEnum<TEnum>(string value, TEnum fallback) where TEnum : struct
-        => Enum.TryParse<TEnum>(value, ignoreCase: false, out var parsed) ? parsed : fallback;
 }

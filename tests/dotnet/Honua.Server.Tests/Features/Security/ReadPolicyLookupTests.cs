@@ -57,14 +57,18 @@ public sealed partial class ReadPolicyLookupTests
         await AssertFieldsAsync(["initial"]);
         graph.Calls.Should().Be(1, "both sources reuse the authorized resource snapshot");
         await AddPoliciesAsync("alpha", "*", "new_policy");
-        await AddPoliciesAsync("alpha", "other", "other_principal");
         await AssertFieldsAsync(["initial", "new_policy"]);
+        await AddPoliciesAsync("alpha", "other", "other_principal");
+        // Named-role policy now exists for "other": unmatched non-admin callers fail closed even with role='*' present.
+        (await masks.ResolveAsync(resource)).Should().BeEquivalentTo("initial", "new_policy", "other_principal");
+        (await rls.ResolveAsync(resource))!.Sql.Should().Be("FALSE");
         context.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Role, "other"), new Claim("region", "east")], "Test"));
         await AssertFieldsAsync(["initial", "new_policy", "other_principal"]);
-        // Even anonymous requests must still see role-wildcard policies.
+        // Anonymous callers without a matching named role also fail closed when named-role policies exist.
         context.User = new ClaimsPrincipal(new ClaimsIdentity());
-        await AssertFieldsAsync(["initial", "new_policy"]);
+        (await masks.ResolveAsync(resource)).Should().BeEquivalentTo("initial", "new_policy", "other_principal");
+        (await rls.ResolveAsync(resource))!.Sql.Should().Be("FALSE");
         graph.Calls.Should().Be(1);
 
         // Equal IDs are insufficient: a different canonical object must resolve
@@ -292,6 +296,94 @@ public sealed partial class ReadPolicyLookupTests
         accessor.HttpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "admin")], "Test"))
+        };
+        (await rls.ResolveAsync(resource)).Should().BeNull();
+        (await masks.ResolveAsync(resource)).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("anonymous")]
+    [InlineData("scoped-api-key")]
+    [InlineData("unmapped-role")]
+    public async Task ResolveAsync_WildcardRoleAndNamedRolePolicies_DoesNotDisableFailClosedForUnmatchedCaller(string callerKind)
+    {
+        var resource = CreateParcelsResource();
+        var graph = CreateGraph(resource, 1);
+        var rlsStore = new InMemoryRlsPolicyStore();
+        var maskStore = new InMemoryFieldMaskPolicyStore();
+        await SeedFieldCrewPoliciesAsync(rlsStore, maskStore);
+        await rlsStore.CreatePolicyAsync(new RlsPolicy
+        {
+            Role = "*", Service = "alpha", Layer = "parcels", Attribute = "tenant_id", ClaimType = "tenant_id"
+        });
+        await maskStore.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Role = "*", Service = "alpha", Layer = "parcels", Attribute = "internal_notes"
+        });
+
+        var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = CreateUnmatchedPrincipal(callerKind) } };
+        var options = Options.Create(new RbacOptions());
+        var rls = new RowLevelSecurityFilterSource(accessor, rlsStore, graph, Substitute.For<IFilterExpressionService>(), options, NullLogger<RowLevelSecurityFilterSource>.Instance);
+        var masks = new FieldMaskSource(accessor, maskStore, graph, options, NullLogger<FieldMaskSource>.Instance);
+
+        (await rls.ResolveAsync(resource))!.Sql.Should().Be("FALSE");
+        (await masks.ResolveAsync(resource)).Should().BeEquivalentTo("internal_notes", "owner_ssn");
+    }
+
+    [UnitTest]
+    public async Task ResolveAsync_PrincipalLessBackgroundRead_FailsClosedWhenLayerHasPoliciesAndAllowsPolicyFreeLayer()
+    {
+        var resource = CreateParcelsResource();
+        var graph = CreateGraph(resource, 1);
+        var rlsStore = new InMemoryRlsPolicyStore();
+        var maskStore = new InMemoryFieldMaskPolicyStore();
+        var accessor = new HttpContextAccessor { HttpContext = null };
+        var options = Options.Create(new RbacOptions());
+        var rls = new RowLevelSecurityFilterSource(accessor, rlsStore, graph, Substitute.For<IFilterExpressionService>(), options, NullLogger<RowLevelSecurityFilterSource>.Instance);
+        var masks = new FieldMaskSource(accessor, maskStore, graph, options, NullLogger<FieldMaskSource>.Instance);
+
+        (await rls.ResolveAsync(resource)).Should().BeNull();
+        (await masks.ResolveAsync(resource)).Should().BeEmpty();
+
+        await SeedFieldCrewPoliciesAsync(rlsStore, maskStore);
+
+        (await rls.ResolveAsync(resource))!.Sql.Should().Be("FALSE");
+        (await masks.ResolveAsync(resource)).Should().BeEquivalentTo("owner_ssn");
+    }
+
+    [UnitTest]
+    public async Task ResolveAsync_UnrestrictedReadRoleAndGlobalNamedRolePolicy_PreserveNonAdminAccessWithoutAdmin()
+    {
+        var resource = CreateParcelsResource();
+        var graph = CreateGraph(resource, 1);
+        var rlsStore = new InMemoryRlsPolicyStore();
+        var maskStore = new InMemoryFieldMaskPolicyStore();
+        // Global (service='*', layer='*') policy for contractor must not deny unrelated non-admin roles.
+        await rlsStore.CreatePolicyAsync(new RlsPolicy
+        {
+            Role = "contractor", Service = "*", Layer = "*", Attribute = "region", ClaimType = "region"
+        });
+        await maskStore.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Role = "contractor", Service = "*", Layer = "*", Attribute = "contractor_only_mask"
+        });
+
+        var options = Options.Create(new RbacOptions { UnrestrictedReadRoles = ["auditor"] });
+        var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = CreateUnmatchedPrincipal("unmapped-role") } };
+        var rls = new RowLevelSecurityFilterSource(accessor, rlsStore, graph, Substitute.For<IFilterExpressionService>(), options, NullLogger<RowLevelSecurityFilterSource>.Instance);
+        var masks = new FieldMaskSource(accessor, maskStore, graph, options, NullLogger<FieldMaskSource>.Instance);
+
+        (await rls.ResolveAsync(resource)).Should().BeNull();
+        (await masks.ResolveAsync(resource)).Should().BeEmpty();
+
+        // Layer-specific policy for field-crew denies unmatched analyst, but grants configured UnrestrictedReadRoles ("auditor") access.
+        await SeedFieldCrewPoliciesAsync(rlsStore, maskStore);
+        (await rls.ResolveAsync(resource))!.Sql.Should().Be("FALSE");
+        (await masks.ResolveAsync(resource)).Should().BeEquivalentTo("owner_ssn");
+
+        accessor.HttpContext = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, "auditor")], "Test"))
         };
         (await rls.ResolveAsync(resource)).Should().BeNull();
         (await masks.ResolveAsync(resource)).Should().BeEmpty();

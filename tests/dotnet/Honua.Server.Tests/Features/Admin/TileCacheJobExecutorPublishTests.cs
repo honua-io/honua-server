@@ -602,8 +602,8 @@ public sealed partial class TileCacheJobExecutorPublishTests
                 .ExecuteAsync(claimed, PublishingContext(), CancellationToken.None);
         }
 
-        inProcessReads.Should().Equal(0);
-        predicatesPerTile.Should().Equal(inProcessReads, "a scheduled seed fills the shared cache with the same rows the in-process path did");
+        inProcessReads.Should().Equal(1);
+        predicatesPerTile.Should().Equal(inProcessReads, "a scheduled seed enforces the same fail-closed policy as the in-process path");
         (await progressStore.GetProgressAsync<TileOperationProgress>(jobId))!.SuccessfulTiles.Should().Be(1);
     }
 

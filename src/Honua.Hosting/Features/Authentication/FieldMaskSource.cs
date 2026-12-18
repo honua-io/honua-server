@@ -57,15 +57,22 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        if (ResolveCaller() is not { } caller || string.IsNullOrWhiteSpace(resource.Metadata.Name))
+        var layerName = resource.Metadata.Name;
+        if (string.IsNullOrWhiteSpace(layerName))
         {
             return ImmutableArray<string>.Empty;
         }
 
-        var (principal, roles) = caller;
-        var layerName = resource.Metadata.Name;
+        var caller = ResolveCaller();
         var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
+        if (caller is null)
+        {
+            return await ResolvePrincipalLessMasksAsync(resource, lookupServices, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var (principal, roles) = caller.Value;
         if (roles.Count == 0 && _policyStore is ILayerFieldMaskPolicyLookup layerLookup)
         {
             var policies = await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
@@ -73,23 +80,58 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
             return ResolveRolelessMasks(resource, principal, policies);
         }
 
+        return await ResolveRoleMasksAsync(
+            resource,
+            new RoleMaskLookup(principal, roles, lookupServices),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ImmutableArray<string>> ResolvePrincipalLessMasksAsync(
+        MetadataV2Object resource,
+        HashSet<string> lookupServices,
+        CancellationToken cancellationToken)
+    {
+        // Principal-less background reads apply the union of scoped layer masks so masked fields
+        // are never baked into shared caches or artifacts; policy-free layers remain unaffected.
+        var layerPolicies = await GetLayerPoliciesAsync(lookupServices, resource.Metadata.Name, cancellationToken)
+            .ConfigureAwait(false);
+        var backgroundMasks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddPolicyAttributes(backgroundMasks, layerPolicies.Where(static policy =>
+            ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer)));
+        return ValidateMasks(resource, backgroundMasks);
+    }
+
+    private async Task<ImmutableArray<string>> ResolveRoleMasksAsync(
+        MetadataV2Object resource,
+        RoleMaskLookup lookup,
+        CancellationToken cancellationToken)
+    {
+        var layerName = resource.Metadata.Name;
         var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var service in lookupServices)
+        var hasMatchedNamedRole = false;
+        foreach (var service in lookup.Services)
         {
-            var policies = await _policyStore.GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
+            var policies = await _policyStore.GetEffectivePoliciesAsync(lookup.Roles, service, layerName, cancellationToken)
                 .ConfigureAwait(false);
             AddPolicyAttributes(maskedFields, policies);
+            hasMatchedNamedRole |= ReadPolicyScopeRules.HasNamedRoleMatch(policies);
         }
 
-        if (maskedFields.Count == 0 && !IsFullAdmin(principal))
+        if (!hasMatchedNamedRole && !IsExemptFromUnmatchedFallback(lookup.Principal, lookup.Roles))
         {
-            var fallback = await GetLayerPoliciesAsync(lookupServices, layerName, cancellationToken)
+            var fallback = await GetLayerPoliciesAsync(lookup.Services, layerName, cancellationToken)
                 .ConfigureAwait(false);
-            AddPolicyAttributes(maskedFields, fallback);
+            AddPolicyAttributes(maskedFields, fallback.Where(static policy =>
+                ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer)));
         }
 
         return ValidateMasks(resource, maskedFields);
     }
+
+    private readonly record struct RoleMaskLookup(
+        ClaimsPrincipal Principal,
+        List<string> Roles,
+        HashSet<string> Services);
 
     public async Task<RegisteredLayerMasks?> TryResolveRegisteredMasksAsync(
         MetadataV2Object resource,
@@ -121,10 +163,11 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
         IReadOnlyList<FieldMaskPolicy> policies)
     {
         var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        AddPolicyAttributes(fields, policies.Where(static policy => policy.Role == "*"));
-        if (fields.Count == 0 && !IsFullAdmin(principal))
+        AddPolicyAttributes(fields, policies.Where(static policy => ReadPolicyScopeRules.IsWildcardRole(policy.Role)));
+        if (!IsFullAdmin(principal))
         {
-            AddPolicyAttributes(fields, policies);
+            AddPolicyAttributes(fields, policies.Where(static policy =>
+                ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer)));
         }
 
         return ValidateMasks(resource, fields);
@@ -165,6 +208,9 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
             }
         }
     }
+
+    private bool IsExemptFromUnmatchedFallback(ClaimsPrincipal principal, IReadOnlyList<string> roles)
+        => IsFullAdmin(principal) || ReadPolicyScopeRules.HasUnrestrictedReadRole(roles, _rbacOptions);
 
     private bool IsFullAdmin(ClaimsPrincipal principal)
         => ServiceDataEditorAuthorization.IsFullAdmin(

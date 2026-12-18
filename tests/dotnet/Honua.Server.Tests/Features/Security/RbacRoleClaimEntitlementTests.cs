@@ -266,7 +266,7 @@ public sealed class RbacRoleClaimEntitlementTests
                 Permissions = roles.Contains(MappedRole, StringComparer.OrdinalIgnoreCase)
                     ?
                     [
-                        new PermissionGrant { Service = "process", Layer = "*", Operation = "execute" },
+                        new PermissionGrant { Service = "operator:process", Layer = "*", Operation = "execute" },
                         new PermissionGrant { Service = "alpha", Layer = "*", Operation = "query" },
                     ]
                     : [],
