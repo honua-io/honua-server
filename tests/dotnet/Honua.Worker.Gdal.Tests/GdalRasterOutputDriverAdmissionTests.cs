@@ -29,7 +29,7 @@ public sealed class GdalRasterOutputDriverAdmissionTests
         target.Driver.Should().Be("PNG");
         GdalRuntimeHardening.EffectiveSkipDrivers(hardening).Should().NotContain("PNG");
         GdalRuntimeHardening.BuildEnvironment(hardening, inputReferencesRemoteVsi: false)["GDAL_SKIP"]
-            .Split(' ')
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Should().NotContain("PNG");
     }
 
@@ -47,8 +47,9 @@ public sealed class GdalRasterOutputDriverAdmissionTests
         admitted.Should().BeFalse();
         error.Should().Contain("GTiff");
         error.Should().Contain($"{GdalHardeningOptions.SectionName}:SkipDrivers");
-        var skip = string.Join(' ', GdalRuntimeHardening.EffectiveSkipDrivers(hardening));
-        skip.Should().Be("GTiff");
+        var skip = GdalRegisteredDriverCatalog.FormatSkipEnvironmentValue(
+            GdalRuntimeHardening.EffectiveSkipDrivers(hardening));
+        skip.Split(',', StringSplitOptions.RemoveEmptyEntries).Should().Contain("GTiff");
         skip.Should().Be(GdalRuntimeHardening.BuildEnvironment(hardening, inputReferencesRemoteVsi: false)["GDAL_SKIP"]);
     }
 
@@ -149,8 +150,8 @@ public sealed class GdalRasterOutputDriverAdmissionTests
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             (result.ErrorMessage ?? string.Empty).Should().NotContain("SkipDrivers");
-            runner.Invocations.Should().ContainSingle();
-            runner.Invocations.Single().Arguments.Should().ContainInOrder("-of", "PNG");
+            runner.Invocations.Should().ContainSingle(i => i.Tool == "gdal_translate");
+            runner.Invocations.Single(i => i.Tool == "gdal_translate").Arguments.Should().ContainInOrder("-of", "PNG");
         }
         finally
         {

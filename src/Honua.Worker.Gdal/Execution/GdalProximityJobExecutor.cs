@@ -122,9 +122,11 @@ internal sealed partial class GdalProximityJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var probe = await new RasterProbeSession(runner, workspace, opts)
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+                return probe.Failure!;
             }
 
             if (isAllocation)
@@ -159,6 +161,7 @@ internal sealed partial class GdalProximityJobExecutor(
                 cancellationToken.ThrowIfCancellationRequested();
                 await context.ReportProgressAsync(40, "Running euclidean allocation", cancellationToken).ConfigureAwait(false);
 
+                using var allocScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
                 return await GdalToolExecution.RunAndPublishAsync(
                     runner, context, opts, logger, job.OperationId,
                     "python3", allocArgs, workspace, outputPath,
@@ -173,6 +176,7 @@ internal sealed partial class GdalProximityJobExecutor(
             var args = new List<string>
             {
                 distanceScriptPath,
+                "--allowed-drivers", GdalRasterDriverAllowlist.FormatAllowedDriversOption(opts),
                 "-of", "GTiff",
                 "-ot", "Float32",
                 "-distunits", distUnits,
@@ -198,6 +202,7 @@ internal sealed partial class GdalProximityJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_proximity", cancellationToken).ConfigureAwait(false);
 
+            using var distScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "python3", args, workspace, outputPath,

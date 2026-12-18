@@ -142,7 +142,13 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
                 // Second segment is a generated relative literal (a loop counter, never
                 // user input), so it can never be rooted and silently discard workspace.
                 var inputPath = Path.Join(workspace, $"input{i.ToString(CultureInfo.InvariantCulture)}.tif");
-                await File.WriteAllBytesAsync(inputPath, sources[i], cancellationToken).ConfigureAwait(false);
+                var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid mosaic inputs" }
+                    .StageAndVerifyAsync(sources[i], inputPath, cancellationToken).ConfigureAwait(false);
+                if (!inputProbe.IsAdmitted)
+                {
+                    return inputProbe.Failure!;
+                }
+
                 inputPaths.Add(inputPath);
             }
 
@@ -183,6 +189,7 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
                 result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalwarp", args, opts, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

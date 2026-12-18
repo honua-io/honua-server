@@ -61,6 +61,11 @@ public sealed class GdalRasterResampleWave4Tests
         var materialized = false;
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             tool.Should().Be("gdalwarp");
             if (IsVrtProbe(args))
             {
@@ -105,8 +110,13 @@ public sealed class GdalRasterResampleWave4Tests
     public async Task Resample_MultiGcpGeoTiffWithTinyPixelScale_StillProbesVrtAndRejectsOversizedOutput()
     {
         var materialized = false;
-        var runner = new FakeGdalCommandRunner((_, args, _) =>
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             if (IsVrtProbe(args))
             {
                 File.WriteAllText(
@@ -150,8 +160,13 @@ public sealed class GdalRasterResampleWave4Tests
     public async Task Resample_AllowedNonTiffFormatWithoutManagedDimensions_ProbesVrtBeforeMaterialization()
     {
         var materialized = false;
-        var runner = new FakeGdalCommandRunner((_, args, _) =>
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"driverShortName":"JP2OpenJPEG","size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""" };
+            }
+
             if (IsVrtProbe(args))
             {
                 File.WriteAllText(

@@ -158,11 +158,18 @@ internal static class GdalWorkerServiceCollectionExtensions
         // driver (the documented way to actually open a bomb-capable format alongside an
         // AllowedRasterInputFormats opt-in). Replace with the configured set when present.
         services.PostConfigure<GdalHardeningOptions>(options =>
+        {
+            ReplaceListWhenConfigured(
+                configuration
+                    .GetSection(GdalHardeningOptions.SectionName)
+                    .GetSection(nameof(GdalHardeningOptions.AllowedDrivers)),
+                options.AllowedDrivers);
             ReplaceListWhenConfigured(
                 configuration
                     .GetSection(GdalHardeningOptions.SectionName)
                     .GetSection(nameof(GdalHardeningOptions.SkipDrivers)),
-                options.SkipDrivers));
+                options.SkipDrivers);
+        });
 
         // Registered raster references carry only the logical bucket/key identity.
         // Project the execution-owned S3 endpoint configuration into the worker so

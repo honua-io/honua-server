@@ -87,9 +87,11 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid raster-format inputs" }
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
+            if (!inputProbe.IsAdmitted)
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+                return inputProbe.Failure!;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -120,6 +122,7 @@ internal sealed partial class GdalRasterFormatConvertJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, format.Driver);
                 result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdal_translate", args, opts, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

@@ -45,7 +45,7 @@ public sealed class GdalRasterResampleExecutorTests
             context.Artifacts.Should().ContainSingle();
             context.Artifacts[0].Should().StartWith("data:image/tiff");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "gdalwarp");
             invocation.Tool.Should().Be("gdalwarp");
             invocation.Arguments.Should().ContainInOrder("-tr", "30", "30");
             invocation.Arguments.Should().ContainInOrder("-r", "bilinear");
@@ -73,7 +73,7 @@ public sealed class GdalRasterResampleExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
             args.Should().ContainInOrder("-tr", "30", "20");
             args.Should().ContainInOrder("-r", "near");
         }
@@ -134,7 +134,7 @@ public sealed class GdalRasterResampleExecutorTests
     [UnitTest]
     public async Task Resample_ToolFailure_IsReportedAsJobFailure()
     {
-        var runner = FakeGdalCommandRunner.Failing(2, "ERROR: warp failed");
+        var runner = FakeGdalCommandRunner.FailingAfterProbe(2, "ERROR: warp failed");
         var executor = NewExecutor(runner, out var scratch);
         try
         {
@@ -264,7 +264,7 @@ public sealed class GdalRasterResampleExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Single().Arguments.Should().ContainInOrder("-tr", "30", "30");
+            runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments.Should().ContainInOrder("-tr", "30", "30");
         }
         finally
         {

@@ -50,7 +50,7 @@ public sealed class GdalRasterConversionExecutorTests
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/tiff");
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "gdal_translate");
             invocation.Tool.Should().Be("gdal_translate");
             invocation.Arguments.Should().ContainInOrder("-of", "GTiff");
         }
@@ -77,7 +77,7 @@ public sealed class GdalRasterConversionExecutorTests
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/png");
-            runner.Invocations.Single().Arguments.Should().ContainInOrder("-of", "PNG");
+            runner.Invocations.Single(i => i.Tool == "gdal_translate").Arguments.Should().ContainInOrder("-of", "PNG");
         }
         finally
         {
@@ -101,7 +101,7 @@ public sealed class GdalRasterConversionExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Single().Arguments.Should().ContainInOrder("-co", "COMPRESS=DEFLATE");
+            runner.Invocations.Single(i => i.Tool == "gdal_translate").Arguments.Should().ContainInOrder("-co", "COMPRESS=DEFLATE");
         }
         finally
         {
@@ -176,7 +176,7 @@ public sealed class GdalRasterConversionExecutorTests
                 var result = await executor.ExecuteAsync(job, context, default);
 
                 result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-                runner.Invocations.Single().Arguments.Should().ContainInOrder("-of", driver);
+                runner.Invocations.Single(i => i.Tool == "gdal_translate").Arguments.Should().ContainInOrder("-of", driver);
                 context.Artifacts.Single().Should().StartWith(contentType);
             }
             finally
@@ -212,7 +212,7 @@ public sealed class GdalRasterConversionExecutorTests
     [UnitTest]
     public async Task RasterFormat_GdalFailure_SurfacesAsJobFailure()
     {
-        var executor = NewFormatExecutor(FakeGdalCommandRunner.Failing(1, "translate boom"), out var scratch);
+        var executor = NewFormatExecutor(FakeGdalCommandRunner.FailingAfterProbe(1, "translate boom"), out var scratch);
         try
         {
             var job = GdalJobFactory.Job(
@@ -248,7 +248,7 @@ public sealed class GdalRasterConversionExecutorTests
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/tiff");
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
             args.Should().ContainInOrder("-t_srs", "EPSG:3857");
         }
         finally

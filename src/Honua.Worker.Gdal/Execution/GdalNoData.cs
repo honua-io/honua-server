@@ -34,51 +34,6 @@ internal static class GdalNoData
         return true;
     }
 
-    public static async Task<double?> TryReadSourceNoDataAsync(
-        IGdalCommandRunner runner,
-        string inputPath,
-        string workspace,
-        TimeSpan toolTimeout,
-        CancellationToken cancellationToken,
-        string? expectedETag = null,
-        GdalWorkerOptions? options = null)
-    {
-        var json = await TryReadSourceInfoJsonAsync(
-            runner, inputPath, workspace, toolTimeout, cancellationToken, expectedETag, options).ConfigureAwait(false);
-        return json is null ? null : ParseBandNoData(json);
-    }
-
-    public static async Task<string?> TryReadSourceInfoJsonAsync(
-        IGdalCommandRunner runner,
-        string inputPath,
-        string workspace,
-        TimeSpan toolTimeout,
-        CancellationToken cancellationToken,
-        string? expectedETag = null,
-        GdalWorkerOptions? options = null)
-    {
-        using var timeoutCts = new CancellationTokenSource(toolTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
-        GdalCommandResult result;
-        try
-        {
-            var args = new List<string> { "-json" };
-            GdalRasterInput.AddReadPin(args, expectedETag);
-            args.Add(inputPath);
-            IReadOnlyList<string> commandArgs = options is null
-                ? args
-                : GdalRasterDriverAllowlist.Prefix("gdalinfo", args, options);
-            result = await runner.RunAsync("gdalinfo", commandArgs, workspace, linked.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
-
-        return result.Succeeded ? result.StandardOutput : null;
-    }
-
     internal static double? ParseBandNoData(string gdalinfoJson)
     {
         if (string.IsNullOrWhiteSpace(gdalinfoJson))

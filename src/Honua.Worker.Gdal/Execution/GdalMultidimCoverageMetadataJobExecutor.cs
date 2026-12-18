@@ -113,6 +113,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         try
         {
             using var sourceScope = GdalRemoteInputScope.Trust(vsiPath);
+            using var driverScope = GdalDriverAllowlistScope.AllowMultidim();
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdalmdiminfo", cancellationToken).ConfigureAwait(false);
 

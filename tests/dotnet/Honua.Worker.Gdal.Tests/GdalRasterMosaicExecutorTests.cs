@@ -50,7 +50,7 @@ public sealed class GdalRasterMosaicExecutorTests
             context.Artifacts.Should().ContainSingle();
             context.Artifacts[0].Should().StartWith("data:image/tiff");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "gdalwarp");
             invocation.Tool.Should().Be("gdalwarp");
             invocation.Arguments.Should().Contain(a => a.EndsWith("input0.tif"));
             invocation.Arguments.Should().Contain(a => a.EndsWith("input1.tif"));
@@ -83,7 +83,7 @@ public sealed class GdalRasterMosaicExecutorTests
             // LAST into the output (gdalwarp later-source-wins). The input paths are
             // numbered by write order, so input0 (the reversed write) comes before
             // input1 in the argument list.
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
             var firstInputIndex = args.ToList().FindIndex(a => a.EndsWith("input0.tif"));
             var secondInputIndex = args.ToList().FindIndex(a => a.EndsWith("input1.tif"));
             firstInputIndex.Should().BeLessThan(secondInputIndex);
@@ -254,7 +254,7 @@ public sealed class GdalRasterMosaicExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Should().ContainSingle().Which.Tool.Should().Be("gdalwarp");
+            runner.Invocations.Should().ContainSingle(i => i.Tool == "gdalwarp");
         }
         finally
         {

@@ -70,7 +70,7 @@ public sealed class GdalErrorSanitizerTests
     [UnitTest]
     public async Task SurfaceExecutor_FailureMessage_DoesNotLeakWorkspacePath()
     {
-        var runner = FakeGdalCommandRunner.Failing(
+        var runner = FakeGdalCommandRunner.FailingAfterProbe(
             exitCode: 1,
             stderr: "ERROR 1: /tmp/honua-gdal-worker/leaky-op/input.tif unreadable; aborting.");
         var scratch = Path.Join(Path.GetTempPath(), "honua-gdal-worker");

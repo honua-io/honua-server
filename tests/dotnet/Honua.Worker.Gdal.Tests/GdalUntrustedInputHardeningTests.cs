@@ -589,7 +589,7 @@ public sealed class GdalUntrustedInputHardeningTests
         // A normal (binary) GeoTIFF passes the guard and reaches gdalinfo,
         // which the fake runner answers with a minimal stats document.
         const string gdalinfoJson =
-            "{\"bands\":[{\"band\":1,\"type\":\"Byte\",\"minimum\":0,\"maximum\":255,\"mean\":128,\"stdDev\":10,\"validCount\":256}]}";
+            "{\"driverShortName\":\"GTiff\",\"size\":[16,16],\"bands\":[{\"band\":1,\"type\":\"Byte\",\"block\":[16,16],\"minimum\":0,\"maximum\":255,\"mean\":128,\"stdDev\":10,\"validCount\":256}]}";
         var runner = new FakeGdalCommandRunner((_, _, _) =>
             new GdalCommandResult { ExitCode = 0, StandardOutput = gdalinfoJson });
         var scratch = GdalCli.NewScratch(ScratchSuite);

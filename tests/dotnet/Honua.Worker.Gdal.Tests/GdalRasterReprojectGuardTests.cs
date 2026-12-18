@@ -52,7 +52,7 @@ public sealed class GdalRasterReprojectGuardTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Should().ContainSingle().Which.Tool.Should().Be("gdalwarp");
+            runner.Invocations.Should().ContainSingle(i => i.Tool == "gdalwarp");
         }
         finally
         {

@@ -43,7 +43,7 @@ public sealed class GdalContourExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:application/geo+json");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "gdal_contour");
             invocation.Tool.Should().Be("gdal_contour");
             invocation.Arguments.Should().NotContain("-if");
             invocation.Arguments.Should().ContainInOrder("-a", "ELEV");

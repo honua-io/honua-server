@@ -1028,7 +1028,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalRasterConversionExecutorTests.cs",
           "test": "RasterFormat_GTiff_RunsGdalTranslate_AndPublishesGeoTiff",
           "assertion": "Fake-runner driver/arguments and artifact shape only.",
-          "bodyDigest": "sha256:3b560ffabbe9791ec951345489f454f478f5578776879228ce071ae7f6ed099c"
+          "bodyDigest": "sha256:6884cfc98d7aa3a537704724183103d3d2635c5d6f982ea2b45cc421a0aa79c9"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.Conversion.cs",
@@ -1047,7 +1047,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalRasterConversionExecutorTests.cs",
           "test": "RasterReproject_ConversionId_RunsGdalwarp_WithTargetSrs",
           "assertion": "Fake-runner target-SRS argument only.",
-          "bodyDigest": "sha256:2ad816ed040e8423de694c12f2cf0a30d753ff93b51df45f992f10de2339153a"
+          "bodyDigest": "sha256:7b596c715e18a2518da6c21429b0ba0e95c87a3f77198a1942412c10cd7ef637"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.cs",
@@ -1066,7 +1066,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalPolygonizeExecutorTests.cs",
           "test": "Polygonize_EightConnected_ProjectsFlagsAndField_AndPublishesGeoJson",
           "assertion": "Fake-runner flags/artifact shape only.",
-          "bodyDigest": "sha256:53a2cf54b5720cfd7dfa77c7e3792d5c2760dd12b42d42b09db85c1c123b647b"
+          "bodyDigest": "sha256:a714645ba9fe9f462161eb443463cb00bd5992b4ee346b7293a06e2464894667"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.Conversion.cs",

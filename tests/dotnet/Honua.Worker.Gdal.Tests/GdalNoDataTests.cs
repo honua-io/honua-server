@@ -139,7 +139,7 @@ public sealed class GdalNoDataTests
             return new GdalCommandResult
             {
                 ExitCode = 0,
-                StandardOutput = """{"bands":[{"band":1,"noDataValue":"NaN"}]}""",
+                StandardOutput = """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"noDataValue":"NaN"}]}""",
             };
         }
 

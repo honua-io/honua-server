@@ -123,9 +123,11 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid reproject inputs: {gridDecision.Error}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid reproject inputs" }
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
+            if (!inputProbe.IsAdmitted)
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+                return inputProbe.Failure!;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -167,6 +169,7 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
                 result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalwarp", args, opts, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

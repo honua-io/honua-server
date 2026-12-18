@@ -135,6 +135,7 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.Allow("GeoJSON", "GTiff");
                 result = await runner.RunAsync("gdal_grid", args, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -451,6 +452,9 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
         GdalCommandResult result;
         try
         {
+            using var driverScope = string.Equals(tool, "gdal_merge.py", StringComparison.Ordinal)
+                ? GdalDriverAllowlistScope.Allow("GTiff")
+                : GdalDriverAllowlistScope.Allow("AAIGrid", "GTiff");
             result = await runner.RunAsync(tool, args, workspace, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

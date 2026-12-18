@@ -244,8 +244,14 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 if (!probedSourceInfo)
                 {
                     probedSourceInfo = true;
-                    sourceInfoJson = await GdalNoData.TryReadSourceInfoJsonAsync(
-                        runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
+                    var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid zonal statistics inputs" }
+                        .VerifyPathAsync(inputPath, sourceInput.ExpectedETag, cancellationToken).ConfigureAwait(false);
+                    if (!inputProbe.IsAdmitted)
+                    {
+                        return inputProbe.Failure!;
+                    }
+
+                    sourceInfoJson = inputProbe.RawJson;
                     zoneGridDecision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
                     {
                         Source = sourceInput,
@@ -324,6 +330,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                     {
                         try
                         {
+                            using var clipScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff", "GeoJSON");
                             clipResult = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalwarp", clipArgs, opts, workspace, clipLinked.Token).ConfigureAwait(false);
                         }
                         catch (OperationCanceledException) when (clipTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -349,19 +356,18 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                     var infoArgs = new List<string> { scriptPath, clippedPath };
                     await GdalCommandLog.LogCommandAsync(context, "python3", infoArgs, workspace, cancellationToken).ConfigureAwait(false);
 
-                    GdalCommandResult infoResult;
-                    using (var infoTimeoutCts = new CancellationTokenSource(opts.ToolTimeout))
-                    using (var infoLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, infoTimeoutCts.Token))
+                    var (infoResult, infoTimeoutFailure) = await RunZonalStatsScriptAsync(
+                        new ZonalStatsRunRequest
+                        {
+                            Arguments = infoArgs,
+                            Workspace = workspace,
+                            ToolTimeout = opts.ToolTimeout,
+                            OperationId = job.OperationId,
+                        },
+                        cancellationToken).ConfigureAwait(false);
+                    if (infoTimeoutFailure is not null || infoResult is null)
                     {
-                        try
-                        {
-                            infoResult = await runner.RunAsync("python3", infoArgs, workspace, infoLinked.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) when (infoTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                        {
-                            Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
-                            return JobExecutionResult.Failed($"Zonal statistics timed out after {opts.ToolTimeout}.");
-                        }
+                        return infoTimeoutFailure ?? JobExecutionResult.Failed("Zonal statistics did not produce a result.");
                     }
 
                     if (!infoResult.Succeeded)
@@ -429,6 +435,33 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         }
         var ratio = (double)zoneIndex / Math.Max(1, zoneCount);
         return (int)Math.Round(from + ratio * (to - from));
+    }
+
+    private readonly record struct ZonalStatsRunRequest
+    {
+        public required IReadOnlyList<string> Arguments { get; init; }
+        public required string Workspace { get; init; }
+        public required TimeSpan ToolTimeout { get; init; }
+        public required string OperationId { get; init; }
+    }
+
+    private async Task<(GdalCommandResult? Result, JobExecutionResult? Failure)> RunZonalStatsScriptAsync(
+        ZonalStatsRunRequest request,
+        CancellationToken cancellationToken)
+    {
+        using var infoTimeoutCts = new CancellationTokenSource(request.ToolTimeout);
+        using var infoLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, infoTimeoutCts.Token);
+        try
+        {
+            using var statsScope = GdalDriverAllowlistScope.Allow("GTiff");
+            var infoResult = await runner.RunAsync("python3", request.Arguments, request.Workspace, infoLinked.Token).ConfigureAwait(false);
+            return (infoResult, null);
+        }
+        catch (OperationCanceledException) when (infoTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            Log.ToolTimedOut(logger, request.OperationId, request.ToolTimeout);
+            return (null, JobExecutionResult.Failed($"Zonal statistics timed out after {request.ToolTimeout}."));
+        }
     }
 
     private static string ZoneId(IFeature feature, int fallbackIndex)
