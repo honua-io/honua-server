@@ -115,7 +115,7 @@ public sealed class OgcFeatureStreamWriterTests
         return context;
     }
 
-    private static IResult CreateResult(IAsyncEnumerable<Feature> rows, string format, FeatureLinks links)
+    private static OgcFeaturesQueryHandler.StreamingItemsResult CreateResult(IAsyncEnumerable<Feature> rows, string format, FeatureLinks links)
     {
         var store = Substitute.For<IStreamingFeatureStore>();
         store.StreamFeaturesAsync(0, Arg.Is<FeatureQuery>(query => query.Limit == 3), Arg.Any<CancellationToken>())
