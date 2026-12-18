@@ -55,21 +55,28 @@ internal static class StagedImportOperation
             Extra = [RequiredParameter(PreviewFingerprintParameter)],
         }),
         DiscardDescriptor(),
-        IngestMutationDescriptor(new IngestMutationSpec
+    ];
+
+    // Policy-only operation descriptors for approved MCP dataset ingest load modes; these are not
+    // exposed as standalone executable catalog operations and are evaluated during replay authority checks.
+    public static OperationDescriptor? FindPolicyDescriptor(string operationId) => operationId switch
+    {
+        AppendOperationId => IngestMutationDescriptor(new IngestMutationSpec
         {
             OperationId = AppendOperationId,
             Title = "Append rows to existing dataset table",
             Description = "Appends inline dataset rows into an existing catalog table after human approval.",
             SideEffect = OperationSideEffectClass.MutatesData,
         }),
-        IngestMutationDescriptor(new IngestMutationSpec
+        ReplaceOperationId => IngestMutationDescriptor(new IngestMutationSpec
         {
             OperationId = ReplaceOperationId,
             Title = "Replace rows of existing dataset table",
             Description = "Replaces every row of an existing catalog table after human approval.",
             SideEffect = OperationSideEffectClass.DestroysState,
         }),
-    ];
+        _ => null,
+    };
 
     private sealed record IngestMutationSpec
     {

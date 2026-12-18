@@ -11,10 +11,10 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
-using Honua.Core.Features.Security;
 using Honua.Core.Features.Validation;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Server.Features.Protocols.Grpc;
@@ -36,7 +36,8 @@ public sealed class AgentFeatureWriteBypassRegressionTests
         var store = Substitute.For<IAttachmentStore>();
         var context = new DefaultHttpContext();
         var fileBytes = Encoding.UTF8.GetBytes("hello");
-        var formFile = new FormFile(new MemoryStream(fileBytes), 0, fileBytes.Length, "attachment", "note.txt")
+        using var stream = new MemoryStream(fileBytes);
+        var formFile = new FormFile(stream, 0, fileBytes.Length, "attachment", "note.txt")
         {
             Headers = new HeaderDictionary(),
             ContentType = "text/plain",
@@ -45,7 +46,7 @@ public sealed class AgentFeatureWriteBypassRegressionTests
         var security = new FileUploadSecurityOptions();
         var logger = NullLogger<AttachmentOperations>.Instance;
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         var addResult = await AttachmentHandler.AddAttachmentAsync(
             context, 1, 10, formFile, null, store, limits, security, logger, CancellationToken.None);
@@ -68,6 +69,7 @@ public sealed class AgentFeatureWriteBypassRegressionTests
     public async Task GrpcAttachmentMutations_WhenAgentWriteGuardIsBlocked_ThrowPermissionDeniedWithoutTouchingDependencies()
     {
         var validator = Substitute.For<IResourceValidator>();
+        using var receipts = new GrpcApplyEditsReceipts();
         var service = new HonuaFeatureService(
             validator,
             Substitute.For<IFeatureReader>(),
@@ -81,10 +83,10 @@ public sealed class AgentFeatureWriteBypassRegressionTests
             Options.Create(new LimitsOptions()),
             Options.Create(new GrpcOptions()),
             NullLogger<HonuaFeatureService>.Instance,
-            new GrpcApplyEditsReceipts());
+            receipts);
         var callContext = Substitute.For<ServerCallContext>();
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         await ((Func<Task>)(() => service.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest(), callContext)))
             .Should().ThrowAsync<RpcException>().Where(ex => ex.StatusCode == StatusCode.PermissionDenied);

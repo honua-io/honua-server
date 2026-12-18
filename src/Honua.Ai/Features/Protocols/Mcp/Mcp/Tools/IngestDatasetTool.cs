@@ -98,7 +98,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
     {
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
         if (!await ImportAdminAuthorization.IsAuthorizedAsync(
-                httpContext, principal, loadMode, cancellationToken).ConfigureAwait(false))
+                new ImportAuthorizationRequest(httpContext, principal, loadMode), cancellationToken).ConfigureAwait(false))
         {
             var requirement = loadMode switch
             {

@@ -41,7 +41,7 @@ public sealed class AgentFeatureWriteGuardTests
             Payload = static _ => ReadOnlyMemory<byte>.Empty,
         };
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         await ((Func<Task>)(() => _store.CreateAsync(1, feature)))
             .Should().ThrowAsync<AgentFeatureWriteApprovalRequiredException>();
@@ -65,7 +65,7 @@ public sealed class AgentFeatureWriteGuardTests
         var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty);
         _dataAccess.CreateFeatureAsync(1, feature, Arg.Any<CancellationToken>()).Returns(feature);
 
-        using var _ = AgentFeatureWriteGuard.Begin(false);
+        using var _ = AgentFeatureWriteGuard.BeginAllowed();
         var created = await _store.CreateAsync(1, feature);
 
         created.Should().Be(feature);
@@ -93,7 +93,7 @@ public sealed class AgentFeatureWriteGuardTests
             schemaName: "honua");
         var attachment = Attachment.Create(1, 10, 1, "photo.png", "image/png", 4, DateTime.UtcNow, "blob-1");
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         await ((Func<Task>)(() => attachmentStore.CreateAsync(1, 10, attachment)))
             .Should().ThrowAsync<AgentFeatureWriteApprovalRequiredException>();
@@ -125,7 +125,7 @@ public sealed class AgentFeatureWriteGuardTests
         var sessionStore = new PostgresAttachmentUploadSessionStore(connectionProvider, "honua", attachmentStore);
         var sessionKey = new AttachmentUploadSessionKey("owner", Guid.NewGuid());
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         await ((Func<Task>)(() => mutationStore.DeleteAsync(CreateDeleteRequest())))
             .Should().ThrowAsync<AgentFeatureWriteApprovalRequiredException>();
@@ -181,7 +181,7 @@ public sealed class AgentFeatureWriteGuardTests
         var manager = new PostgresVersionManager(connectionProvider, schemaName: "public", versionLock: versionLock);
         var versionId = Guid.NewGuid();
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         await ((Func<Task>)(() => manager.ReconcileAsync(versionId)))
             .Should().ThrowAsync<AgentFeatureWriteApprovalRequiredException>();

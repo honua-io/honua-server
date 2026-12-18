@@ -64,20 +64,7 @@ internal static class OidcTokenValidationParametersFactory
             }
         }
 
-        foreach (var agentAudience in options.AgentAudiences)
-        {
-            if (string.IsNullOrWhiteSpace(agentAudience))
-            {
-                continue;
-            }
-
-            var trimmed = agentAudience.Trim();
-            audiences.Add(trimmed);
-            foreach (var allowed in audiencesByIssuer.Values)
-            {
-                allowed.Add(trimmed);
-            }
-        }
+        AddAgentAudiences(options.AgentAudiences, audiences, audiencesByIssuer);
 
         parameters.ValidIssuers = issuers.ToArray();
         parameters.ValidAudiences = audiences.ToArray();
@@ -111,6 +98,27 @@ internal static class OidcTokenValidationParametersFactory
         }
 
         return new BuildResult(parameters, authorities);
+    }
+
+    private static void AddAgentAudiences(
+        string[] agentAudiences,
+        HashSet<string> audiences,
+        Dictionary<string, HashSet<string>> audiencesByIssuer)
+    {
+        foreach (var agentAudience in agentAudiences)
+        {
+            if (string.IsNullOrWhiteSpace(agentAudience))
+            {
+                continue;
+            }
+
+            var trimmed = agentAudience.Trim();
+            audiences.Add(trimmed);
+            foreach (var allowed in audiencesByIssuer.Values)
+            {
+                allowed.Add(trimmed);
+            }
+        }
     }
 
     // This opt-in applies only to access tokens from the configured generic issuer.

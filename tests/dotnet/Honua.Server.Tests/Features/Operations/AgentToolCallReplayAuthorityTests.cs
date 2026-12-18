@@ -131,15 +131,11 @@ public sealed class AgentToolCallReplayAuthorityTests
 
     [UnitTheory]
     [SecurityTest]
-    [InlineData("append", OperatorScopeCatalog.Create, false)]
-    [InlineData("append", OperatorScopeCatalog.Update, true)]
-    [InlineData("replace", OperatorScopeCatalog.Create, false)]
-    [InlineData("replace", OperatorScopeCatalog.Update, false)]
-    [InlineData("replace", OperatorScopeCatalog.Delete, true)]
-    public async Task IngestDatasetReplay_EnforcesLoadModeOperationIdAndScopeOnReplay(
+    [InlineData("append", OperatorScopeCatalog.Update)]
+    [InlineData("replace", OperatorScopeCatalog.Delete)]
+    public async Task IngestDatasetReplay_WithMatchingLoadModeScope_PermitsReplay(
         string loadMode,
-        string grantedScope,
-        bool expectedAllowed)
+        string grantedScope)
     {
         var replay = new ReplayHarness
         {
@@ -147,19 +143,32 @@ public sealed class AgentToolCallReplayAuthorityTests
             RecognizedScopes = [grantedScope],
         };
         var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
-        var arguments = $$"""{"loadMode":"{{loadMode}}"}""";
 
-        var run = () => replay.RunToolAsync(ReplayHarness.OidcAgent, tool, arguments);
+        var run = () => replay.RunToolAsync(ReplayHarness.OidcAgent, tool, $$"""{"loadMode":"{{loadMode}}"}""");
 
-        if (expectedAllowed)
+        await run.Should().NotThrowAsync();
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("append", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Update)]
+    public async Task IngestDatasetReplay_WithInsufficientLoadModeScope_RefusesReplay(
+        string loadMode,
+        string grantedScope)
+    {
+        var replay = new ReplayHarness
         {
-            await run.Should().NotThrowAsync();
-        }
-        else
-        {
-            await run.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
-                .WithMessage("*outside the scopes*");
-        }
+            Execution = AgentApprovalRule.Decision,
+            RecognizedScopes = [grantedScope],
+        };
+        var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
+
+        var run = () => replay.RunToolAsync(ReplayHarness.OidcAgent, tool, $$"""{"loadMode":"{{loadMode}}"}""");
+
+        await run.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
+            .WithMessage("*outside the scopes*");
     }
 
     [UnitTest]
@@ -252,25 +261,9 @@ public sealed class AgentToolCallReplayAuthorityTests
 
         public async Task RunToolAsync(string proposerId, IMcpApprovedReplayTool tool, string arguments)
         {
-            var policy = Substitute.For<IOperationPolicyDecisionPoint>();
-            policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Is<OperationRequest>(request => !request.DryRun),
-                Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>()).Returns(Execution);
-            policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Is<OperationRequest>(request => request.DryRun),
-                Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>()).Returns(PolicyDecision.Allowed);
-            var stagedDescriptors = StagedImportOperation.BuildDescriptors()
-                .OfType<OperationDescriptor>()
-                .ToDictionary(descriptor => descriptor.OperationId, StringComparer.Ordinal);
-            var catalog = Substitute.For<IOperationCatalog>();
-            catalog.GetDescriptorAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(call =>
-                {
-                    var id = call.Arg<string>();
-                    return stagedDescriptors.TryGetValue(id, out var known)
-                        ? known
-                        : AgentToolCallOperation.BuildDescriptor() with { OperationId = id };
-                });
+            var policy = CreatePolicy();
             var collection = new ServiceCollection()
-                .AddSingleton(catalog)
+                .AddSingleton(CreateCatalog())
                 .AddSingleton(policy)
                 .AddSingleton(_jobs)
                 .AddSingleton(new OperationProposerApiKeyAuthority(Clock, _keys));
@@ -291,6 +284,35 @@ public sealed class AgentToolCallReplayAuthorityTests
 
             await new AgentToolCallReplayAuthority(services, proposer).EnsurePermittedAsync(
                 new ApprovedToolCall(tool, arguments, new OperationApprovalCoverage("proposal-1", "opinst-1", "plan-hash")), CancellationToken.None);
+        }
+
+        private IOperationPolicyDecisionPoint CreatePolicy()
+        {
+            var policy = Substitute.For<IOperationPolicyDecisionPoint>();
+            policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Is<OperationRequest>(request => !request.DryRun),
+                Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>()).Returns(Execution);
+            policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Is<OperationRequest>(request => request.DryRun),
+                Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>()).Returns(PolicyDecision.Allowed);
+            return policy;
+        }
+
+        private static IOperationCatalog CreateCatalog()
+        {
+            var stagedDescriptors = StagedImportOperation.BuildDescriptors()
+                .OfType<OperationDescriptor>()
+                .ToDictionary(descriptor => descriptor.OperationId, StringComparer.Ordinal);
+            var catalog = Substitute.For<IOperationCatalog>();
+            catalog.GetDescriptorAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var id = call.Arg<string>();
+                    return stagedDescriptors.TryGetValue(id, out var known)
+                        ? known
+                        : id is StagedImportOperation.AppendOperationId or StagedImportOperation.ReplaceOperationId
+                            ? null
+                            : AgentToolCallOperation.BuildDescriptor() with { OperationId = id };
+                });
+            return catalog;
         }
     }
 

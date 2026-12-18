@@ -8,6 +8,12 @@ using Honua.Core.Features.Operations.Domain;
 
 namespace Honua.Infrastructure.Authentication;
 
+// Inputs for evaluating dataset import admin write and OAuth scope authority for a specific load mode.
+public sealed record ImportAuthorizationRequest(
+    HttpContext TransportContext,
+    ClaimsPrincipal Principal,
+    ImportLoadMode LoadMode);
+
 // Canonical authorization seam for dataset import operations across REST and MCP adapters.
 public static class ImportAdminAuthorization
 {
@@ -15,37 +21,38 @@ public static class ImportAdminAuthorization
         HttpContext transportContext,
         ClaimsPrincipal principal,
         CancellationToken cancellationToken)
-        => IsAuthorizedAsync(transportContext, principal, ImportLoadMode.CreateOnly, cancellationToken);
+        => IsAuthorizedAsync(
+            new ImportAuthorizationRequest(transportContext, principal, ImportLoadMode.CreateOnly),
+            cancellationToken);
 
     public static async Task<bool> IsAuthorizedAsync(
-        HttpContext transportContext,
-        ClaimsPrincipal principal,
-        ImportLoadMode loadMode,
+        ImportAuthorizationRequest request,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(transportContext);
-        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.TransportContext);
+        ArgumentNullException.ThrowIfNull(request.Principal);
 
-        if (ResolveRequirements(loadMode) is not { } requirements)
+        if (ResolveRequirements(request.LoadMode) is not { } requirements)
         {
             return false;
         }
 
         if (!await OperationAdminAuthorization.IsAuthorizedAsync(
-                transportContext,
-                principal,
+                request.TransportContext,
+                request.Principal,
                 requirements.SideEffect,
                 cancellationToken).ConfigureAwait(false))
         {
             return false;
         }
 
-        if (!OperatorScopeCatalog.IsScopeGoverned(principal))
+        if (!OperatorScopeCatalog.IsScopeGoverned(request.Principal))
         {
             return true;
         }
 
-        var scopes = OperatorScopeCatalog.CollectRecognizedScopes(principal);
+        var scopes = OperatorScopeCatalog.CollectRecognizedScopes(request.Principal);
         return OperatorScopeCatalog.PermitsOperation(scopes, requirements.RequiredOperation);
     }
 

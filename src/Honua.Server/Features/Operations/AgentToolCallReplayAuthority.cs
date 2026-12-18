@@ -98,7 +98,8 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
         }
 
         var descriptor = await services.GetRequiredService<IOperationCatalog>()
-            .GetDescriptorAsync(operation.OperationId, cancellationToken).ConfigureAwait(false);
+            .GetDescriptorAsync(operation.OperationId, cancellationToken).ConfigureAwait(false)
+            ?? StagedImportOperation.FindPolicyDescriptor(operation.OperationId);
         if (descriptor is null)
         {
             return "it is not in the operation catalog";

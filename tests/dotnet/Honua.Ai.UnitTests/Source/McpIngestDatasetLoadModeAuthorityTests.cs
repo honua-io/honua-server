@@ -10,7 +10,6 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Geoprocessing;
-using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -27,42 +26,46 @@ public sealed class McpIngestDatasetLoadModeAuthorityTests
 
     [UnitTheory]
     [SecurityTest]
-    [InlineData("createOnly", OperatorScopeCatalog.Create, true)]
-    [InlineData("createOnly", OperatorScopeCatalog.Update, false)]
-    [InlineData("createOnly", OperatorScopeCatalog.Delete, false)]
-    [InlineData("append", OperatorScopeCatalog.Create, false)]
-    [InlineData("append", OperatorScopeCatalog.Update, true)]
-    [InlineData("append", OperatorScopeCatalog.Delete, false)]
-    [InlineData("replace", OperatorScopeCatalog.Create, false)]
-    [InlineData("replace", OperatorScopeCatalog.Update, false)]
-    [InlineData("replace", OperatorScopeCatalog.Delete, true)]
-    [InlineData("replace", OperatorScopeCatalog.Full, true)]
-    public async Task InvokeAsync_ScopeGovernedCaller_EnforcesLoadModeSpecificAuthority(
+    [InlineData("createOnly", OperatorScopeCatalog.Create)]
+    [InlineData("append", OperatorScopeCatalog.Update)]
+    [InlineData("replace", OperatorScopeCatalog.Delete)]
+    [InlineData("replace", OperatorScopeCatalog.Full)]
+    public async Task InvokeAsync_ScopeGovernedCallerWithMatchingLoadModeScope_PermitsImport(
         string loadMode,
-        string grantedScope,
-        bool expectedAllowed)
+        string grantedScope)
     {
-        var importService = Substitute.For<IFileImportService>();
-        importService.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
-            .Returns(ImportResult.CreateSuccess("parcels", SupportedFileFormat.GeoJson, 1, 4326, physicalTableName: "parcels", schema: "honua_data"));
-
+        var importService = CreateImportService();
         var context = BuildContext(importService, grantedScope);
         var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
-        using var arguments = JsonDocument.Parse(
-            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"parcels","loadMode":"{{loadMode}}"}""");
+        using var arguments = BuildArguments(loadMode);
 
         Func<Task> invoke = () => tool.InvokeAsync(context, arguments.RootElement, CancellationToken.None);
 
-        if (expectedAllowed)
-        {
-            await invoke.Should().NotThrowAsync();
-            await importService.Received(1).ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
-        }
-        else
-        {
-            await invoke.Should().ThrowAsync<GeoprocessingAuthorizationException>();
-            await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
-        }
+        await invoke.Should().NotThrowAsync();
+        await importService.Received(1).ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("createOnly", OperatorScopeCatalog.Update)]
+    [InlineData("createOnly", OperatorScopeCatalog.Delete)]
+    [InlineData("append", OperatorScopeCatalog.Create)]
+    [InlineData("append", OperatorScopeCatalog.Delete)]
+    [InlineData("replace", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Update)]
+    public async Task InvokeAsync_ScopeGovernedCallerWithInsufficientLoadModeScope_RefusesImport(
+        string loadMode,
+        string grantedScope)
+    {
+        var importService = CreateImportService();
+        var context = BuildContext(importService, grantedScope);
+        var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
+        using var arguments = BuildArguments(loadMode);
+
+        Func<Task> invoke = () => tool.InvokeAsync(context, arguments.RootElement, CancellationToken.None);
+
+        await invoke.Should().ThrowAsync<GeoprocessingAuthorizationException>();
+        await importService.DidNotReceive().ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>());
     }
 
     [UnitTheory]
@@ -77,8 +80,7 @@ public sealed class McpIngestDatasetLoadModeAuthorityTests
         var importService = Substitute.For<IFileImportService>();
         var context = BuildContext(importService, grantedScope);
         var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
-        using var arguments = JsonDocument.Parse(
-            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"parcels","loadMode":"{{loadMode}}"}""");
+        using var arguments = BuildArguments(loadMode);
 
         Func<Task> propose = () => tool.ProposeAsync(context, arguments.RootElement, CancellationToken.None);
 
@@ -106,6 +108,18 @@ public sealed class McpIngestDatasetLoadModeAuthorityTests
         operations[0].OperationId.Should().Be(expectedOperationId);
         operations[0].Scope.Should().Be(expectedScope);
     }
+
+    private static IFileImportService CreateImportService()
+    {
+        var importService = Substitute.For<IFileImportService>();
+        importService.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ImportResult.CreateSuccess("parcels", SupportedFileFormat.GeoJson, 1, 4326, physicalTableName: "parcels", schema: "honua_data"));
+        return importService;
+    }
+
+    private static JsonDocument BuildArguments(string loadMode)
+        => JsonDocument.Parse(
+            $$"""{"format":"geojson","data":{{JsonSerializer.Serialize(GeoJsonData)}},"datasetName":"parcels","loadMode":"{{loadMode}}"}""");
 
     private static DefaultHttpContext BuildContext(IFileImportService importService, string grantedScope)
     {

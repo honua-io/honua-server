@@ -110,30 +110,45 @@ public sealed class OperationScopeMappingTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("createOnly", OperatorScopeCatalog.Create, false)]
-    [InlineData("append", OperatorScopeCatalog.Create, true)]
-    [InlineData("append", OperatorScopeCatalog.Update, false)]
-    [InlineData("replace", OperatorScopeCatalog.Create, true)]
-    [InlineData("replace", OperatorScopeCatalog.Update, true)]
-    [InlineData("replace", OperatorScopeCatalog.Delete, false)]
-    public void AgentToolCall_IngestDatasetLoadMode_RequiresMatchingOperatorScope(
+    [InlineData("createOnly", OperatorScopeCatalog.Create)]
+    [InlineData("append", OperatorScopeCatalog.Update)]
+    [InlineData("replace", OperatorScopeCatalog.Delete)]
+    public void AgentToolCall_IngestDatasetLoadMode_PermitsMatchingOperatorScope(
         string loadMode,
-        string grantedScope,
-        bool expectedExceeds)
+        string grantedScope)
     {
-        var request = new OperationRequest
-        {
-            OperationId = "agent.tool-call",
-            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["toolName"] = "honua_ingest_dataset",
-                ["arguments"] = $"{{\"loadMode\":\"{loadMode}\"}}",
-            },
-        };
+        var request = BuildIngestToolCallRequest(loadMode);
 
         OperationScopeMapping.ExceedsScopeAuthority(
                 request,
                 new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [grantedScope] })
-            .Should().Be(expectedExceeds);
+            .Should().BeFalse();
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("append", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Update)]
+    public void AgentToolCall_IngestDatasetLoadMode_RefusesInsufficientOperatorScope(
+        string loadMode,
+        string grantedScope)
+    {
+        var request = BuildIngestToolCallRequest(loadMode);
+
+        OperationScopeMapping.ExceedsScopeAuthority(
+                request,
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [grantedScope] })
+            .Should().BeTrue();
+    }
+
+    private static OperationRequest BuildIngestToolCallRequest(string loadMode) => new()
+    {
+        OperationId = "agent.tool-call",
+        Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["toolName"] = "honua_ingest_dataset",
+            ["arguments"] = $"{{\"loadMode\":\"{loadMode}\"}}",
+        },
+    };
 }

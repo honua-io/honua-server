@@ -90,12 +90,7 @@ public sealed class OperationProposalRoleAuthorityTests
     {
         var membershipSource = Substitute.For<IPrincipalMembershipSource>();
         membershipSource.ResolveMembershipAsync("agent-user-1", "https://idp.example.test", Arg.Any<CancellationToken>())
-            .Returns(new PrincipalMembership
-            {
-                PrincipalId = "agent-user-1",
-                IsActive = true,
-                Roles = ["tenant-editor", "platform-super-admin"],
-            });
+            .Returns(new PrincipalMembership(IsActive: true, Roles: ["tenant-editor", "platform-super-admin"]));
         await using var services = new ServiceCollection()
             .AddSingleton(membershipSource)
             .BuildServiceProvider();
@@ -118,12 +113,7 @@ public sealed class OperationProposalRoleAuthorityTests
     {
         var membershipSource = Substitute.For<IPrincipalMembershipSource>();
         membershipSource.ResolveMembershipAsync("agent-user-1", "https://idp.example.test", Arg.Any<CancellationToken>())
-            .Returns(new PrincipalMembership
-            {
-                PrincipalId = "agent-user-1",
-                IsActive = false,
-                Roles = ["admin"],
-            });
+            .Returns(new PrincipalMembership(IsActive: false, Roles: ["admin"]));
         await using var services = new ServiceCollection()
             .AddSingleton(membershipSource)
             .BuildServiceProvider();

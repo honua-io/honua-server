@@ -14,13 +14,20 @@ public sealed class AgentFeatureWriteApprovalRequiredException : ResourceAccessD
     public override string Message => DefaultMessage;
 }
 
+// Explicit write-access state stored in the ambient feature-write guard scope.
+public enum AgentFeatureWriteAccess
+{
+    Allowed = 0,
+    Blocked = 1,
+}
+
 // Ambient write guard preventing unapproved agent requests from mutating feature data.
-// Stores only a primitive boolean state so ambient scopes never capture or retain an HTTP context.
+// Stores only a primitive enum state so ambient scopes never capture or retain an HTTP context.
 public static class AgentFeatureWriteGuard
 {
     private static readonly AsyncLocal<GuardState?> CurrentState = new();
 
-    public static bool IsBlocked => CurrentState.Value?.IsBlocked == true;
+    public static bool IsBlocked => CurrentState.Value?.Access == AgentFeatureWriteAccess.Blocked;
 
     public static void EnsureAllowed()
     {
@@ -30,29 +37,33 @@ public static class AgentFeatureWriteGuard
         }
     }
 
-    public static IDisposable Begin(bool isBlocked)
+    public static IDisposable BeginBlocked() => Begin(AgentFeatureWriteAccess.Blocked);
+
+    public static IDisposable BeginAllowed() => Begin(AgentFeatureWriteAccess.Allowed);
+
+    public static IDisposable Begin(AgentFeatureWriteAccess access)
     {
         var previous = CurrentState.Value;
-        CurrentState.Value = new GuardState(isBlocked);
+        CurrentState.Value = new GuardState(access);
         return new Releaser(previous);
     }
 
-    public static void SetBlocked(bool isBlocked)
+    public static void Update(AgentFeatureWriteAccess access)
     {
         if (CurrentState.Value is { } state)
         {
-            state.IsBlocked = isBlocked;
+            state.Access = access;
         }
     }
 
-    private sealed class GuardState(bool initiallyBlocked)
+    private sealed class GuardState(AgentFeatureWriteAccess initialAccess)
     {
-        private volatile bool _blocked = initiallyBlocked;
+        private volatile int _access = (int)initialAccess;
 
-        public bool IsBlocked
+        public AgentFeatureWriteAccess Access
         {
-            get => _blocked;
-            set => _blocked = value;
+            get => (AgentFeatureWriteAccess)_access;
+            set => _access = (int)value;
         }
     }
 

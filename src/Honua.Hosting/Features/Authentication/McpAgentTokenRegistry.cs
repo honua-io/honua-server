@@ -9,12 +9,16 @@ using Microsoft.IdentityModel.JsonWebTokens;
 
 namespace Honua.Infrastructure.Authentication;
 
-// Tracks SHA-256 fingerprints of bearer tokens validated on the MCP transport so replaying the same
-// credential directly on REST/admin/data routes preserves agent classification even when replay
-// protection is disabled or the IdP did not bind an MCP-specific audience.
+// Tracks SHA-256 fingerprints of authenticated credentials (bearer tokens and API keys) presented
+// on the MCP transport so replaying the same credential directly on REST/admin/data routes via any
+// transport (Authorization, X-API-Key, GeoServices authorization header, X-Honua-Token, or ?token=)
+// preserves agent classification even when replay protection is disabled or no MCP audience is bound.
 internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
 {
     private const string BearerPrefix = "Bearer ";
+    private const string ApiKeyHeaderName = "X-API-Key";
+    private const string HonuaTokenHeaderName = "X-Honua-Token";
+    private const string QueryTokenName = "token";
     private const int PruneInterval = 64;
     private const int DefaultMaxEntries = 8192;
     private static readonly TimeSpan DefaultLifetime = TimeSpan.FromHours(1);
@@ -26,15 +30,18 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
 
     internal int MaxEntries { get; init; } = DefaultMaxEntries;
 
-    public void RecordBearerFromRequest(HttpContext context)
+    public void RecordAuthenticatedMcpRequest(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (ExtractBearerToken(context) is not { } token)
+        if (context.User.Identity?.IsAuthenticated != true)
         {
             return;
         }
 
-        RecordToken(token);
+        foreach (var credential in ExtractCredentials(context))
+        {
+            RecordToken(credential);
+        }
     }
 
     public void RecordToken(string token)
@@ -51,14 +58,21 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
             Prune(now);
         }
 
-        var expiresAt = ResolveExpiry(token, now);
-        _entries[Fingerprint(token)] = expiresAt;
+        _entries[Fingerprint(token)] = ResolveExpiry(token, now);
     }
 
     public bool IsRecordedRequest(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return ExtractBearerToken(context) is { } token && IsRecordedToken(token);
+        foreach (var credential in ExtractCredentials(context))
+        {
+            if (IsRecordedToken(credential))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public bool IsRecordedToken(string token)
@@ -102,7 +116,7 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
         }
         catch (ArgumentException)
         {
-            // Non-JWT opaque bearer token: keep bounded default lifetime.
+            // Non-JWT opaque token or API key: keep bounded default lifetime.
         }
 
         return fallback;
@@ -130,21 +144,63 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
         }
     }
 
-    private static string? ExtractBearerToken(HttpContext context)
+    private static IEnumerable<string> ExtractCredentials(HttpContext context)
     {
-        var headers = context.Request.Headers.Authorization;
-        for (var i = 0; i < headers.Count; i++)
+        var headers = context.Request.Headers;
+        foreach (var bearer in ExtractBearerValues(headers.Authorization))
         {
-            var value = headers[i];
+            yield return bearer;
+        }
+
+        foreach (var bearer in ExtractBearerValues(headers[PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader]))
+        {
+            yield return bearer;
+        }
+
+        foreach (var raw in ExtractHeaderValues(headers[ApiKeyHeaderName]))
+        {
+            yield return raw;
+        }
+
+        foreach (var raw in ExtractHeaderValues(headers[HonuaTokenHeaderName]))
+        {
+            yield return raw;
+        }
+
+        foreach (var queryToken in ExtractHeaderValues(context.Request.Query[QueryTokenName]))
+        {
+            yield return queryToken;
+        }
+    }
+
+    private static IEnumerable<string> ExtractBearerValues(Microsoft.Extensions.Primitives.StringValues values)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            var value = values[i];
             if (!string.IsNullOrEmpty(value)
                 && value.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase)
                 && value.Length > BearerPrefix.Length)
             {
-                return value[BearerPrefix.Length..].Trim();
+                var trimmed = value[BearerPrefix.Length..].Trim();
+                if (trimmed.Length > 0)
+                {
+                    yield return trimmed;
+                }
             }
         }
+    }
 
-        return null;
+    private static IEnumerable<string> ExtractHeaderValues(Microsoft.Extensions.Primitives.StringValues values)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            var trimmed = values[i]?.Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                yield return trimmed;
+            }
+        }
     }
 
     private static string Fingerprint(string token)

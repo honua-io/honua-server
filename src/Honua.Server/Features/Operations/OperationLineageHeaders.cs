@@ -212,30 +212,40 @@ internal sealed class OperationLineageAttestationMiddleware(RequestDelegate next
         {
             if (!store.TryConsume(token, out var lineage))
             {
-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                context.Response.ContentType = Honua.Infrastructure.Models.ProblemDetailsHelpers.ContentType;
-                await context.Response.WriteAsync(
-                    "{\"title\":\"Forbidden\",\"status\":403,\"detail\":\"Invalid or expired operation lineage attestation.\"}",
-                    context.RequestAborted).ConfigureAwait(false);
+                await WriteInvalidAttestationAsync(context).ConfigureAwait(false);
                 return;
             }
 
-            context.Features.Set(AttestedOperationLineage.From(lineage));
-            Add(context, OperationLineageHeaders.OperationInstanceId, lineage.OperationInstanceId);
-            Add(context, OperationLineageHeaders.AuditId, lineage.AuditId);
-            Add(context, OperationLineageHeaders.ProposalId, lineage.ProposalId);
-            if (lineage.Admission is { } admission && admission.Matches(context))
-            {
-                context.Features.Set(admission);
-            }
-
-            if (lineage.AgentOrigin)
-            {
-                Honua.Infrastructure.Authentication.AgentPrincipal.MarkAgentOrigin(context);
-            }
+            ApplyVerifiedLineage(context, lineage);
         }
 
         await next(context).ConfigureAwait(false);
+    }
+
+    private static void ApplyVerifiedLineage(HttpContext context, OperationLineageAttestation lineage)
+    {
+        context.Features.Set(AttestedOperationLineage.From(lineage));
+        Add(context, OperationLineageHeaders.OperationInstanceId, lineage.OperationInstanceId);
+        Add(context, OperationLineageHeaders.AuditId, lineage.AuditId);
+        Add(context, OperationLineageHeaders.ProposalId, lineage.ProposalId);
+        if (lineage.Admission is { } admission && admission.Matches(context))
+        {
+            context.Features.Set(admission);
+        }
+
+        if (lineage.AgentOrigin)
+        {
+            Honua.Infrastructure.Authentication.AgentPrincipal.MarkAgentOrigin(context);
+        }
+    }
+
+    private static Task WriteInvalidAttestationAsync(HttpContext context)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        context.Response.ContentType = Honua.Infrastructure.Models.ProblemDetailsHelpers.ContentType;
+        return context.Response.WriteAsync(
+            "{\"title\":\"Forbidden\",\"status\":403,\"detail\":\"Invalid or expired operation lineage attestation.\"}",
+            context.RequestAborted);
     }
 
     private static void Add(HttpContext context, string name, string? value)

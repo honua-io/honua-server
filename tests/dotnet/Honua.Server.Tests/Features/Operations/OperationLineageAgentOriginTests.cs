@@ -5,12 +5,9 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using FluentAssertions;
-using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
@@ -21,7 +18,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.OperationLineage;
@@ -222,40 +218,35 @@ public sealed class OperationLineageAgentOriginTests
 
     [UnitTest]
     [SecurityTest]
-    public void RequestScopedAgentOrigin_IsHonoredByPrincipalCallersEvenWhenUserPrincipalLacksAgentRole()
+    public async Task McpAgentTokenRegistry_StandardApiKeyAuthenticatedOnMcp_RemainsAgentWhenReplayedToAdminAndFeatureWriteRoutes()
     {
-        var context = new DefaultHttpContext
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        var tokenRegistry = new McpAgentTokenRegistry();
+        const string standardApiKey = "honua_standard_key_used_on_mcp";
+
+        await using var mcpServices = new ServiceCollection().AddSingleton(tokenRegistry).BuildServiceProvider();
+        var mcpContext = new DefaultHttpContext
         {
-            User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "oidc-admin-1"), new Claim(ClaimTypes.Role, "admin")],
-                "OidcJwt")),
+            RequestServices = mcpServices,
+            User = Authenticated(),
         };
-        context.Request.Method = HttpMethods.Post;
-        context.Request.Path = "/api/v1/admin/api-keys";
-        // Simulate JWT re-authentication replacing context.User after AgentOriginFeature was set.
-        context.Features.Set(AgentOriginFeature.Instance);
+        mcpContext.Request.Path = "/mcp";
+        mcpContext.Request.Headers["X-API-Key"] = standardApiKey;
+        AgentPrincipal.MarkRequestPrincipal(mcpContext);
 
-        var httpAccessor = new HttpContextAccessor { HttpContext = context };
-        var services = new ServiceCollection()
-            .AddSingleton<IHttpContextAccessor>(httpAccessor)
-            .BuildServiceProvider();
-        var evaluator = new DefaultOperatorApprovalEvaluator(
-            Options.Create(new OperatorApprovalOptions { AdminExemptFromApproval = true, DestructiveActionsRequireApproval = false }),
-            Options.Create(new RbacOptions()),
-            NullLogger<DefaultOperatorApprovalEvaluator>.Instance,
-            services);
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(
+            new OidcLoopbackPipelineConfig(store) { TokenRegistry = tokenRegistry });
+        using var client = app.GetTestClient();
 
-        var destructiveRequirement = evaluator.Evaluate(context.User, new OperatorAuthorizationRequest
-        {
-            ResourceType = OperatorResourceType.Layer,
-            Operation = OperatorOperation.Delete,
-            IsDestructive = true,
-        });
-        destructiveRequirement.IsRequired.Should().BeTrue("agent origin on HttpContext must defeat AdminExemptFromApproval");
-        AdminApiKeyPermission.HasCredentialManagementAuthority(context).Should().BeFalse();
-        AdminApiKeyKind.CallerOf(context).Should().Be(AdminApiKeyCaller.Agent);
-        AuditContextResolver.ResolveAgent(context).Should().NotBeNullOrWhiteSpace();
-        AgentPrincipal.EffectiveRoles(context).Should().Contain("agent");
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/services/policy");
+        adminRequest.Headers.Add("X-API-Key", standardApiKey);
+        using var adminResponse = await client.SendAsync(adminRequest);
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        using var writeRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/features/write-check");
+        writeRequest.Headers.Add("X-API-Key", standardApiKey);
+        using var writeResponse = await client.SendAsync(writeRequest);
+        writeResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     private static Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OperationLineageAttestationStore store)
@@ -340,13 +331,13 @@ public sealed class OperationLineageAgentOriginTests
     private sealed class JwtRolesSchemeHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
-        UrlEncoder encoder,
-        JwtExtraClaimsHolder extraClaims) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
+            var extraClaims = Context.RequestServices.GetService<JwtExtraClaimsHolder>()?.Claims ?? [];
             var identity = new ClaimsIdentity(
-                [new Claim("sub", "oidc-admin-1"), new Claim("roles", "admin"), .. extraClaims.Claims],
+                [new Claim("sub", "oidc-admin-1"), new Claim("roles", "admin"), .. extraClaims],
                 authenticationType: "OidcJwt",
                 nameType: "name",
                 roleType: "roles");

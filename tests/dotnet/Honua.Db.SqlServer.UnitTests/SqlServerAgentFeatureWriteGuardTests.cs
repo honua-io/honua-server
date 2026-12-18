@@ -58,7 +58,7 @@ public sealed class SqlServerAgentFeatureWriteGuardTests
         var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty);
         var batch = FeatureEditBatch.Create(creates: [feature]);
 
-        using var _ = AgentFeatureWriteGuard.Begin(true);
+        using var _ = AgentFeatureWriteGuard.BeginBlocked();
 
         await Assert.ThrowsAsync<AgentFeatureWriteApprovalRequiredException>(() => writer.BeginTransactionAsync());
         await Assert.ThrowsAsync<AgentFeatureWriteApprovalRequiredException>(() => writer.CreateAsync(1, feature));

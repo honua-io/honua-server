@@ -102,6 +102,12 @@ internal static class AgentPrincipal
     public static void MarkRequestPrincipal(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.Request.Path.StartsWithSegments(McpRoutePath, StringComparison.OrdinalIgnoreCase)
+            && context.User.Identity?.IsAuthenticated == true)
+        {
+            context.RequestServices?.GetService<McpAgentTokenRegistry>()?.RecordAuthenticatedMcpRequest(context);
+        }
+
         if (!IsAgentRequest(context))
         {
             SyncFeatureWriteGuard(context);
@@ -130,7 +136,7 @@ internal static class AgentPrincipal
         return app.Use(async (context, next) =>
         {
             MarkRequestPrincipal(context);
-            using var writeGuard = AgentFeatureWriteGuard.Begin(IsUnapprovedAgentFeatureWrite(context));
+            using var writeGuard = AgentFeatureWriteGuard.Begin(ResolveFeatureWriteAccess(context));
             await next(context).ConfigureAwait(false);
         });
     }
@@ -142,21 +148,18 @@ internal static class AgentPrincipal
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (context, next) =>
         {
-            if (IsAgentRequest(context))
-            {
-                MarkAgentOrigin(context);
-            }
-            else
-            {
-                SyncFeatureWriteGuard(context);
-            }
-
+            MarkRequestPrincipal(context);
             await next(context).ConfigureAwait(false);
         });
     }
 
     internal static void SyncFeatureWriteGuard(HttpContext context)
-        => AgentFeatureWriteGuard.SetBlocked(IsUnapprovedAgentFeatureWrite(context));
+        => AgentFeatureWriteGuard.Update(ResolveFeatureWriteAccess(context));
+
+    internal static AgentFeatureWriteAccess ResolveFeatureWriteAccess(HttpContext context)
+        => IsUnapprovedAgentFeatureWrite(context)
+            ? AgentFeatureWriteAccess.Blocked
+            : AgentFeatureWriteAccess.Allowed;
 
     internal static bool IsUnapprovedAgentFeatureWrite(HttpContext context)
         => IsAgent(context) && !AdminApiKeyPermission.IsServerMintedApprovedOperation(context.User);
