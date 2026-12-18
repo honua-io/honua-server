@@ -9,6 +9,8 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using SkiaSharp;
 
@@ -104,11 +106,14 @@ public class RasterFeaturePagingTests
     }
 
     [UnitTheory]
-    [InlineData("[]")]
-    [InlineData(RedCircleStyle)]
-    public async Task DrawAllLayerFeaturesAsync_StreamedPoints_MatchesFeaturePagePixels(string style)
+    [InlineData("[]", "id")]
+    [InlineData(RedCircleStyle, "id")]
+    [InlineData("[]", null)]
+    [InlineData(RedCircleStyle, null)]
+    public async Task DrawAllLayerFeaturesAsync_StreamedPoints_MatchesFeaturePagePixels(string style, string? orderField)
     {
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        ((IRasterPointBatchReader)reader).SupportsImplicitPrimaryKeyOrder.Returns(orderField is null);
         ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
             Arg.Is<FeatureQuery>(q => q.Offset == 0 && q.Limit == null),
             Arg.Is<RasterPointBatch>(batch => batch.Capacity == 1024),
@@ -120,19 +125,15 @@ public class RasterFeaturePagingTests
         using var reference = new SKCanvas(expected);
         canvas.Clear(SKColors.Transparent);
         reference.Clear(SKColors.Transparent);
-        var draw = new RasterLayerDraw
+        var draw = CreatePointDraw(reader, canvas, style) with
         {
-            Reader = reader,
-            LayerId = LayerId,
-            Canvas = canvas,
-            GeometryType = MetadataV2GeometryType.Point,
-            StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(style),
-            Query = new FeatureQuery { Limit = 1024, OrderBy = [OrderByClause.Asc("id")], ExcludeAttributes = true },
-            Extent = new SkiaMapRenderer.RenderExtent(0, 0, 100, 100),
-            ImageWidth = 100,
-            ImageHeight = 100,
-            Zoom = RenderZoom.At(10),
-            Transform = static (x, y) => new SKPoint((float)x, 100 - (float)y)
+            IsTile = orderField is null,
+            Query = new FeatureQuery
+            {
+                Limit = 1024,
+                OrderBy = orderField is null ? null : [OrderByClause.Asc(orderField)],
+                ExcludeAttributes = true
+            }
         };
 
         DrawReferencePages(reference, draw);
@@ -141,6 +142,75 @@ public class RasterFeaturePagingTests
 
         count.Should().Be(1026);
         actual.Pixels.Should().Equal(expected.Pixels);
+    }
+
+    [UnitTheory]
+    [InlineData(false, RedCircleStyle)]
+    [InlineData(true, CasingUnderCentreStyle)]
+    public async Task DrawAllLayerFeaturesAsync_NoExplicitOrder_PagesMapsAndMultiPassTiles(bool isTile, string style)
+    {
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        ((IRasterPointBatchReader)reader).SupportsImplicitPrimaryKeyOrder.Returns(true);
+        reader.QueryAsync(LayerId, Arg.Is<FeatureQuery>(q => q.Limit == 1024 && q.Offset == 0), CancellationToken.None)
+            .Returns(QueryResult<Feature>.Create(1, [Feature.Create(1, TestGeometries.WkbPoint(20, 50))]));
+        using var bitmap = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var draw = CreatePointDraw(reader, canvas, style) with { IsTile = isTile };
+
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+
+        count.Should().Be(1);
+        await reader.Received(1).QueryAsync(LayerId, Arg.Any<FeatureQuery>(), CancellationToken.None);
+    }
+
+    private static RasterLayerDraw CreatePointDraw(IFeatureReader reader, SKCanvas canvas, string style)
+        => new()
+        {
+            Reader = reader,
+            LayerId = LayerId,
+            Canvas = canvas,
+            GeometryType = MetadataV2GeometryType.Point,
+            StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(style),
+            Query = new FeatureQuery { Limit = 1024, ExcludeAttributes = true },
+            Extent = new SkiaMapRenderer.RenderExtent(0, 0, 100, 100),
+            ImageWidth = 100,
+            ImageHeight = 100,
+            Zoom = RenderZoom.At(10),
+            Transform = static (x, y) => new SKPoint((float)x, 100 - (float)y)
+        };
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenderRasterTileV2Async_NoExplicitOrder_StreamsOnlyWithReaderGuarantee(bool ordered)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        var points = (IRasterPointBatchReader)reader;
+        points.SupportsImplicitPrimaryKeyOrder.Returns(ordered);
+        ImmutableArray<string> masks = ["private"];
+        points.StreamRasterPointBatchesAsync(
+            Arg.Is<FeatureQuery>(q => q.OrderBy == null && q.Limit == null && q.Offset == 0 &&
+                q.ExcludeAttributes && q.EnforcedMaskedFields == masks && q.OutputSrid == 3857 && q.SpatialFilter != null),
+            Arg.Is<RasterPointBatch>(batch => batch.Capacity == 1024),
+            cancellation.Token).Returns(call => PointPages(call.Arg<RasterPointBatch>()));
+        reader.QueryAsync(LayerId,
+            Arg.Is<FeatureQuery>(q => q.Limit == 1024 && q.Offset == 0 && q.EnforcedMaskedFields == masks),
+            cancellation.Token).Returns(QueryResult<Feature>.Create(1, [Feature.Create(1, TestGeometries.WkbPoint(0, 0))]));
+        using var services = new ServiceCollection()
+            .AddSingleton<IFeatureReader>(reader)
+            .AddSingleton(Substitute.For<ILayerStyleCatalog>())
+            .AddSingleton<RasterRenderCapacityLimiter>()
+            .BuildServiceProvider();
+        var layer = new RasterMapRenderingPipeline.RenderLayerDescriptor(
+            LayerId, true, MetadataV2GeometryType.Point, EnforcedMaskedFields: masks);
+
+        var result = await RasterMapRenderingPipeline.RenderRasterTileV2Async(
+            new DefaultHttpContext { RequestServices = services }, 4326, [layer], 0, 0, 0, 1024, cancellation.Token);
+
+        result.IsSuccess.Should().BeTrue();
+        result.FeatureCount.Should().Be(ordered ? 1026 : 1);
+        await reader.Received(ordered ? 0 : 1).QueryAsync(LayerId, Arg.Any<FeatureQuery>(), cancellation.Token);
     }
 
     private static void DrawReferencePages(SKCanvas reference, RasterLayerDraw draw)

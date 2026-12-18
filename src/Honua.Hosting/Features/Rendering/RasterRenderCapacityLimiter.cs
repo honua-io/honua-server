@@ -39,8 +39,15 @@ internal class RasterRenderCapacityLimiter : IDisposable
         _acquireTimeout = acquireTimeout ?? DefaultAcquireTimeout;
     }
 
-    public async ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
+    public ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
+        => TryAcquireAsync((width, height), null, cancellationToken);
+
+    internal async ValueTask<Lease?> TryAcquireAsync(
+        (int Width, int Height) size,
+        Func<IDisposable?>? reserveWait,
+        CancellationToken cancellationToken)
     {
+        var (width, height) = size;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
@@ -50,9 +57,15 @@ internal class RasterRenderCapacityLimiter : IDisposable
             return null;
         }
 
-        if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
+        // Only reserve a position if the renderer is actually busy. The reservation ends
+        // with the renderer wait, including on timeout or cancellation.
+        if (reserveWait is null || !_concurrencyGate.Wait(0, cancellationToken))
         {
-            return null;
+            using var reservation = _acquireTimeout == TimeSpan.Zero ? null : reserveWait?.Invoke();
+            if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
         }
 
         if (!TryReserve(estimatedBytes))

@@ -148,10 +148,50 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         HeavyWorkOperation work,
         CancellationToken cancellationToken = default)
     {
-        var operation = work.Name;
-        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
-
         var options = CurrentOptions;
+        var timeoutMs = options.ResolveAcquireTimeoutMs(work.DefaultAcquireTimeoutMs);
+        return TryAcquireCoreAsync((work.Name, timeoutMs), options, cancellationToken);
+    }
+
+    internal ValueTask<HeavyWorkAdmissionDecision> TryAcquireImmediatelyAsync(
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        // A renderer is already held. Even if the configured timeout changed while waiting,
+        // never wait for a heavy slot while owning a renderer.
+        cancellationToken.ThrowIfCancellationRequested();
+        return TryAcquireCoreAsync((operation, 0), CurrentOptions, cancellationToken);
+    }
+
+    internal HeavyWorkAdmissionDecision TryReserveWait(string operation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        var options = CurrentOptions;
+        if (!options.Enabled)
+        {
+            return HeavyWorkAdmissionDecision.Admitted();
+        }
+
+        var memory = _memoryProbe.Sample();
+        if (IsMemoryPressured(memory, options))
+        {
+            return ShedMemoryPressure(operation, memory, options);
+        }
+
+        // Never queue on behalf of an already saturated fail-fast operation. Availability
+        // is a snapshot only. The caller still has to acquire a real slot before working.
+        return _concurrencyGate.CurrentCount > 0 && TryEnterQueue(options) is { } reservation
+            ? HeavyWorkAdmissionDecision.Admitted(reservation)
+            : ShedConcurrency(operation, options);
+    }
+
+    private ValueTask<HeavyWorkAdmissionDecision> TryAcquireCoreAsync(
+        (string Operation, int TimeoutMs) work,
+        HeavyWorkAdmissionOptions options,
+        CancellationToken cancellationToken)
+    {
+        var (operation, timeoutMs) = work;
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
         if (!options.Enabled)
         {
             return ValueTask.FromResult(HeavyWorkAdmissionDecision.Admitted());
@@ -163,7 +203,6 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ValueTask.FromResult(ShedMemoryPressure(operation, memory, options));
         }
 
-        var timeoutMs = options.ResolveAcquireTimeoutMs(work.DefaultAcquireTimeoutMs);
         if (timeoutMs > 0 && cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled<HeavyWorkAdmissionDecision>(cancellationToken);
@@ -176,7 +215,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
 
         return timeoutMs == 0
             ? ValueTask.FromResult(ShedConcurrency(operation, options))
-            : TryAcquireWithWaitAsync((operation, timeoutMs), options, cancellationToken);
+            : TryAcquireWithWaitAsync(work, options, cancellationToken);
     }
 
     public void Dispose()
@@ -191,23 +230,35 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
     private static bool IsMemoryPressured(MemoryPressureSnapshot memory, HeavyWorkAdmissionOptions options)
         => memory.HasMemoryLimit && memory.LoadRatio >= options.MemoryHighWaterMarkRatio;
 
+    private WaitLease? TryEnterQueue(HeavyWorkAdmissionOptions options)
+    {
+        var queueLimit = options.MaxQueuedOperations > 0 ? options.MaxQueuedOperations : _maxConcurrency;
+        var waiting = WaitingOperations;
+        while (waiting < queueLimit)
+        {
+            var observed = Interlocked.CompareExchange(ref _waitingOperations, waiting + 1, waiting);
+            if (observed == waiting)
+            {
+                return new WaitLease(this);
+            }
+
+            waiting = observed;
+        }
+
+        return null;
+    }
+
     private async ValueTask<HeavyWorkAdmissionDecision> TryAcquireWithWaitAsync(
         (string Operation, int TimeoutMs) work,
         HeavyWorkAdmissionOptions options,
         CancellationToken cancellationToken)
     {
         var (operation, timeoutMs) = work;
-        var queueLimit = options.MaxQueuedOperations > 0 ? options.MaxQueuedOperations : _maxConcurrency;
         bool acquired;
-        var waiting = Interlocked.Increment(ref _waitingOperations);
-        try
+        using (var reservation = TryEnterQueue(options))
         {
-            acquired = waiting <= queueLimit &&
+            acquired = reservation is not null &&
                 await _concurrencyGate.WaitAsync(timeoutMs, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            Interlocked.Decrement(ref _waitingOperations);
         }
 
         if (!acquired)
@@ -263,6 +314,19 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         Interlocked.Decrement(ref _activeOperations);
         _telemetry.RecordCompleted(operation);
         _concurrencyGate.Release();
+    }
+
+    private sealed class WaitLease(HeavyWorkAdmissionGate owner) : IDisposable
+    {
+        private HeavyWorkAdmissionGate? _owner = owner;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _owner, null) is { } gate)
+            {
+                Interlocked.Decrement(ref gate._waitingOperations);
+            }
+        }
     }
 
     private sealed class Lease : IDisposable
