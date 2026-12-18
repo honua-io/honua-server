@@ -95,7 +95,9 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await fixture.ExecuteAsync($"ALTER TABLE {_schema}.points ADD __honua_matched_total text NOT NULL DEFAULT 'source'");
         var reader = CreateReader("points", Reads.OnePass, new MetadataV2Field
         {
-            Name = "label", SourceColumn = "__honua_matched_total", Type = MetadataV2FieldType.String
+            Name = "label",
+            SourceColumn = "__honua_matched_total",
+            Type = MetadataV2FieldType.String
         });
 
         var result = await reader.QueryAsync(1, Viewport(0, 0));
