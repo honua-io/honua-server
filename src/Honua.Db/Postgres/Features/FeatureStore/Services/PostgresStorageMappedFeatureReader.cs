@@ -333,7 +333,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private SqlBuilder BuildCountSql(FeatureQuery query)
     {
-        var sql = new SqlBuilder();
+        var sql = new SqlBuilder { IsCount = true };
         if (!query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
@@ -1493,6 +1493,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (filter.SpatialRelationship == SpatialRelationship.NearestNeighbor)
         {
             return $"{geometryColumn} IS NOT NULL";
+        }
+
+        if (sql.IsCount && TryBuildContainedCountFilter(query, sql, geometryColumn) is { } contained)
+        {
+            return contained;
         }
 
         if (TryBuildPointEnvelopeFilter(query, sql, geometryColumn) is { } pointPredicate)
