@@ -387,6 +387,69 @@ public sealed class SecurityHardeningMiddlewareTests
         (await bodyReader.ReadToEndAsync()).Should().Contain("Request timeout");
     }
 
+    [UnitTest]
+    public async Task Limits_StreamedMultipartUpload_DoesNotCancelRequestAbortedOnRequestTimeout()
+    {
+        var limits = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) },
+        };
+        using var originalCts = new CancellationTokenSource();
+        var completed = false;
+        var middleware = new LimitsEnforcementMiddleware(
+            async ctx =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(120), ctx.RequestAborted);
+                completed = !ctx.RequestAborted.IsCancellationRequested;
+            },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+
+        var context = CreatePostContext("/api/v1/admin/import/preview", "multipart/form-data; boundary=abc", 128);
+        context.RequestAborted = originalCts.Token;
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(StreamedUploadEndpointMetadata.Instance),
+            "import-preview"));
+
+        await middleware.InvokeAsync(context);
+
+        completed.Should().BeTrue();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task Limits_StreamedUploadWithUrlEncodedForm_StillCancelsRequestAbortedOnRequestTimeout()
+    {
+        var limits = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) },
+        };
+        CancellationToken observedDuringNext = default;
+        var middleware = new LimitsEnforcementMiddleware(
+            async ctx =>
+            {
+                observedDuringNext = ctx.RequestAborted;
+                await Task.Delay(TimeSpan.FromSeconds(5), ctx.RequestAborted);
+            },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+
+        var context = CreatePostContext("/rest/services/test/FeatureServer/0/1/addAttachment", "application/x-www-form-urlencoded", 64);
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(StreamedUploadEndpointMetadata.Instance),
+            "add-attachment"));
+
+        await middleware.InvokeAsync(context);
+
+        observedDuringNext.IsCancellationRequested.Should().BeTrue();
+        context.Response.Body.Position = 0;
+        using var bodyReader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        var responseBody = await bodyReader.ReadToEndAsync();
+        responseBody.Should().Contain("408").And.Contain("Request timeout");
+    }
+
     private sealed class MutableBodyLimitFeature : IHttpMaxRequestBodySizeFeature
     {
         public bool IsReadOnly => false;

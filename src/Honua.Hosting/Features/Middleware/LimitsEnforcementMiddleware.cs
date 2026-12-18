@@ -35,14 +35,17 @@ internal sealed class LimitsEnforcementMiddleware(
             return;
         }
 
-        // 3. Set up request timeout cancellation token and link it into RequestAborted so pre-auth reads honor it
+        // 3. Set up request timeout cancellation token and link it into RequestAborted for non-streamed routes
         using var timeoutCts = new CancellationTokenSource(_limits.Connections.RequestTimeout);
         var originalRequestAborted = context.RequestAborted;
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(originalRequestAborted, timeoutCts.Token);
 
         // Make the timeout token available to downstream handlers and body readers
         context.Items["LimitsTimeoutToken"] = linkedCts.Token;
-        context.RequestAborted = linkedCts.Token;
+        if (!IsStreamedUpload(context, context.GetEndpoint()))
+        {
+            context.RequestAborted = linkedCts.Token;
+        }
 
         // 4. Log request processing start with limits context
         var requestPath = context.Request.Path.Value ?? string.Empty;
@@ -54,27 +57,11 @@ internal sealed class LimitsEnforcementMiddleware(
             // Continue to next middleware
             await _next(context);
         }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !originalRequestAborted.IsCancellationRequested)
         {
-            // Restore the original RequestAborted token before writing the 408 body so
-            // response serialization is not immediately canceled by the expired timeout token.
+            // Restore the original token before writing 408 so response serialization is not canceled.
             context.RequestAborted = originalRequestAborted;
-
-            // Request timed out
-            InfrastructureLog.RequestTimedOut(_logger, requestPath, _limits.Connections.RequestTimeout.TotalSeconds);
-
-            if (context.Response.HasStarted)
-            {
-                // The status line and part of a streamed body are already on the wire, so a 408 can
-                // no longer be sent. Returning normally would let the server close the response with
-                // valid framing and the client would read the truncated body as a complete success;
-                // abort so the HTTP/1.1 chunked body or HTTP/2 stream terminates abnormally.
-                context.Abort();
-                return;
-            }
-
-            await WriteErrorResponseAsync(context, 408, "Request timeout",
-                $"Request exceeded maximum allowed time of {_limits.Connections.RequestTimeout.TotalSeconds} seconds");
+            await HandleRequestTimeoutAsync(context, requestPath);
         }
         catch (OperationCanceledException) when (originalRequestAborted.IsCancellationRequested)
         {
@@ -82,7 +69,6 @@ internal sealed class LimitsEnforcementMiddleware(
         }
         catch (Exception ex)
         {
-            // Log unexpected errors (but don't handle them - let other middleware handle)
             InfrastructureLog.RequestProcessingError(_logger, requestPath, ex.GetType().Name, ex.Message, ex);
             throw;
         }
@@ -90,6 +76,21 @@ internal sealed class LimitsEnforcementMiddleware(
         {
             context.RequestAborted = originalRequestAborted;
         }
+    }
+
+    private async Task HandleRequestTimeoutAsync(HttpContext context, string requestPath)
+    {
+        InfrastructureLog.RequestTimedOut(_logger, requestPath, _limits.Connections.RequestTimeout.TotalSeconds);
+
+        if (context.Response.HasStarted)
+        {
+            // Abort so chunked/HTTP2 framing terminates abnormally rather than looking like a complete response.
+            context.Abort();
+            return;
+        }
+
+        await WriteErrorResponseAsync(context, 408, "Request timeout",
+            $"Request exceeded maximum allowed time of {_limits.Connections.RequestTimeout.TotalSeconds} seconds");
     }
 
     internal static bool HasRequestBody(HttpContext context)
@@ -155,11 +156,14 @@ internal sealed class LimitsEnforcementMiddleware(
         // ceiling as a multipart one. Urlencoded bodies are buffered whole by form parsing and no
         // upload route accepts one, so they keep the edit ceiling. Anonymous callers are clamped
         // back to the edit ceiling after authentication.
-        return endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null
-               && !IsUrlEncodedForm(context.Request.ContentType)
+        return IsStreamedUpload(context, endpoint)
             ? classified
             : _limits.Edits.MaxPayloadSize;
     }
+
+    private static bool IsStreamedUpload(HttpContext context, Endpoint? endpoint)
+        => endpoint?.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null
+           && !IsUrlEncodedForm(context.Request.ContentType);
 
     internal static long ResolveReadOnlyCeiling(LimitsOptions limits)
         => Math.Min(limits.Query.MaxReadOnlyPayloadSize, limits.Edits.MaxPayloadSize);
