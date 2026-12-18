@@ -214,7 +214,7 @@ public sealed class OgcProcessesLayerAccessAuthorizationTests
     {
         private static readonly PermissionGrant ExecuteGrant = new()
         {
-            Service = "process",
+            Service = "operator:Process",
             Layer = "*",
             Operation = "execute"
         };

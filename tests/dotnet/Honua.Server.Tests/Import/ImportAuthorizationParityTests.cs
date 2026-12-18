@@ -127,7 +127,7 @@ public sealed class ImportAuthorizationParityTests : IAsyncLifetime
             [
                 new PermissionGrant
                 {
-                    Service = "workspace",
+                    Service = "operator:Workspace",
                     Layer = "*",
                     Operation = "create",
                 },

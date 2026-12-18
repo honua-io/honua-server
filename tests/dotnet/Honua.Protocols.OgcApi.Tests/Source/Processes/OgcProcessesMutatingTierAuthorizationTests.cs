@@ -94,7 +94,7 @@ public sealed class OgcProcessesMutatingTierAuthorizationTests
     {
         private static readonly PermissionGrant ExecuteGrant = new()
         {
-            Service = "process",
+            Service = "operator:Process",
             Layer = "*",
             Operation = "execute"
         };
