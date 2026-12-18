@@ -133,7 +133,15 @@ public sealed partial class ReadPolicyLookupTests
         var store = LayerMaskStore([]);
         store.GetEffectivePoliciesAsync(Arg.Is<IReadOnlyList<string>>(roles => roles.Contains("reader")),
             Arg.Any<string>(), "parcels", Arg.Any<CancellationToken>())
-            .Returns(call => Task.FromResult<IReadOnlyList<FieldMaskPolicy>>([Mask(call.ArgAt<string>(1)) with { Role = "reader" }]));
+            .Returns(call => Task.FromResult<IReadOnlyList<FieldMaskPolicy>>([
+                new FieldMaskPolicy
+                {
+                    Role = "reader",
+                    Service = "*",
+                    Layer = "*",
+                    Attribute = call.ArgAt<string>(1)
+                }
+            ]));
         var resource = CreateParcelsResource();
         var source = CreateMaskSource(resource, store, Principal("reader", "west"));
 
