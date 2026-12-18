@@ -211,7 +211,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         sql.Append(CultureInfo.InvariantCulture, $"""
              LIMIT {MaxFirstPageTotalMatches + 1})
             SELECT {string.Join(", ", page.Columns)}, (SELECT COUNT(*) FROM matched) AS {MatchedTotalColumn}
-            FROM {source} JOIN (SELECT {_primaryKeyColumn} FROM matched
+            FROM {source} AS page_rows JOIN (SELECT {_primaryKeyColumn} FROM matched
             WHERE {PrimaryKeyExistsSql(sql)} ORDER BY {_primaryKeyColumn} ASC
             """);
         AppendPagination(sql, query);

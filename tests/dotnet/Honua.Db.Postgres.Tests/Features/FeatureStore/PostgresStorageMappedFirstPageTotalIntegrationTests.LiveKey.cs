@@ -11,6 +11,20 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
     [IntegrationTest]
+    public async Task QueryAsync_SourceNamedPageKeys_ReturnsTheSamePageAndTotal()
+    {
+        await fixture.ExecuteAsync($"ALTER TABLE {_schema}.points RENAME TO page_keys");
+        var query = Viewport(49, 2);
+
+        var expected = await CreateReader("page_keys", Reads.PageThenCount).QueryAsync(1, query);
+        var actual = await CreateReader("page_keys", Reads.OnePass).QueryAsync(1, query);
+
+        AssertSameResult(actual, expected);
+        (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains(OnePass, StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
     public async Task QueryAsync_InheritedDuplicateKeys_SkipsTheParentKeyJoin()
     {
         await fixture.ExecuteAsync($"""
