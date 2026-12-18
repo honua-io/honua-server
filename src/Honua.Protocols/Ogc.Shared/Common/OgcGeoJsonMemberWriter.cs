@@ -29,22 +29,8 @@ internal readonly struct OgcGeoJsonMemberWriter
         WriteProperties(writer, feature, properties);
     }
 
-    private void WriteGeometry(Utf8JsonWriter writer, byte[]? wkb)
-    {
-        if (GeometryServices.TryWriteWkbPoint(writer, wkb, AxisOrder))
-        {
-            return;
-        }
-
-        var geometry = GeometryServices.ConvertWkbToSimpleGeometry(wkb, AxisOrder);
-        if (geometry is null)
-        {
-            writer.WriteNullValue();
-            return;
-        }
-
-        JsonSerializer.Serialize(writer, geometry, GeometryType);
-    }
+    internal void WriteGeometry(Utf8JsonWriter writer, byte[]? wkb)
+        => GeometryServices.WriteWkbGeometry(writer, wkb, AxisOrder, GeometryType);
 
     private void WriteProperties(
         Utf8JsonWriter writer,

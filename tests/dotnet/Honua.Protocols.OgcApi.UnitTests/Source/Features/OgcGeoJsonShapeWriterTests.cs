@@ -1,0 +1,128 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Buffers;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Configuration;
+using Honua.Core.Features.Shared.Models;
+using Honua.Protocols.Ogc.Api.Features;
+using Honua.Protocols.Ogc.Common;
+using Honua.TestKit.Attributes;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
+
+public sealed partial class OgcFeaturesGeometryServicesTests
+{
+    [UnitTheory]
+    [InlineData("POLYGON ((10 20,10 30,15 30,15 20,10 20),(11 21,13 21,13 23,11 23,11 21))")]
+    [InlineData("MULTIPOLYGON (((0 0,3 0,3 2,0 0)),((8 5,9 6,9 5,8 5)))")]
+    [InlineData("LINESTRING (-0 -1,1.125 -3.375,2E-9 9.5E-6,-1.25E+20 -1E16)")]
+    [InlineData("MULTILINESTRING ((1 2,3 4),(5 6,7 8,9 10))")]
+    [InlineData("MULTIPOINT ((0 0),(10 10))")]
+    [InlineData("GEOMETRYCOLLECTION (LINESTRING (1 1,2 3),POINT (5 7))")]
+    [InlineData("POLYGON EMPTY")]
+    [InlineData("LINESTRING EMPTY")]
+    [InlineData("MULTILINESTRING (EMPTY,(1 2,3 4))")]
+    [InlineData("MULTIPOLYGON EMPTY")]
+    [InlineData("LINESTRING ZM (1 2 3 4,5 6 7 8)")]
+    [InlineData("POLYGON Z ((1 1 2,3 1 4,3 2 5,1 1 2))")]
+    [InlineData("LINESTRING M (1 2 3,4 5 6)")]
+    public void WriteGeometry_ProjectedShapes_PreservesMaterializedGeoJsonBytes(string wkt)
+    {
+        var shape = new WKTReader().Read(wkt);
+        foreach (var order in new[] { AxisOrder.EastNorth, AxisOrder.NorthEast })
+        {
+            foreach (var precision in new[] { -1, 2 })
+            {
+                var wkb = new WKBWriter(order == AxisOrder.EastNorth ? ByteOrder.BigEndian : ByteOrder.LittleEndian,
+                    true, wkt.Contains(" Z", StringComparison.Ordinal), wkt.Contains("M ", StringComparison.Ordinal)).Write(shape);
+                VerifyShape(wkb, order, new GeometryLimits { MaxCoordinatePrecision = precision });
+            }
+        }
+    }
+
+    [UnitTest]
+    public void WriteGeometry_FiniteExtremes_PreservesMaterializedGeoJsonBytes()
+    {
+        var line = new LineString(
+        [
+            new Coordinate(double.Epsilon, double.MaxValue),
+            new Coordinate(Math.BitDecrement(1e17), -1e17),
+            new Coordinate(double.MinValue, -double.Epsilon),
+            new Coordinate(1e17, -0.0)
+        ]);
+        VerifyShape(new WKBWriter().Write(line), AxisOrder.EastNorth, new GeometryLimits { MaxCoordinatePrecision = -1 });
+    }
+
+    [UnitTest]
+    public void WriteGeometry_SimplificationBeforeProjection_PreservesMaterializedGeoJsonBytes()
+    {
+        var line = new WKTReader().Read("LINESTRING (1 1,2 1.000001,3 1,4 1,5 2)");
+        VerifyShape(new WKBWriter().Write(line), AxisOrder.NorthEast, new GeometryLimits { SimplifyTolerance = 0.01 });
+    }
+
+    private static void VerifyShape(byte[] wkb, AxisOrder order, GeometryLimits limits)
+    {
+        var service = CreateSut(new LimitsOptions { Geometry = limits });
+        var members = CreateMembers(service, order);
+        var expected = service.ConvertWkbToSimpleGeometry(wkb, order);
+        var actual = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(actual);
+        members.WriteGeometry(writer, wkb);
+        writer.Flush();
+        actual.WrittenSpan.ToArray().Should().Equal(JsonSerializer.SerializeToUtf8Bytes(expected!, members.GeometryType));
+    }
+
+    private static OgcGeoJsonMemberWriter CreateMembers(OgcFeaturesGeometryServices service, AxisOrder order)
+        => new()
+        {
+            AxisOrder = order,
+            GeometryServices = service,
+            GeometryType = OgcJsonContext.Default.SimpleGeoJsonGeometry,
+            ValueType = OgcJsonContext.Default.Object
+        };
+
+    [UnitTest]
+    public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies()
+    {
+        var shell = new Coordinate[271];
+        for (var i = 0; i < shell.Length - 1; i++)
+        {
+            var angle = 2 * Math.PI * i / (shell.Length - 1);
+            shell[i] = new Coordinate(-157 + Math.Cos(angle), 21 + Math.Sin(angle));
+        }
+
+        shell[^1] = shell[0].Copy();
+        var wkb = new WKBWriter().Write(new Polygon(new LinearRing(shell)));
+        VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
+        var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
+        var buffer = new ArrayBufferWriter<byte>(16_384);
+        using var writer = new Utf8JsonWriter(buffer);
+        void WritePolygon()
+        {
+            buffer.ResetWrittenCount();
+            writer.Reset(buffer);
+            members.WriteGeometry(writer, wkb);
+            writer.Flush();
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            WritePolygon();
+        }
+
+        const int iterations = 32;
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < iterations; i++)
+        {
+            WritePolygon();
+        }
+
+        var bytes = (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
+        output.WriteLine($"Allocated {bytes} bytes per {shell.Length}-point polygon");
+        bytes.Should().BeLessThan(48_000, "writing a polygon should not build and reparse a GeoJSON string");
+    }
+}

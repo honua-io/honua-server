@@ -19,7 +19,7 @@ using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
-public sealed class OgcFeaturesGeometryServicesTests(ITestOutputHelper output)
+public sealed partial class OgcFeaturesGeometryServicesTests(ITestOutputHelper output)
 {
     [UnitTheory]
     [InlineData(AxisOrder.EastNorth, "[[1.13,-3.38,3,4,5],[6,7,8,9,10]]")]
