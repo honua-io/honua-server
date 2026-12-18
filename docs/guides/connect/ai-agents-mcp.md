@@ -223,7 +223,6 @@ Start with the safe ones; everything in the planning family is read-only:
 - `honua_plan_analysis` — draft an executable plan from an intent. It replays deterministic fixtures (responses are flagged `engine: "fixture"`); the server performs no model inference of its own, so compiling an arbitrary intent into plan steps is your client agent's job. Confirm the result with `honua_validate_plan`.
 - `honua_validate_plan` — static validation: returns `isExecutable`, `requiresApproval`, violations, and warnings.
 - `honua_dry_run_plan` — estimates duration, artifacts, and side effects without executing.
-- `honua_validate_package` / `honua_preview_package` — review a map/app package before execute or publish.
 
 Once a plan validates:
 
@@ -343,7 +342,7 @@ Two rules matter when driving them:
   follows the returned `proposalUri` for the final status and active URL. Do not infer an approval
   requirement or successful activation from the tool name alone.
 
-These tools authorize against their own operator-grant family (`StudioDraft`), separate from the package-review tools above, so composition access can be scoped independently. The Studio tool inventory is advertised independently of persistence readiness; a host that never composed Studio persistence still lists them but fails calls with a structured, retryable `unavailable` error.
+These tools authorize against their own operator-grant family (`StudioDraft`), so composition access can be scoped independently. The Studio tool inventory is advertised independently of persistence readiness; a host that never composed Studio persistence still lists them but fails calls with a structured, retryable `unavailable` error.
 
 Realtime authoring is the intended design loop. See the
 [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current
@@ -392,7 +391,6 @@ The curated prompts select the view that owns each stage. Dashboard authoring us
 | `folders` | Folder and Service discovery, Folder create, rename and delete, and Service moves through canonical operations. Select `configure` for publishing and access policy. |
 | `operate` | Health, findings, events, alerts, platform-release status, deploy operations, job investigation (`honua_list_jobs`, `honua_diagnose_job`, `honua_job_evidence`, `honua_cancel_job`), `honua_propose_finding`, and the upgrade and rollback proposals `honua_propose_platform_release_convergence` and `honua_propose_rollback`. |
 | `analyze` | Grounding, geocoding, layer reads, and the plan / validate / execute / job tools. A published-layer buffer is process `analytics.buffer-aggregate` (`layerId`). `geometry.buffer` accepts one WKB and does not read a published layer. |
-| `review` | Read-only package review (`review.v1`): `honua_validate_package` and `honua_preview_package`. Anonymous listing returns an empty tools array. These two descriptors are not on `setup`; together they exceed that view's 128 KiB aggregate ceiling. |
 | `setup` | The bounded terminal path (`setup.v7`): readiness, read-only connection and table discovery, inline ingest and completed job-artifact ingest, publish, verify, style and render, bounded GP, Studio composition and lifecycle (including `honua_studio_get_version`), map and app package composition (`honua_create_map`, `honua_create_app`; anonymous calls are still refused), and publication submit. `honua_studio_propose_publication` stays in the publication stage. The setup-and-publish prompt uses `configure` for the admin roster and switches here for Studio authoring. |
 | `default` | The 12-tool discovery surface. It does not contain the admin roster. |
 
