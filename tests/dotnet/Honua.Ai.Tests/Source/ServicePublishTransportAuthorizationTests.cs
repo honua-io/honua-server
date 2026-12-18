@@ -49,6 +49,8 @@ public sealed class ServicePublishTransportAuthorizationTests : IAsyncLifetime
     private readonly WebAppFixture _fixture;
     private string _adminReadKey = null!;
     private string _adminWriteKey = null!;
+    private string _mcpAdminReadKey = null!;
+    private string _mcpAdminWriteKey = null!;
 
     public ServicePublishTransportAuthorizationTests()
     {
@@ -145,19 +147,22 @@ public sealed class ServicePublishTransportAuthorizationTests : IAsyncLifetime
         });
         await _fixture.InitializeAsync();
         var keyStore = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
-        _adminReadKey = (await keyStore.CreateAsync(
-            $"publish-reader-{Guid.NewGuid():N}",
-            ["admin:read"],
-            DateTimeOffset.UtcNow.AddMinutes(15),
-            "publish-authorization-test",
-            CancellationToken.None)).Key;
-        _adminWriteKey = (await keyStore.CreateAsync(
-            $"publish-writer-{Guid.NewGuid():N}",
-            ["admin:write"],
-            DateTimeOffset.UtcNow.AddMinutes(15),
-            "publish-authorization-test",
-            CancellationToken.None)).Key;
+        _adminReadKey = await CreateKeyAsync(keyStore, "publish-reader", "admin:read");
+        _adminWriteKey = await CreateKeyAsync(keyStore, "publish-writer", "admin:write");
+        _mcpAdminReadKey = await CreateKeyAsync(keyStore, "publish-mcp-reader", "admin:read");
+        _mcpAdminWriteKey = await CreateKeyAsync(keyStore, "publish-mcp-writer", "admin:write");
     }
+
+    private static async Task<string> CreateKeyAsync(
+        IAdminApiKeyStore keyStore,
+        string prefix,
+        string permission)
+        => (await keyStore.CreateAsync(
+            $"{prefix}-{Guid.NewGuid():N}",
+            [permission],
+            DateTimeOffset.UtcNow.AddMinutes(15),
+            "publish-authorization-test",
+            CancellationToken.None)).Key;
 
     public async Task DisposeAsync()
     {
@@ -189,7 +194,7 @@ public sealed class ServicePublishTransportAuthorizationTests : IAsyncLifetime
             using var restClient = CreateClient(testCase.Profile);
             await AssertRestTwinAsync(restClient, expected, testCase);
 
-            using var mcpClient = CreateClient(testCase.Profile);
+            using var mcpClient = CreateMcpClient(testCase.Profile);
             await AssertMcpAsync(mcpClient, testCase);
         }
     }
@@ -315,6 +320,13 @@ public sealed class ServicePublishTransportAuthorizationTests : IAsyncLifetime
         PrincipalProfile.OAuthPublishScope => CreateBearerClient(OperatorScopeCatalog.Publish),
         PrincipalProfile.AdminWrite => CreateApiKeyClient(_adminWriteKey),
         _ => throw new ArgumentOutOfRangeException(nameof(profile)),
+    };
+
+    private HttpClient CreateMcpClient(PrincipalProfile profile) => profile switch
+    {
+        PrincipalProfile.AdminRead => CreateApiKeyClient(_mcpAdminReadKey),
+        PrincipalProfile.AdminWrite => CreateApiKeyClient(_mcpAdminWriteKey),
+        _ => CreateClient(profile),
     };
 
     private HttpClient CreateApiKeyClient(string key) =>
