@@ -116,6 +116,20 @@ internal static class AdminApiKeyPermission
     }
 
     // Creating, rotating, or revoking credentials needs full admin; admin:write and admin:manage may read credentials but cannot mint them.
+    internal static bool HasCredentialManagementAuthority(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        if (AgentPrincipal.IsAgent(httpContext))
+        {
+            return false;
+        }
+
+        return HasCredentialManagementAuthority(
+            httpContext.User,
+            httpContext.Request.Method,
+            httpContext.Request.Path.Value);
+    }
+
     internal static bool HasCredentialManagementAuthority(ClaimsPrincipal principal, string? httpMethod, string? requestPath)
     {
         ArgumentNullException.ThrowIfNull(principal);

@@ -715,7 +715,7 @@ internal static partial class DeployControlEndpoints
             CorrelationId = context.TraceIdentifier,
             IdempotencyKey = idempotencyKey,
             AuthorizationOutcome = "authorized",
-            Roles = AgentPrincipal.EffectiveRoles(context.User),
+            Roles = AgentPrincipal.EffectiveRoles(context),
             ScopeGoverned = OperatorScopeCatalog.IsScopeGoverned(context.User),
             RecognizedScopes = OperatorScopeCatalog.CollectRecognizedScopes(context.User)
                 .Order(StringComparer.Ordinal)

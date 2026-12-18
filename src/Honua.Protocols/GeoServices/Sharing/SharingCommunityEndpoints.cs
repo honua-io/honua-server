@@ -521,7 +521,7 @@ internal static class SharingCommunityEndpoints
 
     private static IResult? RequireDurableMutation(HttpContext context)
     {
-        if (AgentPrincipal.IsAgent(context.User))
+        if (AgentPrincipal.IsAgent(context))
         {
             return StandardErrorHelpers.CreateForbidden(
                 context, "Agent changes to group membership and item sharing require human approval; ask a person to make this change in the Console.");

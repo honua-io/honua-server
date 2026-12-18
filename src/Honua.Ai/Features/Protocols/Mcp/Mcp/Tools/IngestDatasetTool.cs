@@ -58,7 +58,15 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
 
     public string Name => ToolName;
 
-    public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport];
+    public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } =
+    [
+        ReplayedOperation.DatasetImport,
+        ReplayedOperation.DatasetAppend,
+        ReplayedOperation.DatasetReplace,
+    ];
+
+    public IReadOnlyList<ReplayedOperation> ResolveReplayedOperations(JsonElement arguments)
+        => [ReplayedOperation.ForImportLoadMode(ResolveLoadMode(McpApprovedToolCall.StringArgument(arguments, "loadMode")))];
 
     public string? SourceJobId(JsonElement arguments) => null;
 
@@ -74,12 +82,33 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
     public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
     {
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
+        if (!await ImportAdminAuthorization.IsAuthorizedForAnyLoadModeAsync(
                 httpContext, principal, cancellationToken).ConfigureAwait(false))
         {
             throw new GeoprocessingAuthorizationException(
                 requiresAuthentication: false,
                 message: "Caller requires admin write authority to import a dataset.");
+        }
+    }
+
+    private static async Task AuthorizeLoadModeAsync(
+        HttpContext httpContext,
+        ImportLoadMode loadMode,
+        CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        if (!await ImportAdminAuthorization.IsAuthorizedAsync(
+                httpContext, principal, loadMode, cancellationToken).ConfigureAwait(false))
+        {
+            var requirement = loadMode switch
+            {
+                ImportLoadMode.Replace => "admin write and destructive replace authority",
+                ImportLoadMode.Append => "admin write and update authority",
+                _ => "admin write and create authority",
+            };
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: $"Caller requires {requirement} to import a dataset with loadMode '{loadMode}'.");
         }
     }
 
@@ -115,6 +144,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
         var validated = ValidateArguments(argument);
         var loadMode = ResolveLoadMode(argument.LoadMode);
+        await AuthorizeLoadModeAsync(httpContext, loadMode, cancellationToken).ConfigureAwait(false);
 
         var importService = httpContext.RequestServices.GetService<IFileImportService>();
         if (importService is null)
@@ -172,7 +202,8 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             .ConfigureAwait(false);
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
         _ = ValidateArguments(argument);
-        _ = ResolveLoadMode(argument.LoadMode);
+        var loadMode = ResolveLoadMode(argument.LoadMode);
+        await AuthorizeLoadModeAsync(httpContext, loadMode, cancellationToken).ConfigureAwait(false);
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal

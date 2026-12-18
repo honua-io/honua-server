@@ -98,6 +98,7 @@ internal sealed partial class HonuaFeatureService
     public override async Task<Proto.DeleteAttachmentResponse> DeleteAttachment(
         Proto.DeleteAttachmentRequest request, ServerCallContext context)
     {
+        EnsureAttachmentWriteAllowed();
         if (request.AttachmentId <= 0 || string.IsNullOrWhiteSpace(request.IdempotencyKey) ||
             Encoding.UTF8.GetByteCount(request.IdempotencyKey) > 256)
         {

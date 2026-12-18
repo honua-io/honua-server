@@ -62,6 +62,9 @@ internal interface IMcpApprovedReplayTool : IMcpProposingTool
 {
     IReadOnlyList<ReplayedOperation> ReplayedOperations { get; }
 
+    // Resolves the exact operations performed for a specific invocation's arguments.
+    IReadOnlyList<ReplayedOperation> ResolveReplayedOperations(JsonElement arguments) => ReplayedOperations;
+
     // The job the call reads or acts on, when it has one.
     string? SourceJobId(JsonElement arguments);
 

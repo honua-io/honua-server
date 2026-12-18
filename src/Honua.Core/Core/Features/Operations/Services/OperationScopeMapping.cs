@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Domain;
@@ -54,9 +55,9 @@ public static class OperationScopeMapping
                 "admin.import.upload-object" or "dataset.stage.import" => OperatorOperation.Create,
             // Every tool whose call can be approved changes data. Before it replays, each operation the tool
             // runs is also held to the proposer's own scope for it.
-            "agent.tool-call" => OperatorOperation.Create,
+            "agent.tool-call" => ResolveAgentToolCallOperation(request),
             "admin.connections.delete" or "admin.connections.tables.delete" or "admin.exports.delete" or
-                "admin.import.jobs.cancel" => OperatorOperation.Delete,
+                "admin.import.jobs.cancel" or "dataset.ingest.replace" => OperatorOperation.Delete,
             "admin.layer.set-enabled" or "admin.layer.fields.set" or "admin.layer.filter.set" or
                 "admin.layer.popup-info.set" or "admin.layer.drawing-info.set" or
                 "admin.layer.style.set" or "admin.layer.style.import-sld" or
@@ -64,7 +65,7 @@ public static class OperationScopeMapping
                 "admin.services.timeinfo.set" or "admin.services.layer-metadata.set" or
                 "admin.metadata.layer-discovery.set" or "admin.metadata.service-discovery.set" or
                 "admin.connections.update" or "admin.connections.extents.refresh" or
-                "admin.connections.features.refresh" => OperatorOperation.Update,
+                "admin.connections.features.refresh" or "dataset.ingest.append" => OperatorOperation.Update,
             _ => ResolveUnlistedOperation(request.OperationId),
         };
         return operation != default;
@@ -138,6 +139,40 @@ public static class OperationScopeMapping
                     !OperatorScopeCatalog.SupportedScopes.Contains(scope, StringComparer.Ordinal))
                 || !OperatorScopeCatalog.PermitsOperation(
                     context.RecognizedScopes.ToHashSet(StringComparer.Ordinal), requiredOperation));
+    }
+
+    private static OperatorOperation ResolveAgentToolCallOperation(OperationRequest request)
+    {
+        if (!request.Parameters.TryGetValue("toolName", out var toolName)
+            || !string.Equals(toolName, "honua_ingest_dataset", StringComparison.Ordinal)
+            || !request.Parameters.TryGetValue("arguments", out var rawArguments)
+            || string.IsNullOrWhiteSpace(rawArguments))
+        {
+            return OperatorOperation.Create;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(rawArguments);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("loadMode", out var loadModeProperty)
+                && loadModeProperty.ValueKind == JsonValueKind.String)
+            {
+                return loadModeProperty.GetString()?.Trim() switch
+                {
+                    null or "" or "createOnly" => OperatorOperation.Create,
+                    "append" => OperatorOperation.Update,
+                    "replace" => OperatorOperation.Delete,
+                    _ => default,
+                };
+            }
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+
+        return OperatorOperation.Create;
     }
 
     private static OperatorOperation? FolderOperation(string operationId) => operationId switch

@@ -46,6 +46,7 @@ internal sealed class OperationHumanApprovalBinding
     public required string? ActionDiscriminator { get; init; }
     public required string? RequestedBy { get; init; }
     public required string? RequestedByAgent { get; init; }
+    public required IReadOnlyList<string> RequestedByRoles { get; init; }
     public required string? PlanHash { get; init; }
     public required bool ScopeGoverned { get; init; }
     public required IReadOnlyList<string> RecognizedScopes { get; init; }
@@ -62,6 +63,7 @@ internal sealed class OperationHumanApprovalBinding
         ActionDiscriminator = proposal.ActionDiscriminator,
         RequestedBy = proposal.RequestedBy,
         RequestedByAgent = proposal.RequestedByAgent,
+        RequestedByRoles = proposal.RequestedByRoles,
         PlanHash = proposal.SealedPlanHash,
         ScopeGoverned = proposal.ScopeGoverned,
         RecognizedScopes = proposal.RecognizedScopes,

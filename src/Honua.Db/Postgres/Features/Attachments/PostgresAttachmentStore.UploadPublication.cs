@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Attachments;
@@ -25,6 +26,7 @@ internal sealed partial class PostgresAttachmentStore
 
     internal async Task<Attachment> PublishUploadAsync(AttachmentPublicationTransaction database, Attachment attachment, long? replacementId)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         await EnforceUploadQuotaAsync(database, attachment, replacementId).ConfigureAwait(false);
         if (replacementId is null)
         {

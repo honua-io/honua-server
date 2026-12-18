@@ -64,6 +64,21 @@ internal static class OidcTokenValidationParametersFactory
             }
         }
 
+        foreach (var agentAudience in options.AgentAudiences)
+        {
+            if (string.IsNullOrWhiteSpace(agentAudience))
+            {
+                continue;
+            }
+
+            var trimmed = agentAudience.Trim();
+            audiences.Add(trimmed);
+            foreach (var allowed in audiencesByIssuer.Values)
+            {
+                allowed.Add(trimmed);
+            }
+        }
+
         parameters.ValidIssuers = issuers.ToArray();
         parameters.ValidAudiences = audiences.ToArray();
         if (options.TokenValidation.ValidateAudience && audiencesByIssuer.Count > 0)

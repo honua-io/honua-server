@@ -5,9 +5,12 @@ using System.Net;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
@@ -18,6 +21,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.OperationLineage;
@@ -144,12 +148,131 @@ public sealed class OperationLineageAgentOriginTests
         humanResponse.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    private static async Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OperationLineageAttestationStore store)
+    [UnitTest]
+    [SecurityTest]
+    public async Task InvalidOrExpiredAttestation_FailsClosedWith403InsteadOfContinuingAsHuman()
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(store);
+        using var client = app.GetTestClient();
+
+        using var invalidHop = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/services/policy");
+        invalidHop.Headers.Add(OperationLineageHeaders.Attestation, "expired-or-invalid-token");
+        using var response = await client.SendAsync(invalidHop);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("Invalid or expired operation lineage attestation");
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("aud", "https://gis.example.test/mcp")]
+    [InlineData("aud", "honua-mcp")]
+    [InlineData("aud", "configured-agent-aud")]
+    [InlineData("azp", "configured-agent-client")]
+    [InlineData("client_id", "configured-agent-client")]
+    [InlineData("client_type", "agent")]
+    public async Task CredentialBoundAgentClaims_ClassifyAsAgentOffMcpRouteEvenAfterAuthorization(
+        string claimType,
+        string claimValue)
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(new OidcLoopbackPipelineConfig(store)
+        {
+            ExtraJwtClaims = [new Claim(claimType, claimValue)],
+            ConfigureOidc = options =>
+            {
+                options.AgentAudiences = ["configured-agent-aud"];
+                options.AgentClientIds = ["configured-agent-client"];
+            },
+        });
+        using var client = app.GetTestClient();
+
+        // Direct call to /api/v1/admin/... (NOT /mcp, NO attestation header) must be refused as an agent.
+        using var adminResponse = await client.PostAsync("/api/v1/admin/services/policy", null);
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await adminResponse.Content.ReadAsStringAsync()).Should().Contain("urn:honua:approval-required");
+
+        // Direct feature-write must also be blocked after UseAuthorization + UseAgentFeatureWriteGuardSync.
+        using var writeResponse = await client.PostAsync("/api/v1/features/write-check", null);
+        writeResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task McpAgentTokenRegistry_BearerValidatedOnMcp_RemainsAgentWhenReplayedToAdminRestRoute()
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        var tokenRegistry = new McpAgentTokenRegistry();
+        const string bearerToken = "mcp-session-bearer-token-value";
+        tokenRegistry.RecordToken(bearerToken);
+
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(
+            new OidcLoopbackPipelineConfig(store) { TokenRegistry = tokenRegistry });
+        using var client = app.GetTestClient();
+
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/services/policy");
+        adminRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
+        using var adminResponse = await client.SendAsync(adminRequest);
+
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await adminResponse.Content.ReadAsStringAsync()).Should().Contain("urn:honua:approval-required");
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public void RequestScopedAgentOrigin_IsHonoredByPrincipalCallersEvenWhenUserPrincipalLacksAgentRole()
+    {
+        var context = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "oidc-admin-1"), new Claim(ClaimTypes.Role, "admin")],
+                "OidcJwt")),
+        };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/api/v1/admin/api-keys";
+        // Simulate JWT re-authentication replacing context.User after AgentOriginFeature was set.
+        context.Features.Set(AgentOriginFeature.Instance);
+
+        var httpAccessor = new HttpContextAccessor { HttpContext = context };
+        var services = new ServiceCollection()
+            .AddSingleton<IHttpContextAccessor>(httpAccessor)
+            .BuildServiceProvider();
+        var evaluator = new DefaultOperatorApprovalEvaluator(
+            Options.Create(new OperatorApprovalOptions { AdminExemptFromApproval = true, DestructiveActionsRequireApproval = false }),
+            Options.Create(new RbacOptions()),
+            NullLogger<DefaultOperatorApprovalEvaluator>.Instance,
+            services);
+
+        var destructiveRequirement = evaluator.Evaluate(context.User, new OperatorAuthorizationRequest
+        {
+            ResourceType = OperatorResourceType.Layer,
+            Operation = OperatorOperation.Delete,
+            IsDestructive = true,
+        });
+        destructiveRequirement.IsRequired.Should().BeTrue("agent origin on HttpContext must defeat AdminExemptFromApproval");
+        AdminApiKeyPermission.HasCredentialManagementAuthority(context).Should().BeFalse();
+        AdminApiKeyKind.CallerOf(context).Should().Be(AdminApiKeyCaller.Agent);
+        AuditContextResolver.ResolveAgent(context).Should().NotBeNullOrWhiteSpace();
+        AgentPrincipal.EffectiveRoles(context).Should().Contain("agent");
+    }
+
+    private static Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OperationLineageAttestationStore store)
+        => BuildOidcLoopbackPipelineAppAsync(new OidcLoopbackPipelineConfig(store));
+
+    private static async Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OidcLoopbackPipelineConfig config)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(store);
-        builder.Services.Configure<OidcAuthenticationOptions>(_ => { });
+        builder.Services.AddSingleton(config.Store);
+        builder.Services.AddSingleton(new JwtExtraClaimsHolder(config.ExtraJwtClaims));
+        if (config.TokenRegistry is not null)
+        {
+            builder.Services.AddSingleton(config.TokenRegistry);
+        }
+
+        builder.Services.Configure<OidcAuthenticationOptions>(options => config.ConfigureOidc?.Invoke(options));
         builder.Services.AddTransient<IClaimsTransformation, OidcClaimsTransformation>();
         builder.Services.AddAuthentication("ApiKey")
             .AddScheme<AuthenticationSchemeOptions, AnonymousSchemeHandler>("ApiKey", _ => { })
@@ -167,11 +290,21 @@ public sealed class OperationLineageAgentOriginTests
         app.UseOperationLineageAttestation();
         AgentPrincipal.UseAgentPrincipalMarking(app);
         app.UseAuthorization();
+        AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
         MapLoopbackEndpoints(app);
 
         await app.StartAsync();
         return app;
     }
+
+    private sealed record OidcLoopbackPipelineConfig(OperationLineageAttestationStore Store)
+    {
+        public Claim[] ExtraJwtClaims { get; init; } = [];
+        public Action<OidcAuthenticationOptions>? ConfigureOidc { get; init; }
+        public McpAgentTokenRegistry? TokenRegistry { get; init; }
+    }
+
+    private sealed record JwtExtraClaimsHolder(Claim[] Claims);
 
     private static void MapLoopbackEndpoints(WebApplication app)
     {
@@ -207,12 +340,13 @@ public sealed class OperationLineageAgentOriginTests
     private sealed class JwtRolesSchemeHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
-        UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+        UrlEncoder encoder,
+        JwtExtraClaimsHolder extraClaims) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var identity = new ClaimsIdentity(
-                [new Claim("sub", "oidc-admin-1"), new Claim("roles", "admin")],
+                [new Claim("sub", "oidc-admin-1"), new Claim("roles", "admin"), .. extraClaims.Claims],
                 authenticationType: "OidcJwt",
                 nameType: "name",
                 roleType: "roles");

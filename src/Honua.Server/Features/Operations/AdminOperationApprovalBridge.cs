@@ -89,6 +89,7 @@ internal sealed partial class AdminOperationApprovalBridge(
                 RecognizedScopes = context.RecognizedScopes,
                 RequestedBy = context.PrincipalId,
                 RequestedByAgent = AgentApprovalRule.IsAgent(context.Roles) ? context.PrincipalId : null,
+                RequestedByRoles = Honua.ControlPlane.OperationProposalRoleAuthority.NormalizeNonAgentRoles(context.Roles),
             };
             var guardrails = services.GetService<IGuardrailLadder>();
             if (guardrails is null || guardrails.Resolve(gatewayRequest.Kind).Tier == GuardrailTier.Blocked)

@@ -348,7 +348,9 @@ public sealed class FolderReplayAuthorizationFilterTests
                 EndpointFilterInvocationContext.Create(current, "folder", body, current), next);
         });
         await middleware.InvokeAsync(context, lineage);
-        return result;
+        return result ?? (context.Response.StatusCode == StatusCodes.Status403Forbidden
+            ? Results.StatusCode(StatusCodes.Status403Forbidden)
+            : null);
     }
 
     private sealed class ReplayClock : TimeProvider

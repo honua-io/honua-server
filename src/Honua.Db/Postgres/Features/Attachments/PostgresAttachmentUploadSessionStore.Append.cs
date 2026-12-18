@@ -4,6 +4,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -13,6 +14,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
 {
     public async Task<AttachmentUploadSession> AppendAsync(AttachmentUploadChunk chunk, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         if (chunk.Content is null || chunk.Sha256 is null)
         {
             throw Failure(AttachmentUploadFailure.InvalidContent, "Chunk bytes and digest are required.");
@@ -77,6 +79,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
 
     public async Task AbortAsync(AttachmentUploadSessionKey key, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);

@@ -45,6 +45,9 @@ public sealed record OperationGatewayRequest
 
     public string? RequestedByAgent { get; init; }
 
+    // Trusted non-agent roles held by the proposer when the operation was requested.
+    public IReadOnlyList<string> RequestedByRoles { get; init; } = [];
+
     public string? Reason { get; init; }
 
     public string? CorrelationId { get; init; }

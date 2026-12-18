@@ -1585,6 +1585,7 @@ app.UseRateLimiting();
 // Required-authentication routes must see every validated credential type and run after
 // rate limiting so 401/403 challenges cannot bypass configured rate-limit buckets.
 app.UseAuthorization();
+Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
 
 // An agent changes admin and Console state only through the operations API or MCP. Runs after
 // the lineage attestation, audit log, rate limiting, and authorization, so refusals are audited.

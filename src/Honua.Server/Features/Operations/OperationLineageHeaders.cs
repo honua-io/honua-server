@@ -208,8 +208,18 @@ internal sealed class OperationLineageAttestationMiddleware(RequestDelegate next
         context.Request.Headers.Remove(OperationLineageHeaders.AuditId);
         context.Request.Headers.Remove(OperationLineageHeaders.ProposalId);
 
-        if (!StringValues.IsNullOrEmpty(token) && store.TryConsume(token, out var lineage))
+        if (!StringValues.IsNullOrEmpty(token))
         {
+            if (!store.TryConsume(token, out var lineage))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = Honua.Infrastructure.Models.ProblemDetailsHelpers.ContentType;
+                await context.Response.WriteAsync(
+                    "{\"title\":\"Forbidden\",\"status\":403,\"detail\":\"Invalid or expired operation lineage attestation.\"}",
+                    context.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+
             context.Features.Set(AttestedOperationLineage.From(lineage));
             Add(context, OperationLineageHeaders.OperationInstanceId, lineage.OperationInstanceId);
             Add(context, OperationLineageHeaders.AuditId, lineage.AuditId);

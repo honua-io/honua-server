@@ -18,6 +18,7 @@ using Honua.Server.Features.Operations;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
@@ -128,6 +129,68 @@ public sealed class AgentToolCallReplayAuthorityTests
         await run.Should().NotThrowAsync();
     }
 
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("append", OperatorScopeCatalog.Create, false)]
+    [InlineData("append", OperatorScopeCatalog.Update, true)]
+    [InlineData("replace", OperatorScopeCatalog.Create, false)]
+    [InlineData("replace", OperatorScopeCatalog.Update, false)]
+    [InlineData("replace", OperatorScopeCatalog.Delete, true)]
+    public async Task IngestDatasetReplay_EnforcesLoadModeOperationIdAndScopeOnReplay(
+        string loadMode,
+        string grantedScope,
+        bool expectedAllowed)
+    {
+        var replay = new ReplayHarness
+        {
+            Execution = AgentApprovalRule.Decision,
+            RecognizedScopes = [grantedScope],
+        };
+        var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
+        var arguments = $$"""{"loadMode":"{{loadMode}}"}""";
+
+        var run = () => replay.RunToolAsync(ReplayHarness.OidcAgent, tool, arguments);
+
+        if (expectedAllowed)
+        {
+            await run.Should().NotThrowAsync();
+        }
+        else
+        {
+            await run.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
+                .WithMessage("*outside the scopes*");
+        }
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task IngestDatasetReplay_CeilingAllowingOnlyStagedImport_RefusesReplaceMode()
+    {
+        var ceilingStore = Substitute.For<IAgentAuthorityStore>();
+        ceilingStore.GetAsync("tenant-a", ReplayHarness.OidcAgent, Arg.Any<CancellationToken>())
+            .Returns(new AgentAuthorityCeiling
+            {
+                TenantId = "tenant-a",
+                PrincipalId = ReplayHarness.OidcAgent,
+                Enabled = true,
+                AllowedOperationIds = [StagedImportOperation.ImportOperationId],
+                MaximumBlastRadius = OperationBlastRadiusClass.ResourceScope,
+                MaximumSideEffect = OperationSideEffectClass.MutatesData,
+            });
+        var replay = new ReplayHarness
+        {
+            Execution = AgentApprovalRule.Decision,
+            RecognizedScopes = [OperatorScopeCatalog.Full],
+            AuthorityStore = ceilingStore,
+        };
+        var tool = new IngestDatasetTool(NullLogger<IngestDatasetTool>.Instance);
+
+        var run = () => replay.RunToolAsync(ReplayHarness.OidcAgent, tool, """{"loadMode":"replace"}""");
+
+        await run.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
+            .WithMessage($"*{StagedImportOperation.ReplaceOperationId}*authority ceiling*");
+    }
+
     private sealed class ReplayHarness
     {
         public const string JobId = "job-1";
@@ -145,6 +208,8 @@ public sealed class AgentToolCallReplayAuthorityTests
         public TimeProvider Clock { get; init; } = TimeProvider.System;
 
         public IReadOnlyList<string>? RecognizedScopes { get; init; }
+
+        public IAgentAuthorityStore? AuthorityStore { get; init; }
 
         public async Task<string> CreateAgentKeyAsync(IReadOnlyList<string> permissions)
         {
@@ -182,22 +247,39 @@ public sealed class AgentToolCallReplayAuthorityTests
             });
         }
 
-        public async Task RunAsync(string proposerId, string? sourceJobId)
+        public Task RunAsync(string proposerId, string? sourceJobId)
+            => RunToolAsync(proposerId, new ImportTool(sourceJobId), "{}");
+
+        public async Task RunToolAsync(string proposerId, IMcpApprovedReplayTool tool, string arguments)
         {
             var policy = Substitute.For<IOperationPolicyDecisionPoint>();
             policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Is<OperationRequest>(request => !request.DryRun),
                 Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>()).Returns(Execution);
             policy.EvaluateAsync(Arg.Any<IOperationDescriptor>(), Arg.Is<OperationRequest>(request => request.DryRun),
                 Arg.Any<OperationPolicyContext>(), Arg.Any<CancellationToken>()).Returns(PolicyDecision.Allowed);
+            var stagedDescriptors = StagedImportOperation.BuildDescriptors()
+                .OfType<OperationDescriptor>()
+                .ToDictionary(descriptor => descriptor.OperationId, StringComparer.Ordinal);
             var catalog = Substitute.For<IOperationCatalog>();
             catalog.GetDescriptorAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(call => AgentToolCallOperation.BuildDescriptor() with { OperationId = call.Arg<string>() });
-            await using var services = new ServiceCollection()
+                .Returns(call =>
+                {
+                    var id = call.Arg<string>();
+                    return stagedDescriptors.TryGetValue(id, out var known)
+                        ? known
+                        : AgentToolCallOperation.BuildDescriptor() with { OperationId = id };
+                });
+            var collection = new ServiceCollection()
                 .AddSingleton(catalog)
                 .AddSingleton(policy)
                 .AddSingleton(_jobs)
-                .AddSingleton(new OperationProposerApiKeyAuthority(Clock, _keys))
-                .BuildServiceProvider();
+                .AddSingleton(new OperationProposerApiKeyAuthority(Clock, _keys));
+            if (AuthorityStore is not null)
+            {
+                collection.AddSingleton(AuthorityStore);
+            }
+
+            await using var services = collection.BuildServiceProvider();
             var proposer = new OperationPolicyContext
             {
                 PrincipalId = proposerId,
@@ -208,7 +290,7 @@ public sealed class AgentToolCallReplayAuthorityTests
             };
 
             await new AgentToolCallReplayAuthority(services, proposer).EnsurePermittedAsync(
-                new ApprovedToolCall(new ImportTool(sourceJobId), "{}", new OperationApprovalCoverage("proposal-1", "opinst-1", "plan-hash")), CancellationToken.None);
+                new ApprovedToolCall(tool, arguments, new OperationApprovalCoverage("proposal-1", "opinst-1", "plan-hash")), CancellationToken.None);
         }
     }
 

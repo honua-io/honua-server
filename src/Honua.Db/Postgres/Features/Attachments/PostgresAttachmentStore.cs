@@ -6,6 +6,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -156,6 +157,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
     public async Task<Attachment> CreateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await InsertAttachmentAsync(connection, transaction: null, layerId, featureId, attachment, cancellationToken)
             .ConfigureAwait(false);
@@ -163,6 +165,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
     public async Task<Attachment> UpdateAsync(int layerId, long featureId, Attachment attachment, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
         var sql = CreateAttachmentUpdateSql(tables.Attachments);
@@ -194,6 +197,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         string? keywords,
         CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
         var sql = $@"
@@ -237,6 +241,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
         string? keywords = null,
         CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         var existingAttachment = await GetAsync(layerId, featureId, attachmentId, cancellationToken).ConfigureAwait(false);
         if (!existingAttachment.HasValue)
         {
@@ -344,6 +349,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
     public async Task<bool> DeleteAsync(int layerId, long featureId, long attachmentId, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveTablesAsync(connection, null, false, cancellationToken).ConfigureAwait(false);
         var sql = $@"
@@ -403,6 +409,7 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
     public async Task<Attachment> UploadAsync(int layerId, long featureId, string filename, string contentType, Stream content, string? keywords = null, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         // Sanitize filename to prevent path traversal attacks
         var sanitizedFilename = SanitizeFileName(filename);
         var folder = BuildAttachmentFolder(layerId, featureId);

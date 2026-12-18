@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -20,6 +21,7 @@ internal sealed partial class PostgresAttachmentMutationStore(
 
     public async Task DeleteAsync(AttachmentDeleteRequest request, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         Validate(request);
         await using var connectionOwner = await connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();

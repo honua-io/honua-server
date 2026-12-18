@@ -59,6 +59,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
                 if (trustedPrincipal is not null)
                 {
                     httpContext.User = trustedPrincipal;
+                    httpContext.RequestServices.GetService<McpAgentTokenRegistry>()?.RecordBearerFromRequest(httpContext);
                     AgentPrincipal.MarkRequestPrincipal(httpContext);
                     httpContext.Items[ValidatedPrincipalKey] = trustedPrincipal;
                     await next().ConfigureAwait(false);
@@ -143,6 +144,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
             if (trustedPrincipal is not null)
             {
                 httpContext.User = trustedPrincipal;
+                httpContext.RequestServices.GetService<McpAgentTokenRegistry>()?.RecordBearerFromRequest(httpContext);
                 AgentPrincipal.MarkRequestPrincipal(httpContext);
                 return await next(context).ConfigureAwait(false);
             }

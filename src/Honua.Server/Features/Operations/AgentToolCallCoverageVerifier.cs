@@ -51,10 +51,27 @@ internal sealed class AgentToolCallCoverageVerifier(
             return false;
         }
 
-        return payload is not null
-            && services.GetServices<IMcpTool>().OfType<IMcpApprovedReplayTool>()
-                .FirstOrDefault(tool => string.Equals(tool.Name, payload.ToolName, StringComparison.Ordinal)) is { } replayedTool
-            && replayedTool.ReplayedOperations.Any(operation =>
+        if (payload is null)
+        {
+            return false;
+        }
+
+        var replayedTool = services.GetServices<IMcpTool>().OfType<IMcpApprovedReplayTool>()
+            .FirstOrDefault(tool => string.Equals(tool.Name, payload.ToolName, StringComparison.Ordinal));
+        if (replayedTool is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var arguments = JsonDocument.Parse(payload.Arguments);
+            return replayedTool.ResolveReplayedOperations(arguments.RootElement).Any(operation =>
                 string.Equals(operation.OperationId, operationId, StringComparison.Ordinal));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }

@@ -31,7 +31,7 @@ internal sealed class AgentRouteAdmissionMiddleware(RequestDelegate next)
 
     internal static bool IsRefused(HttpContext context)
         => AgentChangeRoutes.IsChange(context.Request.Method)
-            && AgentPrincipal.IsAgent(context.User)
+            && AgentPrincipal.IsAgent(context)
             && context.GetEndpoint() is RouteEndpoint endpoint
             && AgentChangeRoutes.IsGoverned(endpoint)
             && !AgentChangeRoutes.HasRouteAgentRule(endpoint)

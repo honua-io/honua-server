@@ -97,11 +97,43 @@ public sealed class OperationScopeMappingTests
     [InlineData("dataset.stage.import", OperatorScopeCatalog.Read)]
     [InlineData("agent.tool-call", OperatorScopeCatalog.Discover)]
     [InlineData("dataset.stage.import", OperatorScopeCatalog.Publish)]
+    [InlineData("dataset.ingest.append", OperatorScopeCatalog.Create)]
+    [InlineData("dataset.ingest.replace", OperatorScopeCatalog.Create)]
+    [InlineData("dataset.ingest.replace", OperatorScopeCatalog.Update)]
     public void AgentProposal_WithoutDatasetWriteScope_IsRefused(string operationId, string scope)
     {
         OperationScopeMapping.ExceedsScopeAuthority(
                 new OperationRequest { OperationId = operationId },
                 new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [scope] })
             .Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("createOnly", OperatorScopeCatalog.Create, false)]
+    [InlineData("append", OperatorScopeCatalog.Create, true)]
+    [InlineData("append", OperatorScopeCatalog.Update, false)]
+    [InlineData("replace", OperatorScopeCatalog.Create, true)]
+    [InlineData("replace", OperatorScopeCatalog.Update, true)]
+    [InlineData("replace", OperatorScopeCatalog.Delete, false)]
+    public void AgentToolCall_IngestDatasetLoadMode_RequiresMatchingOperatorScope(
+        string loadMode,
+        string grantedScope,
+        bool expectedExceeds)
+    {
+        var request = new OperationRequest
+        {
+            OperationId = "agent.tool-call",
+            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["toolName"] = "honua_ingest_dataset",
+                ["arguments"] = $"{{\"loadMode\":\"{loadMode}\"}}",
+            },
+        };
+
+        OperationScopeMapping.ExceedsScopeAuthority(
+                request,
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [grantedScope] })
+            .Should().Be(expectedExceeds);
     }
 }
