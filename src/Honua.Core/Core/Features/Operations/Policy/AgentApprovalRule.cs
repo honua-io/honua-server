@@ -40,6 +40,8 @@ public static class AgentApprovalRule
         "service.publish",
         "dataset.stage.import",
         "dataset.stage.discard",
+        "dataset.ingest.append",
+        "dataset.ingest.replace",
         "agent.tool-call",
     };
 

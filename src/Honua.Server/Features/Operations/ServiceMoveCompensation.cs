@@ -24,7 +24,7 @@ internal static class ServiceMoveCompensation
         if (!await OperationAdminAuthorization.IsAuthorizedAsync(
                 context, context.User, OperationSideEffectClass.MutatesMetadata, context.RequestAborted).ConfigureAwait(false))
             return Results.Forbid();
-        if (AgentApprovalRule.IsAgent(AgentPrincipal.EffectiveRoles(context.User)))
+        if (AgentApprovalRule.IsAgent(AgentPrincipal.EffectiveRoles(context)))
             return OperatorApprovalGate.AgentApprovalRequired(context, AgentApprovalFilter.OperationRef, AgentApprovalFilter.ConsoleGuidance);
         var store = context.RequestServices.GetService<IOperationInstanceStore>();
         var catalog = context.RequestServices.GetService<IMetadataV2GraphStore>();

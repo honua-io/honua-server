@@ -23,7 +23,7 @@ public sealed class McpQuerySurface : IParitySurface
     public async Task<ParityOutcome> ReadAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityQuery query)
     {
         var arguments = Arguments(layer, query);
-        using var response = await fixture.Client.PostAsJsonAsync("/mcp", new
+        using var response = await fixture.McpClient.PostAsJsonAsync("/mcp", new
         {
             jsonrpc = "2.0",
             id = 1,
@@ -69,7 +69,7 @@ public sealed class McpQuerySurface : IParitySurface
             // Clients of the current protocol version get an HTTP 400 for a body that is not JSON.
             using var malformed = new StringContent("{\"jsonrpc\":\"2.0\",", System.Text.Encoding.UTF8, "application/json");
             malformed.Headers.Add(McpModernProtocol.VersionHeader, McpModernProtocol.Version);
-            return ParityErrorAnswer.From(await ParityHttp.SendAsync(fixture.Client, new ParityRequest(HttpMethod.Post, "/mcp") { Content = malformed }));
+            return ParityErrorAnswer.From(await ParityHttp.SendAsync(fixture.McpClient, new ParityRequest(HttpMethod.Post, "/mcp") { Content = malformed }));
         }
 
         var request = error switch
@@ -78,7 +78,7 @@ public sealed class McpQuerySurface : IParitySurface
             ParityError.PayloadTooLarge => new(HttpMethod.Post, "/mcp"),
             _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
         };
-        return await ParityErrors.SendAsync(fixture.Client, error, request);
+        return await ParityErrors.SendAsync(fixture.McpClient, error, request);
     }
 
     private static Dictionary<string, object> Arguments(PublishedParityLayer layer, ParityQuery query)

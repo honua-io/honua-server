@@ -99,7 +99,7 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
             TenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId,
             SchemaName = httpContext.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
             AuthorizationOutcome = authorizationOutcome,
-            Roles = AgentPrincipal.EffectiveRoles(principal),
+            Roles = AgentPrincipal.EffectiveRoles(httpContext),
             ScopeGoverned = Honua.Core.Features.Authorization.Domain.OperatorScopeCatalog.IsScopeGoverned(principal),
             RecognizedScopes = Honua.Core.Features.Authorization.Domain.OperatorScopeCatalog
                 .CollectRecognizedScopes(principal).OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),

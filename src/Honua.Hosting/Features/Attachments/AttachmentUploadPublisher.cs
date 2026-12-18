@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 
@@ -16,6 +17,7 @@ internal sealed class AttachmentUploadPublisher(
 {
     public async Task<Attachment> PublishAsync(AttachmentUploadSession session, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         var key = new AttachmentUploadSessionKey(session.Request.OwnerId, session.SessionId);
         if (session.State == AttachmentUploadState.Committed)
         {

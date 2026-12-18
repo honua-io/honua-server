@@ -77,7 +77,7 @@ internal static class AuditContextResolver
     public static string? ResolveAgent(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.User.Identity?.IsAuthenticated != true || !AgentPrincipal.IsAgent(context.User))
+        if (context.User.Identity?.IsAuthenticated != true || !AgentPrincipal.IsAgent(context))
         {
             return null;
         }

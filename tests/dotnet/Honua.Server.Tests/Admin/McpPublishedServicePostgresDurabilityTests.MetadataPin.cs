@@ -32,7 +32,8 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests
             System.Globalization.CultureInfo.InvariantCulture));
         var proposalId = await ProposeAsync(_secondTable, "second layer");
 
-        using var change = await _client.PutAsJsonAsync(
+        using var humanAdmin = _fixture.CreateAdminClient();
+        using var change = await humanAdmin.PutAsJsonAsync(
             $"/api/v1/admin/services/{_serviceName}/access-policy", new { allowAnonymous = false });
         change.IsSuccessStatusCode.Should().BeTrue(await change.Content.ReadAsStringAsync());
 

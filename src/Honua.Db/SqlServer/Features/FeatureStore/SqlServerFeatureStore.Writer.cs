@@ -21,6 +21,7 @@ internal sealed partial class SqlServerFeatureStore
         public async Task<IFeatureWriterTransaction> BeginTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead, CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             SqlConnection? connection = null;
             try
             {
@@ -48,6 +49,7 @@ internal sealed partial class SqlServerFeatureStore
 
         public async Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             var result = await ApplyEditsAsync(layerId, FeatureEditBatch.Create(creates: [feature]), cancellationToken);
             return result.IsSuccess ? feature with { Id = result.CreatedIds.Single() }
                 : throw new InvalidOperationException("The SQL Server feature could not be created.");
@@ -55,18 +57,21 @@ internal sealed partial class SqlServerFeatureStore
 
         public async Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             var result = await ApplyEditsAsync(layerId, FeatureEditBatch.Create(updates: [feature]), cancellationToken);
             return result.IsSuccess ? feature : throw new InvalidOperationException("The SQL Server feature could not be updated.");
         }
 
         public async Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             var result = await ApplyEditsAsync(layerId, FeatureEditBatch.Create(deletes: [featureId]), cancellationToken);
             return result.DeletedCount == 1;
         }
 
         public async Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             await using var transaction = await BeginTransactionAsync(cancellationToken: cancellationToken);
             var result = await transaction.ApplyEditsAsync(layerId, editBatch, cancellationToken);
             if (result.WasRolledBack || await transaction.CommitAsync(cancellationToken) == FeatureWriterTransactionCommitOutcome.Committed)
@@ -90,6 +95,7 @@ internal sealed partial class SqlServerFeatureStore
 
         public async Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             if (_finished)
             {
                 throw new InvalidOperationException("The SQL Server edit transaction has ended.");
@@ -165,6 +171,7 @@ internal sealed partial class SqlServerFeatureStore
 
         public async Task<FeatureWriterTransactionCommitOutcome> CommitAsync(CancellationToken cancellationToken = default)
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             if (_finished)
             {
                 throw new InvalidOperationException("The SQL Server edit transaction has ended.");

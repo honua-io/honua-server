@@ -265,6 +265,7 @@ public static partial class OidcAuthenticationExtensions
         services.AddScoped<IClaimsTransformation, OidcClaimsTransformation>();
         services.TryAddSingleton<OwnerIdentityScope>();
         services.TryAddSingleton<ITokenReplayStore, InMemoryTokenReplayStore>();
+        services.TryAddSingleton<McpAgentTokenRegistry>();
 
         return services;
     }

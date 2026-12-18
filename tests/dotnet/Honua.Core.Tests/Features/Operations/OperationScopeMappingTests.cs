@@ -97,6 +97,9 @@ public sealed class OperationScopeMappingTests
     [InlineData("dataset.stage.import", OperatorScopeCatalog.Read)]
     [InlineData("agent.tool-call", OperatorScopeCatalog.Discover)]
     [InlineData("dataset.stage.import", OperatorScopeCatalog.Publish)]
+    [InlineData("dataset.ingest.append", OperatorScopeCatalog.Create)]
+    [InlineData("dataset.ingest.replace", OperatorScopeCatalog.Create)]
+    [InlineData("dataset.ingest.replace", OperatorScopeCatalog.Update)]
     public void AgentProposal_WithoutDatasetWriteScope_IsRefused(string operationId, string scope)
     {
         OperationScopeMapping.ExceedsScopeAuthority(
@@ -104,4 +107,48 @@ public sealed class OperationScopeMappingTests
                 new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [scope] })
             .Should().BeTrue();
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("createOnly", OperatorScopeCatalog.Create)]
+    [InlineData("append", OperatorScopeCatalog.Update)]
+    [InlineData("replace", OperatorScopeCatalog.Delete)]
+    public void AgentToolCall_IngestDatasetLoadMode_PermitsMatchingOperatorScope(
+        string loadMode,
+        string grantedScope)
+    {
+        var request = BuildIngestToolCallRequest(loadMode);
+
+        OperationScopeMapping.ExceedsScopeAuthority(
+                request,
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [grantedScope] })
+            .Should().BeFalse();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("append", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Create)]
+    [InlineData("replace", OperatorScopeCatalog.Update)]
+    public void AgentToolCall_IngestDatasetLoadMode_RefusesInsufficientOperatorScope(
+        string loadMode,
+        string grantedScope)
+    {
+        var request = BuildIngestToolCallRequest(loadMode);
+
+        OperationScopeMapping.ExceedsScopeAuthority(
+                request,
+                new OperationPolicyContext { ScopeGoverned = true, RecognizedScopes = [grantedScope] })
+            .Should().BeTrue();
+    }
+
+    private static OperationRequest BuildIngestToolCallRequest(string loadMode) => new()
+    {
+        OperationId = "agent.tool-call",
+        Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["toolName"] = "honua_ingest_dataset",
+            ["arguments"] = $"{{\"loadMode\":\"{loadMode}\"}}",
+        },
+    };
 }

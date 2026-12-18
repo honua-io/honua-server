@@ -276,7 +276,7 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
             SchemaName = httpContext.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
             AuthorizationOutcome = "authorized",
             Tier = ResolveTier(httpContext),
-            Roles = AgentPrincipal.EffectiveRoles(principal),
+            Roles = AgentPrincipal.EffectiveRoles(httpContext),
             ScopeGoverned = OperatorScopeCatalog.IsScopeGoverned(principal),
             RecognizedScopes = OperatorScopeCatalog.CollectRecognizedScopes(principal)
                 .OrderBy(scope => scope, StringComparer.Ordinal)

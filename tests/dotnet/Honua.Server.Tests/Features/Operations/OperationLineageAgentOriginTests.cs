@@ -144,12 +144,126 @@ public sealed class OperationLineageAgentOriginTests
         humanResponse.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    private static async Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OperationLineageAttestationStore store)
+    [UnitTest]
+    [SecurityTest]
+    public async Task InvalidOrExpiredAttestation_FailsClosedWith403InsteadOfContinuingAsHuman()
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(store);
+        using var client = app.GetTestClient();
+
+        using var invalidHop = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/services/policy");
+        invalidHop.Headers.Add(OperationLineageHeaders.Attestation, "expired-or-invalid-token");
+        using var response = await client.SendAsync(invalidHop);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("Invalid or expired operation lineage attestation");
+    }
+
+    [UnitTheory]
+    [SecurityTest]
+    [InlineData("aud", "https://gis.example.test/mcp")]
+    [InlineData("aud", "honua-mcp")]
+    [InlineData("aud", "configured-agent-aud")]
+    [InlineData("azp", "configured-agent-client")]
+    [InlineData("client_id", "configured-agent-client")]
+    [InlineData("client_type", "agent")]
+    public async Task CredentialBoundAgentClaims_ClassifyAsAgentOffMcpRouteEvenAfterAuthorization(
+        string claimType,
+        string claimValue)
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(new OidcLoopbackPipelineConfig(store)
+        {
+            ExtraJwtClaims = [new Claim(claimType, claimValue)],
+            ConfigureOidc = options =>
+            {
+                options.AgentAudiences = ["configured-agent-aud"];
+                options.AgentClientIds = ["configured-agent-client"];
+            },
+        });
+        using var client = app.GetTestClient();
+
+        // Direct call to /api/v1/admin/... (NOT /mcp, NO attestation header) must be refused as an agent.
+        using var adminResponse = await client.PostAsync("/api/v1/admin/services/policy", null);
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await adminResponse.Content.ReadAsStringAsync()).Should().Contain("urn:honua:approval-required");
+
+        // Direct feature-write must also be blocked after UseAuthorization + UseAgentFeatureWriteGuardSync.
+        using var writeResponse = await client.PostAsync("/api/v1/features/write-check", null);
+        writeResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task McpAgentTokenRegistry_BearerValidatedOnMcp_RemainsAgentWhenReplayedToAdminRestRoute()
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        var tokenRegistry = new McpAgentTokenRegistry();
+        const string bearerToken = "mcp-session-bearer-token-value";
+        tokenRegistry.RecordToken(bearerToken);
+
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(
+            new OidcLoopbackPipelineConfig(store) { TokenRegistry = tokenRegistry });
+        using var client = app.GetTestClient();
+
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/services/policy");
+        adminRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
+        using var adminResponse = await client.SendAsync(adminRequest);
+
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await adminResponse.Content.ReadAsStringAsync()).Should().Contain("urn:honua:approval-required");
+    }
+
+    [UnitTest]
+    [SecurityTest]
+    public async Task McpAgentTokenRegistry_StandardApiKeyAuthenticatedOnMcp_RemainsAgentWhenReplayedToAdminAndFeatureWriteRoutes()
+    {
+        var store = new OperationLineageAttestationStore(TimeProvider.System);
+        var tokenRegistry = new McpAgentTokenRegistry();
+        const string standardApiKey = "honua_standard_key_used_on_mcp";
+
+        await using var mcpServices = new ServiceCollection().AddSingleton(tokenRegistry).BuildServiceProvider();
+        var mcpContext = new DefaultHttpContext
+        {
+            RequestServices = mcpServices,
+            User = Authenticated(),
+        };
+        mcpContext.Request.Path = "/mcp";
+        mcpContext.Request.Headers["X-API-Key"] = standardApiKey;
+        AgentPrincipal.MarkRequestPrincipal(mcpContext);
+
+        await using var app = await BuildOidcLoopbackPipelineAppAsync(
+            new OidcLoopbackPipelineConfig(store) { TokenRegistry = tokenRegistry });
+        using var client = app.GetTestClient();
+
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/services/policy");
+        adminRequest.Headers.Add("X-API-Key", standardApiKey);
+        using var adminResponse = await client.SendAsync(adminRequest);
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        using var writeRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/features/write-check");
+        writeRequest.Headers.Add("X-API-Key", standardApiKey);
+        using var writeResponse = await client.SendAsync(writeRequest);
+        writeResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    private static Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OperationLineageAttestationStore store)
+        => BuildOidcLoopbackPipelineAppAsync(new OidcLoopbackPipelineConfig(store));
+
+    private static async Task<WebApplication> BuildOidcLoopbackPipelineAppAsync(OidcLoopbackPipelineConfig config)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddSingleton(store);
-        builder.Services.Configure<OidcAuthenticationOptions>(_ => { });
+        builder.Services.AddSingleton(config.Store);
+        builder.Services.AddSingleton(new JwtExtraClaimsHolder(config.ExtraJwtClaims));
+        if (config.TokenRegistry is not null)
+        {
+            builder.Services.AddSingleton(config.TokenRegistry);
+        }
+
+        builder.Services.Configure<OidcAuthenticationOptions>(options => config.ConfigureOidc?.Invoke(options));
         builder.Services.AddTransient<IClaimsTransformation, OidcClaimsTransformation>();
         builder.Services.AddAuthentication("ApiKey")
             .AddScheme<AuthenticationSchemeOptions, AnonymousSchemeHandler>("ApiKey", _ => { })
@@ -167,11 +281,21 @@ public sealed class OperationLineageAgentOriginTests
         app.UseOperationLineageAttestation();
         AgentPrincipal.UseAgentPrincipalMarking(app);
         app.UseAuthorization();
+        AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
         MapLoopbackEndpoints(app);
 
         await app.StartAsync();
         return app;
     }
+
+    private sealed record OidcLoopbackPipelineConfig(OperationLineageAttestationStore Store)
+    {
+        public Claim[] ExtraJwtClaims { get; init; } = [];
+        public Action<OidcAuthenticationOptions>? ConfigureOidc { get; init; }
+        public McpAgentTokenRegistry? TokenRegistry { get; init; }
+    }
+
+    private sealed record JwtExtraClaimsHolder(Claim[] Claims);
 
     private static void MapLoopbackEndpoints(WebApplication app)
     {
@@ -211,8 +335,9 @@ public sealed class OperationLineageAgentOriginTests
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
+            var extraClaims = Context.RequestServices.GetService<JwtExtraClaimsHolder>()?.Claims ?? [];
             var identity = new ClaimsIdentity(
-                [new Claim("sub", "oidc-admin-1"), new Claim("roles", "admin")],
+                [new Claim("sub", "oidc-admin-1"), new Claim("roles", "admin"), .. extraClaims],
                 authenticationType: "OidcJwt",
                 nameType: "name",
                 roleType: "roles");

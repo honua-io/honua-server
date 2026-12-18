@@ -5,6 +5,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -164,6 +165,7 @@ internal static partial class AttachmentHandler
         var storageId = storageFeatureId ?? featureId;
         try
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             var safeFileName = FileUploadSecurity.SanitizeFileName(file.FileName);
             LogAddAttachment(logger, layerId, featureId, safeFileName);
 
@@ -248,6 +250,10 @@ internal static partial class AttachmentHandler
             LogAddAttachmentSuccess(logger, layerId, featureId, attachment.Id);
             return Results.Ok(response);
         }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
+        }
         catch (ValidationException ex)
         {
             // The store re-checks the quota inside the insert transaction. That refusal is a
@@ -285,6 +291,7 @@ internal static partial class AttachmentHandler
         var storageId = storageFeatureId ?? featureId;
         try
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             LogUpdateAttachment(logger, layerId, featureId, attachmentId);
             if (IsKeywordsTooLong(keywords))
             {
@@ -372,6 +379,10 @@ internal static partial class AttachmentHandler
             LogUpdateAttachmentSuccess(logger, layerId, featureId, attachmentId);
             return Results.Ok(response);
         }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
+        }
         catch (ResourceNotFoundException ex)
         {
             LogUpdateAttachmentError(logger, layerId, featureId, attachmentId, ex);
@@ -404,6 +415,7 @@ internal static partial class AttachmentHandler
         var storageId = storageFeatureId ?? featureId;
         try
         {
+            AgentFeatureWriteGuard.EnsureAllowed();
             LogDeleteAttachments(logger, layerId, featureId, attachmentIds.Length);
 
             var deleteResults = new List<DeleteAttachmentResult>();
@@ -425,6 +437,10 @@ internal static partial class AttachmentHandler
                                 Description = "Attachment not found."
                             }
                     });
+                }
+                catch (AgentFeatureWriteApprovalRequiredException)
+                {
+                    throw;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -458,6 +474,10 @@ internal static partial class AttachmentHandler
             LogDeleteAttachmentsSuccess(logger, layerId, featureId, successCount, attachmentIds.Length);
 
             return Results.Ok(response);
+        }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

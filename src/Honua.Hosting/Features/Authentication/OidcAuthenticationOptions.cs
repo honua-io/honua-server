@@ -47,6 +47,12 @@ public sealed class OidcAuthenticationOptions
 
     public string[] AdminRoles { get; set; } = ["admin", "administrator"];
 
+    // JWT audiences that identify an autonomous or MCP agent credential on every route.
+    public string[] AgentAudiences { get; set; } = [];
+
+    // OAuth/OIDC client identifiers (azp or client_id) that identify an agent credential on every route.
+    public string[] AgentClientIds { get; set; } = [];
+
     public bool RequireHttps { get; set; } = true;
 
     // Permits OIDC backchannel requests in Production to reach private addresses for configured authority origins; link-local addresses stay blocked.

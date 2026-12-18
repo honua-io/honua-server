@@ -142,7 +142,9 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                     CorrelationId = request.CorrelationId,
                     TenantId = request.TenantId,
                     PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
-                    Roles = request.RequestedByAgent is null ? [] : ["agent"],
+                    Roles = OperationProposalRoleAuthority.CombineRoles(
+                        request.RequestedByRoles,
+                        OperationProposalRoleAuthority.Classify(request.RequestedByAgent)),
                     AuthorizationOutcome = "gateway-authorized",
                     RootProvisioningOperationId = request.RootProvisioningOperationId,
                 },
@@ -386,14 +388,14 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                 // Recheck after claim/scope/replay preparation, immediately before canonical dispatch.
                 await ValidateCurrentProposerAsync(proposal.RequestedBy, cancellationToken).ConfigureAwait(false);
                 await ValidateCurrentProposerPlatformAuthorityAsync(proposal, cancellationToken).ConfigureAwait(false);
-                if (FolderOperationCredential.IsFolderMutation(proposal.OperationId ?? string.Empty) &&
-                    await FolderApprovalAuthorization.ValidateCurrentAsync(proposal, scope.ServiceProvider, cancellationToken).ConfigureAwait(false) is { } folderFailure)
+                var (replayRoles, folderFailureDetail) = await ResolveFolderAndReplayRolesAsync(
+                    proposal, scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
+                if (folderFailureDetail is not null)
                 {
-                    failureMessage = folderFailure.Detail;
+                    failureMessage = folderFailureDetail;
                 }
                 else
                 {
-                    var replayRoles = await ReplayRolesAsync(proposal, cancellationToken).ConfigureAwait(false);
                     canonicalDispatchStarted = true;
                     handle = await invoker.SubmitAsync(
                         replay?.Request ?? new OperationRequest
@@ -513,36 +515,30 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         await _notifier.NotifyResolvedAsync(resolved, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<string[]> ReplayRolesAsync(OperationProposal proposal, CancellationToken cancellationToken)
+    private async Task<(string[] ReplayRoles, string? FailureDetail)> ResolveFolderAndReplayRolesAsync(
+        OperationProposal proposal,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
     {
-        var actor = proposal.RequestedBy ?? proposal.RequestedByAgent;
-        var isAgent = proposal.RequestedByAgent is not null;
-        if (!OperationProposerApiKeyAuthority.IsApiKeyActor(actor))
+        var folderCheck = FolderOperationCredential.IsFolderMutation(proposal.OperationId ?? string.Empty)
+            ? await FolderApprovalAuthorization.ResolveCurrentRequesterAsync(proposal, services, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (folderCheck?.Failure is { } folderFailure)
         {
-            return isAgent ? [AgentApprovalRule.AgentRole] : [];
+            return ([], folderFailure.Detail);
         }
 
-        if (_proposerKeyAuthority is null)
-        {
-            throw new InvalidOperationException(OperationProposerApiKeyAuthority.Refusal);
-        }
-
-        var current = await _proposerKeyAuthority.GetCurrentRecordAsync(actor, cancellationToken).ConfigureAwait(false);
-        var keyRole = ApiKeyRole.For(current.Permissions);
-        var hasAgentPermission = isAgent
-            || current.Permissions.Any(permission =>
-                string.Equals(permission.Trim(), AgentApprovalRule.AgentRole, StringComparison.OrdinalIgnoreCase));
-        if (!hasAgentPermission)
-        {
-            return [keyRole];
-        }
-
-        // An agent API key never replays with the full human "admin" role, while administrative keys keep
-        // scoped-admin-key so Production's built-in administrative-key rule still permits approved replay.
-        var replayKeyRole = ApiKeyRole.ReadsOperatorResources(keyRole)
-            ? AdminApiKeyPermission.ScopedAdminRole
-            : keyRole;
-        return [replayKeyRole, AgentApprovalRule.AgentRole];
+        var verifiedRoles = folderCheck?.Requester is { } folderRequester
+            ? AgentPrincipal.EffectiveRoles(folderRequester)
+            : null;
+        var replayRoles = await OperationProposalRoleAuthority.ResolveReplayRolesAsync(
+                new ProposalReplayRoleContext(proposal, _proposerKeyAuthority, services)
+                {
+                    VerifiedCurrentRoles = verifiedRoles,
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+        return (replayRoles, null);
     }
 
     private async Task ValidateCurrentProposerAsync(string? actor, CancellationToken cancellationToken)
@@ -677,7 +673,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             permission.StartsWith(AdminApiKeyPermission.ApprovedOperationTenantGrantPrefix, StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(permission[AdminApiKeyPermission.ApprovedOperationTenantGrantPrefix.Length..]));
 
-    private static bool TryParseSubjectActor(string? actor, out string subjectId, out string? subjectIssuer)
+    internal static bool TryParseSubjectActor(string? actor, out string subjectId, out string? subjectIssuer)
     {
         subjectId = string.Empty;
         subjectIssuer = null;
@@ -808,7 +804,9 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                     CorrelationId = request.CorrelationId,
                     TenantId = request.TenantId,
                     PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
-                    Roles = request.RequestedByAgent is null ? [] : ["agent"],
+                    Roles = OperationProposalRoleAuthority.CombineRoles(
+                        request.RequestedByRoles,
+                        OperationProposalRoleAuthority.Classify(request.RequestedByAgent)),
                     OperationInstanceId = request.OperationInstanceId,
                     IdempotencyKey = request.IdempotencyKey,
                     AuthorizationOutcome = "autonomy-authorized",
@@ -989,6 +987,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             Status = OperationProposalStatus.Planned,
             RequestedBy = request.RequestedBy,
             RequestedByAgent = request.RequestedByAgent,
+            RequestedByRoles = OperationProposalRoleAuthority.NormalizeNonAgentRoles(request.RequestedByRoles),
             Plan = plan,
             SealedPlanHash = OperationApprovalPlanSeal.Compute(plan),
             GuardrailDecision = decision,
@@ -1155,7 +1154,9 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             IdempotencyKey = request.IdempotencyKey,
             TenantId = request.TenantId,
             PrincipalId = request.RequestedBy ?? request.RequestedByAgent,
-            Roles = request.RequestedByAgent is null ? [] : ["agent"],
+            Roles = OperationProposalRoleAuthority.CombineRoles(
+                request.RequestedByRoles,
+                OperationProposalRoleAuthority.Classify(request.RequestedByAgent)),
             AuthorizationOutcome = "gateway-authorized",
             RootProvisioningOperationId = request.RootProvisioningOperationId,
         };
@@ -1466,9 +1467,25 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
     {
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext;
-        var resolved = request with { TenantId = ResolveTenantId(request.TenantId) };
-        if (context?.User.Identity?.IsAuthenticated != true || !Honua.Infrastructure.Authentication.AgentPrincipal.IsAgentRequest(context))
+        var resolved = request with
+        {
+            TenantId = ResolveTenantId(request.TenantId),
+            RequestedByRoles = OperationProposalRoleAuthority.NormalizeNonAgentRoles(request.RequestedByRoles),
+        };
+        if (context?.User.Identity?.IsAuthenticated != true)
+        {
             return resolved;
+        }
+
+        var contextRoles = OperationProposalRoleAuthority.NormalizeNonAgentRoles(
+            Honua.Infrastructure.Authentication.AgentPrincipal.EffectiveRoles(context));
+        resolved = resolved with { RequestedByRoles = contextRoles };
+
+        if (!Honua.Infrastructure.Authentication.AgentPrincipal.IsAgentRequest(context))
+        {
+            return resolved;
+        }
+
         var actor = AuditContextResolver.ResolveCanonicalActor(context).Actor;
         return resolved with { RequestedBy = actor, RequestedByAgent = actor };
     }
@@ -1490,6 +1507,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         Kind = proposal.Kind,
         RequestedBy = proposal.RequestedBy,
         RequestedByAgent = proposal.RequestedByAgent,
+        RequestedByRoles = proposal.RequestedByRoles,
         Reason = proposal.Audit.Reason,
         CorrelationId = proposal.Audit.CorrelationId,
         IdempotencyKey = proposal.Audit.IdempotencyKey,

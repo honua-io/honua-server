@@ -44,6 +44,8 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
 
     public HttpClient Client { get; private set; } = null!;
 
+    public HttpClient McpClient { get; private set; } = null!;
+
     public PublishedParityLayer this[string key] => _published[key];
 
     // The editable copy each write shape is written to and read back from.
@@ -54,6 +56,8 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         await _publishing.InitializeAsync();
         await _publishing.ResetAsync();
         Client = Host.CreateAdminClient();
+        McpClient = Host.CreateClient();
+        await McpPublicationFixtureSetup.UseManagedPublicationKeyAsync(Host.Services, McpClient);
         var connectionId = await Host.GetTestSecureConnectionIdAsync()
             ?? throw new InvalidOperationException("The test host has no secure connection to publish from.");
 
@@ -71,6 +75,7 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        McpClient?.Dispose();
         Client?.Dispose();
         await _publishing.DisposeAsync();
     }

@@ -112,8 +112,8 @@ function verifyGeometry(bytes) {
   return { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), area, srid, distance };
 }
 
-export async function jobResultsJourney({ baseUrl, apiKey, otherApiKey, missingJobId = `missing-${randomUUID()}` }) {
-  if (!apiKey || !otherApiKey || apiKey === otherApiKey) throw new JobJourneyFailure('distinct-callers-required');
+export async function jobResultsJourney({ baseUrl, apiKey, otherApiKey, submitApiKey = apiKey, missingJobId = `missing-${randomUUID()}` }) {
+  if (!apiKey || !otherApiKey || !submitApiKey || apiKey === otherApiKey || submitApiKey === otherApiKey) throw new JobJourneyFailure('distinct-callers-required');
   const owner = await openInstalledClient({ baseUrl, apiKey, name: 'honua-job-tools-owner', timeoutMs: 60_000 });
   let other;
   try {
@@ -127,7 +127,7 @@ export async function jobResultsJourney({ baseUrl, apiKey, otherApiKey, missingJ
     const plan = { planId: `job-tools-${randomUUID()}`, steps: [{ stepId: 'buffer', kind: 'Geoprocess', processId: 'geometry.buffer',
       inputs: { wkb: 'AQEAAAAAAAAAAAAAAAAAAAAAAAAA', srid: String(srid), distance: String(distance) } }], outputs: ['FeatureLayer'] };
     const agentExecutionPolicy = await requireAgentExecutionApproval(owner.client, plan);
-    const jobId = await submitAsPerson({ owner, apiKey, plan });
+    const jobId = await submitAsPerson({ owner, apiKey: submitApiKey, plan });
     let status;
     let polls = 0;
     for (; polls < 100; polls++) {
@@ -162,7 +162,8 @@ export async function jobResultsJourney({ baseUrl, apiKey, otherApiKey, missingJ
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const result = await jobResultsJourney({ baseUrl: process.argv[2], apiKey: process.env.HONUA_MCP_JOB_OWNER_KEY,
-      otherApiKey: process.env.HONUA_MCP_JOB_OTHER_KEY });
+      otherApiKey: process.env.HONUA_MCP_JOB_OTHER_KEY,
+      submitApiKey: process.env.HONUA_MCP_JOB_SUBMIT_KEY || process.env.HONUA_MCP_JOB_OWNER_KEY });
     process.stdout.write(JSON.stringify(result) + '\n');
   } catch (error) {
     const reason = error instanceof JobJourneyFailure ? error.message : 'client-or-host-error';

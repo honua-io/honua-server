@@ -11,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Attachments;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
@@ -87,6 +88,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
         public async Task ResetAsync()
         {
+            Host.Services.GetService<McpAgentTokenRegistry>()?.Clear();
             await ClearMissingSridAsync();
             await ServerTestData.SeedAsync(Host.Postgres, Host.CurrentSchema!);
             await MigrateMetadataDatabaseAsync();

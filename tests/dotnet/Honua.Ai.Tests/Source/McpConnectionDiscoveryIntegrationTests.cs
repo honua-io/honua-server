@@ -36,13 +36,13 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
         {
             Environment.SetEnvironmentVariable(SecretVariable, connectionDatabase);
             using var admin = fixture.CreateAdminClient();
-            (await ListToolNamesAsync(admin, "full")).Should().Contain("honua_admin_connection_layers_list");
             var data = await CreateDiscoveryDataAsync(admin, connectionDatabase, name);
+            var context = new DiscoveryContext(fixture, admin, data);
+            foreach (var grant in DiscoveryGrants) await AssertDiscoveryGrantAsync(context, grant);
+            (await ListToolNamesAsync(admin, "full")).Should().Contain("honua_admin_connection_layers_list");
             foreach (var view in new[] { "configure", "setup", "full" })
                 (await ListToolNamesAsync(admin, view)).Should().Contain(
                     ["honua_admin_connections_list", "honua_admin_connection_tables_list"], view);
-            var context = new DiscoveryContext(fixture, admin, data);
-            foreach (var grant in DiscoveryGrants) await AssertDiscoveryGrantAsync(context, grant);
         }
         finally
         {
