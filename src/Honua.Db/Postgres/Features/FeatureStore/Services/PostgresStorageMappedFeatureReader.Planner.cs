@@ -36,7 +36,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point && CanUseScopedViewportPlan(query);
 
     // Generic plans can underestimate broad viewports and sort every matching
-    // geometry on disk. Plan against the bounds and keep page reads parallel-capable.
+    // geometry on disk. Plan against the bounds, allowing parallel workers
+    // unless other requests are already queued for the full pool.
     private bool ShouldReplanOrderedViewport(FeatureQuery query, int maxLimit = MaxBoundedSpatialPlanLimit) =>
         _resource.ReadGeometryType() is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
             or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon &&
@@ -136,8 +137,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         if (options.PagingMode is FeatureReadPagingMode.Exact or FeatureReadPagingMode.ProbeNextPage &&
             options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(viewport, maxLimit))
         {
-            return options.PlanMode == FeatureReadPlanMode.AllowSerial &&
-                _preferSerialBoundedSpatialReads is not false && IsAdmissionSaturated()
+            return _preferSerialBoundedSpatialReads is not false && IsAdmissionSaturated()
                 ? SerialOrderedViewportPagePlan
                 : CustomOrderedViewportPlan;
         }

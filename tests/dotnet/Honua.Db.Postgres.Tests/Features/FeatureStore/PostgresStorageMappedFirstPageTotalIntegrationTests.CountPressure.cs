@@ -77,7 +77,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await using (var stream = reader.StreamFeaturesAsync(1, query).GetAsyncEnumerator())
         {
             (await stream.MoveNextAsync()).Should().BeTrue();
-            stream.Current.Attributes["name"].Should().Be("force_custom_plan 2 on");
+            stream.Current.Attributes["name"].Should().Be("force_custom_plan 0 off");
         }
         await AssertSessionRestoredAsync();
     }
