@@ -366,21 +366,7 @@ public sealed partial class ReadPolicyLookupTests
         var rlsStore = new InMemoryRlsPolicyStore();
         var maskStore = new InMemoryFieldMaskPolicyStore();
         // Global (service='*', layer='*') policy for contractor must not deny unrelated non-admin roles.
-        await rlsStore.CreatePolicyAsync(new RlsPolicy
-        {
-            Role = "contractor",
-            Service = "*",
-            Layer = "*",
-            Attribute = "region",
-            ClaimType = "region"
-        });
-        await maskStore.CreatePolicyAsync(new FieldMaskPolicy
-        {
-            Role = "contractor",
-            Service = "*",
-            Layer = "*",
-            Attribute = "contractor_only_mask"
-        });
+        await SeedGlobalContractorPoliciesAsync(rlsStore, maskStore);
 
         var options = Options.Create(new RbacOptions { UnrestrictedReadRoles = ["auditor"] });
         var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = CreateUnmatchedPrincipal("unmapped-role") } };
@@ -401,6 +387,27 @@ public sealed partial class ReadPolicyLookupTests
         };
         (await rls.ResolveAsync(resource)).Should().BeNull();
         (await masks.ResolveAsync(resource)).Should().BeEmpty();
+    }
+
+    private static async Task SeedGlobalContractorPoliciesAsync(
+        InMemoryRlsPolicyStore rlsStore,
+        InMemoryFieldMaskPolicyStore maskStore)
+    {
+        await rlsStore.CreatePolicyAsync(new RlsPolicy
+        {
+            Role = "contractor",
+            Service = "*",
+            Layer = "*",
+            Attribute = "region",
+            ClaimType = "region"
+        });
+        await maskStore.CreatePolicyAsync(new FieldMaskPolicy
+        {
+            Role = "contractor",
+            Service = "*",
+            Layer = "*",
+            Attribute = "contractor_only_mask"
+        });
     }
 
     private static MetadataV2Object CreateParcelsResource()

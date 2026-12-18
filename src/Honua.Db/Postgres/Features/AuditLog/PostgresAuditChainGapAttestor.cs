@@ -231,9 +231,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         return await ScanUnkeyedRunAsync(start, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<GapShape> ScanUnkeyedRunAsync(
-        GapStartContext start,
-        CancellationToken cancellationToken)
+    private async Task<GapShape> ScanUnkeyedRunAsync(GapStartContext start, CancellationToken cancellationToken)
     {
         var gapLastId = start.First.AuditId;
         var gapLastHash = start.First.EntryHash!;
@@ -244,40 +242,42 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             start.Connection);
         command.Parameters.AddWithValue("@first", start.First.AuditId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var current = PostgresAuditLinkReader.ReadLink(reader);
             if (PostgresAuditLinkReader.IsKeyedMac(in current, _keys))
             {
-                return BuildUnkeyedAttestation(
-                    start.Anchor,
-                    start.First.AuditId,
-                    new UnkeyedRunSummary
-                    {
-                        GapLastId = gapLastId,
-                        GapLastHash = gapLastHash,
-                        GapRows = gapRows,
-                        Resume = current,
-                    });
+                return BuildUnkeyedAttestation(start.Anchor, start.First.AuditId, new UnkeyedRunSummary
+                {
+                    GapLastId = gapLastId,
+                    GapLastHash = gapLastHash,
+                    GapRows = gapRows,
+                    Resume = current,
+                });
             }
 
-            if (current.EntryHash is null
-                || !string.Equals(current.PreviousHash, gapLastHash, StringComparison.Ordinal)
-                || !PostgresAuditLinkReader.IsLegacyDigest(in current))
+            if (!ContinuesUnkeyedRun(in current, gapLastHash))
             {
-                return GapShape.Refuse(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"audit_id {current.AuditId} breaks the unkeyed run before a keyed row resumes the chain."));
+                return RefuseBrokenUnkeyedRun(current.AuditId);
             }
 
             gapLastId = current.AuditId;
-            gapLastHash = current.EntryHash;
+            gapLastHash = current.EntryHash!;
             gapRows++;
         }
 
         return GapShape.Refuse("no keyed row follows the unkeyed run; restore the chain key and record a keyed row before attesting it.");
     }
+
+    private static GapShape RefuseBrokenUnkeyedRun(long auditId)
+        => GapShape.Refuse(string.Create(
+            CultureInfo.InvariantCulture,
+            $"audit_id {auditId} breaks the unkeyed run before a keyed row resumes the chain."));
+
+    private static bool ContinuesUnkeyedRun(in AuditChainLink current, string expectedPreviousHash)
+        => current.EntryHash is not null
+           && string.Equals(current.PreviousHash, expectedPreviousHash, StringComparison.Ordinal)
+           && PostgresAuditLinkReader.IsLegacyDigest(in current);
 
     private static GapShape BuildUnkeyedAttestation(
         AuditChainLink anchor,

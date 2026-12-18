@@ -293,11 +293,11 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         {
             await EnsureAuditLogTableAsync(schema);
             await WriteDowngradeHistoryAsync(schema);
-            var anchor = (await ReadChainAsync(schema))[1].EntryHash!;
+            var chain = await ReadChainAsync(schema);
             var forged = new AuditChainGapAttestation
             {
                 AnchorAuditId = 2,
-                AnchorEntryHash = anchor,
+                AnchorEntryHash = chain[1].EntryHash!,
                 GapFirstAuditId = 3,
                 GapLastAuditId = 4,
                 GapRowCount = 2,
@@ -306,17 +306,7 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
             };
 
             // Simulate an attacker with raw SQL INSERT appending an unkeyed SHA-256 attestation row.
-            var tailHash = (await ReadChainAsync(schema))[^1].EntryHash!;
-            var forgedEvent = Event("corr-forged", AuditChainGapAttestation.Action) with
-            {
-                Timestamp = new DateTimeOffset(2026, 7, 5, 23, 5, 0, TimeSpan.Zero),
-                EventType = AuditEventType.AdminAction,
-                ResourceType = AuditChainGapAttestation.ResourceType,
-                ResourceId = forged.ResourceId,
-                Outcome = AuditOutcome.Success,
-                Details = forged.ToDetails(),
-            };
-            await InsertLegacyRowAsync(schema, forgedEvent, tailHash);
+            await InsertLegacyRowAsync(schema, BuildForgedAttestationEvent(forged), chain[^1].EntryHash!);
 
             var report = await KeyedVerifier(schema).VerifyAsync();
             report.Verified.Should().BeFalse();
@@ -328,6 +318,17 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
             await fixture.DropSchemaAsync(schema);
         }
     }
+
+    private static AuditEvent BuildForgedAttestationEvent(AuditChainGapAttestation forged)
+        => Event("corr-forged", AuditChainGapAttestation.Action) with
+        {
+            Timestamp = new DateTimeOffset(2026, 7, 5, 23, 5, 0, TimeSpan.Zero),
+            EventType = AuditEventType.AdminAction,
+            ResourceType = AuditChainGapAttestation.ResourceType,
+            ResourceId = forged.ResourceId,
+            Outcome = AuditOutcome.Success,
+            Details = forged.ToDetails(),
+        };
 
     private async Task<string> InsertLegacyRowAsync(string schema, AuditEvent auditEvent, string? previousHash)
     {
