@@ -100,17 +100,4 @@ public static class RemoteXmlDocumentParser
 
         return false;
     }
-
-    // Streams through the XML document without building a DOM to reject excessive nesting depth before recursive parsing.
-    public static void EnsureElementDepthWithinLimit(string xml, XmlReaderSettings settings, int maxDepth)
-    {
-        ArgumentNullException.ThrowIfNull(xml);
-        ArgumentNullException.ThrowIfNull(settings);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxDepth, 1);
-
-        if (ContainsElementAtOrAboveDepth(xml, settings, maxDepth))
-        {
-            throw new XmlException($"XML element nesting depth exceeds the maximum allowed depth of {maxDepth}.");
-        }
-    }
 }

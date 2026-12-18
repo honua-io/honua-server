@@ -27,11 +27,6 @@ internal static class ParquetNetCompatibleFooter
 
     internal static Stream WithoutGeospatialAnnotations(Stream parquet) => Rewrite(parquet, static _ => { });
 
-    // Parquet.Net converts enum, decimal, time and timestamp values to CLR types that drop raw bytes,
-    // decimal digits beyond System.Decimal and sub-tick nanoseconds; without those annotations it
-    // returns the physical bytes and integers, which callers format from the original annotations.
-    internal static Stream WithPhysicalValues(Stream parquet) => Rewrite(parquet, RemoveValueAnnotations);
-
     // Parses the footer once to build both the annotated (geospatial-stripped) and physical
     // (value-annotation-stripped) views without decoding the Thrift metadata twice.
     internal static (Stream Annotated, Stream Physical) CreateAnnotatedAndPhysicalStreams(Stream parquet)
