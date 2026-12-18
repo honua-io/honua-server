@@ -12,6 +12,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 {
     private const string NativeAttributeAliasPrefix = "__honua_native_attribute_";
     private const string EmptyNativeAttributeJson = "'{}'::jsonb";
+    private const string NativeAttributeTypes = """
+        ARRAY[
+            'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+            'pg_catalog.bpchar'::pg_catalog.regtype,
+            'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
+            'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype]
+        """;
 
     private bool TryAppendNativeAttributesProjection(FeatureQuery query, SqlBuilder sql)
     {
@@ -45,10 +52,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var nativeNames = sql.NativeAttributeNames.ToHashSet(StringComparer.Ordinal);
         var jsonFields = fields.Where(field => !nativeNames.Contains(field.Name)).ToArray();
         sql.HasJsonAttributeFields = jsonFields.Length != 0;
-        sql.Append(CultureInfo.InvariantCulture, "(").Append(jsonFields.Length == 0
+        var json = jsonFields.Length == 0
             ? EmptyNativeAttributeJson
-            : BuildAttributesJsonbExpression(jsonFields, useMapping: true, sql.AddParameter));
+            : BuildAttributesJsonbExpression(jsonFields, useMapping: true, sql.AddParameter);
+        var sourceType = sql.IsFeaturePage && sql.HasJsonAttributeFields && query.SpatialFilter is null &&
+            _resource.ReadGeometryType() == MetadataV2GeometryType.Point
+                ? CompactPointSourceType(query, nativeFields)
+                : null;
+        if (sourceType is null)
+        {
+            AppendNativeAttributeFallback(sql, nativeFields, json);
+            return true;
+        }
 
+        // Check the projected columns of the live row type once per direct page.
+        // When all are native, each row needs only its existing JSON fields.
+        // Reuse the same binds and keep per-column fallback for stale mappings.
+        var types = nativeFields.Select(field => $"pg_catalog.pg_typeof((NULL::{sourceType}).{QuoteSourceColumn(field)})");
+        sql.Append(CultureInfo.InvariantCulture,
+            $"CASE WHEN (SELECT ARRAY[{string.Join(", ", types)}] OPERATOR(pg_catalog.<@) {NativeAttributeTypes}) THEN {json} ELSE ");
+        AppendNativeAttributeFallback(sql, nativeFields, json);
+        sql.Append(CultureInfo.InvariantCulture, " END");
+        return true;
+    }
+
+    private static void AppendNativeAttributeFallback(SqlBuilder sql, MetadataV2Field[] nativeFields, string json)
+    {
+        sql.Append(CultureInfo.InvariantCulture, "(").Append(json);
         foreach (var field in nativeFields)
         {
             var column = QuoteSourceColumn(field);
@@ -58,17 +88,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             // the PostgreSQL JSON representation and scalar conversion. There
             // is no catalogue round trip or retry of a successfully read query.
             sql.Append(CultureInfo.InvariantCulture, " || ").Append(CultureInfo.InvariantCulture, $"""
-                CASE WHEN pg_catalog.pg_typeof({column}) OPERATOR(pg_catalog.=) ANY (ARRAY[
-                    'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
-                    'pg_catalog.bpchar'::pg_catalog.regtype,
-                    'pg_catalog.bool'::pg_catalog.regtype, 'pg_catalog.int2'::pg_catalog.regtype,
-                    'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype])
+                CASE WHEN pg_catalog.pg_typeof({column}) OPERATOR(pg_catalog.=) ANY ({NativeAttributeTypes})
                 THEN {EmptyNativeAttributeJson} ELSE jsonb_build_object({key}::text, {column}) END
                 """);
         }
 
         sql.Append(CultureInfo.InvariantCulture, ")");
-        return true;
     }
 
     private void AppendNativeAttributeSelect(SqlBuilder sql)
