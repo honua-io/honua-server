@@ -190,6 +190,46 @@ public sealed partial class ReadPolicyLookupTests
         adminResult.EnforcedMaskedFields.Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task ResolveCombinedAsync_WildcardRoleWithNamedRolePolicies_StillFailsClosedForUnmatchedCaller()
+    {
+        var resource = new MetadataV2Object { Metadata = new() { Id = "resource", Name = "parcels" } };
+        var graph = CreateGraph(resource, 1);
+        var context = new DefaultHttpContext { User = CreateUnmatchedPrincipal("scoped-api-key") };
+        var accessor = new HttpContextAccessor { HttpContext = context };
+        var rows = Substitute.For<IRlsPolicyStore, ICombinedReadPolicyStore>();
+        var fields = Substitute.For<IFieldMaskPolicyStore>();
+        var store = (ICombinedReadPolicyStore)rows;
+        store.CanResolveWith(fields).Returns(true);
+        store.GetEffectiveReadPoliciesAsync(
+                fields,
+                Arg.Any<IReadOnlyList<string>>(),
+                Arg.Any<IReadOnlyCollection<string>>(),
+                "parcels",
+                Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new EffectiveReadPolicies(
+                [new RlsPolicy { Role = "*", Service = "alpha", Layer = "parcels", Attribute = "tenant_id", ClaimType = "tenant_id" }],
+                [new FieldMaskPolicy { Role = "*", Service = "alpha", Layer = "parcels", Attribute = "internal_notes" }])
+            {
+                HasAnyLayerRowPolicies = true,
+                HasScopedNamedRoleRowPolicies = true,
+                AllLayerFieldPolicies =
+                [
+                    new FieldMaskPolicy { Role = "*", Service = "alpha", Layer = "parcels", Attribute = "internal_notes" },
+                    new FieldMaskPolicy { Role = "field-crew", Service = "alpha", Layer = "parcels", Attribute = "owner_ssn" },
+                ]
+            }));
+
+        var options = Options.Create(new RbacOptions());
+        var rls = new RowLevelSecurityFilterSource(accessor, rows, graph, Substitute.For<IFilterExpressionService>(), options, NullLogger<RowLevelSecurityFilterSource>.Instance);
+        var masks = new FieldMaskSource(accessor, fields, graph, options, NullLogger<FieldMaskSource>.Instance);
+        var resolver = new LayerReadSecurityResolver(graph, null, rls, masks);
+
+        var scopedKeyResult = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+        scopedKeyResult.EnforcedSqlFilter!.Sql.Should().Be("FALSE");
+        scopedKeyResult.EnforcedMaskedFields!.Value.Should().BeEquivalentTo("internal_notes", "owner_ssn");
+    }
+
     private static ClaimsPrincipal Principal(string role, string region)
         => new(new ClaimsIdentity([new Claim(ClaimTypes.Role, role), new Claim("region", region)], "Test"));
 

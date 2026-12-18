@@ -128,6 +128,15 @@ internal sealed partial class PostgresRlsPolicyStore : IRlsPolicyStore, ICombine
             new LayerPolicyScope(_table, services, layer),
             cancellationToken);
 
+    public Task<bool> HasScopedNamedRolePoliciesForLayerAsync(
+        IReadOnlyCollection<string> services,
+        string layer,
+        CancellationToken cancellationToken = default)
+        => PostgresPolicyStoreHelpers.HasScopedNamedRolePoliciesForLayerAsync(
+            _connectionProvider,
+            new LayerPolicyScope(_table, services, layer),
+            cancellationToken);
+
     private static async Task<IReadOnlyList<RlsPolicy>> ReadPoliciesAsync(
         NpgsqlCommand command,
         CancellationToken cancellationToken)

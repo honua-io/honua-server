@@ -60,6 +60,37 @@ public partial class OidcAuthenticationOptionsValidatorTests
         Assert.True(CreateValidator(Environments.Production).Validate(null, options).Failed);
     }
 
+    [UnitTheory]
+    [InlineData("Staging", "issuer")]
+    [InlineData("Staging", "audience")]
+    [InlineData("Staging", "lifetime")]
+    [InlineData("Staging", "signing")]
+    [InlineData("QA", "audience")]
+    public void Validate_NonDevelopmentUnsafeTokenSettings_RejectsConfiguration(string environmentName, string setting)
+    {
+        var options = new OidcAuthenticationOptions();
+        SetUnsafeTokenSetting(options.TokenValidation, setting);
+
+        var result = CreateValidator(environmentName).Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures, failure => failure.Contains(environmentName, StringComparison.Ordinal));
+    }
+
+    [UnitTheory]
+    [InlineData("issuer")]
+    [InlineData("audience")]
+    [InlineData("lifetime")]
+    [InlineData("signing")]
+    [InlineData("shared-key")]
+    public void Validate_TestEnvironmentTokenSettings_RemainSupported(string setting)
+    {
+        var options = new OidcAuthenticationOptions();
+        SetUnsafeTokenSetting(options.TokenValidation, setting);
+
+        Assert.True(CreateValidator("Test").Validate(null, options).Succeeded);
+    }
+
     [UnitTest]
     public void Validate_ProductionDefaultTokenSettings_Succeeds()
     {

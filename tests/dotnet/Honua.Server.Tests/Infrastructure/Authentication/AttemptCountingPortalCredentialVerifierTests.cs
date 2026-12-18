@@ -51,26 +51,37 @@ public sealed class AttemptCountingPortalCredentialVerifierTests
             (await _verifier.VerifyAsync("admin", "wrong-" + attempt, CancellationToken.None)).Should().BeNull();
         }
 
-        _store.ClearReceivedCalls();
+        _secretResolver.ClearReceivedCalls();
         var refused = await _verifier.VerifyAsync("admin", AdminPassword, CancellationToken.None);
 
         refused.Should().BeNull();
-        _store.ReceivedCalls().Should().BeEmpty();
+        _secretResolver.ReceivedCalls().Should().BeEmpty();
     }
 
     [UnitTest]
-    public async Task VerifyAsync_RepeatedUnknownKeysUnderAnotherUsername_RefusesTheSource()
+    public async Task VerifyAsync_RepeatedUnknownKeysUnderAnotherUsername_RefusesAdminPasswordButAcceptsValidManagedKey()
     {
         for (var attempt = 0; attempt < Threshold; attempt++)
         {
             (await _verifier.VerifyAsync("client", "unknown-key-" + attempt, CancellationToken.None)).Should().BeNull();
         }
 
-        _store.ClearReceivedCalls();
+        _secretResolver.ClearReceivedCalls();
         var refused = await _verifier.VerifyAsync("admin", AdminPassword, CancellationToken.None);
 
         refused.Should().BeNull();
-        _store.ReceivedCalls().Should().BeEmpty();
+        _secretResolver.ReceivedCalls().Should().BeEmpty();
+
+        var now = DateTimeOffset.UtcNow;
+        var validRecord = new AdminApiKeyRecord(
+            Guid.NewGuid(), "managed-admin", "hnua_managed", new byte[32], ["admin:*"], now, now,
+            ExpiresAt: null, LastUsedAt: null, RotatedAt: null, RevokedAt: null, CreatedBy: "test");
+        _store.ValidateAsync("valid-managed-key", Arg.Any<CancellationToken>())
+            .Returns(new AdminApiKeyValidationResult(validRecord));
+
+        var admitted = await _verifier.VerifyAsync("admin", "valid-managed-key", CancellationToken.None);
+        admitted.Should().NotBeNull("a valid managed API key must not be locked out by failed attempts from a shared source IP");
+        admitted!.PrincipalId.Should().Be("managed-admin");
     }
 
     [UnitTest]
@@ -110,9 +121,9 @@ public sealed class AttemptCountingPortalCredentialVerifierTests
         }
 
         (await Task.WhenAll(inFlight)).Should().AllSatisfy(principal => principal.Should().BeNull());
-        _store.ClearReceivedCalls();
+        _secretResolver.ClearReceivedCalls();
         (await _verifier.VerifyAsync("admin", AdminPassword, CancellationToken.None)).Should().BeNull();
-        _store.ReceivedCalls().Should().BeEmpty();
+        _secretResolver.ReceivedCalls().Should().BeEmpty();
     }
 
     [UnitTest]

@@ -82,7 +82,7 @@ public sealed partial class McpScopeAuthorizationTests(McpScopeAuthorizationTest
                 [
                     new PermissionGrant
                     {
-                        Service = nameof(OperatorResourceType.Catalog),
+                        Service = $"operator:{nameof(OperatorResourceType.Catalog)}",
                         Layer = "*",
                         Operation = nameof(OperatorOperation.Discover),
                     },

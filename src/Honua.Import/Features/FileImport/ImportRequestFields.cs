@@ -51,6 +51,11 @@ internal static class ImportRequestFields
         CancellationToken cancellationToken)
         where T : class
     {
+        if (!context.Request.HasJsonContentType())
+        {
+            return ImportJsonRequest<T>.UnsupportedMediaType("Content-Type must be 'application/json'.");
+        }
+
         JsonDocument document;
         try
         {
@@ -104,9 +109,13 @@ internal sealed record ImportJsonRequest<T>
 {
     public T? Value { get; private init; }
     public string? Error { get; private init; }
+    public int StatusCode { get; private init; } = StatusCodes.Status400BadRequest;
 
     public static ImportJsonRequest<T> Bound(T? value)
         => value is null ? Refused("Request body is required") : new() { Value = value };
 
     public static ImportJsonRequest<T> Refused(string error) => new() { Error = error };
+
+    public static ImportJsonRequest<T> UnsupportedMediaType(string error)
+        => new() { Error = error, StatusCode = StatusCodes.Status415UnsupportedMediaType };
 }

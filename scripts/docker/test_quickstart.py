@@ -32,7 +32,8 @@ class QuickstartTests(unittest.TestCase):
             env_file = Path(directory) / '.env'
             env_file.write_text('LayerPublishing__MaterializationTimeoutSeconds=900\n')
             services = self.render(env_file, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
 
             self.assertEqual('900', services['honua']['environment'].get('LayerPublishing__MaterializationTimeoutSeconds'))
 
@@ -206,7 +207,8 @@ class QuickstartTests(unittest.TestCase):
     def test_console_healthcheck_reads_the_file_the_image_ships(self):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
         check = ' '.join(services['console']['healthcheck']['test'])
         # Current Console images ship /app/version.json (served at GET /version.json).
         self.assertIn('test -s /app/version.json', check)
@@ -217,13 +219,15 @@ class QuickstartTests(unittest.TestCase):
                 with self.subTest(selected=selected):
                     services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
                                            MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                           AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode(),
                                            HONUA_MCP_DEFAULT_VIEW=selected)
                     self.assertEqual(expected, services['honua']['environment'].get('Mcp__WorkflowViews__DefaultView'))
 
     def test_console_default_image_and_binding(self):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
             image = services["console"]["image"]
             self.assertEqual(image, "ghcr.io/honua-io/honua-console@sha256:ab453db9b2a468a05e58ebc445569fd2df84908df91967ae8d31417d6e971358")
             self.assertEqual(services["console"]["environment"]["HONUA_SERVER_BASE_URL"], "http://honua:8080")
@@ -232,7 +236,9 @@ class QuickstartTests(unittest.TestCase):
     def test_console_custom_port_and_oidc_provider_are_wired(self):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(), HONUA_CONSOLE_PORT="15174",
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode(),
+                                   HONUA_CONSOLE_PORT="15174",
                                    HONUA_PUBLIC_BASE_URL="http://localhost:15174",
                                    OIDC_ENABLED="true", OIDC_GENERIC_ENABLED="true",
                                    OIDC_GENERIC_AUTHORITY="https://idp.example.com",
@@ -248,7 +254,8 @@ class QuickstartTests(unittest.TestCase):
     def test_console_profile_enables_studio_without_ai_overlay(self):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
         self.assertEqual(services["console"]["environment"]["Studio__EmbedJsStudio"], "true")
         self.assertEqual(services["honua"]["environment"]["Studio__EndUserAuthorization__Enabled"], "true")
         self.assertNotIn("StudioAiProxy__Enabled", services["honua"]["environment"])
@@ -264,7 +271,8 @@ class QuickstartTests(unittest.TestCase):
     def test_console_default_image_is_publicly_pullable(self):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
         digest = services["console"]["image"].split("@", 1)[1]
         repo = "honua-io/honua-console"
         with urllib.request.urlopen(f"https://ghcr.io/token?scope=repository:{repo}:pull", timeout=30) as response:
@@ -280,7 +288,8 @@ class QuickstartTests(unittest.TestCase):
     def test_all_profile_ports_are_loopback_by_default(self):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
             for name, service in services.items():
                 for port in service.get("ports", []):
                     self.assertEqual(port.get("host_ip"), "127.0.0.1", name)
@@ -289,7 +298,8 @@ class QuickstartTests(unittest.TestCase):
         with tempfile.NamedTemporaryFile() as env_file:
             services = self.render(env_file.name, HONUA_BIND_ADDRESS="192.0.2.10",
                                    POSTGRES_PASSWORD=os.urandom(32).hex(),
-                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex())
+                                   MINIO_ROOT_PASSWORD=os.urandom(32).hex(),
+                                   AuditLog__ChainVerification__Key=base64.b64encode(os.urandom(32)).decode())
             for name, service in services.items():
                 for port in service.get("ports", []):
                     self.assertEqual(port.get("host_ip"), "192.0.2.10", name)
@@ -324,9 +334,24 @@ class QuickstartTests(unittest.TestCase):
                 ["docker", "compose", "--env-file", env_file.name, "-f",
                  str(ROOT / "docker-compose.yml"), "config", "--quiet"],
                 env={key: value for key, value in os.environ.items()
-                     if key not in ("POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD")},
+                     if key not in ("POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD", "AuditLog__ChainVerification__Key")},
                 capture_output=True)
             self.assertNotEqual(result.returncode, 0, "Missing credentials must refuse startup")
+
+    def test_missing_audit_chain_key_fails_closed(self):
+        with tempfile.NamedTemporaryFile() as env_file:
+            env = {key: value for key, value in os.environ.items()
+                   if key != "AuditLog__ChainVerification__Key"}
+            env.update({
+                "POSTGRES_PASSWORD": os.urandom(32).hex(),
+                "MINIO_ROOT_PASSWORD": os.urandom(32).hex(),
+                "HONUA_ADMIN_PASSWORD": os.urandom(32).hex(),
+            })
+            result = subprocess.run(
+                ["docker", "compose", "--env-file", env_file.name, "-f",
+                 str(ROOT / "docker-compose.yml"), "config", "--quiet"],
+                env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, "Missing audit chain key must refuse startup")
 
 
     def test_console_index_is_compressible_when_identity_is_refused(self):

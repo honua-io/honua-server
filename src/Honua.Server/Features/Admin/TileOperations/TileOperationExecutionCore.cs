@@ -564,16 +564,21 @@ internal sealed partial class TileOperationExecutionCore
         var cloudOptions = serviceProvider.GetRequiredService<IOptions<CloudStorageOptions>>().Value;
         var publishOptions = cloudOptions.PMTilesPublish ?? new PMTilesPublishOptions();
 
-        // Pre-flight: validate URL strategy configuration before generating or uploading
-        // a permanent artifact, so a misconfigured PublicUrl never produces an orphan.
-        if (publishOptions.UrlStrategy == PMTilesUrlStrategy.PublicUrl &&
-            string.IsNullOrWhiteSpace(publishOptions.PublicBucketBaseUrl))
+        // Pre-flight: validate URL strategy configuration and server-bypass read-policy rules
+        // before generating or uploading a permanent artifact.
+        var preflightRefusal = publishOptions.UrlStrategy == PMTilesUrlStrategy.PublicUrl &&
+            string.IsNullOrWhiteSpace(publishOptions.PublicBucketBaseUrl)
+            ? "PMTilesPublish:PublicBucketBaseUrl must be configured when UrlStrategy is PublicUrl."
+            : publishOptions.UrlStrategy == PMTilesUrlStrategy.RangeProxy
+                ? null
+                : await ServerBypassRefusalAsync(generationSource, serviceProvider, cancellationToken).ConfigureAwait(false);
+        if (preflightRefusal is not null)
         {
             return progress with
             {
                 Status = OperationStatus.Failed,
                 CompletedAt = DateTimeOffset.UtcNow,
-                ErrorMessage = "PMTilesPublish:PublicBucketBaseUrl must be configured when UrlStrategy is PublicUrl.",
+                ErrorMessage = preflightRefusal,
                 CurrentPhase = "Failed"
             };
         }

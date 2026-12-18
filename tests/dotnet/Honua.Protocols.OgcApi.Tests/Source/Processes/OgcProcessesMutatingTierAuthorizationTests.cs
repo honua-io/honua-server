@@ -5,7 +5,6 @@ using System.Net;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Geoprocessing;
 using Honua.TestKit;
@@ -80,7 +79,7 @@ public sealed class OgcProcessesMutatingTierAuthorizationTests
     private static void SeedProcessExecuteOnlyRole(IServiceCollection services)
     {
         services.RemoveAll<IRoleStore>();
-        services.AddSingleton<IRoleStore>(new ProcessExecuteOnlyRoleStore());
+        services.AddSingleton<IRoleStore>(new ProcessExecuteOnlyRoleStore(ProcessRunnerRole));
     }
 
     private static void MakeDeleteFeaturesJobCallable(IServiceCollection services)
@@ -88,57 +87,5 @@ public sealed class OgcProcessesMutatingTierAuthorizationTests
         services.RemoveAll<IProcessCatalog>();
         services.AddSingleton<IProcessCatalog>(
             new JobCallableProcessCatalog(new BuiltInProcessCatalog(), "data-management.delete-features"));
-    }
-
-    private sealed class ProcessExecuteOnlyRoleStore : IRoleStore
-    {
-        private static readonly PermissionGrant ExecuteGrant = new()
-        {
-            Service = "process",
-            Layer = "*",
-            Operation = "execute"
-        };
-
-        public Task<EffectivePermissions> GetEffectivePermissionsAsync(
-            string userId,
-            IReadOnlyList<string> roles,
-            CancellationToken cancellationToken = default)
-        {
-            var permissions = roles.Contains(ProcessRunnerRole, StringComparer.OrdinalIgnoreCase)
-                ? new[] { ExecuteGrant }
-                : Array.Empty<PermissionGrant>();
-
-            return Task.FromResult(new EffectivePermissions
-            {
-                UserId = userId,
-                Roles = roles,
-                Permissions = permissions,
-                ResolvedAt = DateTimeOffset.UtcNow
-            });
-        }
-
-        public Task<IReadOnlyList<RoleDefinition>> ListRolesAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<RoleDefinition>>([]);
-
-        public Task<RoleDefinition?> GetRoleAsync(Guid roleId, CancellationToken cancellationToken = default)
-            => Task.FromResult<RoleDefinition?>(null);
-
-        public Task<RoleDefinition> CreateRoleAsync(RoleDefinition role, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<RoleDefinition?> UpdateRoleAsync(RoleDefinition role, CancellationToken cancellationToken = default)
-            => Task.FromResult<RoleDefinition?>(null);
-
-        public Task<bool> DeleteRoleAsync(Guid roleId, CancellationToken cancellationToken = default)
-            => Task.FromResult(false);
-
-        public Task<IReadOnlyList<PermissionGrant>> GetPermissionsAsync(Guid roleId, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<PermissionGrant>>([]);
-
-        public Task<IReadOnlyList<PermissionGrant>> SetPermissionsAsync(
-            Guid roleId,
-            IReadOnlyList<PermissionGrant> permissions,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<PermissionGrant>>([]);
     }
 }

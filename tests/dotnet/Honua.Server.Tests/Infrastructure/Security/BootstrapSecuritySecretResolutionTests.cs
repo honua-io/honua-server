@@ -22,6 +22,7 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
 {
     private const string AdminKey = "HONUA_ADMIN_PASSWORD";
     private const string AuditChainKey = "AuditLog:ChainVerification:Key";
+    private const string AuditChainPreviousKey = "AuditLog:ChainVerification:PreviousKey";
     private const string OidcSigningKey = "Oidc:TokenValidation:SymmetricSigningKey";
 
     [UnitTest]
@@ -30,7 +31,7 @@ public sealed partial class BootstrapSecuritySecretResolutionTests
         // Lambda carries the audit-chain key as an aws:secretsmanager: reference; without bootstrap
         // resolution AuditChainKeyMaterial would reject the reference text as non-base64.
         StartupConfigurationHelpers.SecuritySecretReferenceKeys
-            .Should().BeEquivalentTo([AdminKey, AuditChainKey, OidcSigningKey]);
+            .Should().BeEquivalentTo([AdminKey, AuditChainKey, AuditChainPreviousKey, OidcSigningKey]);
     }
 
     [Theory]

@@ -74,10 +74,13 @@ public sealed class ProgramMiddlewareOrderTests
 
         var pathBaseFilterIndex = source.IndexOf("GeoServicesPathBaseStartupFilter", StringComparison.Ordinal);
         var doubleSlashFilterIndex = source.IndexOf("DoubleSlashPathNormalizationStartupFilter", StringComparison.Ordinal);
+        var canonicalVersionFilterIndex = source.IndexOf("CanonicalApiVersionPathStartupFilter", StringComparison.Ordinal);
 
         pathBaseFilterIndex.Should().BeGreaterThan(-1);
         doubleSlashFilterIndex.Should().BeGreaterThan(pathBaseFilterIndex,
             "double-slash normalization must run as an IStartupFilter ahead of implicit UseRouting");
+        canonicalVersionFilterIndex.Should().BeGreaterThan(doubleSlashFilterIndex,
+            "non-canonical API version rejection must run ahead of implicit UseRouting");
     }
 
     [UnitTest]
@@ -110,6 +113,30 @@ public sealed class ProgramMiddlewareOrderTests
 
         var missingConnectionId = await client.GetAsync("/api/v1/admin/connections//tables");
         missingConnectionId.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+    }
+
+    [UnitTest]
+    public async Task DoubleSlashAndVersionAliasFilters_RejectControlPlanePathAliases()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, DoubleSlashPathNormalizationStartupFilter>();
+        builder.Services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, CanonicalApiVersionPathStartupFilter>();
+
+        await using var app = builder.Build();
+        app.MapGet("/api/v1/admin/version", () => Results.Ok("v1"));
+        app.MapGet("/metrics", () => Results.Ok("metrics"));
+        app.MapPost("/mcp", () => Results.Ok("mcp"));
+        await app.StartAsync();
+
+        var client = app.GetTestClient();
+        (await client.GetAsync("/api/v1/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+        (await client.GetAsync("//api/v1/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        (await client.GetAsync("/api//v1/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        (await client.GetAsync("//metrics")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        (await client.GetAsync("/api/v1.0/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        (await client.GetAsync("/api/v01/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        (await client.GetAsync("/api/v1.0/console/session")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
     }
 
     [UnitTest]

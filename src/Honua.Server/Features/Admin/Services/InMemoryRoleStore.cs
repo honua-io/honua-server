@@ -36,7 +36,8 @@ internal sealed class InMemoryRoleStore : IRoleStore
             IsBuiltIn = true,
             Permissions =
             [
-                new PermissionGrant { Service = "*", Layer = "*", Operation = "read" },
+                new PermissionGrant { Service = "*", Layer = "*", Operation = "query" },
+                new PermissionGrant { Service = "*", Layer = "*", Operation = "metadata" },
             ],
         };
 

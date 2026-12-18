@@ -19,14 +19,17 @@ internal static class AuditChainVerificationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
-        // A present key that is not usable fails startup. An absent key leaves
-        // verification unable to succeed for a hashed chain; writes continue.
+        // A present key that is not usable fails startup. Outside Development/Test, startup
+        // also refuses to proceed without a key once keyed rows already exist in the audit store.
         services.TryAddSingleton(new AuditChainKeySnapshot(
-            configuration[AuditChainVerificationOptions.SectionName + ":Key"]));
+            configuration[AuditChainVerificationOptions.SectionName + ":Key"],
+            configuration[AuditChainVerificationOptions.SectionName + ":PreviousKey"]));
 
         services
             .AddOptions<AuditChainVerificationOptions>()
             .Bind(configuration.GetSection(AuditChainVerificationOptions.SectionName));
+
+        services.AddHostedService<AuditChainKeyStartupCheck>();
 
         // Register once; expose as the integrity signal source and the hosted verification loop.
         services.AddSingleton<AuditChainVerificationBackgroundService>();

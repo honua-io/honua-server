@@ -441,7 +441,7 @@ public sealed class DataEnrichmentJobIntegrationTests(DatabaseFixtureAdapter dat
     {
         private static readonly PermissionGrant ExecuteGrant = new()
         {
-            Service = "process",
+            Service = "operator:Process",
             Layer = "*",
             Operation = "execute"
         };

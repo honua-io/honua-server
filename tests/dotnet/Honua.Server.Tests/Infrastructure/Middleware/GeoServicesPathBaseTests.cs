@@ -49,6 +49,10 @@ public sealed class GeoServicesPathBaseTests : IAsyncLifetime
             return Results.Text($"{context.Request.PathBase}|{context.Request.Path}|{body}", "text/xml");
         });
         _app.MapGet("/admin/services/sample.MapServer", () => Results.Text("compatibility metadata"));
+        _app.MapGet("/sharing/rest/info", () => Results.Text("sharing info"));
+        _app.MapGet("/admin/auth/callback", () => Results.Text("admin callback"));
+        _app.MapGet("/metrics", () => Results.Text("prometheus metrics"));
+        _app.MapPost("/mcp", () => Results.Text("mcp"));
         _app.MapGet("/api/v1/admin/services", () => Results.Text("protected"))
             .RequireAuthorization();
         await _app.StartAsync();
@@ -114,13 +118,35 @@ public sealed class GeoServicesPathBaseTests : IAsyncLifetime
     }
 
     [UnitTest]
-    public async Task ProtectedAdminPrefix_RequiresSameAuthorization()
+    public async Task SharingPrefix_UsesExistingEndpoint()
     {
-        foreach (var prefix in new[] { "", "/arcgis" })
+        const string prefix = GeoServicesPathBaseStartupFilter.WebAdaptorPrefix;
+        (await _client.GetStringAsync(prefix + "/sharing/rest/info"))
+            .Should().Be(await _client.GetStringAsync("/sharing/rest/info"));
+    }
+
+    [UnitTest]
+    public async Task NonGeoServicesRoutes_AreNotAliasedUnderWebAdaptorPrefix()
+    {
+        const string prefix = GeoServicesPathBaseStartupFilter.WebAdaptorPrefix;
+        using var canonicalAdmin = await _client.GetAsync("/api/v1/admin/services");
+        canonicalAdmin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        foreach (var aliasedPath in new[]
+                 {
+                     prefix + "/api/v1/admin/services",
+                     prefix.ToUpperInvariant() + "/api/v1/admin/services",
+                     prefix + "/metrics",
+                     prefix + "/admin/auth/callback",
+                 })
         {
-            using var response = await _client.GetAsync(prefix + "/api/v1/admin/services");
-            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            using var response = await _client.GetAsync(aliasedPath);
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, $"'{aliasedPath}' must not alias non-GeoServices endpoints");
         }
+
+        using var mcpBody = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var aliasedMcp = await _client.PostAsync(prefix + "/mcp", mcpBody);
+        aliasedMcp.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [UnitTest]

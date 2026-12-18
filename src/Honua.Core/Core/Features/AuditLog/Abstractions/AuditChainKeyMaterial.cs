@@ -5,9 +5,15 @@ namespace Honua.Core.Features.AuditLog.Abstractions;
 
 public static class AuditChainKeyMaterial
 {
+    public const string DefaultSettingName = "AuditLog:ChainVerification:Key";
+
     public const int MinimumLength = 32;
 
-    public static ReadOnlyMemory<byte> Decode(string? configured)
+    public static bool IsConfigured(ReadOnlyMemory<byte> key) => key.Length >= MinimumLength;
+
+    public static bool IsConfigured(ReadOnlySpan<byte> key) => key.Length >= MinimumLength;
+
+    public static ReadOnlyMemory<byte> Decode(string? configured, string settingName = DefaultSettingName)
     {
         if (string.IsNullOrWhiteSpace(configured))
         {
@@ -22,14 +28,14 @@ public static class AuditChainKeyMaterial
         catch (FormatException exception)
         {
             throw new InvalidOperationException(
-                "AuditLog:ChainVerification:Key must be a base64 value.",
+                $"{settingName} must be a base64 value.",
                 exception);
         }
 
         if (bytes.Length < MinimumLength)
         {
             throw new InvalidOperationException(
-                "AuditLog:ChainVerification:Key must decode to at least 32 bytes.");
+                $"{settingName} must decode to at least {MinimumLength} bytes.");
         }
 
         return bytes;

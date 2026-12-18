@@ -161,6 +161,29 @@ public sealed class ImportUrlEndpointTests : IAsyncLifetime
         content.Should().Contain("GeoJson");
     }
 
+    [IntegrationTheory]
+    [InlineData("/api/v1/admin/import/preview-url", "text/plain")]
+    [InlineData("/api/v1/admin/import/upload-url", "text/plain")]
+    [InlineData("/api/v1/admin/imports", "text/plain")]
+    [InlineData("/api/v1/admin/import/upload-url", "application/x-www-form-urlencoded")]
+    [Endpoint("POST /api/v1/admin/import/preview-url")]
+    [Endpoint("POST /api/v1/admin/import/upload-url")]
+    [Endpoint("POST /api/v1/admin/imports")]
+    public async Task JsonImportRoutes_WithNonJsonContentType_ReturnUnsupportedMediaType(string path, string mediaType)
+    {
+        var payload = path.EndsWith("preview-url", StringComparison.Ordinal)
+            ? """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson"}"""
+            : """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson","tableName":"csrf_media_type_test","loadMode":"Replace"}""";
+
+        using var rejectedContent = new StringContent(payload, Encoding.UTF8, mediaType);
+        using var rejected = await _client.PostAsync(path, rejectedContent);
+        rejected.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
+
+        using var acceptedContent = JsonContent(payload);
+        using var accepted = await _client.PostAsync(path, acceptedContent);
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/imports/jobs")]
     public async Task CompatibilityPluralImportJobs_ReturnsActiveJobs()

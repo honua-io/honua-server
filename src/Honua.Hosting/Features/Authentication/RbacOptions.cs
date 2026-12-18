@@ -16,6 +16,10 @@ internal sealed class RbacOptions
 
     public string[] DataEditorRoles { get; set; } = Array.Empty<string>();
 
+    // Non-admin roles explicitly granted unrestricted read access on layers with RLS or field-mask policies
+    // when no role-specific policy targets them (explicit role or wildcard policies still apply).
+    public string[] UnrestrictedReadRoles { get; set; } = Array.Empty<string>();
+
     public string DataEditorServicePrefix { get; set; } = "data-editor:";
 
     public string WorkspaceScopeClaimType { get; set; } = "groups";

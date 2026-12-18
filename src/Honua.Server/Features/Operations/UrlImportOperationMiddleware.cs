@@ -51,7 +51,7 @@ internal sealed class UrlImportOperationMiddleware(RequestDelegate next)
         var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken).ConfigureAwait(false);
         if (body.Error is not null)
         {
-            await ProblemAsync(context, StatusCodes.Status400BadRequest, body.Error).ConfigureAwait(false);
+            await ProblemAsync(context, body.StatusCode, body.Error).ConfigureAwait(false);
             return;
         }
         var input = body.Value!;

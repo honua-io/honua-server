@@ -171,13 +171,13 @@ public sealed partial class FolderOperationIntegrationTests
             [
                 new PermissionGrant
                 {
-                    Service = nameof(OperatorResourceType.Catalog),
+                    Service = $"operator:{nameof(OperatorResourceType.Catalog)}",
                     Layer = "*",
                     Operation = nameof(OperatorOperation.Publish),
                 },
                 new PermissionGrant
                 {
-                    Service = nameof(OperatorResourceType.PublishedService),
+                    Service = $"operator:{nameof(OperatorResourceType.PublishedService)}",
                     Layer = "*",
                     Operation = nameof(OperatorOperation.Update),
                 },

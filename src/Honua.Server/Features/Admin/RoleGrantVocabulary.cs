@@ -30,11 +30,10 @@ internal static class RoleGrantVocabulary
         .DistinctBy(static operation => operation, StringComparer.OrdinalIgnoreCase)
         .ToFrozenDictionary(static operation => operation, static operation => operation, StringComparer.OrdinalIgnoreCase);
 
-    private static readonly FrozenSet<string> ReservedServices = Enum.GetNames<OperatorResourceType>()
+    private static readonly FrozenSet<string> ReservedServices = OperatorAuthorizationEvaluator.ReservedOperatorServices
         .Append(AuthorizationOperationExtensions.Wildcard)
         .Append(ConsoleAccessEndpoints.ConsoleAccessService)
         .Append(OperationApprovalAuthorization.ApprovalScope)
-        .Append(OperatorAuthorizationEvaluator.OperatorWildcardService)
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly string ValidOperations = string.Join(", ", CanonicalOperations.Values.Order(StringComparer.Ordinal));
