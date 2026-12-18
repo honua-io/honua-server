@@ -81,9 +81,7 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         {
             if (!transferred)
             {
-                heavy?.Dispose();
-                render?.Dispose();
-                prior?.Dispose();
+                Release(prior, render, heavy);
             }
         }
     }
@@ -109,15 +107,13 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         }
         catch
         {
-            resources.HeavyWorkLease?.Dispose();
-            resources.AdmissionLease?.Dispose();
+            Release(resources.AdmissionLease, null, resources.HeavyWorkLease);
             throw;
         }
 
         if (renderLease is null)
         {
-            resources.HeavyWorkLease?.Dispose();
-            resources.AdmissionLease?.Dispose();
+            Release(resources.AdmissionLease, null, resources.HeavyWorkLease);
             return null;
         }
 
@@ -131,10 +127,17 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
             return;
         }
 
+        Release(_admissionLease, _renderLease, _heavyWorkLease);
+    }
+
+    private static void Release(IDisposable? prior, RasterRenderCapacityLimiter.Lease? render, IDisposable? heavy)
+    {
         // Return heavy capacity before waking a renderer waiter that must acquire it immediately.
-        _heavyWorkLease?.Dispose();
-        _renderLease?.Dispose();
-        _admissionLease?.Dispose();
+        using (prior)
+        using (render)
+        {
+            heavy?.Dispose();
+        }
     }
 
     public ValueTask DisposeAsync()

@@ -180,14 +180,15 @@ public class RasterFeaturePagingTests
         };
 
     [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RenderRasterTileV2Async_NoExplicitOrder_StreamsOnlyWithReaderGuarantee(bool ordered)
+    [InlineData(true, 1026, 0)]
+    [InlineData(false, 1, 1)]
+    public async Task RenderRasterTileV2Async_NoExplicitOrder_StreamsOnlyWithReaderGuarantee(
+        bool guaranteesOrder, int featureCount, int expectedPageReads)
     {
         using var cancellation = new CancellationTokenSource();
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
         var points = (IRasterPointBatchReader)reader;
-        points.SupportsImplicitPrimaryKeyOrder.Returns(ordered);
+        points.SupportsImplicitPrimaryKeyOrder.Returns(guaranteesOrder);
         ImmutableArray<string> masks = ["private"];
         points.StreamRasterPointBatchesAsync(
             Arg.Is<FeatureQuery>(q => q.OrderBy == null && q.Limit == null && q.Offset == 0 &&
@@ -209,8 +210,8 @@ public class RasterFeaturePagingTests
             new DefaultHttpContext { RequestServices = services }, 4326, [layer], 0, 0, 0, 1024, cancellation.Token);
 
         result.IsSuccess.Should().BeTrue();
-        result.FeatureCount.Should().Be(ordered ? 1026 : 1);
-        await reader.Received(ordered ? 0 : 1).QueryAsync(LayerId, Arg.Any<FeatureQuery>(), cancellation.Token);
+        result.FeatureCount.Should().Be(featureCount);
+        await reader.Received(expectedPageReads).QueryAsync(LayerId, Arg.Any<FeatureQuery>(), cancellation.Token);
     }
 
     private static void DrawReferencePages(SKCanvas reference, RasterLayerDraw draw)
