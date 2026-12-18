@@ -98,6 +98,8 @@ internal sealed partial class Wfs20Handler
             "id");
     }
 
+    private readonly record struct LayerPage(int Offset, int Count, string? ResultsFormat = null);
+
     private async Task<LayerQueryPlanSet> BuildLayerQueryPlansAsync(
         IReadOnlyList<WfsFeatureTypeDescriptor> featureTypes,
         string? propertyName,
@@ -106,13 +108,14 @@ internal sealed partial class Wfs20Handler
         string? filter,
         string? resourceId,
         string? srsName,
-        int offset,
-        int count,
+        LayerPage page,
         CancellationToken cancellationToken,
         string? wfsVersion = null)
     {
         var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>(featureTypes.Count);
         var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, filter, featureTypes.Count);
+        var canReadFirstPage = featureTypes.Count == 1 && _wfs20Options.NumberMatchedPolicy == Wfs20NumberMatchedPolicy.Exact &&
+            page is { Offset: 0, Count: > 0, ResultsFormat: Wfs20Utilities.OutputFormats.Json or Wfs20Utilities.OutputFormats.GeoJson };
 
         // The per-feature-type query build + count has no cross-type dependency, so the
         // build+count pairs run concurrently, a bounded number at a time.
@@ -143,8 +146,18 @@ internal sealed partial class Wfs20Handler
                 wfsVersion: wfsVersion);
 
             var reader = await ResolveQueryReaderAsync(featureType, typeCancellation).ConfigureAwait(false);
+            if (canReadFirstPage && reader is IPagedFeatureReader pages && reader is not IGeoJsonFeatureStore)
+            {
+                var firstPage = query with { Offset = 0, Limit = page.Count };
+                if (pages.PrefersExactFirstPage(firstPage))
+                {
+                    var result = await reader.QueryAsync(featureType.StorageLayerId, firstPage, typeCancellation).ConfigureAwait(false);
+                    return (featureType, query, layerMatched: result.TotalCount, reader, rows: result.Items);
+                }
+            }
+
             var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, typeCancellation).ConfigureAwait(false);
-            return (featureType, query, layerMatched, reader);
+            return (featureType, query, layerMatched, reader, rows: default(ImmutableArray<Feature>));
         }, cancellationToken).ConfigureAwait(false);
 
         // Known limitation (BH2-006): the per-type COUNT results above are snapshots taken at
@@ -154,11 +167,11 @@ internal sealed partial class Wfs20Handler
         // Fixing this atomically would require a distributed serialisable transaction across
         // multiple storage layers, which is not supported.  Single-type GetFeature uses cursor
         // paging and is not affected.  Tracked as a known TOCTOU limitation; not a regression.
-        var remainingOffset = offset;
-        var remainingCount = count;
+        var remainingOffset = page.Offset;
+        var remainingCount = page.Count;
         long totalMatched = 0;
 
-        foreach (var (featureType, query, layerMatched, reader) in perTypeResults)
+        foreach (var (featureType, query, layerMatched, reader, rows) in perTypeResults)
         {
             totalMatched += layerMatched;
 
@@ -195,7 +208,8 @@ internal sealed partial class Wfs20Handler
                 srsName,
                 reader)
             {
-                IncludeGeometry = ShouldProjectGeometry(featureType.Resource, propertyName)
+                IncludeGeometry = ShouldProjectGeometry(featureType.Resource, propertyName),
+                FirstPage = rows
             });
 
             remainingCount -= layerLimit;
@@ -1037,7 +1051,9 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
+            var rows = plan.FirstPage.IsDefault
+                ? await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false)
+                : plan.FirstPage;
             foreach (var feature in rows)
             {
                 features.Add(CreateGeoJsonFeature(
@@ -2124,6 +2140,8 @@ internal sealed partial class Wfs20Handler
         IFeatureReader? Reader = null)
     {
         public bool IncludeGeometry { get; init; } = true;
+
+        public ImmutableArray<Feature> FirstPage { get; init; }
 
         public FeatureQuery GmlQuery => IncludeGeometry ? Query : Query with { ExcludeGeometry = true };
     }

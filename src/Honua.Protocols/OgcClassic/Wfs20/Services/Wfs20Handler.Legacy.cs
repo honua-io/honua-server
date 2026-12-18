@@ -201,8 +201,7 @@ internal sealed partial class Wfs20Handler
                 normalizedFilter,
                 featureId,
                 srsName,
-                offset: 0,
-                count: limit,
+                new LayerPage(0, limit),
                 cancellationToken,
                 wfsVersion: version).ConfigureAwait(false);
 

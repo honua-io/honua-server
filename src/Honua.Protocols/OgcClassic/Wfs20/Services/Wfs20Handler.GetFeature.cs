@@ -235,8 +235,7 @@ internal sealed partial class Wfs20Handler
                 filter,
                 resourceId,
                 srsName,
-                offset,
-                maxFeatures,
+                new LayerPage(offset, maxFeatures, isHitsRequest ? null : normalizedFormat),
                 cancellationToken);
 
             if (planSet.TotalMatched == 0)
