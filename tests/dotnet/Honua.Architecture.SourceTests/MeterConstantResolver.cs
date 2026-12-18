@@ -53,24 +53,29 @@ internal sealed class MeterConstantResolver
         var root = file.Tree.GetCompilationUnitRoot();
         foreach (var field in root.DescendantNodes().OfType<FieldDeclarationSyntax>())
         {
-            if (!field.Modifiers.Any(SyntaxKind.ConstKeyword) || !IsStringType(field.Declaration.Type))
-            {
-                continue;
-            }
+            CollectFieldConstants(field, raw);
+        }
+    }
 
-            var enclosingType = field.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
-            if (enclosingType is null)
-            {
-                continue;
-            }
+    private static void CollectFieldConstants(FieldDeclarationSyntax field, List<RawConstant> raw)
+    {
+        if (!field.Modifiers.Any(SyntaxKind.ConstKeyword) || !IsStringType(field.Declaration.Type))
+        {
+            return;
+        }
 
-            var typeName = enclosingType.Identifier.ValueText;
-            foreach (var variable in field.Declaration.Variables)
+        var enclosingType = field.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+        if (enclosingType is null)
+        {
+            return;
+        }
+
+        var typeName = enclosingType.Identifier.ValueText;
+        foreach (var variable in field.Declaration.Variables)
+        {
+            if (variable.Initializer is { Value: { } value })
             {
-                if (variable.Initializer is { Value: { } value })
-                {
-                    raw.Add(new RawConstant((typeName, variable.Identifier.ValueText), value, field));
-                }
+                raw.Add(new RawConstant((typeName, variable.Identifier.ValueText), value, field));
             }
         }
     }
@@ -81,29 +86,48 @@ internal sealed class MeterConstantResolver
 
         for (var pass = 0; pass < 4; pass++)
         {
-            var progressed = false;
-            foreach (var entry in raw)
-            {
-                if (resolved.ContainsKey(entry.Key))
-                {
-                    continue;
-                }
-
-                var text = Resolve(entry.Value, entry.Context, resolved);
-                if (text is not null)
-                {
-                    resolved[entry.Key] = text;
-                    progressed = true;
-                }
-            }
-
-            if (!progressed)
+            if (!TryResolvePass(raw, resolved))
             {
                 break;
             }
         }
 
         return resolved;
+    }
+
+    private static bool TryResolvePass(
+        List<RawConstant> raw,
+        Dictionary<(string TypeName, string FieldName), string> resolved)
+    {
+        var progressed = false;
+        foreach (var entry in raw)
+        {
+            if (TryResolveEntry(entry, resolved))
+            {
+                progressed = true;
+            }
+        }
+
+        return progressed;
+    }
+
+    private static bool TryResolveEntry(
+        RawConstant entry,
+        Dictionary<(string TypeName, string FieldName), string> resolved)
+    {
+        if (resolved.ContainsKey(entry.Key))
+        {
+            return false;
+        }
+
+        var text = Resolve(entry.Value, entry.Context, resolved);
+        if (text is null)
+        {
+            return false;
+        }
+
+        resolved[entry.Key] = text;
+        return true;
     }
 
     private static string? Resolve(
