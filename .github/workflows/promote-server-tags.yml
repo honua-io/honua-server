@@ -1,0 +1,246 @@
+name: Promote server image tags
+
+# Retags a certified, build-provenance-attested multi-arch honua-server OCI index
+# in GHCR without rebuilding. Canonical unsuffixed version tags, :latest, and
+# :latest-aot are assigned exclusively from the certified Native AOT digest;
+# :latest-jit is moved only on GA when an attested JIT digest is also supplied.
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_aot_digest:
+        description: "Certified multi-arch Native AOT index digest (sha256:...)"
+        required: true
+        type: string
+      release_version:
+        description: "Release version tag without leading v (for example 2026.1.0, 2026.1, or 2026.1-rc.3)"
+        required: true
+        type: string
+      channel:
+        description: "Release channel to promote"
+        required: true
+        type: choice
+        options:
+          - rc
+          - ga
+        default: rc
+      server_jit_digest:
+        description: "Optional certified JIT image digest (sha256:...) to tag as :latest-jit on GA"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Verify inputs and provenance without modifying GHCR tags"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-server-tags
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/honua-io/honua-server
+
+jobs:
+  # Same condition as the publishing job; the shared job then compares the ref exactly.
+  authorize-publish:
+    if: github.ref == 'refs/heads/trunk' && github.repository == 'honua-io/honua-server'
+    uses: ./.github/workflows/publish-authorization.yml
+
+  promote:
+    name: Promote certified server tags
+    needs: authorize-publish
+    if: github.ref == 'refs/heads/trunk' && github.repository == 'honua-io/honua-server'
+    runs-on: ubuntu-24.04
+    environment: release-promote
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      attestations: read
+    steps:
+      - name: Validate promotion inputs
+        id: validate
+        env:
+          SERVER_AOT_DIGEST: ${{ inputs.server_aot_digest }}
+          SERVER_JIT_DIGEST: ${{ inputs.server_jit_digest }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SERVER_AOT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::server_aot_digest must match ^sha256:[0-9a-f]{64}$ (got: ${SERVER_AOT_DIGEST})"
+            exit 1
+          fi
+          if [[ -n "$SERVER_JIT_DIGEST" && ! "$SERVER_JIT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::server_jit_digest must match ^sha256:[0-9a-f]{64}$ (got: ${SERVER_JIT_DIGEST})"
+            exit 1
+          fi
+          major_minor=""
+          case "$CHANNEL" in
+            ga)
+              if [[ ! "$RELEASE_VERSION" =~ ^([0-9]+\.[0-9]+)(\.[0-9]+)?$ ]]; then
+                echo "::error::GA release_version must match X.Y or X.Y.Z (got: ${RELEASE_VERSION})"
+                exit 1
+              fi
+              major_minor="${BASH_REMATCH[1]}"
+              ;;
+            rc)
+              if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-rc\.[0-9]+$ ]]; then
+                echo "::error::RC release_version must match X.Y-rc.N or X.Y.Z-rc.N (got: ${RELEASE_VERSION})"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::Unsupported channel: ${CHANNEL}"
+              exit 1
+              ;;
+          esac
+          echo "major_minor=${major_minor}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify build provenance attestations and multi-arch index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_AOT_DIGEST: ${{ inputs.server_aot_digest }}
+          SERVER_JIT_DIGEST: ${{ inputs.server_jit_digest }}
+        run: |
+          set -euo pipefail
+          aot_ref="${IMAGE}@${SERVER_AOT_DIGEST}"
+          gh attestation verify "oci://${aot_ref}" \
+            --repo honua-io/honua-server \
+            --predicate-type https://slsa.dev/provenance/v1
+          media_type="$(docker buildx imagetools inspect --raw "$aot_ref" | jq -r '.mediaType // empty')"
+          case "$media_type" in
+            application/vnd.oci.image.index.v1+json|application/vnd.docker.distribution.manifest.list.v2+json)
+              ;;
+            *)
+              echo "::error::Expected a multi-arch OCI index or manifest list for ${aot_ref}; got '${media_type:-unknown}'"
+              exit 1
+              ;;
+          esac
+          if [[ -n "$SERVER_JIT_DIGEST" ]]; then
+            jit_ref="${IMAGE}@${SERVER_JIT_DIGEST}"
+            gh attestation verify "oci://${jit_ref}" \
+              --repo honua-io/honua-server \
+              --predicate-type https://slsa.dev/provenance/v1
+          fi
+
+      - name: Promote GHCR tags (preserving multi-arch OCI index)
+        env:
+          SERVER_AOT_DIGEST: ${{ inputs.server_aot_digest }}
+          SERVER_JIT_DIGEST: ${{ inputs.server_jit_digest }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          MAJOR_MINOR: ${{ steps.validate.outputs.major_minor }}
+          CHANNEL: ${{ inputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          aot_ref="${IMAGE}@${SERVER_AOT_DIGEST}"
+          aot_tags=(
+            "${IMAGE}:${RELEASE_VERSION}"
+            "${IMAGE}:${RELEASE_VERSION}-aot"
+          )
+          if [[ "$CHANNEL" == "ga" ]]; then
+            if [[ -n "$MAJOR_MINOR" && "$MAJOR_MINOR" != "$RELEASE_VERSION" ]]; then
+              aot_tags+=("${IMAGE}:${MAJOR_MINOR}")
+            fi
+            aot_tags+=(
+              "${IMAGE}:latest"
+              "${IMAGE}:latest-aot"
+            )
+          fi
+
+          jit_tags=()
+          if [[ "$CHANNEL" == "ga" && -n "$SERVER_JIT_DIGEST" ]]; then
+            jit_tags+=("${IMAGE}:latest-jit")
+          fi
+
+          aot_args=()
+          for tag in "${aot_tags[@]}"; do
+            aot_args+=(--tag "$tag")
+          done
+
+          jit_args=()
+          for tag in "${jit_tags[@]}"; do
+            jit_args+=(--tag "$tag")
+          done
+
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry run enabled; no GHCR tags modified."
+            echo "Would run: docker buildx imagetools create ${aot_args[*]} ${aot_ref}"
+            if [[ "${#jit_args[@]}" -gt 0 ]]; then
+              echo "Would run: docker buildx imagetools create ${jit_args[*]} ${IMAGE}@${SERVER_JIT_DIGEST}"
+            fi
+            {
+              echo "### Server tag promotion (dry run)"
+              echo "- channel: \`${CHANNEL}\`"
+              echo "- release_version: \`${RELEASE_VERSION}\`"
+              echo "- aot_digest: \`${SERVER_AOT_DIGEST}\`"
+              echo "- planned AOT tags:"
+              for tag in "${aot_tags[@]}"; do
+                echo "  - \`${tag}\`"
+              done
+              if [[ "${#jit_tags[@]}" -gt 0 ]]; then
+                echo "- jit_digest: \`${SERVER_JIT_DIGEST}\`"
+                echo "- planned JIT tags:"
+                for tag in "${jit_tags[@]}"; do
+                  echo "  - \`${tag}\`"
+                done
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Preserve the certified multi-arch OCI index byte-for-byte.
+          docker buildx imagetools create "${aot_args[@]}" "$aot_ref"
+          for tag in "${aot_tags[@]}"; do
+            resolved="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
+            if [[ "$resolved" != "$SERVER_AOT_DIGEST" ]]; then
+              echo "::error::${tag} resolves to ${resolved:-nothing}, expected ${SERVER_AOT_DIGEST}"
+              exit 1
+            fi
+          done
+
+          if [[ "${#jit_args[@]}" -gt 0 ]]; then
+            jit_ref="${IMAGE}@${SERVER_JIT_DIGEST}"
+            docker buildx imagetools create "${jit_args[@]}" "$jit_ref"
+            for tag in "${jit_tags[@]}"; do
+              resolved="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
+              if [[ "$resolved" != "$SERVER_JIT_DIGEST" ]]; then
+                echo "::error::${tag} resolves to ${resolved:-nothing}, expected ${SERVER_JIT_DIGEST}"
+                exit 1
+              fi
+            done
+          fi
+
+          {
+            echo "### Server tag promotion"
+            echo "- channel: \`${CHANNEL}\`"
+            echo "- release_version: \`${RELEASE_VERSION}\`"
+            echo "- aot_digest: \`${SERVER_AOT_DIGEST}\`"
+            echo "- promoted AOT tags:"
+            for tag in "${aot_tags[@]}"; do
+              echo "  - \`${tag}\`"
+            done
+            if [[ "${#jit_tags[@]}" -gt 0 ]]; then
+              echo "- jit_digest: \`${SERVER_JIT_DIGEST}\`"
+              echo "- promoted JIT tags:"
+              for tag in "${jit_tags[@]}"; do
+                echo "  - \`${tag}\`"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

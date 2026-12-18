@@ -358,23 +358,42 @@ public sealed class ServingImageBoundaryTests
             .ReplaceLineEndings("\n");
 
         var channelTagsIndex = workflow.IndexOf(
-            "--tag \"${REGISTRY_GHCR}/${IMAGE_NAME}:${channel}\"",
+            "--tag \"${REGISTRY_GHCR}/${IMAGE_NAME}:${channel}-jit\"",
             StringComparison.Ordinal);
         var gaGuardIndex = workflow.IndexOf("if [[ \"$channel\" == \"ga\" ]]; then", StringComparison.Ordinal);
-        var latestTagIndex = workflow.IndexOf(
-            "--tag \"${REGISTRY_GHCR}/${IMAGE_NAME}:latest\"",
+        var latestJitTagIndex = workflow.IndexOf(
+            "--tag \"${REGISTRY_GHCR}/${IMAGE_NAME}:latest-jit\"",
             StringComparison.Ordinal);
         var publicationIndex = workflow.IndexOf(
             "docker buildx imagetools create --prefer-index=false \"${targets[@]}\"",
             StringComparison.Ordinal);
 
         channelTagsIndex.Should().BeGreaterThan(-1,
-            "preview, RC, and GA promotions must retain their channel-specific tags");
+            "preview, RC, and GA JIT promotions must retain their explicit -jit channel tags");
         gaGuardIndex.Should().BeGreaterThan(channelTagsIndex);
-        latestTagIndex.Should().BeGreaterThan(gaGuardIndex,
-            "mutable latest tags must only be collected inside the GA guard");
-        publicationIndex.Should().BeGreaterThan(latestTagIndex);
-        workflow[gaGuardIndex..publicationIndex].Should().Contain(":latest-jit\"");
+        latestJitTagIndex.Should().BeGreaterThan(gaGuardIndex,
+            "mutable latest-jit aliases must only be collected inside the GA guard");
+        publicationIndex.Should().BeGreaterThan(latestJitTagIndex);
+        workflow.Should().NotContain(
+            "--tag \"${REGISTRY_GHCR}/${IMAGE_NAME}:latest\"",
+            "release-bundle promotes JIT only and must not overwrite canonical :latest");
+    }
+
+    [ArchitectureTest]
+    public void PromoteServerTags_ShouldPromoteCertifiedAotIndexToCanonicalLatest()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var workflow = File.ReadAllText(Path.Join(repositoryRoot, ".github/workflows/promote-server-tags.yml"))
+            .ReplaceLineEndings("\n");
+
+        workflow.Should().Contain("uses: ./.github/workflows/publish-authorization.yml");
+        workflow.Should().Contain("environment: release-promote");
+        workflow.Should().Contain("default: true");
+        workflow.Should().Contain("gh attestation verify");
+        workflow.Should().Contain("\"${IMAGE}:latest\"");
+        workflow.Should().Contain("\"${IMAGE}:latest-aot\"");
+        workflow.Should().NotContain("--prefer-index=false",
+            "GA promotion must preserve the certified multi-arch OCI index");
     }
 
     [ArchitectureTest]

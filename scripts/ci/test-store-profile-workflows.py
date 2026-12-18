@@ -100,6 +100,33 @@ class StoreProfileWorkflowTests(unittest.TestCase):
         self.assertIn('${channel}-jit', text)
         self.assertIn(':latest-jit', text)
         self.assertNotIn('${channel}-aot', text)
+        self.assertNotIn('--tag "${REGISTRY_GHCR}/${IMAGE_NAME}:latest"', text)
+
+    def test_promote_server_tags_workflow_contract(self):
+        doc = workflow('promote-server-tags.yml')
+        inputs = doc['on']['workflow_dispatch']['inputs']
+        self.assertEqual(
+            set(inputs.keys()),
+            {'server_aot_digest', 'release_version', 'channel', 'server_jit_digest', 'dry_run'},
+        )
+        self.assertEqual(inputs['dry_run']['default'], 'true')
+        self.assertEqual(inputs['channel']['options'], ['rc', 'ga'])
+        jobs = doc['jobs']
+        self.assertEqual(jobs['authorize-publish']['uses'], './.github/workflows/publish-authorization.yml')
+        promote = jobs['promote']
+        self.assertEqual(promote['needs'], 'authorize-publish')
+        self.assertEqual(promote['environment'], 'release-promote')
+        self.assertEqual(
+            promote['permissions'],
+            {'contents': 'read', 'packages': 'write', 'attestations': 'read'},
+        )
+        text = (ROOT / '.github/workflows/promote-server-tags.yml').read_text()
+        self.assertIn('gh attestation verify', text)
+        self.assertNotIn('--prefer-index=false', text)
+        for step in promote['steps']:
+            uses = step.get('uses')
+            if uses:
+                self.assertRegex(uses, r'^[^@]+@[0-9a-f]{40}$')
 
     def test_release_bundle_reports_rc_budget(self):
         steps = workflow('release-bundle.yml')['jobs']['rc-image']['steps']
