@@ -30,7 +30,7 @@ internal readonly struct OgcGeoJsonMemberWriter
     }
 
     internal void WriteGeometry(Utf8JsonWriter writer, byte[]? wkb)
-        => GeometryServices.WriteWkbGeometry(writer, wkb, AxisOrder, GeometryType);
+        => GeometryServices.WriteWkbGeometry(writer, wkb, this);
 
     private void WriteProperties(
         Utf8JsonWriter writer,

@@ -3,8 +3,6 @@
 
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
-using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Protocols.Ogc.Common;
@@ -14,10 +12,9 @@ internal sealed partial class OgcFeaturesGeometryServices
     internal void WriteWkbGeometry(
         Utf8JsonWriter writer,
         byte[]? wkb,
-        AxisOrder axisOrder,
-        JsonTypeInfo<SimpleGeoJsonGeometry> geometryType)
+        in OgcGeoJsonMemberWriter members)
     {
-        if (TryWriteWkbPoint(writer, wkb, axisOrder))
+        if (TryWriteWkbPoint(writer, wkb, members.AxisOrder))
         {
             return;
         }
@@ -28,12 +25,12 @@ internal sealed partial class OgcFeaturesGeometryServices
             return;
         }
 
-        var geometry = PrepareGeometry(source, axisOrder);
+        var geometry = PrepareGeometry(source, members.AxisOrder);
         // Check the entire shape before starting the object. Unusual coordinates, empty
         // parts and extra dimensions keep the library's existing serialization behavior.
         if (!CanWriteShape(geometry))
         {
-            JsonSerializer.Serialize(writer, Materialize(geometry), geometryType);
+            JsonSerializer.Serialize(writer, Materialize(geometry), members.GeometryType);
             return;
         }
 

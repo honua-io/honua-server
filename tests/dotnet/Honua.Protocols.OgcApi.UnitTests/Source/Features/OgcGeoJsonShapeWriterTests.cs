@@ -61,7 +61,14 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     public void WriteGeometry_SimplificationBeforeProjection_PreservesMaterializedGeoJsonBytes()
     {
         var line = new WKTReader().Read("LINESTRING (1 1,2 1.000001,3 1,4 1,5 2)");
-        VerifyShape(new WKBWriter().Write(line), AxisOrder.NorthEast, new GeometryLimits { SimplifyTolerance = 0.01 });
+        line.SRID = 3857;
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: true).Write(line);
+        var limits = new GeometryLimits { MaxVerticesPerGeometry = 3, SimplifyTolerance = 0.01 };
+        var service = CreateSut(new LimitsOptions { Geometry = limits });
+        var simplified = service.ConvertWkbToSimpleGeometry(wkb, AxisOrder.NorthEast);
+        using var coordinates = JsonDocument.Parse(simplified!.CoordinatesJson!);
+        coordinates.RootElement.GetArrayLength().Should().Be(3);
+        VerifyShape(wkb, AxisOrder.NorthEast, limits);
     }
 
     private static void VerifyShape(byte[] wkb, AxisOrder order, GeometryLimits limits)
