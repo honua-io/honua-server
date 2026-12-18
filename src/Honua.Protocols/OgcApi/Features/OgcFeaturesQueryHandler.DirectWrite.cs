@@ -54,20 +54,26 @@ internal sealed partial class OgcFeaturesQueryHandler
         var result = new GeoJsonFeature[items.Length];
         for (var i = 0; i < items.Length; i++)
         {
-            var feature = items[i];
-            ImmutableArray<Link>? featureLinks = context.LinkTemplate?.Build(
-                OgcFeatureIdentifierResolver.FormatPublicId(feature, context.Resource));
-            result[i] = ToOgcFeature(
-                feature,
-                context.Resource,
-                context.AxisOrder,
-                context.GeometryServices,
-                context.ProjectedProperties,
-                featureLinks,
-                context.Schema);
+            result[i] = MaterializeDirectFallbackFeature(items[i], context);
         }
 
         return result;
+    }
+
+    private static GeoJsonFeature MaterializeDirectFallbackFeature(
+        Feature feature,
+        DirectFeaturePayloadContext context)
+    {
+        var featureLinks = context.LinkTemplate?.Build(
+            OgcFeatureIdentifierResolver.FormatPublicId(feature, context.Resource));
+        return ToOgcFeature(
+            feature,
+            context.Resource,
+            context.AxisOrder,
+            context.GeometryServices,
+            context.ProjectedProperties,
+            featureLinks,
+            context.Schema);
     }
 
     internal static OgcCollectionPayload CreateDirectFeatureCollectionPayload(

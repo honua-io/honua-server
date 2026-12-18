@@ -1,0 +1,172 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
+using Honua.Protocols.Ogc.Api.Features;
+using Honua.Protocols.Ogc.Common;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
+
+public sealed class OgcFeatureStreamWriterTests
+{
+    public enum FeatureLinks
+    {
+        Omit,
+        Include
+    }
+
+    [UnitTheory]
+    [InlineData("application/geo+json", FeatureLinks.Omit)]
+    [InlineData("application/json", FeatureLinks.Omit)]
+    [InlineData("application/geo+json", FeatureLinks.Include)]
+    public async Task ExecuteAsync_ProbeRow_PreservesFeatureContractAndReleasesBeforeFinalFlush(
+        string format, FeatureLinks links)
+    {
+        using var services = CreateServices();
+        using var body = new TrackingBody();
+        var context = CreateContext(body, services);
+
+        await CreateResult(Rows(body), format, links).ExecuteAsync(context);
+
+        body.ReleasedAtFirstWrite.Should().BeTrue();
+        using var document = JsonDocument.Parse(body.ToArray());
+        var root = document.RootElement;
+        root.GetProperty("numberMatched").GetInt32().Should().Be(2);
+        root.GetProperty("numberReturned").GetInt32().Should().Be(2);
+        root.GetProperty("links").EnumerateArray().Single(link => link.GetProperty("rel").GetString() == "next")
+            .GetProperty("href").GetString().Should().Contain("offset=2");
+        var features = root.GetProperty("features");
+        features.GetArrayLength().Should().Be(2);
+        var first = features[0];
+        first.GetProperty("id").GetString().Should().Be("part/1");
+        first.GetProperty("properties").EnumerateObject().Select(property => property.Name).Should().Equal("name");
+        first.GetProperty("properties").GetProperty("name").GetString().Should().Be("Å");
+        first.GetProperty("geometry").GetProperty("coordinates").EnumerateArray()
+            .Select(value => value.GetDouble()).Should().Equal(20d, 10d);
+        first.TryGetProperty("links", out var featureLinks).Should().Be(links == FeatureLinks.Include);
+        if (links == FeatureLinks.Include)
+        {
+            featureLinks[0].GetProperty("href").GetString().Should().Contain("/items/part%2F1");
+        }
+        features[1].TryGetProperty("id", out _).Should().BeFalse();
+        features[1].GetProperty("geometry").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_CanceledBeforeFirstRow_DisposesWithoutWritingCollectionPrefix()
+    {
+        using var body = new TrackingBody();
+        var context = new DefaultHttpContext { RequestAborted = new CancellationToken(canceled: true) };
+        context.Response.Body = body;
+        var result = CreateResult(Rows(body), "application/geo+json", FeatureLinks.Omit);
+
+        Func<Task> execute = () => result.ExecuteAsync(context);
+        await execute.Should().ThrowAsync<OperationCanceledException>();
+        await context.Response.BodyWriter.FlushAsync();
+
+        body.Released.Should().BeTrue();
+        body.Length.Should().Be(0);
+    }
+
+    [UnitTheory]
+    [InlineData(FeatureLinks.Omit, double.NaN)]
+    [InlineData(FeatureLinks.Omit, float.PositiveInfinity)]
+    [InlineData(FeatureLinks.Include, double.NaN)]
+    public async Task ExecuteAsync_NonFiniteProperty_PreservesSerializerErrorAndReleases(
+        FeatureLinks links, object invalidNumber)
+    {
+        using var services = CreateServices();
+        using var body = new TrackingBody();
+        var context = CreateContext(body, services);
+        var result = CreateResult(Rows(body, invalidNumber), "application/geo+json", links);
+
+        Func<Task> execute = () => result.ExecuteAsync(context);
+        await execute.Should().ThrowAsync<ArgumentException>();
+        body.Released.Should().BeTrue();
+    }
+
+    private static ServiceProvider CreateServices() => new ServiceCollection()
+        .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()).BuildServiceProvider();
+
+    private static DefaultHttpContext CreateContext(Stream body, IServiceProvider services)
+    {
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("example.org");
+        context.Response.Body = body;
+        return context;
+    }
+
+    private static IResult CreateResult(IAsyncEnumerable<Feature> rows, string format, FeatureLinks links)
+    {
+        var store = Substitute.For<IStreamingFeatureStore>();
+        store.StreamFeaturesAsync(0, Arg.Is<FeatureQuery>(query => query.Limit == 3), Arg.Any<CancellationToken>())
+            .Returns(rows);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields =
+            [
+                new() { Name = "code", Type = MetadataV2FieldType.String, SemanticRoles = ["id.primary"], Hidden = true },
+                new() { Name = "name", Type = MetadataV2FieldType.String },
+                new() { Name = "secret", Type = MetadataV2FieldType.String, Hidden = true }
+            ]
+        };
+        var limits = Options.Create(new LimitsOptions());
+        var geometry = new OgcFeaturesGeometryServices(
+            new GeometryService(limits), Substitute.For<ICoordinateTransformService>(), limits);
+        return new OgcFeaturesQueryHandler.StreamingItemsResult(
+            store, resource, 0, new FeatureQuery(), "places", AxisOrder.NorthEast, geometry,
+            projectedProperties: null, outputFormat: format, streamBasePath: "/ogc/features/collections/places/items",
+            effectiveLimit: 2, effectiveOffset: 0, maxOffset: 100, includeFeatureLinks: links == FeatureLinks.Include,
+            numberMatched: 2, crsUri: "http://www.opengis.net/def/crs/EPSG/0/4326", requestCancellationToken: default);
+    }
+
+    private static async IAsyncEnumerable<Feature> Rows(
+        TrackingBody body, object? value = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return Feature.Create(1, new WKBWriter().Write(new Point(10, 20)),
+                ImmutableDictionary<string, object?>.Empty.Add("code", "part/1").Add("name", value ?? "Å").Add("secret", "private"));
+            yield return Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("code", 1.5));
+            yield return Feature.Create(3, null, ImmutableDictionary<string, object?>.Empty);
+            throw new InvalidOperationException("Read past the next-page probe.");
+        }
+        finally
+        {
+            body.Released = true;
+        }
+    }
+
+    private sealed class TrackingBody : MemoryStream
+    {
+        public bool Released { get; set; }
+        public bool? ReleasedAtFirstWrite { get; private set; }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ReleasedAtFirstWrite ??= Released;
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+    }
+}

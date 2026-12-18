@@ -1371,89 +1371,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
         return false;
     }
 
-    // Cursor-paging overload: the caller passes a stream of limit+1 rows (maxFeatures+1 from
-    // the provider), and a delegate that produces the final links once hasMoreResults is known.
-    // Links are written at the end of the JSON body so hasMoreResults can be deferred until
-    // after the stream has been consumed.
-    private static async Task StreamFeatureCollectionAsync(
-        HttpContext context,
-        IAsyncEnumerable<Feature> features,
-        MetadataV2Object resource,
-        string collectionId,
-        AxisOrder axisOrder,
-        OgcFeaturesGeometryServices geometryServices,
-        ImmutableHashSet<string>? projectedProperties,
-        string outputFormat,
-        int maxFeatures,
-        Func<bool, ImmutableArray<Link>> buildLinks,
-        bool includeFeatureLinks,
-        long numberMatched,
-        CancellationToken cancellationToken)
-    {
-        // Do not commit a FeatureCollection prefix until source admission succeeds.
-        await using var enumerator = features.GetAsyncEnumerator(cancellationToken);
-        var hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
-
-        using var writer = new Utf8JsonWriter(context.Response.BodyWriter, new JsonWriterOptions
-        {
-            Indented = false,
-            SkipValidation = true
-        });
-
-        writer.WriteStartObject();
-        writer.WriteString("type", "FeatureCollection");
-        writer.WriteStartArray("features");
-
-        var numberReturned = 0;
-        var hasMoreResults = false;
-        var featuresSinceFlush = 0;
-        GeoJsonFeatureBaseBuilder.PreparedSchema? featureSchema = null;
-        var linkTemplate = includeFeatureLinks
-            ? OgcFeatureLinkTemplate.Create(context.Request, new(collectionId, outputFormat))
-            : null;
-        while (hasFeature)
-        {
-            var feature = enumerator.Current;
-            if (numberReturned >= maxFeatures)
-            {
-                // The limit+1 probe row exists: there is a next page.
-                hasMoreResults = true;
-                break;
-            }
-
-            ImmutableArray<Link>? featureLinks = linkTemplate?.Build(
-                OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-            var ogcFeature = ToOgcFeature(feature, resource, axisOrder, geometryServices, projectedProperties, featureLinks,
-                featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
-            JsonSerializer.Serialize(writer, ogcFeature, OgcJsonContext.Default.GeoJsonFeature);
-
-            numberReturned++;
-            if (++featuresSinceFlush >= StreamingFlushInterval)
-            {
-                await writer.FlushAsync(cancellationToken);
-                await context.Response.BodyWriter.FlushAsync(cancellationToken);
-                featuresSinceFlush = 0;
-            }
-
-            hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
-        }
-
-        writer.WriteEndArray();
-        writer.WriteNumber("numberMatched", numberMatched);
-        writer.WriteNumber("numberReturned", numberReturned);
-        writer.WritePropertyName("links");
-        var links = buildLinks(hasMoreResults);
-        JsonSerializer.Serialize(writer, links, OgcJsonContext.Default.ImmutableArrayLink);
-
-        writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
-        writer.WriteEndObject();
-
-        await writer.FlushAsync(cancellationToken);
-        // Flush the pipe as well as the JSON writer. The server owns HTTP framing and
-        // completes the response after the result and surrounding middleware finish.
-        await context.Response.BodyWriter.FlushAsync(cancellationToken);
-    }
-
     private static void AppendLinkHeaders(HttpContext context, ImmutableArray<Link> links)
     {
         foreach (var link in links.Where(link => !string.IsNullOrEmpty(link.Href)))
@@ -1465,7 +1382,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
     // Cursor-paging streaming result for JSON (GeoJSON / application/json) responses.
     // The query is issued with Limit = effectiveLimit + 1; the extra row determines
     // hasMoreResults without relying on the stale pre-flight COUNT.
-    private sealed class StreamingItemsResult : IResult
+    internal sealed class StreamingItemsResult : IResult
     {
         private readonly IStreamingFeatureStore _streamingFeatureStore;
         private readonly MetadataV2Object _resource;
@@ -1529,34 +1446,102 @@ internal sealed partial class OgcFeaturesQueryHandler(
         {
             httpContext.Response.ContentType = _outputFormat;
             httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(_crsUri);
-            // OGC-NumberMatched is a non-standard header; numberMatched is written
-            // into the FeatureCollection JSON body by StreamFeatureCollectionAsync,
-            // which is the spec-compliant location (OGC 17-069r4 §7.14.4).
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 httpContext.RequestAborted,
                 _requestCancellationToken);
             var cancellationToken = linkedCts.Token;
 
-            var stream = _streamingFeatureStore.StreamFeaturesAsync(
-                _storageLayerId,
-                _query,
-                cancellationToken);
+            using var writer = new Utf8JsonWriter(httpContext.Response.BodyWriter, new JsonWriterOptions { SkipValidation = true });
+            var page = await WriteFeaturesAsync(httpContext, writer, cancellationToken).ConfigureAwait(false);
 
-            await StreamFeatureCollectionAsync(
-                httpContext,
-                stream,
-                _resource,
-                _collectionId,
-                _axisOrder,
-                _geometryServices,
-                _projectedProperties,
-                _outputFormat,
-                _effectiveLimit,
-                hasMore => BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, _outputFormat, _effectiveLimit, _effectiveOffset, _maxOffset, hasMore),
-                _includeFeatureLinks,
-                _numberMatched,
-                cancellationToken);
+            // The limit+1 probe can leave the source reader open. Release it before building
+            // links and waiting for the client to drain the final response bytes.
+            writer.WriteEndArray();
+            writer.WriteNumber("numberMatched", _numberMatched);
+            writer.WriteNumber("numberReturned", page.NumberReturned);
+            writer.WritePropertyName("links");
+            var links = BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, _outputFormat,
+                _effectiveLimit, _effectiveOffset, _maxOffset, page.HasMoreResults);
+            JsonSerializer.Serialize(writer, links, OgcJsonContext.Default.ImmutableArrayLink);
+            writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
+            writer.WriteEndObject();
+            await FlushAsync(httpContext, writer, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<(int NumberReturned, bool HasMoreResults)> WriteFeaturesAsync(
+            HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
+        {
+            var stream = _streamingFeatureStore.StreamFeaturesAsync(_storageLayerId, _query, cancellationToken);
+            await using var enumerator = stream.GetAsyncEnumerator(cancellationToken);
+            // Do not commit a FeatureCollection prefix until source admission succeeds.
+            var hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
+            WriteCollectionHeader(writer);
+            if (!hasFeature)
+            {
+                return (0, false);
+            }
+
+            var payload = CreatePayloadContext(context.Request);
+            var plan = CanUseDirectFeatureWrite(_outputFormat, payload.LinkTemplate)
+                ? BuildDirectFeatureWritePlan(payload)
+                : null;
+            var numberReturned = 0;
+            while (hasFeature && numberReturned < _effectiveLimit)
+            {
+                var row = enumerator.Current;
+                if (plan is not null && !HasNonFiniteAttribute(row))
+                {
+                    WriteDirectFeature(writer, row, plan);
+                }
+                else
+                {
+                    var feature = MaterializeDirectFallbackFeature(row, payload);
+                    JsonSerializer.Serialize(writer, feature, OgcJsonContext.Default.GeoJsonFeature);
+                }
+
+                if (++numberReturned % StreamingFlushInterval == 0)
+                {
+                    await FlushAsync(context, writer, cancellationToken).ConfigureAwait(false);
+                }
+                hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
+            }
+            return (numberReturned, hasFeature);
+        }
+
+        // The buffered writer converts non-finite numbers to null. Preserve the stream
+        // serializer's rejection of visible values after applying the usual field mask.
+        private static bool HasNonFiniteAttribute(Feature feature)
+        {
+            foreach (var attribute in feature.Attributes)
+            {
+                if (attribute.Value is double d && !double.IsFinite(d) ||
+                    attribute.Value is float f && !float.IsFinite(f))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private DirectFeaturePayloadContext CreatePayloadContext(HttpRequest request) => new()
+        {
+            Resource = _resource,
+            AxisOrder = _axisOrder,
+            GeometryServices = _geometryServices,
+            ProjectedProperties = _projectedProperties,
+            IdFormat = FeatureIdFormat.StringOrInteger,
+            LinkTemplate = _includeFeatureLinks
+                ? OgcFeatureLinkTemplate.Create(request, new(_collectionId, _outputFormat))
+                : null,
+            Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(_resource, includeAdditionalAttributes: false)
+        };
+
+        private static async Task FlushAsync(HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
+        {
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await context.Response.BodyWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
