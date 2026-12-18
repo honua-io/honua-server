@@ -171,13 +171,9 @@ public sealed class ImportUrlEndpointTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/imports")]
     public async Task JsonImportRoutes_WithNonJsonContentType_ReturnUnsupportedMediaType(string path, string mediaType)
     {
-        const string payload = """
-            {
-              "sourceUrl": "https://s3.amazonaws.com/sample-bucket/test.geojson",
-              "tableName": "csrf_media_type_test",
-              "loadMode": "Replace"
-            }
-            """;
+        var payload = path.EndsWith("preview-url", StringComparison.Ordinal)
+            ? """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson"}"""
+            : """{"sourceUrl":"https://s3.amazonaws.com/sample-bucket/test.geojson","tableName":"csrf_media_type_test","loadMode":"Replace"}""";
 
         using var rejectedContent = new StringContent(payload, Encoding.UTF8, mediaType);
         using var rejected = await _client.PostAsync(path, rejectedContent);
