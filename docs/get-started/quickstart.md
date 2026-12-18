@@ -246,7 +246,7 @@ the installed grids offline:
 x-load-secrets: &load-secrets ["/app/honua-entrypoint"]
 services:
   secrets-init:
-    image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    image: ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822
     user: "0:0"
     entrypoint: ["sh", "-c"]
     # The servers run as gid 1001. Secret files stay yours; only their group changes.

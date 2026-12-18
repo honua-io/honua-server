@@ -6,7 +6,7 @@ name: Install Images
 #   * console-web: the Compose quickstart's static Console web server;
 #   * compose-postgres: the Compose installs' PostgreSQL, PostGIS and pgRouting database.
 # Every platform of each pushed digest passes scripts/ci/trivy-release-gate.sh before any tag is
-# assigned. The weekly schedule rebuilds them on current Alpine packages, so a fixed CVE reaches
+# assigned. The weekly schedule rebuilds them on current Debian packages, so a fixed CVE reaches
 # a new digest without a source change; installs pin a digest published by this workflow.
 on:
   pull_request:
@@ -176,7 +176,7 @@ jobs:
           annotations: index:org.opencontainers.image.revision=${{ github.sha }}
           provenance: true
           sbom: true
-      # The weekly rebuild takes new Alpine packages, so the exact digest is smoked before tagging.
+      # The weekly rebuild takes new Debian packages, so the exact digest is smoked before tagging.
       - name: Smoke both platforms of the pushed digest
         env:
           CANDIDATE: ghcr.io/honua-io/honua-server@${{ steps.build.outputs.digest }}

@@ -470,5 +470,5 @@ def test_rc2_prior_mcp_convergence_and_verified_rollback(tmp_path):
     finally:
         identity.close()
         dc("down", "-v", "--remove-orphans", check=False)
-        run(["docker", "run", "--rm", "-v", f"{project_dir}:{project_dir}", "alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(project_dir)], check=False)
+        run(["docker", "run", "--rm", "-v", f"{project_dir}:{project_dir}", "debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(project_dir)], check=False)
         shutil.rmtree(project_dir, ignore_errors=True)
