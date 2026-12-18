@@ -46,6 +46,13 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         full.TotalCount.Should().Be(1);
         full.HasMoreResults.Should().BeFalse();
         (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains("COUNT(*)::bigint", StringComparison.Ordinal));
+        await fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.points VALUES (902, 'second', ST_SetSRID(ST_MakePoint(0, 0), 4326));
+            """);
+        var more = await reader.QueryAsync(1, query with { Limit = 1 });
+        more.Items.Should().ContainSingle(f => f.Id == 1);
+        more.TotalCount.Should().Be(2);
+        more.HasMoreResults.Should().BeTrue();
         await AssertSessionRestoredAsync();
     }
 
@@ -215,17 +222,31 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await reader.QueryPageAsync(1, wide with { Limit = 50 })).Items.Should().HaveCount(50);
         (await reader.QueryPageAsync(1, wide with { ObjectIds = [2L] })).Items.Should().ContainSingle(f => f.Id == 2);
 
+        var tiny = Viewport(0, 0);
+        var exact = await reader.QueryAsync(1, tiny with
+        {
+            SpatialFilter = tiny.SpatialFilter!.Value with
+            {
+                EnvelopeMinX = -0.05,
+                EnvelopeMaxX = 0.05,
+                EnvelopeMinY = -0.05,
+                EnvelopeMaxY = 0.05
+            }
+        });
+        exact.Items.Should().ContainSingle(f => f.Id == 1);
+        exact.TotalCount.Should().Be(1);
+        exact.HasMoreResults.Should().BeFalse();
         await AssertSessionRestoredAsync();
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
             SELECT current_setting('plan_cache_mode'), sum(custom_plans)::int, sum(generic_plans)::int
             FROM pg_prepared_statements
-            WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%AS objectid,%' AND statement LIKE '%ST_Intersects(%'
+            WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%AS objectid,%' AND (statement LIKE '%ST_Intersects(%' OR statement LIKE '%&&%')
             """, connection);
         await using var plans = await command.ExecuteReaderAsync();
         (await plans.ReadAsync()).Should().BeTrue();
         plans.GetString(0).Should().Be("force_generic_plan");
-        plans.GetInt32(1).Should().Be(1);
+        plans.GetInt32(1).Should().Be(2);
         plans.GetInt32(2).Should().Be(4);
     }
 

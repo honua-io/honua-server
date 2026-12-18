@@ -346,8 +346,9 @@ separate from wider reads and respects explicit PostgreSQL plan modes.
 
 Set `Database__ForceCustomPlanForPointViewports=true` to replan each eligible
 unfiltered first page of exactly 100 requested points using its actual bbox.
-This applies to raw point reads and ordinary feature pages that probe for a
-next page. It overrides automatic plan reuse for those requests. Replanning
+This applies to raw point reads, ordinary feature pages that probe for a
+next page, and exact-total first pages in tiny native point windows that
+qualify for plan reuse. It overrides automatic plan reuse for those requests. Replanning
 can help on dense windows where points are spread across the ID range.
 It costs planning time on every request and can be much slower when nearby
 points have consecutive IDs. Compare both layouts on representative windows

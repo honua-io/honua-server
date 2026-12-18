@@ -67,7 +67,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
             result.GetProperty("properties").TryGetProperty("name", out _).Should().BeFalse();
             result.GetProperty("id").GetRawText().Should().Be(feature.GetProperty("id").GetRawText());
             result.GetProperty("geometry").GetRawText().Should().Be(feature.GetProperty("geometry").GetRawText());
-            AssertLiveLookups();
+            AssertLiveLookups(countPolicy);
             if (countPolicy == Wfs20NumberMatchedPolicy.Exact)
             {
                 masked.RootElement.GetProperty("numberMatched").GetInt64().Should().Be(1);
@@ -148,10 +148,19 @@ public sealed partial class WfsWmsStorageBoundReadTests
             });
     }
 
-    private void AssertLiveLookups()
+    private void AssertLiveLookups(Wfs20NumberMatchedPolicy countPolicy)
     {
         var masks = _batches.Where(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal));
-        masks.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+        if (countPolicy == Wfs20NumberMatchedPolicy.UnknownWhenExpensive)
+        {
+            masks.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+        }
+        else
+        {
+            // Exact reads resolve registration separately after applying the caller's masks.
+            _batches.Should().NotContain(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+        }
+
         masks.Should().ContainSingle(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal));
         _commands.Count(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal)).Should().Be(2);
         _commands.Count(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal)).Should().Be(1);
