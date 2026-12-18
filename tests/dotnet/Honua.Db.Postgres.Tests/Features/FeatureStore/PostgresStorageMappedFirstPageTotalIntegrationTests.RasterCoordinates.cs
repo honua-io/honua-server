@@ -55,16 +55,80 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertSessionRestoredAsync();
     }
 
-    private static FeatureQuery MercatorViewport()
+    [IntegrationTest]
+    public async Task RasterPoints_PartialMercatorTile_MatchesPostGisAtAndAcrossEdges()
+    {
+        // Tile 2/2/1 has exact west and south edges at zero. Straddle the other
+        // two edges by about a nanodegree to avoid relying on a PROJ round trip.
+        const double edge = SpatialConstants.WebMercatorExtent / 2;
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry(Point, 4326));
+            INSERT INTO {{_schema}}.shapes VALUES
+                (8, 'north outside', ST_GeomFromText('POINT (30 66.513260444)', 4326)),
+                (7, 'north inside', ST_GeomFromText('POINT (30 66.513260442)', 4326)),
+                (6, 'east outside', ST_GeomFromText('POINT (90.000000001 40)', 4326)),
+                (5, 'east inside', ST_GeomFromText('POINT (89.999999999 40)', 4326)),
+                (4, 'south outside', ST_GeomFromText('POINT (60 -0.000000001)', 4326)),
+                (3, 'south edge', ST_GeomFromText('POINT (60 0)', 4326)),
+                (2, 'west outside', ST_GeomFromText('POINT (-0.000000001 40)', 4326)),
+                (1, 'west edge', ST_GeomFromText('POINT (0 40)', 4326));
+            """);
+        var expected = await ReadProjectedTilePointsAsync(edge);
+        expected.Select(point => point.Id).Should().Equal(1L, 3L, 5L, 7L);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = MercatorViewport(new Envelope(0, edge, 0, edge));
+        var coordinates = new List<(double X, double Y)>();
+        var batch = new RasterPointBatch(3,
+            _ => throw new InvalidOperationException("Ordinary WGS84 points should use the native point path."),
+            (x, y) => coordinates.Add((x, y)));
+        var counts = new List<int>();
+        await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+        {
+            counts.Add(count);
+        }
+
+        counts.Should().Equal(3, 1);
+        coordinates.Should().HaveCount(expected.Count);
+        for (var i = 0; i < expected.Count; i++)
+        {
+            coordinates[i].X.Should().BeApproximately(expected[i].X, 0.000001);
+            coordinates[i].Y.Should().BeApproximately(expected[i].Y, 0.000001);
+        }
+        await AssertSessionRestoredAsync();
+    }
+
+    private async Task<List<(long Id, double X, double Y)>> ReadProjectedTilePointsAsync(double edge)
+    {
+        // Independently intersect projected points in metres. The reader transforms
+        // the tile into WGS84 and tests the source coordinates instead.
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $$"""
+            SELECT id, ST_X(point), ST_Y(point)
+            FROM (SELECT id, ST_Transform(geom, 3857) AS point FROM {{_schema}}.shapes) AS projected
+            WHERE ST_Intersects(point, ST_MakeEnvelope(0, 0, $1, $1, 3857))
+            ORDER BY id
+            """;
+        command.Parameters.AddWithValue(edge);
+        await using var rows = await command.ExecuteReaderAsync();
+        var points = new List<(long Id, double X, double Y)>();
+        while (await rows.ReadAsync())
+        {
+            points.Add((rows.GetInt64(0), rows.GetDouble(1), rows.GetDouble(2)));
+        }
+        return points;
+    }
+
+    private static FeatureQuery MercatorViewport(Envelope? box = null)
     {
         const double edge = SpatialConstants.WebMercatorExtent;
-        var box = new Envelope(-edge, edge, -edge, edge);
+        box ??= new Envelope(-edge, edge, -edge, edge);
         return new FeatureQuery
         {
             SpatialFilter = SpatialFilter.Create(
                 new GeometryFactory(new PrecisionModel(), 3857).ToGeometry(box).AsBinary(),
                 SpatialRelationship.Intersects, 3857, isSimpleEnvelope: true, allowEnvelopeOnly: true,
-                envelopeMinX: -edge, envelopeMinY: -edge, envelopeMaxX: edge, envelopeMaxY: edge),
+                envelopeMinX: box.MinX, envelopeMinY: box.MinY, envelopeMaxX: box.MaxX, envelopeMaxY: box.MaxY),
             OutputSrid = 3857,
             ExcludeAttributes = true,
             Limit = null,
