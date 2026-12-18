@@ -505,18 +505,17 @@ jobs:
                 exit 1 ;;
             esac
           done
-          # Promote the verified JIT image to canonical unsuffixed tags and
-          # retain the explicit -jit compatibility aliases.
+          # Promote the verified JIT image to explicit -jit channel tags only;
+          # canonical unsuffixed GA tags (:latest, :latest-aot) are promoted
+          # from the certified multi-arch Native AOT image by promote-server-tags.yml.
           ref='${{ needs.rc-image.outputs.image_ref }}'
           digest='${{ needs.rc-image.outputs.image_digest }}'
           channel='${{ github.event.inputs.channel }}'
           targets=(
-            --tag "${REGISTRY_GHCR}/${IMAGE_NAME}:${channel}"
             --tag "${REGISTRY_GHCR}/${IMAGE_NAME}:${channel}-jit"
           )
           if [[ "$channel" == "ga" ]]; then
             targets+=(
-              --tag "${REGISTRY_GHCR}/${IMAGE_NAME}:latest"
               --tag "${REGISTRY_GHCR}/${IMAGE_NAME}:latest-jit"
             )
           fi

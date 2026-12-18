@@ -58,8 +58,8 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/console/catalog-endpoints/{environmentId}"),
         new("GET", "/api/v1/console/catalog-endpoints/{environmentId}/{endpointKey}"),
         new("GET", "/api/v1/console/catalog-endpoints/{environmentId}/{endpointKey}/items/{itemId}"),
-        new("POST", "/api/v1/admin/packages/validate"),
-        new("POST", "/api/v1/admin/packages/preview"),
+        new("POST", "/api/v1/admin/reviews/validate"),
+        new("POST", "/api/v1/admin/reviews/preview"),
         new("GET", "/api/v1/console/workflow-node-registry"),
         new("GET", "/api/v1/console/workflow-node-registry/{nodeTypeId}"),
 

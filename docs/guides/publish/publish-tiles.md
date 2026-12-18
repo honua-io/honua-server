@@ -1,14 +1,14 @@
 ---
 type: guide
 title: "Publish tiles"
-description: "You'll have a published layer serving vector tiles, a seeded tile cache, and (optionally) a durable PMTiles artifact in about 10 minutes."
+description: "You'll have a published layer serving vector tiles, run asynchronous tile operations jobs, and (optionally) build a durable PMTiles artifact in about 10 minutes."
 resource: "honua://capability/serve.vector-tiles"
 ---
 # Publish tiles
 
 See the [Honua vocabulary](../../concepts/domain/README.md) for the meanings of Connection, Dataset, Layer, Service, Folder, and Environment.
 
-You'll have a published layer serving vector tiles, a seeded tile cache, and (optionally) a durable PMTiles artifact in about 10 minutes.
+You'll have a published layer serving vector tiles, run asynchronous tile operations jobs, and (optionally) build a durable PMTiles artifact in about 10 minutes.
 
 **Prerequisites:** A running server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), and a published layer ([Publish layers](publish-layers.md)).
 
@@ -24,7 +24,7 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), reque
 
 The TileJSON `tiles` template is `/tiles/{layerId}/{z}/{x}/{y}.mvt`. Point a [MapLibre vector source](../connect/maplibre-web-maps.md) at the `tile.json` URL with the same read credentials; the source-layer name is `layer`.
 
-### 2. Seed the cache
+### 2. Run a tile generation job (`seed` / `warm`)
 
 In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `POST /api/v1/admin/tile-operations/jobs` with this body:
 
@@ -39,7 +39,7 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
 }
 ```
 
-`operation` is one of `seed`, `warm`, `invalidate`, `purge`, `archive`, `publish` (export a Layer as files with the [Exports API](#export-a-layer-as-files)); scope with `serviceId`, `layerId`, `minZoom`/`maxZoom`, `bbox`, `tileMatrixSetId` (currently `WebMercatorQuad`), and the `maxTiles` safety cap. `warm` re-primes existing cache entries on the same request shape.
+`operation` is one of `seed`, `warm`, `invalidate`, `purge`, `archive`, `publish` (export a Layer as files with the [Exports API](#export-a-layer-as-files)); scope with `serviceId`, `layerId`, `minZoom`/`maxZoom`, `bbox`, `tileMatrixSetId` (currently `WebMercatorQuad`), and the `maxTiles` safety cap. Currently, `seed` and `warm` render each selected tile through the provider and report any tile failures without storing rendered bytes in a tile cache; they do not populate or re-prime cache entries.
 
 `maxTiles` defaults to **500** and is clamped to the server's configured limit. Set it explicitly when increasing coverage. If the requested pyramid exceeds the cap, only the selected tiles are processed; archive/publish jobs report a truncation warning and the archive header describes the selected coverage. Inspect job warnings before treating an archive as complete.
 
@@ -55,7 +55,7 @@ A tile job is a job in the server's PostgreSQL database. It runs once, on whiche
 
 Run `POST /api/v1/admin/tile-operations/jobs` with `{"operation":"invalidate","layerId":1}`.
 
-`invalidate` and `purge` evict output-cache entries at layer, service, or global scope; re-seed afterward for hot areas.
+`invalidate` and `purge` evict output-cache entries at layer, service, or global scope.
 
 ## Verify
 
@@ -133,7 +133,7 @@ The pointer moves only when every check passes: both stored copies match the gen
 
 The identity field must hold a unique, non-empty value for every feature, so each rendered feature resolves to exactly one GeoParquet row. Tiles in an Export keep every feature and attribute: the per-tile size budget that can drop attributes from served tiles does not apply, so choose `minZoom` and `maxZoom` with the Layer's density in mind. An Export id stays bound to the Layer it first exported; a run for another Layer with the same id fails.
 
-An Export needs a Layer stored in Honua's managed feature table (imported or created in Honua), because the capture check reads that table's edit log; Layers that read an external source table are refused. The export job's status carries `publishedExportVersion` with the Version, capture ID, collection document key and pointer key.
+An Export supports Layers backed by Honua's managed feature table (fenced with the table's edit log) as well as supported PostgreSQL/PostGIS source tables and views (fenced with a source snapshot token); Layers backed by unsupported external storage bindings are refused. The export job's status carries `publishedExportVersion` with the Version, capture ID, collection document key and pointer key.
 
 Authenticated `GET` or `HEAD` requests to `/api/v1/exports/{exportId}/current.json` return a `307` redirect to the current Version's `collection.json`. Resolve its relative asset links against that immutable URL to keep both files on the same capture when a later run moves the pointer. Versioned files support byte ranges, `HEAD` and conditional requests with `ETag`.
 

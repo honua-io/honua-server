@@ -47,7 +47,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/validate")]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
     public async Task ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse()
     {
         var request = new PackageReviewRequest
@@ -69,10 +69,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
         };
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/validate", Serialize(request));
-
-        response.Be200Ok();
-        var apiResponse = await ReadResponseAsync(response);
+        var apiResponse = await PostReviewOkAsync("/api/v1/admin/reviews/validate", request);
         apiResponse.Success.Should().BeTrue();
         apiResponse.Data.Should().NotBeNull();
         apiResponse.Data!.ContractVersion.Should().Be(PackageReviewContract.Version);
@@ -84,7 +81,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/preview")]
+    [Endpoint("POST /api/v1/admin/reviews/preview")]
     public async Task PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan()
     {
         var request = new PackageReviewRequest
@@ -114,10 +111,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
         };
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/preview", Serialize(request));
-
-        response.Be200Ok();
-        var apiResponse = await ReadResponseAsync(response);
+        var apiResponse = await PostReviewOkAsync("/api/v1/admin/reviews/preview", request);
         apiResponse.Data.Should().NotBeNull();
         apiResponse.Data!.Status.Should().Be(PackageReviewStatus.Ready);
         apiResponse.Data.PreviewPlan.Should().NotBeNull();
@@ -128,7 +122,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/preview")]
+    [Endpoint("POST /api/v1/admin/reviews/preview")]
     public async Task PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan()
     {
         var request = CreateAnalysisPlanRequest(
@@ -153,10 +147,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
             """);
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/preview", Serialize(request));
-
-        response.Be200Ok();
-        var apiResponse = await ReadResponseAsync(response);
+        var apiResponse = await PostReviewOkAsync("/api/v1/admin/reviews/preview", request);
         apiResponse.Data.Should().NotBeNull();
         apiResponse.Data!.Status.Should().Be(PackageReviewStatus.Blocked);
         apiResponse.Data.PreviewPlan.Should().BeNull();
@@ -167,7 +158,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/validate")]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
     public async Task ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval()
     {
         var request = CreateAnalysisPlanRequest(
@@ -191,10 +182,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
             """);
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/validate", Serialize(request));
-
-        response.Be200Ok();
-        var apiResponse = await ReadResponseAsync(response);
+        var apiResponse = await PostReviewOkAsync("/api/v1/admin/reviews/validate", request);
         apiResponse.Data.Should().NotBeNull();
         apiResponse.Data!.Status.Should().Be(PackageReviewStatus.Ready);
         apiResponse.Data.RequiresApproval.Should().BeFalse();
@@ -210,6 +198,14 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             PackageId = packageId,
             PackagePayload = document.RootElement.Clone()
         };
+    }
+
+    private async Task<ApiResponse<PackageReviewResponse>> PostReviewOkAsync(string path, PackageReviewRequest request)
+    {
+        using var content = Serialize(request);
+        using var response = await _client.PostAsync(path, content);
+        response.Be200Ok();
+        return await ReadResponseAsync(response);
     }
 
     private static StringContent Serialize(PackageReviewRequest request)

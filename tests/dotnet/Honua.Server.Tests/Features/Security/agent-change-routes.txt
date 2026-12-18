@@ -243,8 +243,6 @@ POST /api/v{version:apiVersion}/admin/openapi.json
 POST /api/v{version:apiVersion}/admin/operations/cache/invalidate
 POST /api/v{version:apiVersion}/admin/operations/cache/warm
 POST /api/v{version:apiVersion}/admin/operations/{operationId}/cancel
-POST /api/v{version:apiVersion}/admin/packages/preview
-POST /api/v{version:apiVersion}/admin/packages/validate
 POST /api/v{version:apiVersion}/admin/performance/enhanced/resources/scan-leaks
 POST /api/v{version:apiVersion}/admin/platform-release/converge
 POST /api/v{version:apiVersion}/admin/proposals/{id}/approve
@@ -252,6 +250,8 @@ POST /api/v{version:apiVersion}/admin/proposals/{id}/reject
 POST /api/v{version:apiVersion}/admin/raster-artifacts/cog
 POST /api/v{version:apiVersion}/admin/rate-limits/
 POST /api/v{version:apiVersion}/admin/rate-limits/{id:guid}/undo
+POST /api/v{version:apiVersion}/admin/reviews/preview
+POST /api/v{version:apiVersion}/admin/reviews/validate
 POST /api/v{version:apiVersion}/admin/rls-policies/
 POST /api/v{version:apiVersion}/admin/roles/
 POST /api/v{version:apiVersion}/admin/scenes/
@@ -278,12 +278,12 @@ POST /api/v{version:apiVersion}/admin/tile-operations/jobs/{jobId}/cancel
 POST /api/v{version:apiVersion}/admin/tile-operations/jobs/{jobId}/retry
 POST /api/v{version:apiVersion}/admin/zarr-stores/
 POST /api/v{version:apiVersion}/admin/zarr-stores/{id:long}/refresh
-POST /api/v{version:apiVersion}/analysis/content/items
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions/{contentVersion:int}/estimate
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions/{contentVersion:int}/preview
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions/{contentVersion:int}/reruns
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions/{contentVersion:int}/runs
+POST /api/v{version:apiVersion}/analysis/content/definitions
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions/{contentVersion:int}/estimate
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions/{contentVersion:int}/preview
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions/{contentVersion:int}/reruns
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions/{contentVersion:int}/runs
 POST /api/v{version:apiVersion}/assets/profiles/
 POST /api/v{version:apiVersion}/console/access/{environmentId}/roles
 POST /api/v{version:apiVersion}/console/actions/check

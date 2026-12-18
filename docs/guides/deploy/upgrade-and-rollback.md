@@ -382,7 +382,7 @@ An MCP agent follows the same path with a human approval in the middle; it never
 
    On Docker Compose, a release that crosses a contract migration stops safely on the first approved convergence: the candidate runs migrate-only, the contract gate refuses before any script is applied, the prior revision keeps serving, and the proposal ends `failed` with `contract-approval-required`, naming the pending contract scripts and their one-shot nonce. To finish through the agent path, review the scripts and propose the convergence again with `"contractApproval":{"scripts":[...],"nonce":"..."}` copied from that refusal. The sealed proposal lists the scripts, and approving it authorizes exactly those migrations once; no second approval step is needed. The executor applies them only when they are exactly the candidate's pending contract scripts and the nonce matches; any other plan, including a migration the proposal does not list, refuses again and needs its own proposal and approval. Contract approval applies to Compose targets only; other targets in the same call report `blocked`. Migrations are forward-only.
 
-5. `honua_propose_rollback` — if the observation window regresses, propose rolling the target back to its prior succeeded revision (again approved by a human). That rollback is a new deploy of the prior digest through the same executor, or a typed refusal when no prior revision exists.
+5. `honua_propose_rollback` — if the observation window regresses, propose rolling the target back to its prior succeeded revision (again approved by a human). That rollback is a new deploy of the prior digest through the same executor, or a typed refusal when no prior revision exists. On ECS and other non-Compose targets, approval goes through the restore gate and is refused unless `ControlPlane:Restore:Revisions` maps the prior revision's maximum supported schema number — see [Agent rollback and restore-gate configuration](#agent-rollback-and-restore-gate-configuration).
 
 For an ECS image convergence target, configure `aws.ecs.stable_service` as a distinct service. Before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 
@@ -504,9 +504,34 @@ kubectl rollout status deployment/honua-server --namespace honua --timeout=600s
 
 For deploy-API-managed rollouts, `POST .../operations/{operationId}/rollback` drives the platform backend (re-point alias, shift ALB weights back). Single-instance Docker: restart the previous image tag.
 
-For an RDS-backed cell using the product restore executor, configure the cell's authorized
-database security group IDs in `ControlPlane:Restore:RdsSecurityGroupIds`, alongside its
-cell prefix, subnet group, connection secret, audit destination, and revision schema catalog.
+### Agent rollback and restore-gate configuration
+
+Agent-proposed rollbacks (`honua_propose_rollback`) pass through `RestoreGuardedDeployOperationExecutor` so a rollback never starts an older image against an incompatible database schema. Required configuration depends on the deployment target:
+
+| Deployment target | Required restore-gate configuration | Behavior at approval |
+|---|---|---|
+| Docker Compose (`honua-compose` / `LocalCompose`) | None on the server (`ControlPlane:Restore:Revisions` is bypassed) | The local Compose sidecar verifies the project schema journal, prior image, and pre-migration backup directly. |
+| AWS ECS (`honua-aws-ecs-alb` / `AwsEcs`) and other non-Compose targets | `ControlPlane:Restore:Revisions` listing the prior revision and its `MaxSchema`; add the RDS cell restore settings below if rolling back across a reader-incompatible migration | Reads the database schema journal and looks up the exact prior revision string (`DesiredRevision`) in `ControlPlane:Restore:Revisions`. Refuses fail-closed when the journal cannot be read (`restore-readback-incomplete`) or when no matching `Revision` entry exists (`restore-backup-schema-ahead`). If all applied migrations are compatible with `MaxSchema`, deploys the prior revision directly; otherwise requires a verified pre-migration RDS snapshot (`backupId`) and the RDS cell restore settings before starting the prior image. |
+| AWS Lambda (`honua-gitops-aws-lambda` / `AwsLambda`) | `ControlPlane:Restore:Revisions` for schema-compatible image rollbacks | Verifies schema compatibility against `ControlPlane:Restore:Revisions` as above. If a pre-migration database restore is required, refuses with `restore-retarget-unsupported` because Lambda targets have no product restore executor. |
+
+Map each rollback-eligible prior revision in `ControlPlane:Restore:Revisions` using the exact ordinal string recorded as the target's prior `DesiredRevision` (for example, the pinned image digest or artifact reference) and its maximum supported schema migration number (`MaxSchema`):
+
+```bash
+ControlPlane__Restore__Revisions__0__Revision=ghcr.io/honua-io/honua-server@sha256:...
+ControlPlane__Restore__Revisions__0__MaxSchema=242
+```
+
+For an RDS-backed cell (such as ECS) that also uses the product restore executor to roll back across a reader-incompatible migration, configure the rest of the `ControlPlane:Restore` section alongside `ControlPlane:Restore:Revisions`:
+
+- `ControlPlane:Restore:CellPrefix` — bounded cell prefix ending in `-` (at most 38 characters before the trailing hyphen, no path separators); scopes snapshot, secret, and subnet-group ownership.
+- `ControlPlane:Restore:ConnectionSecretId` — Secrets Manager secret identifier (scoped to `CellPrefix`) retargeted to the restored RDS instance.
+- `ControlPlane:Restore:DbSubnetGroupName` — RDS DB subnet group name scoped to `CellPrefix`.
+- `ControlPlane:Restore:RdsSecurityGroupIds` — authorized VPC security group IDs (`sg-...`) attached to the replacement RDS instance.
+- `ControlPlane:Restore:AuditPath` — file path where restore audit lines are persisted.
+- `ControlPlane:Restore:CustomerProbeUrl` — HTTPS readback URL that must return HTTP 200 with a non-empty body after the prior image starts.
+- `ControlPlane:Restore:EnvironmentTag` — environment tag applied to the restored instance (default `cert`; must match `ControlPlane:Restore:AllowedEnvironmentTags`, default `cert`, `demo`, `staging`, `prod`, `production`).
+- `ControlPlane:Restore:RdsWaitSeconds` (default `1200`) and `ControlPlane:Restore:ImageWaitSeconds` (default `600`) — wait budgets for RDS availability and prior-image readiness.
+
 The executor refuses a restore when the security groups are absent or the cell prefix cannot
 fit a unique replacement instance ID. A failed restore retains the cell ownership record for
 operator investigation before another restore is attempted.

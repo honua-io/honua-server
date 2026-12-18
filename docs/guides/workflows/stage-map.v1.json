@@ -884,14 +884,8 @@
           "gap": "No source-backed binding recorded for this stage; runtime support is not assessed."
         },
         "mcp": {
-          "bindings": [
-            {
-              "verb": "validate_publication_intent",
-              "operation": "honua_validate_package",
-              "source": "docs/guides/connect/ai-agents-mcp.md",
-              "literalReason": "Exact source spelling kept so the binding can be found. It does not name a user-facing object."
-            }
-          ]
+          "bindings": [],
+          "gap": "No source-backed binding recorded for this stage; honua_validate_package was retired per ADR-0081."
         },
         "skill": {
           "bindings": [],

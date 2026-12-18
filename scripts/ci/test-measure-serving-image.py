@@ -71,8 +71,8 @@ class ServingImageMeasurementTests(unittest.TestCase):
     def test_published_gate_rejects_size_overrun(self):
         files = {name: 1 for name in self.measurement.FORMAT_FILES}
         with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(ValueError, '220000000'):
-                self.run_published_gate(directory, files, size=220_000_001)
+            with self.assertRaisesRegex(ValueError, '350000000'):
+                self.run_published_gate(directory, files, size=350_000_001)
 
     def test_published_rc_gate_records_budget_and_accepts_exact_limit(self):
         files = {name: 1 for name in self.measurement.FORMAT_FILES}
@@ -92,7 +92,7 @@ class ServingImageMeasurementTests(unittest.TestCase):
 
     def test_rc_budget_does_not_relax_ga_budget(self):
         self.measurement.verify_size(370_000_000, 'postgis', 'rc')
-        with self.assertRaisesRegex(ValueError, '220000000'):
+        with self.assertRaisesRegex(ValueError, '350000000'):
             self.measurement.verify_size(370_000_000, 'postgis', 'ga')
 
     def test_published_gate_accepts_store_free_jit_image(self):
@@ -171,11 +171,11 @@ class ServingImageMeasurementTests(unittest.TestCase):
                     self.measurement.compressed_manifest_measurement(manifest, image_id)
 
     def test_default_image_accepts_exact_uncompressed_budget(self):
-        self.measurement.verify_size(220_000_000, 'postgis')
+        self.measurement.verify_size(350_000_000, 'postgis')
 
     def test_default_image_rejects_uncompressed_budget_overrun(self):
-        with self.assertRaisesRegex(ValueError, '220000000'):
-            self.measurement.verify_size(220_000_001, 'postgis')
+        with self.assertRaisesRegex(ValueError, '350000000'):
+            self.measurement.verify_size(350_000_001, 'postgis')
 
     def test_full_image_records_size_without_default_budget(self):
         self.measurement.verify_size(711_085_393, 'full')

@@ -18,7 +18,7 @@ Honua serves per-layer vector tiles and metadata:
 
 - Tiles: `/tiles/{layerId}/{z}/{x}/{y}.mvt` (XYZ scheme, source layer name `layer`)
 - TileJSON 3.0: `/tiles/{layerId}/tile.json` (includes tile URL, bounds, zoom range, and a `style` link)
-- MapLibre style: `/api/styles/{publicationId}.json` (the exact graph Layer ID, independent of the numeric tile selector; named styles are also available at `/ogc/styles/{styleId}`)
+- MapLibre style: `/api/styles/{layerId}.json` (the exact graph Layer ID, independent of the numeric tile selector; named styles are also available at `/ogc/styles/{styleId}`)
 
 ## Steps
 

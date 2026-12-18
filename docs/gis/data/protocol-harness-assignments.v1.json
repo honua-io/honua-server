@@ -39,35 +39,35 @@
     {
       "capability_key": "analytics.content",
       "surface": "analysis-content",
-      "operation": "POST /api/v1/analysis/content/items",
+      "operation": "POST /api/v1/analysis/content/definitions",
       "test_ids": ["AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"],
       "scenario_facets": ["positive", "media-schema"]
     },
     {
       "capability_key": "analytics.content",
       "surface": "analysis-content",
-      "operation": "GET /api/v1/analysis/content/items/{itemId}",
+      "operation": "GET /api/v1/analysis/content/definitions/{definitionId}",
       "test_ids": ["AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"],
       "scenario_facets": ["positive", "media-schema"]
     },
     {
       "capability_key": "analytics.content",
       "surface": "analysis-content",
-      "operation": "GET /api/v1/analysis/content/items/{itemId}/versions/latest",
+      "operation": "GET /api/v1/analysis/content/definitions/{definitionId}/versions/latest",
       "test_ids": ["AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"],
       "scenario_facets": ["positive", "media-schema"]
     },
     {
       "capability_key": "analytics.content",
       "surface": "analysis-content",
-      "operation": "GET /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}",
+      "operation": "GET /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}",
       "test_ids": ["AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"],
       "scenario_facets": ["positive", "media-schema"]
     },
     {
       "capability_key": "analytics.content",
       "surface": "analysis-content",
-      "operation": "POST /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/preview",
+      "operation": "POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/preview",
       "test_ids": ["AnalysisContentEndpointsTests.SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts"],
       "scenario_facets": ["positive", "media-schema"]
     },

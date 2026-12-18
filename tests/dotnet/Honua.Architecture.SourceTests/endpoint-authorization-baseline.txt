@@ -299,4 +299,4 @@ src/Honua.Server/Features/Protocols/Tiles/TileJsonEndpoints.cs MapGet "/tiles/{l
 src/Honua.Server/Features/Protocols/Zarr/ZarrEndpoints.cs MapGet "/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}"
 src/Honua.Server/Features/StaticMap/StaticMapEndpoints.cs MapGet "/static/{serviceId}/bbox/{bbox}/{dimensions}.{format}"
 src/Honua.Server/Features/StaticMap/StaticMapEndpoints.cs MapGet "/static/{serviceId}/{center}/{dimensions}.{format}"
-src/Honua.Server/Features/Styling/StyleEndpoints.cs MapGet "/api/styles/{publicationId}.json"
+src/Honua.Server/Features/Styling/StyleEndpoints.cs MapGet "/api/styles/{layerId}.json"

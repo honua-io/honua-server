@@ -1622,8 +1622,8 @@
       "capability": "scene.catalog"
     },
     {
-      "id": "get-api-styles-publicationid-json",
-      "route": "/api/styles/{publicationId}.json",
+      "id": "get-api-styles-layerid-json",
+      "route": "/api/styles/{layerId}.json",
       "method": "GET",
       "family": "MVT \u002B TileJSON \u002B PMTiles",
       "protocol": "http-route-family",
@@ -3757,7 +3757,8 @@
         "Honua.Server.Tests.Features.Admin.GlobalAdminDataAuthorizationTests.GlobalAdministration_TenantAdministrator_IsForbidden",
         "Honua.Server.Tests.Features.Security.AuthorizedRouteAnonymousDenialMatrixTests.EveryAuthorizedRoute_AnonymousCaller_Returns401",
         "Honua.Server.Tests.Features.Security.InputValidationIntegrationTests.AdminLive_WithSqlInjectionInQuery_ReturnsBadRequest",
-        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked"
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
+        "Honua.Server.Tests.Realtime.TwoHostAdminLiveResumeTests.AdminLive_AfterTaskBStops_LastEventIdOnTaskA_ReplaysRemainingWithoutLoss"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.GlobalAdminDataAuthorizationTests.GlobalAdministration_TenantAdministrator_IsForbidden",
@@ -4798,7 +4799,7 @@
         "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_NoToken_IsRejected",
         "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_TamperedSignature_IsRejected",
         "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_ValidJwt_IsAccepted",
-        "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_VersionOnePointZeroValidJwt_IsAccepted",
+        "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_VersionOnePointZeroAlias_ReturnsNotFound",
         "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_WrongAudience_IsRejected",
         "Honua.Server.Tests.Features.Admin.OidcJwtBearerValidationTests.AdminEndpoint_WrongIssuer_IsRejected",
         "Honua.Server.Tests.Features.Admin.OidcProviderEndpointsTests.ListProviders_Empty_ReturnsEmptyList",
@@ -4926,6 +4927,21 @@
         "Honua.Server.Tests.Features.Admin.CacheOperationsEndpointsTests.GetCacheStatistics_ReturnsHitMissRatiosAndKeyCounts",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRoutes_TenantlessValidBearer_ReachHandlers"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-operations-cache-warming",
+      "route": "/api/v1/admin/operations/cache/warming",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.CacheOperationsEndpointsTests.GetCacheWarmingStatus_ReturnsTrackerAndWarmingConfig"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -6388,8 +6404,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items",
-      "route": "/api/v1/analysis/content/items",
+      "id": "get-api-v1-analysis-content-definitions",
+      "route": "/api/v1/analysis/content/definitions",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -6403,8 +6419,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items-itemid",
-      "route": "/api/v1/analysis/content/items/{itemId}",
+      "id": "get-api-v1-analysis-content-definitions-definitionid",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -6418,8 +6434,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items-itemid-versions-latest",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/latest",
+      "id": "get-api-v1-analysis-content-definitions-definitionid-versions-latest",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/latest",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -6433,8 +6449,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items-itemid-versions-contentversion",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}",
+      "id": "get-api-v1-analysis-content-definitions-definitionid-versions-contentversion",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -7928,12 +7944,20 @@
         "Honua.Server.Tests.Features.Streaming.FeatureStreamSnapshotEndpointsTests.WebSocket_SnapshotMode_FullyExpiredHistory_EmitsCompleteReplacementSnapshot",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamSnapshotEndpointsTests.WebSocket_SnapshotMode_SseResumeHeaders_DoNotSkipTheSnapshotStorePreflight",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamSnapshotEndpointsTests.WebSocket_SnapshotThenDeltaMode_EmitsOneBatchedBaselineThenTheMutation",
+        "Honua.Server.Tests.Realtime.RealtimeBackpressureTests.SlowFeatureConsumer_IsClosedAndHttpSseResumeRecoversWithoutLoss",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.AfterTaskBStops_LastEventIdOnTaskA_ReplaysEveryRemainingHttpEdit",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.DirectSqlEdits_ReachTaskBSse_OnceInOrderWithinTarget",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.DirectSqlEdits_WithoutTaskBListener_ReachSseWithinDegradedPollTarget",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.HttpEditsOnTaskA_ReachTaskBSse_OnceInOrderWithinTarget",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.ListenerKilledDuringHttpEdits_TaskBSseLosesNothingAndListenerReconnects",
-        "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.TaskBStopsMidStream_ClientResumesOnTaskA_WithNoLossOrDuplicate"
+        "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.TaskBStopsMidStream_ClientResumesOnTaskA_WithNoLossOrDuplicate",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeRevocationTests.FieldMaskAdded_OnTaskA_FiltersOpenStreamOnTaskB_WithinOneSecond",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeRevocationTests.PermissionRevocation_OnTaskA_ClosesStreamOnTaskB_WithinOneSecond",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeRevocationTests.SignOut_OnTaskA_ClosesStreamOnTaskB_WithinOneSecond",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeSecurityTests.FieldMask_OnCrossHostEvents_ProjectsWithoutMaskedFields",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeSecurityTests.RowPolicyPredicate_OnCrossHostEvents_DeliversPermittedRowsOnly",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeSecurityTests.SecuredLayer_NeverReachesAnonymousSubscriber_AcrossTwoHosts",
+        "Honua.Server.Tests.Realtime.TwoTaskCollaborationTests.ConcurrentEdits_OnTwoTasks_OneConflictsAndBothSeeTheWinner"
       ],
       "security_tests": [],
       "proof_ledger_surface": "feature-event-streaming",
@@ -8614,7 +8638,10 @@
         "Honua.Server.Tests.Infrastructure.Middleware.CorrelationIdMiddlewareTests.CorrelationIdMiddleware_HealthEndpoints_AlwaysIncludeCorrelationId",
         "Honua.Server.Tests.Infrastructure.Middleware.HeadMethodEndpointTests.Head_ReadinessProbe_MatchesGetStatusWithEmptyBodyAndContentLength",
         "Honua.Server.Tests.Infrastructure.Middleware.SecurityHeadersMiddlewareTests.SecurityHeaders_MultipleRequests_ConsistentlyAppliesHeaders",
-        "Honua.Server.Tests.Startup.OfflineSyncDisabledStartupTests.Startup_OfflineSyncDisabled_ValidatesDependenciesAndReachesReadiness"
+        "Honua.Server.Tests.Startup.OfflineSyncDisabledStartupTests.Startup_OfflineSyncDisabled_ValidatesDependenciesAndReachesReadiness",
+        "Honua.Server.Tests.Startup.ServerSurfacePlaneTests.SurfacePlane_Admin_ServesAdminConsoleMcpScimAndOmitsPublicRoutes",
+        "Honua.Server.Tests.Startup.ServerSurfacePlaneTests.SurfacePlane_DefaultAll_PreservesPublicAndAdminRoutes",
+        "Honua.Server.Tests.Startup.ServerSurfacePlaneTests.SurfacePlane_Public_ServesPublicSurfaceAndOmitsAllAdminConsoleMcpScimRoutes"
       ],
       "security_tests": [],
       "proof_ledger_surface": "platform-http",
@@ -13811,6 +13838,7 @@
         "Honua.Server.Tests.FeatureServerStatisticsHavingTests.QueryStatistics_WithoutHaving_ReturnsAllGroups",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously",
+        "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.FieldMaskPolicy_LayerScopedPolicy_FailsClosedForUnmatchedNonAdmin",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.FieldMaskPolicy_MasksColumn_ForRestrictedRoleOnly",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMask_RefusesTheLayerInsteadOfNamingTheField",
         "Honua.Server.Tests.Features.Admin.FolderPersistenceTests.FolderMove_AfterRestart_PreservesMembershipAndServicePaths",
@@ -17899,7 +17927,8 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_UnscopedCredentialOrForeignCursor_IsRejectedBeforeHandshake",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_WebSocket_OnlyDeliversResolvedTenant",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_WithoutTransportHeader_Returns400",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamSingleTenantTests.ObservationsStream_NonAdminWithoutTenantClaim_IsAdmittedInSingleTenantMode"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamSingleTenantTests.ObservationsStream_NonAdminWithoutTenantClaim_IsAdmittedInSingleTenantMode",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeResumeTests.Observations_AfterTaskBStops_LastEventIdOnTaskA_ReplaysRemainingWithoutLoss"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_RealPortalCredential_TerminatesOnExpiryOrRevocation",
@@ -21864,6 +21893,7 @@
         "Honua.Server.Tests.Import.CloudStorageImportTests.PreviewUrl_UnsupportedHost_Returns400",
         "Honua.Server.Tests.Import.GeoJsonPreviewValidationTests.PreviewUrl_MalformedGeoJson_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoParquetUrlPreviewTests.PreviewUrl_WithMissingGeoMetadata_Returns400",
+        "Honua.Server.Tests.Import.ImportUrlEndpointTests.JsonImportRoutes_WithNonJsonContentType_ReturnUnsupportedMediaType",
         "Honua.Server.Tests.Import.ImportUrlEndpointTests.PreviewUrl_WithSupportedPublicS3Source_ReturnsPreview",
         "Honua.Server.Tests.Import.UploadRequestHandlingTests.JsonImport_PropertyNotUnderstood_IsRefusedNamingTheField",
         "Honua.Server.Tests.Import.UploadRequestHandlingTests.RemoteImport_SourceFailsInTransport_ReturnsGatewayProblemNamingTheFailure"
@@ -22219,6 +22249,7 @@
         "Honua.Server.Tests.Import.IdempotentUrlImportEndpointTests.BackgroundSameKeyAcrossRoutes_ReplaysOneCompletedJobAndPersistedFeature",
         "Honua.Server.Tests.Import.IdempotentUrlImportEndpointTests.SameKeyAcrossRoutes_DownloadsAndPersistsOnlyOnce",
         "Honua.Server.Tests.Import.ImportAuthorizationParityTests.UrlImport_ReadScopedAdminBearer_IsDeniedBeforeDownload",
+        "Honua.Server.Tests.Import.ImportUrlEndpointTests.JsonImportRoutes_WithNonJsonContentType_ReturnUnsupportedMediaType",
         "Honua.Server.Tests.Import.ImportUrlEndpointTests.UploadUrl_WithIdempotencyKey_RoutesThroughCanonicalOperation",
         "Honua.Server.Tests.Import.ImportUrlEndpointTests.UploadUrl_WithSupportedPublicS3Source_ImportsData",
         "Honua.Server.Tests.Import.UploadRequestHandlingTests.JsonImport_PropertyNotUnderstood_IsRefusedNamingTheField",
@@ -22288,6 +22319,7 @@
         "Honua.Server.Tests.Import.IdempotentUrlImportEndpointTests.SameKeyAcrossRoutes_DownloadsAndPersistsOnlyOnce",
         "Honua.Server.Tests.Import.ImportAuthorizationParityTests.UrlImport_ReadScopedAdminBearer_IsDeniedBeforeDownload",
         "Honua.Server.Tests.Import.ImportUrlEndpointTests.CompatibilityPluralImportRoute_WithSupportedPublicS3Source_ImportsData",
+        "Honua.Server.Tests.Import.ImportUrlEndpointTests.JsonImportRoutes_WithNonJsonContentType_ReturnUnsupportedMediaType",
         "Honua.Server.Tests.Import.ImportUrlEndpointTests.UploadUrl_WithIdempotencyKey_RoutesThroughCanonicalOperation"
       ],
       "security_tests": [
@@ -23092,6 +23124,22 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "post-api-v1-admin-operations-cache-warm",
+      "route": "/api/v1/admin/operations/cache/warm",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.CacheOperationsEndpointsTests.PostCacheWarm_WithInvalidInputs_Returns400WithoutEchoingInput",
+        "Honua.Server.Tests.Features.Admin.CacheOperationsEndpointsTests.PostCacheWarm_WithTrackedHotTiles_WarmsMatchingTilesAndReturnsSummary"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
       "id": "post-api-v1-admin-operations-operationid-cancel",
       "route": "/api/v1/admin/operations/{operationId}/cancel",
       "method": "POST",
@@ -23128,38 +23176,6 @@
         "Honua.Server.Tests.Features.Admin.PersistedExportProgressTests.ReadOperation_InvalidExportRecord_ReturnsSafeRecordProblem",
         "Honua.Server.Tests.Import.GeoServerImportEndpointTests.CancelJob_AfterDequeueBeforeRequestRead_PreservesCancelledWithoutImporting",
         "Honua.Server.Tests.Import.GeoServerImportUniversalCancelTests.QueuedImport_CancelledBeforeClaim_ReadsCancelled"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-admin-packages-preview",
-      "route": "/api/v1/admin/packages/preview",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-admin-packages-validate",
-      "route": "/api/v1/admin/packages/validate",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23372,6 +23388,38 @@
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_AfterBadUpdate_RestoresThePreviousPolicy",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_OfDelete_RestoresThePolicy",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_StaleOrMissingExpectedRevision_IsRefused"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "post-api-v1-admin-reviews-preview",
+      "route": "/api/v1/admin/reviews/preview",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "post-api-v1-admin-reviews-validate",
+      "route": "/api/v1/admin/reviews/validate",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23972,8 +24020,8 @@
       "capability": "admin.control-plane"
     },
     {
-      "id": "post-api-v1-analysis-content-items",
-      "route": "/api/v1/analysis/content/items",
+      "id": "post-api-v1-analysis-content-definitions",
+      "route": "/api/v1/analysis/content/definitions",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -23995,8 +24043,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24010,8 +24058,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-estimate",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/estimate",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-estimate",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/estimate",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24025,8 +24073,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-preview",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/preview",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-preview",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/preview",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24040,8 +24088,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-reruns",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/reruns",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-reruns",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/reruns",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24055,8 +24103,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-runs",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/runs",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-runs",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/runs",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -27598,10 +27646,13 @@
         "Honua.Server.Tests.Features.Sharing.PortalCanonicalGroupSharingTests.GroupShare_ActualHttpReadMatchesSql_ThenMembershipAndUnshareRevoke",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.ReadOnlyCapability_CannotWrite_OrUseAnAccompanyingAdminKey",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.WriteCapability_UsesCanonicalFeatureEditPipeline_AndStillCannotAdminister",
+        "Honua.Server.Tests.Realtime.RealtimeBackpressureTests.SlowFeatureConsumer_IsClosedAndHttpSseResumeRecoversWithoutLoss",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.AfterTaskBStops_LastEventIdOnTaskA_ReplaysEveryRemainingHttpEdit",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.HttpEditsOnTaskA_ReachTaskBSse_OnceInOrderWithinTarget",
         "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.ListenerKilledDuringHttpEdits_TaskBSseLosesNothingAndListenerReconnects",
-        "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.TaskBStopsMidStream_ClientResumesOnTaskA_WithNoLossOrDuplicate"
+        "Honua.Server.Tests.Realtime.TwoHostFeatureHttpTests.TaskBStopsMidStream_ClientResumesOnTaskA_WithNoLossOrDuplicate",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeSecurityTests.SecuredLayer_NeverReachesAnonymousSubscriber_AcrossTwoHosts",
+        "Honua.Server.Tests.Realtime.TwoTaskCollaborationTests.ConcurrentEdits_OnTwoTasks_OneConflictsAndBothSeeTheWinner"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Sharing.PortalCanonicalGroupSharingTests.GroupShare_ActualHttpReadMatchesSql_ThenMembershipAndUnshareRevoke",
@@ -30269,7 +30320,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestEndpointsTests.PostObservation_OnDatastreamNavigation_PersistsToThatDatastream"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsIngestEndpointsTests.PostObservation_OnDatastreamNavigation_PersistsToThatDatastream",
+        "Honua.Server.Tests.Realtime.TwoHostRealtimeResumeTests.Observations_AfterTaskBStops_LastEventIdOnTaskA_ReplaysRemainingWithoutLoss"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",

@@ -1323,6 +1323,12 @@
       "path": "/operations/cache/statistics"
     },
     {
+      "operationId": "getOperationsCacheWarmingStatus",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/operations/cache/warming"
+    },
+    {
       "operationId": "getOperationsGeocodingConfiguration",
       "catalogOperationId": null,
       "method": "GET",
@@ -2088,7 +2094,7 @@
       "operationId": "previewPackage",
       "catalogOperationId": null,
       "method": "POST",
-      "path": "/packages/preview"
+      "path": "/reviews/preview"
     },
     {
       "operationId": "promoteDeployOperation",
@@ -2856,7 +2862,7 @@
       "operationId": "validatePackage",
       "catalogOperationId": null,
       "method": "POST",
-      "path": "/packages/validate"
+      "path": "/reviews/validate"
     },
     {
       "operationId": "validateToolboxTranslation",
@@ -2869,6 +2875,12 @@
       "catalogOperationId": null,
       "method": "GET",
       "path": "/observability/audit/verify"
+    },
+    {
+      "operationId": "warmOperationsCache",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/operations/cache/warm"
     }
   ]
 }

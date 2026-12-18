@@ -5278,7 +5278,7 @@
         }
       }
     },
-    "/packages/validate": {
+    "/reviews/validate": {
       "post": {
         "tags": [
           "Packages"
@@ -5329,7 +5329,7 @@
         }
       }
     },
-    "/packages/preview": {
+    "/reviews/preview": {
       "post": {
         "tags": [
           "Packages"
@@ -36429,7 +36429,7 @@
           },
           "includePreviewPlan": {
             "type": "boolean",
-            "description": "Caller preference. /packages/validate forces false and /packages/preview forces true."
+            "description": "Caller preference. /reviews/validate forces false and /reviews/preview forces true."
           },
           "includePassFindings": {
             "type": "boolean"

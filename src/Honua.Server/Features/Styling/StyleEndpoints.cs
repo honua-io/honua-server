@@ -24,11 +24,11 @@ internal static class StyleEndpoints
 
     public static IEndpointRouteBuilder MapStyleEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/api/styles/{publicationId}.json", HandleGetStyle)
+        endpoints.MapGet("/api/styles/{layerId}.json", HandleGetStyle)
             .WithDisplayName("Get MapLibre Style")
             .WithName("GetMapLibreStyle")
-            .WithSummary("Get MapLibre style for a publication")
-            .WithDescription("Returns a MapLibre style for the exact publication identifier. Pass ?theme=dark|colorblind-safe|print for theme transforms.")
+            .WithSummary("Get MapLibre style for a layer")
+            .WithDescription("Returns a MapLibre style for the exact graph Layer ID. Pass ?theme=dark|colorblind-safe|print for theme transforms.")
             .WithTags("Styles")
             .CacheOutput("LayerStyle")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
@@ -43,7 +43,7 @@ internal static class StyleEndpoints
     }
 
     private static async Task<IResult> HandleGetStyle(
-        string publicationId,
+        string layerId,
         HttpContext context,
         [FromQuery(Name = ThemeQueryParameter)] string? theme,
         [FromServices] ILayerStyleService styleService,
@@ -58,7 +58,7 @@ internal static class StyleEndpoints
         }
 
         var layerValidation = await LayerValidationHelpers.ValidatePublicationWithAccessV2Async(
-            context, publicationId, AuthorizationOperation.Query);
+            context, layerId, AuthorizationOperation.Query);
         if (!layerValidation.IsValid || layerValidation.Resource is null)
         {
             return layerValidation.ErrorResult!;
@@ -67,7 +67,7 @@ internal static class StyleEndpoints
         var storageLayerId = layerValidation.Snapshot!.ResolveStorageLayerId(layerValidation.Publication!);
         if (!storageLayerId.HasValue)
         {
-            return StandardErrorHelpers.CreateNotFound(context, $"Style for publication '{publicationId}' not found.");
+            return StandardErrorHelpers.CreateNotFound(context, $"Style for layer '{layerId}' not found.");
         }
 
         var styleElement = SavedPresentation(context, layerValidation.Resource, storageLayerId.Value)
@@ -75,7 +75,7 @@ internal static class StyleEndpoints
 
         if (!styleElement.HasValue || styleElement.Value.ValueKind == JsonValueKind.Null)
         {
-            return StandardErrorHelpers.CreateNotFound(context, $"Style for publication '{publicationId}' not found.");
+            return StandardErrorHelpers.CreateNotFound(context, $"Style for layer '{layerId}' not found.");
         }
 
         var visibleStyle = await VisibleStyleAsync(context, layerValidation.Resource, styleElement.Value);

@@ -18,7 +18,7 @@ Honua stores exactly one canonical style per layer — MapLibre JSON. `drawingIn
 
 The styling capability keys are `styling.defaults`, `styling.auto-suggest`, and `styling.ogc-api-styles`. There is no labeling key. The server does not generate label classes and does not paint them. It does publish an author-supplied `labelingInfo` when one was stored.
 
-- Server-side raster rendering (`SkiaFeatureDrawing.RenderStyledFeature`, used by WMS GetMap, static maps, and MapServer export) paints only `fill`, `line`, and `circle`. A MapLibre `symbol` layer, including `layout.text-field`, is not drawn. Stored `labelingInfo` is not drawn either.
+- Server-side raster rendering (`SkiaFeatureDrawing.RenderStyledFeature`, used by WMS GetMap, static maps, and MapServer export) paints `fill`, `line`, `circle`, and MapLibre `symbol` icon layers (drawn as marker shapes on points when `layout.icon-image` is set). Text (`layout.text-field`) and stored `labelingInfo` are not drawn.
 - Generated `drawingInfo` is a renderer. The default sets `labelingInfo` to null (`FeatureServerMetadataHandlers.BuildDefaultDrawingInfoV2`). `MapLibreToGeoServicesConverter.BuildDrawingInfo` writes a renderer, or a picture marker from `icon-image`, and does not synthesize `labelingInfo`.
 - Author-supplied `drawingInfo` is passthrough, not generation. `AdminLayerAuthoringEndpoints.HandleSetDrawingInfo` stores the JSON object unchanged under `geoservices:drawingInfo` (`SetExtensionAsync`). `FeatureServerMetadataHandlers.ResolveDrawingInfoV2` returns that extension before a saved style encoding or the generated default, so an authored `labelingInfo` array is published in FeatureServer metadata. MapServer metadata reads the same extension (`ResolveMapServerDrawingInfo`).
 - SLD import stores a `TextSymbolizer` whose label is an `ogc:PropertyName` as a `symbol` layer `text-field` (`SldToMapLibreConverter.BuildTextLayer`). `LabelPlacement` maps to symbol placement, anchor, offset and rotation (`SldParser.ParseLabelPlacement`, `SldToMapLibreConverter.ApplyTextFontAndPlacement`). That import does not emit `labelingInfo`. Tests of it check the stored JSON only.
@@ -73,13 +73,13 @@ A MapLibre client may paint `text-field` from the style document it fetches. Tha
 
 4. Serve themed variants from the style endpoint. Themes are derived on read — the stored style is untouched. On a default install the endpoint answers 401 without credentials, so the client needs read access ([authentication](../secure/authentication.md)):
 
-   Open the `style` URL advertised by TileJSON and append `?theme=dark`. Its `publicationId` is the graph Layer ID, independent of the numeric tile selector.
+   Open the `style` URL advertised by TileJSON and append `?theme=dark`. Its `layerId` is the graph Layer ID, independent of the numeric tile selector.
 
    Supported themes are `default`, `dark`, `colorblind-safe`, and `print`; an unknown value returns 400. The publication-keyed path identifies the published layer in the metadata graph. Use `GET /ogc/styles/{styleId}` to retrieve a named style, including derived SLD through `Accept` negotiation. Take `styleId` from the `id` values that `GET /ogc/styles` lists, or from a collection's `stylesheet` link: a layer's style id is its catalog id, so same-named layers in different services keep separate styles. The numeric OGC collection id is not a style id and returns 404.
 
 5. Point clients at the one style. Nothing else to configure per protocol:
 
-   - MapLibre/MVT clients fetch `GET /api/styles/{publicationId}.json` and render tiles from `/tiles/{layerId}/{z}/{x}/{y}.mvt` client-side.
+   - MapLibre/MVT clients fetch `GET /api/styles/{layerId}.json` and render tiles from `/tiles/{layerId}/{z}/{x}/{y}.mvt` client-side.
    - WMS GetMap, static maps, and MapServer `export` render server-side from the canonical document (themes are not applied on these raster paths).
    - FeatureServer clients receive a `drawingInfo` renderer derived from fill, line, and circle paint when no author-supplied document is stored. That derived document does not include `labelingInfo`. An authored document, including `labelingInfo`, is returned unchanged. See [Feature labeling is not served](#feature-labeling-is-not-served).
 
@@ -100,7 +100,7 @@ Expected (trimmed): the document you wrote plus revision metadata.
 - **200 but `unsupportedSymbolizers[]` is non-empty** — a submitted `drawingInfo` used a renderer outside `simple`/`uniqueValue`/`classBreaks` (code `RENDERER_TYPE_UNSUPPORTED`); the layer falls back to a default style. Submit MapLibre directly for those cases.
 - **`?theme=unknown` returns 400** — only `default`, `dark`, `colorblind-safe`, and `print` are valid theme values.
 - **Suggestion ignores `preferredField`** — field-based classification needs the Pro `styling.auto-suggest` entitlement; Community responses say so in `observations`.
-- **Style changes do not show up in tiles** — caches are tag-invalidated on write, but browsers may cache `/api/styles/{publicationId}.json`; hard-reload the client. See [troubleshooting](../deploy/troubleshooting.md).
+- **Style changes do not show up in tiles** — caches are tag-invalidated on write, but browsers may cache `/api/styles/{layerId}.json`; hard-reload the client. See [troubleshooting](../deploy/troubleshooting.md).
 
 ## Next steps
 

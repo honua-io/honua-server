@@ -49,7 +49,7 @@ public sealed class TileJsonCredentialEndpointTests : IAsyncLifetime
     [InlineData("dark")]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task ProtectedTileJson_AdvertisedStyleAndTilesKeepBoundToken(string theme)
     {
@@ -111,7 +111,7 @@ public sealed class TileJsonCredentialEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.GetTileMetadata)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task ProtectedStyle_OnlyOwnedTileSourcesInheritToken()
     {
         const string storedStyle = """

@@ -17,7 +17,7 @@ Export a parcels Dataset as immutable cloud-native files — a PMTiles archive f
 
 ## 1. Upload and publish the parcels Layer
 
-An Export captures features from a Layer stored in Honua's managed feature table so the capture check can verify that neither rows nor metadata changed mid-export.
+An Export captures features from a Layer backed by Honua's managed feature table or a supported PostgreSQL/PostGIS source table or view, fencing the capture with the managed edit log or a source snapshot token so neither rows nor metadata change mid-export.
 
 1. Upload your parcels file (for example a GeoPackage or Shapefile) using [import files](import-files.md), keeping the source CRS or reprojecting explicitly as needed ([choose import coordinate system](choose-import-coordinate-system.md)).
 2. Confirm the imported table has a stable unique identifier (such as a parcel number text column like `tmk_txt`, or the layer's primary key) and publish it as a Layer in a Service ([publish layers](publish-layers.md)).
@@ -165,7 +165,7 @@ print(gdf.shape)
 - **`publicUrl` is empty and `notPublicReason` is set** — either `FileStorage:PublicData` is disabled, or the Layer failed the anonymous-safety gate (multi-tenancy enabled, anonymous access off, row filter active, hidden field, or field mask). Fix the underlying condition and re-export if public delivery is intended; do not bypass access policy.
 - **`409 Conflict` when starting an Export** — an export job is already running for that `exportId`. Poll `GET /api/v1/admin/exports/{exportId}` until it finishes instead of submitting a duplicate job.
 - **`403 Forbidden` on signed-in `/api/v1/exports/{exportId}/...` reads** — the source Layer now has a row filter or field mask that an immutable archive cannot enforce, or the caller lacks export permission.
-- **Export refused for an external database table** — Exports capture from Honua's managed feature table so edit-log consistency can be verified; import the dataset into managed storage first.
+- **Export refused for an unsupported storage binding** — Exports support Layers backed by Honua's managed feature table as well as supported PostgreSQL/PostGIS source tables and views. Layers backed by other external stores or incomplete bindings are refused; import unsupported sources into managed storage first.
 - **Tile-operations `paired-publish` rejected** — `paired-publish` has been retired from `/api/v1/admin/tile-operations`; use `POST /api/v1/admin/exports` instead.
 
 ## Next steps

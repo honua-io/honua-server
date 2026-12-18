@@ -107,7 +107,7 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
     [InlineData("/api/v1/console/publications")]
     [Endpoint("GET /rest/services")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     [Endpoint("GET /scenes/{sceneId}/tileset.json")]
     [Endpoint("GET /api/v1/console/content")]

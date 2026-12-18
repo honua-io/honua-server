@@ -44,7 +44,7 @@ Each guide names MCP tools by their exact names. The [workflow views](../connect
 | [Compose a map](compose-map.md) | `setup` |
 | [Analyze features](analyze-features.md) | `default`, `setup` or `analyze` |
 | [Save, reopen, and resume a map](save-resume-map.md) | `setup` |
-| [Publish and share a saved map](publish-share-map.md) | `setup`, plus `review` for `honua_validate_package` |
+| [Publish and share a saved map](publish-share-map.md) | `setup` |
 | [Configure and verify resource access](govern-access.md) | `configure` |
 | [Recover or cancel a job](recover-job.md) | `analyze` |
 | [Run a native conversion](run-native-job.md) | `default` or `setup` |

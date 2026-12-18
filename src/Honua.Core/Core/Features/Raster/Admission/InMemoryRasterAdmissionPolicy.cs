@@ -12,8 +12,9 @@ namespace Honua.Core.Features.Raster.Admission;
 
 public sealed class InMemoryRasterAdmissionPolicy : IRasterAdmissionPolicy
 {
+    public const string MeterName = "Honua.Raster.Admission";
+
     private const string AnonymousTenantKey = "__anonymous__";
-    private const string MeterName = "Honua.Raster.Admission";
 
     private static readonly Meter AdmissionMeter = new(MeterName);
     private static readonly Counter<long> AdmittedCounter =

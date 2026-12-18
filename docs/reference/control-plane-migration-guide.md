@@ -38,7 +38,9 @@ Map publication and Studio draft generation use the Map and App names. There are
 - `POST /api/v1/admin/packages` becomes `POST /api/v1/admin/maps` (operation `publishMap`). The request carries the Map document in `map` and the response returns `mapId` and `map`. The success status remains `202 Accepted`.
 - `POST /api/v1/studio/map-packages/generate` becomes `POST /api/v1/studio/maps/generate` (operation `generateStudioMap`).
 - `POST /api/v1/studio/app-packages/generate` becomes `POST /api/v1/studio/apps/generate` (operation `generateStudioApp`).
-- `POST /api/v1/admin/packages/validate` and `POST /api/v1/admin/packages/preview` are unchanged.
+- `POST /api/v1/admin/packages/validate` becomes `POST /api/v1/admin/reviews/validate`, and `POST /api/v1/admin/packages/preview` becomes `POST /api/v1/admin/reviews/preview` (operation IDs `validatePackage` and `previewPackage` are unchanged).
+- Analysis content routes move from `/api/v1/analysis/content/items` (and `/items/{itemId}/...`) to `/api/v1/analysis/content/definitions` (and `/definitions/{definitionId}/...`).
+- The public MapLibre style route template parameter is renamed from `GET /api/styles/{publicationId}.json` to `GET /api/styles/{layerId}.json` (the path value remains the exact graph Layer ID).
 
 Regenerate SDKs from the matching server contract and upgrade the server, MCP contract and clients together. The [rc.2 release notes](release-notes/2026.1-rc.2.md) list the model, field and format renames.
 

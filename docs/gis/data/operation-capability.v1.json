@@ -3500,26 +3500,6 @@
     },
     {
       "spec": "admin-api",
-      "method": "POST",
-      "path": "/api/v1/admin/packages/preview",
-      "operationId": "previewPackage",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-admin-packages-preview"
-    },
-    {
-      "spec": "admin-api",
-      "method": "POST",
-      "path": "/api/v1/admin/packages/validate",
-      "operationId": "validatePackage",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-admin-packages-validate"
-    },
-    {
-      "spec": "admin-api",
       "method": "GET",
       "path": "/api/v1/admin/performance/database/query-cache/statistics",
       "operationId": "getDatabaseQueryCacheStatistics",
@@ -3777,6 +3757,26 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-rate-limits-id-undo"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/reviews/preview",
+      "operationId": "previewPackage",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-reviews-preview"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/reviews/validate",
+      "operationId": "validatePackage",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-reviews-validate"
     },
     {
       "spec": "admin-api",

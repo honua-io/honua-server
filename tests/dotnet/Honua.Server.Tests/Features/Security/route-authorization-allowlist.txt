@@ -469,7 +469,7 @@ none GET /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}
 none GET /api/scenes
 none GET /api/scenes/{sceneId}
 none GET /api/scenes/{sceneId}/resolve
-none GET /api/styles/{publicationId}.json
+none GET /api/styles/{layerId}.json
 none GET /api/v1/exports/{exportId}/current.json
 none GET /api/v1/exports/{exportId}/{version}/{fileName}
 none GET /api/v1/rasters/cog/{*artifactId}

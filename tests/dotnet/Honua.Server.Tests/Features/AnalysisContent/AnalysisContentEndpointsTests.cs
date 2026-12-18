@@ -63,12 +63,12 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
-    [Endpoint("POST /api/v1/analysis/content/items")]
-    [Endpoint("POST /api/v1/analysis/content/items/{itemId}/versions")]
-    [Endpoint("GET /api/v1/analysis/content/items/{itemId}")]
-    [Endpoint("GET /api/v1/analysis/content/items/{itemId}/versions/latest")]
-    [Endpoint("GET /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}")]
-    [Endpoint("POST /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/preview")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions")]
+    [Endpoint("GET /api/v1/analysis/content/definitions/{definitionId}")]
+    [Endpoint("GET /api/v1/analysis/content/definitions/{definitionId}/versions/latest")]
+    [Endpoint("GET /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/preview")]
     [Endpoint("GET /api/v1/analysis/artifacts/{artifactId}")]
     public async Task SavedQuery_SaveVersionReopenPreviewAndArtifactBinding_ReturnsStableContracts()
     {
@@ -88,7 +88,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
             }
         };
 
-        var createResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", create, JsonOptions);
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", create, JsonOptions);
         var created = await ReadJsonAsync<AnalysisContentItemResponse>(createResponse, HttpStatusCode.Created);
 
         Assert.NotNull(created);
@@ -105,7 +105,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
         };
 
         var secondResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/analysis/content/items/{created.Item.ItemId}/versions",
+            $"/api/v1/analysis/content/definitions/{created.Item.ItemId}/versions",
             createVersion,
             JsonOptions);
         var second = await ReadJsonAsync<AnalysisContentVersionResponse>(secondResponse, HttpStatusCode.Created);
@@ -116,23 +116,23 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
         Assert.Equal(created.Version.VersionId, second.Version.BasedOnVersionId);
 
         var latestResponse = await _client.GetAsync(
-            $"/api/v1/analysis/content/items/{created.Item.ItemId}/versions/latest");
+            $"/api/v1/analysis/content/definitions/{created.Item.ItemId}/versions/latest");
         var latest = await ReadJsonAsync<AnalysisContentVersionResponse>(latestResponse, HttpStatusCode.OK);
         Assert.Equal(2, latest!.Version.Version);
 
         var explicitVersionResponse = await _client.GetAsync(
-            $"/api/v1/analysis/content/items/{created.Item.ItemId}/versions/1");
+            $"/api/v1/analysis/content/definitions/{created.Item.ItemId}/versions/1");
         var explicitVersion = await ReadJsonAsync<AnalysisContentVersionResponse>(
             explicitVersionResponse,
             HttpStatusCode.OK);
         Assert.Equal(created.Version.VersionId, explicitVersion!.Version.VersionId);
 
-        var itemResponse = await _client.GetAsync($"/api/v1/analysis/content/items/{created.Item.ItemId}");
+        var itemResponse = await _client.GetAsync($"/api/v1/analysis/content/definitions/{created.Item.ItemId}");
         var item = await ReadJsonAsync<AnalysisContentItemResponse>(itemResponse, HttpStatusCode.OK);
         Assert.Equal(2, item!.Item.CurrentVersion);
 
         var previewResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/analysis/content/items/{created.Item.ItemId}/versions/2/preview",
+            $"/api/v1/analysis/content/definitions/{created.Item.ItemId}/versions/2/preview",
             new PreviewSavedQueryRequest { Limit = 1 },
             JsonOptions);
         var preview = await ReadJsonAsync<SavedQueryPreviewResult>(previewResponse, HttpStatusCode.OK);
@@ -156,15 +156,15 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Query)]
-    [Endpoint("POST /api/v1/analysis/content/items")]
-    [Endpoint("GET /api/v1/analysis/content/items")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("GET /api/v1/analysis/content/definitions")]
     public async Task ListItems_IsPagedFilterableAndStable()
     {
         // Empty list before any item of this kind exists in a fresh slice: assert the paged
         // envelope shape (the shared database may carry items from sibling tests, so assert on the
         // envelope contract, not on a global empty set).
         var emptyResponse = await _client.GetAsync(
-            "/api/v1/analysis/content/items?kind=analysisPackage&limit=1&offset=1000000");
+            "/api/v1/analysis/content/definitions?kind=analysisPackage&limit=1&offset=1000000");
         var empty = await ReadJsonAsync<AnalysisContentItemListResponse>(emptyResponse, HttpStatusCode.OK);
         Assert.NotNull(empty);
         Assert.Empty(empty!.Items);
@@ -188,7 +188,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
                 }
             };
 
-            var response = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", create, JsonOptions);
+            var response = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", create, JsonOptions);
             var created = await ReadJsonAsync<AnalysisContentItemResponse>(response, HttpStatusCode.Created);
             createdIds.Add(created!.Item.ItemId);
         }
@@ -196,7 +196,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
         // Kind filter: every returned item must be the requested kind, and our three markers
         // must be present in the total.
         var savedQueryResponse = await _client.GetAsync(
-            "/api/v1/analysis/content/items?kind=savedQuery&limit=200");
+            "/api/v1/analysis/content/definitions?kind=savedQuery&limit=200");
         var savedQueryPage = await ReadJsonAsync<AnalysisContentItemListResponse>(savedQueryResponse, HttpStatusCode.OK);
         Assert.NotNull(savedQueryPage);
         Assert.All(savedQueryPage!.Items, item => Assert.Equal(AnalysisContentKind.SavedQuery, item.Kind));
@@ -213,14 +213,14 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
         // Paging: limit 2 returns at most 2 and reports the limit/offset back; the second page
         // continues the same stable order without overlap.
         var firstPageResponse = await _client.GetAsync(
-            "/api/v1/analysis/content/items?kind=savedQuery&limit=2&offset=0");
+            "/api/v1/analysis/content/definitions?kind=savedQuery&limit=2&offset=0");
         var firstPage = await ReadJsonAsync<AnalysisContentItemListResponse>(firstPageResponse, HttpStatusCode.OK);
         Assert.Equal(2, firstPage!.Limit);
         Assert.Equal(0, firstPage.Offset);
         Assert.True(firstPage.Items.Count <= 2);
 
         var secondPageResponse = await _client.GetAsync(
-            "/api/v1/analysis/content/items?kind=savedQuery&limit=2&offset=2");
+            "/api/v1/analysis/content/definitions?kind=savedQuery&limit=2&offset=2");
         var secondPage = await ReadJsonAsync<AnalysisContentItemListResponse>(secondPageResponse, HttpStatusCode.OK);
         Assert.Equal(2, secondPage!.Offset);
         var firstIds = firstPage.Items.Select(item => item.ItemId).ToHashSet(StringComparer.Ordinal);
@@ -229,8 +229,8 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.GetEstimates)]
-    [Endpoint("POST /api/v1/analysis/content/items")]
-    [Endpoint("POST /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/estimate")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/estimate")]
     public async Task EstimateVersion_ReturnsServerComputedRuntimeAndCostProjection()
     {
         var create = new CreateAnalysisContentItemRequest
@@ -275,11 +275,11 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
             }
         };
 
-        var createResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", create, JsonOptions);
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", create, JsonOptions);
         var created = await ReadJsonAsync<AnalysisContentItemResponse>(createResponse, HttpStatusCode.Created);
 
         var estimateResponse = await _client.PostAsync(
-            $"/api/v1/analysis/content/items/{created!.Item.ItemId}/versions/1/estimate",
+            $"/api/v1/analysis/content/definitions/{created!.Item.ItemId}/versions/1/estimate",
             content: null);
         var estimate = await ReadJsonAsync<AnalysisContentEstimateResponse>(estimateResponse, HttpStatusCode.OK);
 
@@ -309,26 +309,26 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
                 NaturalLanguageQuery = "show incidents"
             }
         };
-        var savedQueryResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", savedQueryCreate, JsonOptions);
+        var savedQueryResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", savedQueryCreate, JsonOptions);
         var savedQuery = await ReadJsonAsync<AnalysisContentItemResponse>(savedQueryResponse, HttpStatusCode.Created);
 
         var rejected = await _client.PostAsync(
-            $"/api/v1/analysis/content/items/{savedQuery!.Item.ItemId}/versions/1/estimate",
+            $"/api/v1/analysis/content/definitions/{savedQuery!.Item.ItemId}/versions/1/estimate",
             content: null);
         Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
 
         // An unknown item is a 404.
         var missing = await _client.PostAsync(
-            "/api/v1/analysis/content/items/does-not-exist/versions/1/estimate",
+            "/api/v1/analysis/content/definitions/does-not-exist/versions/1/estimate",
             content: null);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [IntegrationTest]
     [Operation(Operations.ProcessExecution)]
-    [Endpoint("POST /api/v1/analysis/content/items")]
-    [Endpoint("POST /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/runs")]
-    [Endpoint("POST /api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/reruns")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/runs")]
+    [Endpoint("POST /api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/reruns")]
     public async Task AnalysisPackage_SubmitAndRerun_StampsVersionAndProvenanceMetadata()
     {
         var create = new CreateAnalysisContentItemRequest
@@ -351,11 +351,11 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
             }
         };
 
-        var createResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", create, JsonOptions);
+        var createResponse = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", create, JsonOptions);
         var created = await ReadJsonAsync<AnalysisContentItemResponse>(createResponse, HttpStatusCode.Created);
 
         var runResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/analysis/content/items/{created!.Item.ItemId}/versions/1/runs",
+            $"/api/v1/analysis/content/definitions/{created!.Item.ItemId}/versions/1/runs",
             new RunAnalysisContentVersionRequest
             {
                 IdempotencyKey = "run-1",
@@ -372,7 +372,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
         Assert.Equal("geojson", submitted.Spec.Parameters["analysis.content.runtime_parameter.format"]);
 
         var rerunResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/analysis/content/items/{created.Item.ItemId}/versions/1/reruns",
+            $"/api/v1/analysis/content/definitions/{created.Item.ItemId}/versions/1/reruns",
             new RerunAnalysisContentVersionRequest
             {
                 IdempotencyKey = "rerun-1",
@@ -391,7 +391,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
         Assert.Equal("20", rerunJob.Spec.Parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.distance"]);
 
         var rejectedRerunResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/analysis/content/items/{created.Item.ItemId}/versions/1/reruns",
+            $"/api/v1/analysis/content/definitions/{created.Item.ItemId}/versions/1/reruns",
             new RerunAnalysisContentVersionRequest
             {
                 IdempotencyKey = "rerun-invalid",
@@ -465,7 +465,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
-    [Endpoint("POST /api/v1/analysis/content/items")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
     public async Task CreateItem_MissingName_ReturnsFieldAddressableValidationProblem()
     {
         // A blank name must be rejected with the shared field-addressable validation contract: an
@@ -482,7 +482,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
             }
         };
 
-        var response = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", create, JsonOptions);
+        var response = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", create, JsonOptions);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
 
@@ -504,7 +504,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Create)]
-    [Endpoint("POST /api/v1/analysis/content/items")]
+    [Endpoint("POST /api/v1/analysis/content/definitions")]
     public async Task CreateItem_NegativeSavedQueryLayerId_ReturnsPathScopedValidationError()
     {
         // A negative layerId must be addressed to the offending field path so the console can bind the
@@ -521,7 +521,7 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
             }
         };
 
-        var response = await _client.PostAsJsonAsync("/api/v1/analysis/content/items", create, JsonOptions);
+        var response = await _client.PostAsJsonAsync("/api/v1/analysis/content/definitions", create, JsonOptions);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

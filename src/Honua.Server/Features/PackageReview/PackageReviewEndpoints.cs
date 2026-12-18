@@ -15,7 +15,7 @@ internal static partial class PackageReviewEndpoints
 
     public static void MapPackageReviewEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/packages")
+        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/reviews")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Packages", "Validation")

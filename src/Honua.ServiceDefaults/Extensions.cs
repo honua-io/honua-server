@@ -8,6 +8,7 @@ using Honua.Core.Features.Attachments.Services;
 using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Core.Features.Raster.Admission;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -42,7 +43,10 @@ public static partial class Extensions
         // The attachment orphan counter exists so an operator can alert on a
         // storage object that outlived its metadata row; without this entry neither the
         // Prometheus nor the OTLP exporter would ever collect it.
-        LoggingAttachmentOrphanLedger.MeterName
+        LoggingAttachmentOrphanLedger.MeterName,
+        // Raster admission counters gate ImageServer, WMS/WMTS/WCS, and COG traffic;
+        // export them so operators observe admissions, rejections, and promotions.
+        InMemoryRasterAdmissionPolicy.MeterName
     ];
     private static readonly string[] _activitySourceNames =
     [

@@ -21,20 +21,20 @@ catalog, see [geoprocessing operations](geoprocessing-operations.md).
 
 Content, artifact, and job routes (`/api/v1/analysis/content/*`, `/api/v1/analysis/artifacts/*`, `/api/v1/analysis/jobs/*`) require platform admin authorization; report routes (`/api/v1/analysis/reports/*`) require admin authorization.
 
-## Content items
+## Content definitions
 
-An analysis item is a saved, versioned analysis definition. Creating a version does not
+An analysis definition is a saved, versioned analysis specification. Creating a version does not
 run it — running is a separate, explicit call, which is what makes estimate and preview
 useful before you spend the work.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/v1/analysis/content/items` | List saved analysis items. |
-| `POST` | `/api/v1/analysis/content/items` | Create an item. |
-| `GET` | `/api/v1/analysis/content/items/{itemId}` | Fetch one item. |
-| `POST` | `/api/v1/analysis/content/items/{itemId}/versions` | Add a version. |
-| `GET` | `/api/v1/analysis/content/items/{itemId}/versions/latest` | The newest version. |
-| `GET` | `/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}` | A specific version. |
+| `GET` | `/api/v1/analysis/content/definitions` | List saved analysis definitions. |
+| `POST` | `/api/v1/analysis/content/definitions` | Create a definition. |
+| `GET` | `/api/v1/analysis/content/definitions/{definitionId}` | Fetch one definition. |
+| `POST` | `/api/v1/analysis/content/definitions/{definitionId}/versions` | Add a version. |
+| `GET` | `/api/v1/analysis/content/definitions/{definitionId}/versions/latest` | The newest version. |
+| `GET` | `/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}` | A specific version. |
 
 ### Acting on a version
 
