@@ -5,17 +5,47 @@ using System.Xml;
 
 namespace Honua.Core.Features.Infrastructure.Validation;
 
+public readonly record struct XmlReaderLimits(
+    int MaxDepth,
+    int MaxElementCount,
+    int MaxNamespaceDeclarations)
+{
+    public static XmlReaderLimits Default { get; } = new(
+        RemoteXmlDocumentParser.DefaultMaxElementDepth,
+        BoundedDepthXmlReader.DefaultMaxElementCount,
+        BoundedDepthXmlReader.DefaultMaxNamespaceDeclarations);
+}
+
 public sealed class BoundedDepthXmlReader : XmlReader
 {
+    public const int DefaultMaxElementCount = 10_000;
+
+    public const int DefaultMaxNamespaceDeclarations = 256;
+
+    private const string XmlnsNamespaceUri = "http://www.w3.org/2000/xmlns/";
+
     private readonly XmlReader _inner;
     private readonly int _maxDepth;
+    private readonly int _maxElementCount;
+    private readonly int _maxNamespaceDeclarations;
+    private int _elementCount;
+    private int _namespaceDeclarationCount;
 
     public BoundedDepthXmlReader(XmlReader inner, int maxDepth)
+        : this(inner, new XmlReaderLimits(maxDepth, DefaultMaxElementCount, DefaultMaxNamespaceDeclarations))
+    {
+    }
+
+    public BoundedDepthXmlReader(XmlReader inner, XmlReaderLimits limits)
     {
         ArgumentNullException.ThrowIfNull(inner);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxDepth, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxDepth, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxElementCount, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxNamespaceDeclarations, 1);
         _inner = inner;
-        _maxDepth = maxDepth;
+        _maxDepth = limits.MaxDepth;
+        _maxElementCount = limits.MaxElementCount;
+        _maxNamespaceDeclarations = limits.MaxNamespaceDeclarations;
     }
 
     public override XmlNodeType NodeType => _inner.NodeType;
@@ -87,7 +117,7 @@ public sealed class BoundedDepthXmlReader : XmlReader
             return false;
         }
 
-        EnsureDepthWithinLimit();
+        EnsureWithinLimits();
         return true;
     }
 
@@ -98,7 +128,7 @@ public sealed class BoundedDepthXmlReader : XmlReader
             return false;
         }
 
-        EnsureDepthWithinLimit();
+        EnsureWithinLimits();
         return true;
     }
 
@@ -110,11 +140,56 @@ public sealed class BoundedDepthXmlReader : XmlReader
         _inner.Dispose();
     }
 
-    private void EnsureDepthWithinLimit()
+    private void EnsureWithinLimits()
     {
         if (_inner.Depth >= _maxDepth)
         {
             throw new XmlException($"XML element nesting depth exceeds the maximum allowed depth of {_maxDepth}.");
         }
+
+        if (_inner.NodeType != XmlNodeType.Element)
+        {
+            return;
+        }
+
+        if (++_elementCount > _maxElementCount)
+        {
+            throw new XmlException($"XML element count exceeds the maximum allowed count of {_maxElementCount}.");
+        }
+
+        CountNamespaceDeclarations();
     }
+
+    private void CountNamespaceDeclarations()
+    {
+        if (!_inner.HasAttributes)
+        {
+            return;
+        }
+
+        try
+        {
+            for (var i = 0; i < _inner.AttributeCount; i++)
+            {
+                _inner.MoveToAttribute(i);
+                if (IsNamespaceDeclarationAttribute())
+                {
+                    if (++_namespaceDeclarationCount > _maxNamespaceDeclarations)
+                    {
+                        throw new XmlException(
+                            $"XML namespace declaration count exceeds the maximum allowed count of {_maxNamespaceDeclarations}.");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _inner.MoveToElement();
+        }
+    }
+
+    private bool IsNamespaceDeclarationAttribute()
+        => string.Equals(_inner.NamespaceURI, XmlnsNamespaceUri, StringComparison.Ordinal)
+           || string.Equals(_inner.Prefix, "xmlns", StringComparison.Ordinal)
+           || (_inner.Prefix.Length == 0 && string.Equals(_inner.LocalName, "xmlns", StringComparison.Ordinal));
 }

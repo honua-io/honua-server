@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.IO;
+using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
 using Parquet;
@@ -169,9 +170,10 @@ internal static class GeoParquetReader
                     }
                     try
                     {
+                        BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkbBytes, "GeoParquet WKB geometry");
                         geometry = wkbReader.Read(wkbBytes);
                     }
-                    catch (Exception ex) when (ex is ParseException or FormatException)
+                    catch (Exception ex) when (ex is ParseException or FormatException or ArgumentException)
                     {
                         throw new InvalidDataException(
                             $"Row {row} in row group {rg} contains invalid WKB geometry data.", ex);

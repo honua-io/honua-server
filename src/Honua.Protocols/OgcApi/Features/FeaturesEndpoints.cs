@@ -7,6 +7,7 @@ using System.Diagnostics;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -60,6 +61,7 @@ internal static partial class FeaturesEndpoints
             .Produces(400)
             .Produces(404)
             .Produces(409)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapPut("/ogc/features/collections/{collectionId}/items/{featureId}", HandleUpdateFeature)
@@ -74,6 +76,7 @@ internal static partial class FeaturesEndpoints
             .Produces(404)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapMethods(
@@ -93,6 +96,7 @@ internal static partial class FeaturesEndpoints
             .Produces(404)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         endpoints.MapDelete("/ogc/features/collections/{collectionId}/items/{featureId}", HandleDeleteFeature)
@@ -120,6 +124,7 @@ internal static partial class FeaturesEndpoints
             .Produces<BatchOperationResponse>(409, MediaTypes.Json)
             .Produces<BatchOperationResponse>(422, MediaTypes.Json)
             .Produces<BatchOperationResponse>(500, MediaTypes.Json)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
         return endpoints;

@@ -239,4 +239,67 @@ public sealed class GeometryExecutorSupportTests
         var act = () => FileSinkInputReader.TryDeleteTempFile(tempPath);
         act.Should().NotThrow();
     }
+
+    [UnitTest]
+    public void DecodeGeometry_DeeplyNestedOrMalformedWkb_FailsWithoutStackOverflow()
+    {
+        var nestedWkb = BuildNestedGeometryCollectionWkb(200);
+        var nestedResult = GeometryExecutorSupport.DecodeGeometry(Convert.ToBase64String(nestedWkb));
+        nestedResult.IsValid.Should().BeFalse();
+
+        var invalidByteOrder = (byte[])nestedWkb.Clone();
+        invalidByteOrder[0] = 2;
+        var invalidOrderResult = GeometryExecutorSupport.DecodeWkbAndValidateSrid(invalidByteOrder, 4326);
+        invalidOrderResult.IsValid.Should().BeFalse();
+        invalidOrderResult.FailureKind.Should().Be(WkbDecodeFailureKind.InvalidWkb);
+    }
+
+    [UnitTest]
+    public void SpatialFilterTransformExecutor_ReadRegion_DeeplyNestedWkt_ThrowsTransformInputException()
+    {
+        var nestedWkt = string.Concat(Enumerable.Repeat("GEOMETRYCOLLECTION(", 200)) +
+                        "POINT(0 0)" +
+                        new string(')', 200);
+        var inputs = new StepInputReader(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [Prefix + "wkt"] = nestedWkt,
+        });
+
+        var act = () => SpatialFilterTransformExecutor.ReadRegion(inputs);
+
+        act.Should().Throw<TransformInputException>();
+    }
+
+    [UnitTest]
+    public void ReadBoundedWkt_DeeplyNestedWkt_ThrowsArgumentException()
+    {
+        var nestedWkt = string.Concat(Enumerable.Repeat("GEOMETRYCOLLECTION(", 200)) +
+                        "POINT(0 0)" +
+                        new string(')', 200);
+
+        var act = () => GeometryExecutorSupport.ReadBoundedWkt(nestedWkt, "CSV WKT geometry");
+
+        act.Should().Throw<ArgumentException>().WithMessage("*maximum nesting depth*");
+    }
+
+    private static byte[] BuildNestedGeometryCollectionWkb(int depth)
+    {
+        using var stream = new MemoryStream();
+        Span<byte> header = stackalloc byte[9];
+        for (var i = 0; i < depth; i++)
+        {
+            header[0] = 1;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[1..5], 7u);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header[5..9], 1u);
+            stream.Write(header);
+        }
+
+        Span<byte> point = stackalloc byte[21];
+        point[0] = 1;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(point[1..5], 1u);
+        System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(point[5..13], 0.0);
+        System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(point[13..21], 0.0);
+        stream.Write(point);
+        return stream.ToArray();
+    }
 }

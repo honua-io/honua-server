@@ -240,9 +240,29 @@ var serveApiDocs = builder.Configuration.GetValue(
 await StartupConfigurationHelpers.ResolveSecuritySecretReferencesAsync(
     builder.Configuration,
     builder.Environment.EnvironmentName);
-// Responses do not name the web server implementation.
-builder.Services.Configure<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>(
-    options => options.AddServerHeader = false);
+// Responses do not name the web server implementation, and Kestrel enforces explicit
+// connection, header-timeout, data-rate, and default body-size ceilings.
+builder.Services.AddOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>()
+    .Configure<IOptions<LimitsOptions>>((options, limitsOptions) =>
+    {
+        var limits = limitsOptions.Value;
+        var connections = limits.Connections;
+        options.AddServerHeader = false;
+        if (connections.MaxConcurrentConnections > 0)
+        {
+            options.Limits.MaxConcurrentConnections = connections.MaxConcurrentConnections;
+            options.Limits.MaxConcurrentUpgradedConnections = connections.MaxConcurrentConnections;
+        }
+
+        var gracePeriod = TimeSpan.FromSeconds(connections.MinRequestBodyGracePeriodSeconds);
+        var minRate = new Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate(
+            connections.MinRequestBodyBytesPerSecond,
+            gracePeriod);
+        options.Limits.MinRequestBodyDataRate = minRate;
+        options.Limits.MinResponseDataRate = minRate;
+        options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(connections.RequestHeadersTimeoutSeconds);
+        options.Limits.MaxRequestBodySize = limits.Edits.MaxPayloadSize;
+    });
 var clientCertificateMode = builder.Configuration.GetValue<ClientCertificateAuthenticationMode>(
     "Authentication:ClientCertificates:Mode");
 if (clientCertificateMode != ClientCertificateAuthenticationMode.Disabled)
@@ -1473,12 +1493,9 @@ app.UseMiddleware<Honua.Infrastructure.Licensing.LicenseOperationMiddleware>();
 Honua.Server.Features.Capabilities.DeploymentCapabilityProfileApplicationBuilderExtensions
     .UseDeploymentCapabilityProfile(app);
 
-// Enforce the request size budget before input validation reads form or JSON bodies.
-// Oversized requests must receive the payload-limit response before parameter validation.
+// Enforce request size budgets and request timeouts before authentication or any body read.
+// Oversized requests receive the payload-limit response before downstream parsing.
 app.UseLimitsEnforcement();
-
-// Validate query, form, and selected header inputs before authentication and endpoint execution.
-app.UseInputValidation();
 
 // Refresh shared identity configuration before any authentication or cached response can run.
 Honua.Server.Features.Infrastructure.Configuration.ConfigurationRuntimeMiddleware.UseSharedConfiguration(app);
@@ -1585,6 +1602,12 @@ app.UseRateLimiting();
 // Required-authentication routes must see every validated credential type and run after
 // rate limiting so 401/403 challenges cannot bypass configured rate-limit buckets.
 app.UseAuthorization();
+
+// Validate query, form, geometry-body, and header inputs after authentication, rate limiting,
+// and authorization so unauthenticated callers on protected routes cannot force body buffering
+// and authenticated callers (including token, cookie, and client-certificate auth) are validated
+// across chunked and multi-megabyte forms.
+app.UseInputValidation();
 
 // An agent changes admin and Console state only through the operations API or MCP. Runs after
 // the lineage attestation, audit log, rate limiting, and authorization, so refusals are audited.

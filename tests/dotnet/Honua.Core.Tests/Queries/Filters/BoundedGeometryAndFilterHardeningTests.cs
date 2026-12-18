@@ -174,6 +174,120 @@ public sealed class BoundedGeometryAndFilterHardeningTests
         result.ErrorMessage.Should().Contain("exceeds the maximum length");
     }
 
+    [UnitTheory]
+    [InlineData("COALESCE({0}, '')")]
+    [InlineData("NULLIF({0}, '')")]
+    [InlineData("IIF(1 = 1, {0}, '')")]
+    [InlineData("CASE WHEN 1 = 1 THEN {0} ELSE '' END")]
+    [InlineData("CAST({0} AS VARCHAR)")]
+    public void Parse_GeoServicesSqlWrappedReplaceAmplificationChain_ReturnsFailure(string wrapperTemplate)
+    {
+        var seed = $"'{new string('a', 1_000)}'";
+        var r1 = $"REPLACE({string.Format(System.Globalization.CultureInfo.InvariantCulture, wrapperTemplate, seed)}, 'a', '{new string('b', 256)}')";
+        var r2 = $"REPLACE({string.Format(System.Globalization.CultureInfo.InvariantCulture, wrapperTemplate, r1)}, 'b', '{new string('c', 256)}')";
+        var filter = $"LENGTH({r2}) > 0";
+
+        var result = _service.Parse(FilterLanguage.GeoServicesSql, filter);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("derived string exceeds the maximum length");
+    }
+
+    [UnitTest]
+    public void Parse_GeoServicesSqlColumnSingleStepHighFactorReplace_ReturnsFailure()
+    {
+        var replacement = new string('b', 255);
+        var filter = $"REPLACE(name, 'a', '{replacement}') = 'x'";
+
+        var result = _service.Parse(FilterLanguage.GeoServicesSql, filter);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("derived string exceeds the maximum length");
+    }
+
+    [UnitTest]
+    public void Parse_GeoServicesSqlLegitimateCoalesceReplace_Succeeds()
+    {
+        var result = _service.Parse(
+            FilterLanguage.GeoServicesSql,
+            "COALESCE(REPLACE(name, 'St', 'Street'), '') = 'Main Street'");
+
+        result.IsSuccess.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [UnitTest]
+    public void EnsureWkbNestingDepth_InvalidByteOrderWithDeepNesting_FailsClosed()
+    {
+        var wkb = BuildNestedGeometryCollectionWkb(200);
+        wkb[0] = 2;
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*invalid WKB byte order*");
+    }
+
+    [UnitTheory]
+    [InlineData(0x00010007u)]
+    [InlineData(4007u)]
+    [InlineData(99u)]
+    public void EnsureWkbNestingDepth_InvalidGeometryTypeWord_FailsClosed(uint invalidTypeWord)
+    {
+        var wkb = BuildNestedGeometryCollectionWkb(200);
+        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(1, 4), invalidTypeWord);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*unsupported WKB geometry type*");
+    }
+
+    [UnitTest]
+    public void EnsureWkbNestingDepth_MalformedSiblingBeforeDeepNesting_FailsClosed()
+    {
+        var deepChild = BuildNestedGeometryCollectionWkb(200);
+        using var stream = new MemoryStream();
+        Span<byte> root = stackalloc byte[9];
+        root[0] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(root[1..5], 7u);
+        BinaryPrimitives.WriteUInt32LittleEndian(root[5..9], 2u);
+        stream.Write(root);
+
+        Span<byte> badSibling = stackalloc byte[5];
+        badSibling[0] = 2;
+        BinaryPrimitives.WriteUInt32LittleEndian(badSibling[1..5], 1u);
+        stream.Write(badSibling);
+        stream.Write(deepChild);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(stream.ToArray(), "WKB geometry");
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [UnitTest]
+    public void EnsureWkbNestingDepth_ConcatenatedValidGeometries_Succeeds()
+    {
+        var first = BuildNestedGeometryCollectionWkb(1);
+        var concatenated = new byte[first.Length * 2];
+        first.CopyTo(concatenated, 0);
+        first.CopyTo(concatenated, first.Length);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWkbNestingDepth(concatenated, "WKB geometry");
+
+        act.Should().NotThrow();
+    }
+
+    [UnitTest]
+    public void EnsureWktNestingDepth_LeadingClosingParenBeforeDeepNesting_FailsClosed()
+    {
+        var wkt = ")" + BuildNestedGeometryCollectionWkt(200);
+
+        var act = () => BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "WKT literal");
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*unbalanced parentheses*");
+    }
+
     private static string BuildNestedGeometryCollectionWkt(int depth)
         => string.Concat(Enumerable.Repeat("GEOMETRYCOLLECTION(", depth)) +
            "POINT(0 0)" +

@@ -113,4 +113,64 @@ public sealed class RemoteXmlDocumentParserTests
         stream.CanRead.Should().BeFalse();
         inner.ReadState.Should().Be(ReadState.Closed);
     }
+
+    [UnitTest]
+    public void BoundedDepthXmlReader_ExcessiveElementCount_ThrowsXmlException()
+    {
+        var xml = "<root>" + string.Concat(Enumerable.Repeat("<a/>", 25)) + "</root>";
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+        using var inner = XmlReader.Create(stream, settings);
+        using var bounded = new BoundedDepthXmlReader(inner, new XmlReaderLimits(16, 10, 16));
+
+        var act = () => XDocument.Load(bounded);
+
+        act.Should().Throw<XmlException>().WithMessage("*element count*");
+    }
+
+    [UnitTest]
+    public async Task BoundedDepthXmlReader_ExcessiveNamespaceDeclarationsAsync_ThrowsXmlException()
+    {
+        var namespaces = string.Concat(Enumerable.Range(0, 20).Select(i => $" xmlns:n{i}=\"urn:test:{i}\""));
+        var xml = $"<root{namespaces}><child/></root>";
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml));
+        var settings = new XmlReaderSettings { Async = true, DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+        using var inner = XmlReader.Create(stream, settings);
+        using var bounded = new BoundedDepthXmlReader(inner, new XmlReaderLimits(16, 100, 10));
+
+        var act = async () => await XDocument.LoadAsync(bounded, LoadOptions.None, CancellationToken.None);
+
+        await act.Should().ThrowAsync<XmlException>().WithMessage("*namespace declaration count*");
+    }
+
+    [UnitTest]
+    public void BoundedXmlElementSerializer_SerializeInnerNodes_OmitsUnusedAncestorNamespaces()
+    {
+        var namespaces = string.Concat(Enumerable.Range(0, 100).Select(i => $" xmlns:n{i}=\"urn:decoy:{i}\""));
+        var xml = $"<root{namespaces}><data>" + string.Concat(Enumerable.Repeat("<item/>", 50)) + "</data></root>";
+        var document = RemoteXmlDocumentParser.ParseProhibitingDtd(xml);
+        var data = document.Root!.Element("data")!;
+
+        var serialized = BoundedXmlElementSerializer.SerializeInnerNodes(data, 4096);
+
+        serialized.Should().NotContain("urn:decoy:");
+        serialized.Length.Should().BeLessThan(500);
+    }
+
+    [UnitTest]
+    public void BoundedXmlElementSerializer_SerializeElementWithReferencedNamespaces_KeepsQNamePrefixAndDropsDecoys()
+    {
+        var decoys = string.Concat(Enumerable.Range(0, 80).Select(i => $" xmlns:d{i}=\"urn:decoy:{i}\""));
+        var xml = $"<wfs:GetFeature xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:honua=\"https://honua.io/ns\"{decoys}>" +
+                  "<wfs:Query typeNames=\"honua:roads\"><fes:Filter><fes:PropertyIsEqualTo><fes:ValueReference>honua:name</fes:ValueReference><fes:Literal>Main</fes:Literal></fes:PropertyIsEqualTo></fes:Filter></wfs:Query>" +
+                  "</wfs:GetFeature>";
+        var document = RemoteXmlDocumentParser.ParseProhibitingDtd(xml);
+        var filter = document.Descendants().First(e => e.Name.LocalName == "Filter");
+
+        var serialized = BoundedXmlElementSerializer.SerializeElementWithReferencedNamespaces(filter, 4096);
+
+        serialized.Should().Contain("xmlns:fes=\"http://www.opengis.net/fes/2.0\"");
+        serialized.Should().Contain("xmlns:honua=\"https://honua.io/ns\"");
+        serialized.Should().NotContain("urn:decoy:");
+    }
 }

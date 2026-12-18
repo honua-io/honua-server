@@ -247,4 +247,20 @@ public class ConnectionLimits
     public TimeSpan StatementTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     public TimeSpan IdleInTransactionTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    // Maximum concurrent TCP/HTTP connections accepted by Kestrel (0 leaves connections unlimited).
+    [Range(0, 1000000)]
+    public long MaxConcurrentConnections { get; set; } = 1000;
+
+    // Minimum request body transfer rate in bytes per second enforced by Kestrel after the grace period.
+    [Range(1, 104857600)]
+    public double MinRequestBodyBytesPerSecond { get; set; } = 1024;
+
+    // Grace period in seconds before Kestrel enforces MinRequestBodyBytesPerSecond.
+    [Range(1, 300)]
+    public int MinRequestBodyGracePeriodSeconds { get; set; } = 5;
+
+    // Maximum time in seconds Kestrel waits to receive complete request headers.
+    [Range(1, 300)]
+    public int RequestHeadersTimeoutSeconds { get; set; } = 15;
 }

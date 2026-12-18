@@ -10,23 +10,38 @@ namespace Honua.Core.Features.FileImport.Services;
 // rewrite that tail in place, so the data pages and page indexes before it keep their offsets.
 internal static class ParquetFooter
 {
+    internal const int MaxFooterBytes = 16 * 1024 * 1024;
     private const short FileRowGroups = 4;
     private const short RowGroupColumns = 1;
     private const short ColumnChunkMetadata = 3;
     private const short ColumnPathInSchema = 3;
+    private const int MagicBytes = 4;
     private const int LengthBytes = sizeof(int);
-    private const int TrailerBytes = LengthBytes + 4;
+    private const int TrailerBytes = LengthBytes + MagicBytes;
+    private const int MinimumParquetLength = MagicBytes + TrailerBytes;
     private static readonly byte[] Magic = "PAR1"u8.ToArray();
 
     public static (ThriftCompactStruct Metadata, long Start) Read(Stream parquet)
     {
+        ArgumentNullException.ThrowIfNull(parquet);
+        if (parquet.Length < MinimumParquetLength)
+        {
+            throw new InvalidDataException("The Parquet file has no valid footer.");
+        }
+
         Span<byte> trailer = stackalloc byte[TrailerBytes];
         parquet.Seek(-TrailerBytes, SeekOrigin.End);
         parquet.ReadExactly(trailer);
         var length = BinaryPrimitives.ReadInt32LittleEndian(trailer[..LengthBytes]);
-        if (!trailer[LengthBytes..].SequenceEqual(Magic) || length <= 0 || length > parquet.Length - TrailerBytes)
+        if (!trailer[LengthBytes..].SequenceEqual(Magic) || length <= 0 || length > parquet.Length - MinimumParquetLength)
         {
             throw new InvalidDataException("The Parquet file has no valid footer.");
+        }
+
+        if (length > MaxFooterBytes)
+        {
+            throw new InvalidDataException(
+                $"The Parquet footer size ({length:N0} bytes) exceeds the maximum allowed size of {MaxFooterBytes:N0} bytes.");
         }
 
         var start = parquet.Length - TrailerBytes - length;

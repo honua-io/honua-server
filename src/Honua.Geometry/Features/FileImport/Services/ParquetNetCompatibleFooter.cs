@@ -32,17 +32,47 @@ internal static class ParquetNetCompatibleFooter
     // returns the physical bytes and integers, which callers format from the original annotations.
     internal static Stream WithPhysicalValues(Stream parquet) => Rewrite(parquet, RemoveValueAnnotations);
 
+    // Parses the footer once to build both the annotated (geospatial-stripped) and physical
+    // (value-annotation-stripped) views without decoding the Thrift metadata twice.
+    internal static (Stream Annotated, Stream Physical) CreateAnnotatedAndPhysicalStreams(Stream parquet)
+    {
+        var (metadata, footerStart) = ParquetFooter.Read(parquet);
+        StripGeospatialAnnotations(metadata);
+        var annotatedFooter = ParquetFooter.Encode(metadata);
+
+        foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
+        {
+            RemoveValueAnnotations(element);
+        }
+
+        var physicalFooter = ParquetFooter.Encode(metadata);
+        parquet.Position = 0;
+        return (
+            new FooterReplacedStream(parquet, footerStart, annotatedFooter),
+            new FooterReplacedStream(parquet, footerStart, physicalFooter));
+    }
+
     private static FooterReplacedStream Rewrite(Stream parquet, Action<ThriftCompactStruct> editSchemaElement)
     {
         var (metadata, footerStart) = ParquetFooter.Read(parquet);
+        StripGeospatialAnnotations(metadata);
+        foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
+        {
+            editSchemaElement(element);
+        }
+
+        parquet.Position = 0;
+        return new FooterReplacedStream(parquet, footerStart, ParquetFooter.Encode(metadata));
+    }
+
+    private static void StripGeospatialAnnotations(ThriftCompactStruct metadata)
+    {
         foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
         {
             if (HasLogicalType(element, LogicalTypeGeometry) || HasLogicalType(element, LogicalTypeGeography))
             {
                 element.Remove(SchemaElementLogicalType);
             }
-
-            editSchemaElement(element);
         }
 
         foreach (var rowGroup in ParquetFooter.RowGroups(metadata))
@@ -55,9 +85,6 @@ internal static class ParquetNetCompatibleFooter
                 }
             }
         }
-
-        parquet.Position = 0;
-        return new FooterReplacedStream(parquet, footerStart, ParquetFooter.Encode(metadata));
     }
 
     private static void RemoveValueAnnotations(ThriftCompactStruct element)

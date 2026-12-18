@@ -68,8 +68,7 @@ internal sealed partial class GeometryFormatConvertJobExecutor : IProcessExecuto
             // HandleSRID accepts both plain WKB and PostGIS EWKB. A plain WKB input
             // leaves SRID 0, which the encodings below report as "no SRID" rather
             // than inventing a default.
-            var reader = new WKBReader { HandleSRID = true };
-            geometry = reader.Read(inputs.WkbBytes);
+            geometry = GeometryExecutorSupport.ReadBoundedWkb(inputs.WkbBytes);
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
         {

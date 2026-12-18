@@ -4,6 +4,7 @@
 using Honua.Core.Configuration;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
@@ -23,27 +24,25 @@ internal sealed class LimitsEnforcementMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // 1. Apply request body size limits early (covers chunked uploads)
-        var hasBody = HasRequestBody(context);
+        // 1. Apply request body size limits early across every HTTP method (covers chunked uploads and GET/DELETE bodies)
         var maxPayloadSize = ResolveMaxPayloadSize(context);
-        if (hasBody)
-        {
-            ApplyRequestBodyLimit(context, maxPayloadSize);
-        }
+        ApplyRequestBodyLimit(context, maxPayloadSize);
 
         // 2. Validate request payload size early when Content-Length is present
-        if (hasBody && !ValidatePayloadSize(context, maxPayloadSize))
+        if (!ValidatePayloadSize(context, maxPayloadSize))
         {
             await OversizedPayloadRejection.WriteAsync(context, maxPayloadSize);
             return;
         }
 
-        // 3. Set up request timeout cancellation token
+        // 3. Set up request timeout cancellation token and link it into RequestAborted so pre-auth reads honor it
         using var timeoutCts = new CancellationTokenSource(_limits.Connections.RequestTimeout);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, timeoutCts.Token);
+        var originalRequestAborted = context.RequestAborted;
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(originalRequestAborted, timeoutCts.Token);
 
-        // Make the timeout token available to downstream handlers
+        // Make the timeout token available to downstream handlers and body readers
         context.Items["LimitsTimeoutToken"] = linkedCts.Token;
+        context.RequestAborted = linkedCts.Token;
 
         // 4. Log request processing start with limits context
         var requestPath = context.Request.Path.Value ?? string.Empty;
@@ -73,7 +72,7 @@ internal sealed class LimitsEnforcementMiddleware(
             await WriteErrorResponseAsync(context, 408, "Request timeout",
                 $"Request exceeded maximum allowed time of {_limits.Connections.RequestTimeout.TotalSeconds} seconds");
         }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        catch (OperationCanceledException) when (originalRequestAborted.IsCancellationRequested)
         {
             // Client disconnected; no response to write.
         }
@@ -83,11 +82,13 @@ internal sealed class LimitsEnforcementMiddleware(
             InfrastructureLog.RequestProcessingError(_logger, requestPath, ex.GetType().Name, ex.Message, ex);
             throw;
         }
-        // linkedCts/timeoutCts are already disposed by their 'using' declarations above at method
-        // exit; no manual disposal is needed here.
+        finally
+        {
+            context.RequestAborted = originalRequestAborted;
+        }
     }
 
-    private static bool HasRequestBody(HttpContext context)
+    internal static bool HasRequestBody(HttpContext context)
     {
         string method = context.Request.Method;
         return string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) ||
@@ -120,6 +121,11 @@ internal sealed class LimitsEnforcementMiddleware(
 
     private long ResolveMaxPayloadSize(HttpContext context)
     {
+        if (!HasRequestBody(context))
+        {
+            return ResolveReadOnlyCeiling(_limits);
+        }
+
         // Implicit routing has already run, so a missing endpoint is a path that
         // only looks like an import (for example /x/admin/import/upload). Those
         // requests stay on the edit ceiling instead of the 500 MB import grant.
@@ -155,18 +161,18 @@ internal sealed class LimitsEnforcementMiddleware(
         => Math.Min(limits.Query.MaxReadOnlyPayloadSize, limits.Edits.MaxPayloadSize);
 
     internal static bool IsAnonymousNonEditEndpoint(HttpContext context, Endpoint endpoint)
-        => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null
-           && !HasCallerCredential(context)
-           && !IsEditOrUploadPath(context.Request.Path.Value);
+        => IsAnonymousAccessibleEndpoint(endpoint)
+           && context.User?.Identity?.IsAuthenticated != true
+           && !IsEditOrUploadEndpoint(context.Request.Path.Value, endpoint);
 
-    // Pre-auth limits run before UseAuthentication(); callers presenting a credential header
-    // keep the edit ceiling until authentication runs and AnonymousImportPayloadClampMiddleware
-    // re-clamps any unauthenticated request back to the read-only ceiling.
-    internal static bool HasCallerCredential(HttpContext context)
-        => context.User?.Identity?.IsAuthenticated == true
-           || context.Request.Headers.ContainsKey("Authorization")
-           || context.Request.Headers.ContainsKey("X-API-Key")
-           || context.Request.Headers.ContainsKey("X-Esri-Authorization");
+    internal static bool IsAnonymousAccessibleEndpoint(Endpoint endpoint)
+        => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null
+           || endpoint.Metadata.GetMetadata<IAuthorizeData>() is null;
+
+    internal static bool IsEditOrUploadEndpoint(string? path, Endpoint endpoint)
+        => endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null
+           || endpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>() is not null
+           || IsEditOrUploadPath(path);
 
     internal static bool IsEditOrUploadPath(string? path)
     {
@@ -240,20 +246,27 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (context.User?.Identity?.IsAuthenticated == true
-            || ResolveClampedCeiling(context) is not { } ceiling)
+        if (context.User?.Identity?.IsAuthenticated == true)
         {
             await _next(context).ConfigureAwait(false);
             return;
         }
 
+        var resolution = ResolveClampedCeiling(context);
+        if (resolution is null)
+        {
+            await _next(context).ConfigureAwait(false);
+            return;
+        }
+
+        var (ceiling, rejectImmediately) = resolution.Value;
         var feature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
         if (feature is { IsReadOnly: false })
         {
             feature.MaxRequestBodySize = ceiling;
         }
 
-        if (context.Request.ContentLength is long contentLength && contentLength > ceiling)
+        if (rejectImmediately && context.Request.ContentLength is long contentLength && contentLength > ceiling)
         {
             await OversizedPayloadRejection.WriteAsync(context, ceiling).ConfigureAwait(false);
             return;
@@ -262,27 +275,39 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
         await _next(context).ConfigureAwait(false);
     }
 
-    private long? ResolveClampedCeiling(HttpContext context)
+    private (long Ceiling, bool RejectImmediately)? ResolveClampedCeiling(HttpContext context)
     {
         var classified = ImportPayloadSize.Resolve(context.Request.Path.Value, _limits);
         if (IsImportScale(classified))
         {
-            return _limits.Edits.MaxPayloadSize;
+            return (_limits.Edits.MaxPayloadSize, true);
         }
 
-        return ShouldClampAnonymousNonEditBody(context)
-            ? LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(_limits)
-            : null;
+        if (ShouldClampAnonymousNonEditBody(context))
+        {
+            return (LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(_limits), true);
+        }
+
+        if (IsAuthorizationProtectedEndpoint(context))
+        {
+            // Keep body reading clamped without preempting the 401 challenge from UseAuthorization().
+            return (LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(_limits), false);
+        }
+
+        return null;
     }
 
     private static bool ShouldClampAnonymousNonEditBody(HttpContext context)
-        => (HttpMethods.IsPost(context.Request.Method)
-            || HttpMethods.IsPut(context.Request.Method)
-            || HttpMethods.IsPatch(context.Request.Method))
-           && context.GetEndpoint() is { } endpoint
-           && (endpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>() is not null
-               || (endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null
+        => context.GetEndpoint() is { } endpoint
+           && (!LimitsEnforcementMiddleware.HasRequestBody(context)
+               || endpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>() is not null
+               || (LimitsEnforcementMiddleware.IsAnonymousAccessibleEndpoint(endpoint)
                    && !LimitsEnforcementMiddleware.IsEditOrUploadPath(context.Request.Path.Value)));
+
+    private static bool IsAuthorizationProtectedEndpoint(HttpContext context)
+        => context.GetEndpoint() is { } endpoint
+           && endpoint.Metadata.GetMetadata<IAuthorizeData>() is not null
+           && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null;
 
     private bool IsImportScale(long classified)
         => classified > _limits.Edits.MaxPayloadSize

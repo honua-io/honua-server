@@ -30,28 +30,34 @@ public static class RemoteXmlDocumentParser
             IgnoreWhitespace = (loadOptions & LoadOptions.PreserveWhitespace) == 0,
         };
 
-        EnsureElementDepthWithinLimit(xml, settings, DefaultMaxElementDepth);
-
         using var stringReader = new StringReader(xml);
         // codeql[cs/xml/missing-validation]: DTDs are ignored, so no entity is declared or expanded,
-        // XmlResolver is null, and element depth and document size are bounded before loading.
-        using var xmlReader = XmlReader.Create(stringReader, settings);
-        return XDocument.Load(xmlReader, loadOptions);
+        // XmlResolver is null, and element depth, count, namespace declarations, and document size are bounded.
+        using var innerReader = XmlReader.Create(stringReader, settings);
+        using var boundedReader = new BoundedDepthXmlReader(innerReader, DefaultMaxElementDepth);
+        return XDocument.Load(boundedReader, loadOptions);
     }
 
     public static XDocument ParseProhibitingDtd(string xml, LoadOptions loadOptions = LoadOptions.None)
+        => ParseProhibitingDtd(xml, loadOptions, DefaultMaxCharactersInDocument);
+
+    public static XDocument ParseProhibitingDtd(
+        string xml,
+        LoadOptions loadOptions,
+        long maxCharactersInDocument)
     {
         ArgumentNullException.ThrowIfNull(xml);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCharactersInDocument, 1);
 
-        var settings = CreateProhibitingDtdSettings();
-        EnsureElementDepthWithinLimit(xml, settings, DefaultMaxElementDepth);
+        var settings = CreateProhibitingDtdSettings(maxCharactersInDocument);
 
         using var stringReader = new StringReader(xml);
         // codeql[cs/xml/missing-validation]: DtdProcessing is Prohibit, XmlResolver is null,
-        // MaxCharactersFromEntities is 0, and element depth and document size are bounded before loading.
+        // MaxCharactersFromEntities is 0, and element depth, count, namespace declarations, and document size are bounded.
         // codeql[cs/xml/insecure-dtd-handling]: DTD processing is prohibited.
-        using var xmlReader = XmlReader.Create(stringReader, settings);
-        return XDocument.Load(xmlReader, loadOptions);
+        using var innerReader = XmlReader.Create(stringReader, settings);
+        using var boundedReader = new BoundedDepthXmlReader(innerReader, DefaultMaxElementDepth);
+        return XDocument.Load(boundedReader, loadOptions);
     }
 
     public static bool ExceedsElementDepthLimit(string xml, int maxDepth)
@@ -61,7 +67,7 @@ public static class RemoteXmlDocumentParser
 
         try
         {
-            return ContainsElementAtOrAboveDepth(xml, CreateProhibitingDtdSettings(), maxDepth);
+            return ContainsElementAtOrAboveDepth(xml, CreateProhibitingDtdSettings(DefaultMaxCharactersInDocument), maxDepth);
         }
         catch (XmlException)
         {
@@ -69,13 +75,13 @@ public static class RemoteXmlDocumentParser
         }
     }
 
-    private static XmlReaderSettings CreateProhibitingDtdSettings()
+    private static XmlReaderSettings CreateProhibitingDtdSettings(long maxCharactersInDocument)
         => new()
         {
             DtdProcessing = DtdProcessing.Prohibit,
             XmlResolver = null,
             MaxCharactersFromEntities = 0,
-            MaxCharactersInDocument = DefaultMaxCharactersInDocument,
+            MaxCharactersInDocument = maxCharactersInDocument,
         };
 
     private static bool ContainsElementAtOrAboveDepth(string xml, XmlReaderSettings settings, int maxDepth)

@@ -156,6 +156,95 @@ public sealed class Wps20ExceptionMappingTests
         (await ReadBodyAsync(context)).Should().Contain("Capabilities");
     }
 
+    [UnitTest]
+    public async Task PostXml_ExcessiveNamespaceDeclarations_Returns400()
+    {
+        var nsCount = BoundedDepthXmlReader.DefaultMaxNamespaceDeclarations + 20;
+        var declarations = string.Concat(Enumerable.Range(0, nsCount).Select(i => $" xmlns:n{i}=\"urn:test:{i}\""));
+        var xml = $"<wps:Execute xmlns:wps=\"http://www.opengis.net/wps/2.0\" xmlns:ows=\"http://www.opengis.net/ows/2.0\"{declarations} service=\"WPS\" version=\"2.0.0\" response=\"document\" mode=\"sync\">" +
+                  "<ows:Identifier>echo</ows:Identifier><wps:Input id=\"complexInput\"><wps:Data><a/><b/></wps:Data></wps:Input></wps:Execute>";
+
+        var context = await DispatchPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
+    public async Task PostXml_ManyChildElementsUnderAncestorNamespaces_DoesNotExpandQuadraticNamespaces()
+    {
+        var declarations = string.Concat(Enumerable.Range(0, 120).Select(i => $" xmlns:n{i}=\"urn:decoy:{i}\""));
+        var children = string.Concat(Enumerable.Repeat("<x/>", 2_000));
+        var xml = $"<wps:Execute xmlns:wps=\"http://www.opengis.net/wps/2.0\" xmlns:ows=\"http://www.opengis.net/ows/2.0\"{declarations} service=\"WPS\" version=\"2.0.0\" response=\"document\" mode=\"sync\">" +
+                  $"<ows:Identifier>source.postgis</ows:Identifier><wps:Input id=\"complexInput\"><wps:Data>{children}</wps:Data></wps:Input></wps:Execute>";
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var context = await DispatchPostXmlAsync(xml);
+        watch.Stop();
+
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+        context.Response.StatusCode.Should().Be(StatusCodes.Status404NotFound);
+    }
+
+    [UnitTest]
+    public async Task WfsPostXml_ExceedingOneMegabyteLimit_Returns413()
+    {
+        var padding = new string('a', (int)Honua.Protocols.Ogc.Classic.Wfs20.Wfs20DispatcherEndpoint.MaxXmlRequestBodyBytes + 1);
+        var xml = $"<wfs:GetCapabilities xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" service=\"WFS\"><!--{padding}--></wfs:GetCapabilities>";
+        var bytes = Encoding.UTF8.GetBytes(xml);
+
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .Configure<Honua.Core.Configuration.LimitsOptions>(_ => { })
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/wfs";
+        context.Request.ContentType = "application/xml";
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentLength = bytes.Length;
+        context.Response.Body = new MemoryStream();
+
+        var result = await Honua.Protocols.Ogc.Classic.Wfs20.Wfs20DispatcherEndpoint.HandleWfsRequest(
+            context,
+            null!,
+            NullLogger<Honua.Protocols.Ogc.Classic.Wfs20.Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    [UnitTest]
+    public async Task WfsPostXml_ExcessiveNamespaceDeclarations_Returns400()
+    {
+        var nsCount = BoundedDepthXmlReader.DefaultMaxNamespaceDeclarations + 20;
+        var declarations = string.Concat(Enumerable.Range(0, nsCount).Select(i => $" xmlns:n{i}=\"urn:test:{i}\""));
+        var xml = $"<wfs:GetFeature xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" xmlns:fes=\"http://www.opengis.net/fes/2.0\"{declarations} service=\"WFS\" version=\"2.0.0\">" +
+                  "<wfs:Query typeNames=\"test\"><fes:Filter/></wfs:Query></wfs:GetFeature>";
+        var bytes = Encoding.UTF8.GetBytes(xml);
+
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .Configure<Honua.Core.Configuration.LimitsOptions>(_ => { })
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/wfs";
+        context.Request.ContentType = "application/xml";
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentLength = bytes.Length;
+        context.Response.Body = new MemoryStream();
+
+        var result = await Honua.Protocols.Ogc.Classic.Wfs20.Wfs20DispatcherEndpoint.HandleWfsRequest(
+            context,
+            null!,
+            NullLogger<Honua.Protocols.Ogc.Classic.Wfs20.Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
     private static Task<DefaultHttpContext> DispatchPostXmlAsync(string xml)
         => DispatchPostXmlBytesAsync(Encoding.UTF8.GetBytes(xml));
 

@@ -863,7 +863,7 @@ internal static partial class Wps20Endpoint
         if (data is not null)
         {
             var value = data.HasElements
-                ? string.Concat(data.Nodes().Select(node => node.ToString(SaveOptions.DisableFormatting)))
+                ? SerializeXmlDataValue(data)
                 : data.Value;
             var kind = !data.HasElements && !string.Equals(name, "complexInput", StringComparison.OrdinalIgnoreCase) && !string.Equals(name, "boundingBoxInput", StringComparison.OrdinalIgnoreCase)
                 ? EchoValueKind.Literal
@@ -873,6 +873,18 @@ internal static partial class Wps20Endpoint
             return;
         }
         throw new WpsRequestException("InvalidParameterValue", "Each input requires data or a reference.", name ?? "input");
+    }
+
+    private static string SerializeXmlDataValue(XElement data)
+    {
+        try
+        {
+            return BoundedXmlElementSerializer.SerializeInnerNodes(data, MaxInputCharacters);
+        }
+        catch (InvalidOperationException)
+        {
+            throw new WpsRequestException("InvalidParameterValue", "Each input requires a bounded identifier and literal value.", "input");
+        }
     }
 
     private static XElement ValidateEchoBoundingBox(XElement data)

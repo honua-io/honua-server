@@ -21,7 +21,7 @@ public static class BoundedGeometryNestingGuard
             depth = UpdateParenDepth(depth, ch, description);
             if (depth < 0)
             {
-                return;
+                throw new ArgumentException($"{description} has unbalanced parentheses.");
             }
         }
     }
@@ -36,10 +36,20 @@ public static class BoundedGeometryNestingGuard
         }
 
         var scanner = new WkbNestingScanner(wkb);
-        if (scanner.ExceedsMaxDepth(MaxWkbNestingDepth))
+        var failure = scanner.Scan(MaxWkbNestingDepth);
+        switch (failure)
         {
-            throw new ArgumentException(
-                $"{description} exceeds the maximum nesting depth of {MaxWkbNestingDepth}.");
+            case WkbScanFailure.None:
+                return;
+            case WkbScanFailure.DepthExceeded:
+                throw new ArgumentException(
+                    $"{description} exceeds the maximum nesting depth of {MaxWkbNestingDepth}.");
+            case WkbScanFailure.InvalidByteOrder:
+                throw new ArgumentException($"{description} contains an invalid WKB byte order.");
+            case WkbScanFailure.UnsupportedType:
+                throw new ArgumentException($"{description} contains an unsupported WKB geometry type.");
+            default:
+                throw new ArgumentException($"{description} contains malformed WKB data.");
         }
     }
 
@@ -66,6 +76,15 @@ public static class BoundedGeometryNestingGuard
         LittleEndian = 1,
     }
 
+    private enum WkbScanFailure : byte
+    {
+        None = 0,
+        DepthExceeded = 1,
+        InvalidByteOrder = 2,
+        UnsupportedType = 3,
+        Malformed = 4,
+    }
+
     private ref struct WkbNestingScanner(ReadOnlySpan<byte> wkb)
     {
         private const uint EwkbZFlag = 0x80000000u;
@@ -75,23 +94,23 @@ public static class BoundedGeometryNestingGuard
 
         private readonly ReadOnlySpan<byte> _wkb = wkb;
         private int _offset;
-        private bool _depthExceeded;
+        private WkbScanFailure _failure;
 
-        public bool ExceedsMaxDepth(int maxDepth)
+        public WkbScanFailure Scan(int maxDepth)
         {
-            ScanGeometry(depth: 0, maxDepth);
-            return _depthExceeded;
+            _ = ScanGeometry(expectedType: null, depth: 0, maxDepth);
+            return _failure;
         }
 
-        private bool ScanGeometry(int depth, int maxDepth)
+        private bool ScanGeometry(uint? expectedType, int depth, int maxDepth)
         {
             if (depth > maxDepth)
             {
-                _depthExceeded = true;
+                _failure = WkbScanFailure.DepthExceeded;
                 return false;
             }
 
-            if (ReadHeader() is not { } header)
+            if (ReadHeader(expectedType) is not { } header)
             {
                 return false;
             }
@@ -101,21 +120,23 @@ public static class BoundedGeometryNestingGuard
                 1 => SkipBytes(header.OrdinateCount * sizeof(double)),
                 2 => SkipCoordinateSequence(header.OrdinateCount, header.ByteOrder),
                 3 => SkipPolygon(header),
-                4 or 5 or 6 or 7 => ScanCollection(header.ByteOrder, depth, maxDepth),
-                _ => false
+                4 or 5 or 6 or 7 => ScanCollection(header, depth, maxDepth),
+                _ => Fail(WkbScanFailure.UnsupportedType)
             };
         }
 
-        private WkbHeader? ReadHeader()
+        private WkbHeader? ReadHeader(uint? expectedType)
         {
             if (_offset >= _wkb.Length)
             {
+                _failure = WkbScanFailure.Malformed;
                 return null;
             }
 
             var rawByteOrder = _wkb[_offset++];
             if (rawByteOrder is not (0 or 1))
             {
+                _failure = WkbScanFailure.InvalidByteOrder;
                 return null;
             }
 
@@ -123,6 +144,18 @@ public static class BoundedGeometryNestingGuard
             var rawType = ReadUInt32(byteOrder);
             if (!rawType.HasValue)
             {
+                _failure = WkbScanFailure.Malformed;
+                return null;
+            }
+
+            var typeWithoutFlags = rawType.Value & ~EwkbFlagMask;
+            var isoDimension = typeWithoutFlags / 1000;
+            var baseType = typeWithoutFlags % 1000;
+            if (isoDimension > 3
+                || baseType is < 1 or > 7
+                || (expectedType.HasValue && baseType != expectedType.Value))
+            {
+                _failure = WkbScanFailure.UnsupportedType;
                 return null;
             }
 
@@ -131,15 +164,12 @@ public static class BoundedGeometryNestingGuard
                 return null;
             }
 
-            var header = BuildHeader(rawType.Value, byteOrder);
-            return header.BaseType is >= 1 and <= 7 ? header : null;
+            return BuildHeader(rawType.Value, baseType, byteOrder);
         }
 
-        private static WkbHeader BuildHeader(uint rawType, WkbByteOrder byteOrder)
+        private static WkbHeader BuildHeader(uint rawType, uint baseType, WkbByteOrder byteOrder)
         {
-            var typeWithoutFlags = rawType & ~EwkbFlagMask;
-            var isoDimension = typeWithoutFlags / 1000;
-            var baseType = typeWithoutFlags % 1000;
+            var isoDimension = (rawType & ~EwkbFlagMask) / 1000;
             var hasZ = (rawType & EwkbZFlag) != 0 || isoDimension is 1 or 3;
             var hasM = (rawType & EwkbMFlag) != 0 || isoDimension is 2 or 3;
             var ordinateCount = 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0);
@@ -151,7 +181,7 @@ public static class BoundedGeometryNestingGuard
             var ringCount = ReadUInt32(header.ByteOrder);
             if (!ringCount.HasValue || ringCount.Value > (uint)((_wkb.Length - _offset) / sizeof(uint)))
             {
-                return false;
+                return Fail(WkbScanFailure.Malformed);
             }
 
             for (uint ring = 0; ring < ringCount.Value; ring++)
@@ -165,17 +195,18 @@ public static class BoundedGeometryNestingGuard
             return true;
         }
 
-        private bool ScanCollection(WkbByteOrder byteOrder, int depth, int maxDepth)
+        private bool ScanCollection(WkbHeader header, int depth, int maxDepth)
         {
-            var count = ReadUInt32(byteOrder);
+            var count = ReadUInt32(header.ByteOrder);
             if (!count.HasValue || count.Value > (uint)((_wkb.Length - _offset) / 5))
             {
-                return false;
+                return Fail(WkbScanFailure.Malformed);
             }
 
+            uint? childExpected = header.BaseType == 7 ? null : header.BaseType - 3;
             for (uint i = 0; i < count.Value; i++)
             {
-                if (!ScanGeometry(depth + 1, maxDepth))
+                if (!ScanGeometry(childExpected, depth + 1, maxDepth))
                 {
                     return false;
                 }
@@ -189,13 +220,13 @@ public static class BoundedGeometryNestingGuard
             var pointCount = ReadUInt32(byteOrder);
             if (!pointCount.HasValue)
             {
-                return false;
+                return Fail(WkbScanFailure.Malformed);
             }
 
             var byteCount = (ulong)pointCount.Value * (ulong)ordinateCount * sizeof(double);
             if (byteCount > (ulong)(_wkb.Length - _offset))
             {
-                return false;
+                return Fail(WkbScanFailure.Malformed);
             }
 
             _offset += (int)byteCount;
@@ -206,11 +237,17 @@ public static class BoundedGeometryNestingGuard
         {
             if (count < 0 || _wkb.Length - _offset < count)
             {
-                return false;
+                return Fail(WkbScanFailure.Malformed);
             }
 
             _offset += count;
             return true;
+        }
+
+        private bool Fail(WkbScanFailure failure)
+        {
+            _failure = failure;
+            return false;
         }
 
         private uint? ReadUInt32(WkbByteOrder byteOrder)

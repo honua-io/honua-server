@@ -1063,8 +1063,21 @@ internal sealed partial class Wfs20Handler
         {
             document = SecureXmlDocumentParser.Parse(filter, LoadOptions.PreserveWhitespace);
         }
-        catch (XmlException)
+        catch (XmlException ex)
         {
+            if (ex.Message.Contains("nesting depth", StringComparison.Ordinal))
+            {
+                throw Fes20ParseException.Reportable(
+                    $"Filter exceeds the maximum XML nesting depth of {MaxLegacyFilterElementDepth} elements.", ex);
+            }
+
+            if (ex.Message.Contains("element count", StringComparison.Ordinal)
+                || ex.Message.Contains("namespace declaration", StringComparison.Ordinal))
+            {
+                throw Fes20ParseException.Reportable(
+                    "Filter exceeds the maximum geometry complexity and XML element limits.", ex);
+            }
+
             return filter;
         }
 
