@@ -30,7 +30,7 @@ public sealed class WithheldFieldStyleDocumentTests(WithheldFieldStyleDocumentFi
     [IntegrationTest]
     [Protocol(TestProtocols.OgcApiStyles)]
     [Operation(Operations.GetMetadata)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task MapLibreStyle_OmitsLayersAndPaintThatReadAMaskedField()
     {
         var body = await GetOkAsync($"/api/styles/{Uri.EscapeDataString(fixture.PublicationId)}.json");

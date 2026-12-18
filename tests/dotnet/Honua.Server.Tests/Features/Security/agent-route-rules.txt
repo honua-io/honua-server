@@ -33,8 +33,8 @@ POST /api/v{version:apiVersion}/admin/import/scan | Reads a source service and c
 POST /api/v{version:apiVersion}/admin/metadata/environment-bindings/query | Changes nothing.
 POST /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/sync-schema | Its own agent rule decides (AgentApprovalFilter.LayerState).
 POST /api/v{version:apiVersion}/admin/metadata/prevalidate | Changes nothing.
-POST /api/v{version:apiVersion}/admin/packages/preview | Changes nothing.
-POST /api/v{version:apiVersion}/admin/packages/validate | Changes nothing.
+POST /api/v{version:apiVersion}/admin/reviews/preview | Changes nothing.
+POST /api/v{version:apiVersion}/admin/reviews/validate | Changes nothing.
 POST /api/v{version:apiVersion}/admin/rls-policies/ | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 POST /api/v{version:apiVersion}/admin/roles/ | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 POST /api/v{version:apiVersion}/admin/scenes/ | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
@@ -44,8 +44,8 @@ POST /api/v{version:apiVersion}/admin/scenes/ingest/citygml | Its own agent rule
 POST /api/v{version:apiVersion}/admin/scenes/ingest/model | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 POST /api/v{version:apiVersion}/admin/scenes/ingest/pointcloud | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 POST /api/v{version:apiVersion}/admin/security/client-certificates/validate | Changes nothing.
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions/{contentVersion:int}/estimate | Changes nothing.
-POST /api/v{version:apiVersion}/analysis/content/items/{itemId}/versions/{contentVersion:int}/preview | Changes nothing.
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions/{contentVersion:int}/estimate | Changes nothing.
+POST /api/v{version:apiVersion}/analysis/content/definitions/{definitionId}/versions/{contentVersion:int}/preview | Changes nothing.
 POST /api/v{version:apiVersion}/console/access/{environmentId}/roles | Its own agent rule decides (AgentApprovalFilter.AccessGrants).
 POST /api/v{version:apiVersion}/console/actions/check | Evaluates permissions and changes nothing.
 POST /api/v{version:apiVersion}/console/content/ | Its own agent rule decides (AgentApprovalFilter.ContentVisibility).

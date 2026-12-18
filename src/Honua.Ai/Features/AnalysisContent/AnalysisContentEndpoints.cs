@@ -25,45 +25,45 @@ internal static partial class AnalysisContentEndpoints
             .RequireAdminAuthorization()
             .RequirePlatformAdminAuthorization();
 
-        _ = content.MapPost("/items", HandleCreateItemAsync)
+        _ = content.MapPost("/definitions", HandleCreateItemAsync)
             .WithName("CreateAnalysisContentItem")
-            .WithSummary("Create a saved-query or analysis-package content item.");
+            .WithSummary("Create a saved-query or analysis-package content definition.");
 
-        _ = content.MapGet("/items", HandleListItemsAsync)
+        _ = content.MapGet("/definitions", HandleListItemsAsync)
             .WithName("ListAnalysisContentItems")
-            .WithSummary("List analysis content items in a stable, paged, filterable order.");
+            .WithSummary("List analysis content definitions in a stable, paged, filterable order.");
 
-        _ = content.MapGet("/items/{itemId}", HandleGetItemAsync)
+        _ = content.MapGet("/definitions/{definitionId}", HandleGetItemAsync)
             .WithName("GetAnalysisContentItem")
-            .WithSummary("Open an analysis content item at its latest version.");
+            .WithSummary("Open an analysis content definition at its latest version.");
 
-        _ = content.MapGet("/items/{itemId}/versions/latest", HandleGetLatestVersionAsync)
+        _ = content.MapGet("/definitions/{definitionId}/versions/latest", HandleGetLatestVersionAsync)
             .WithName("GetLatestAnalysisContentVersion")
             .WithSummary("Open the latest immutable analysis content version.");
 
-        _ = content.MapGet("/items/{itemId}/versions/{contentVersion:int}", HandleGetVersionAsync)
+        _ = content.MapGet("/definitions/{definitionId}/versions/{contentVersion:int}", HandleGetVersionAsync)
             .WithName("GetAnalysisContentVersion")
             .WithSummary("Open an explicit immutable analysis content version.");
 
-        _ = content.MapPost("/items/{itemId}/versions", HandleCreateVersionAsync)
+        _ = content.MapPost("/definitions/{definitionId}/versions", HandleCreateVersionAsync)
             .WithName("CreateAnalysisContentVersion")
             .WithSummary("Create a new immutable analysis content version.");
 
-        _ = content.MapPost("/items/{itemId}/versions/{contentVersion:int}/estimate", HandleEstimateAsync)
+        _ = content.MapPost("/definitions/{definitionId}/versions/{contentVersion:int}/estimate", HandleEstimateAsync)
             .WithName("EstimateAnalysisPackageVersion")
             .WithSummary("Compute a server-side runtime and cost estimate for an analysis-package version.")
             .WithRouteAgentRule("Changes nothing.");
 
-        _ = content.MapPost("/items/{itemId}/versions/{contentVersion:int}/preview", HandlePreviewAsync)
+        _ = content.MapPost("/definitions/{definitionId}/versions/{contentVersion:int}/preview", HandlePreviewAsync)
             .WithName("PreviewSavedQueryVersion")
             .WithSummary("Preview a saved-query version through the canonical feature-query pipeline.")
             .WithRouteAgentRule("Changes nothing.");
 
-        _ = content.MapPost("/items/{itemId}/versions/{contentVersion:int}/runs", HandleRunAsync)
+        _ = content.MapPost("/definitions/{definitionId}/versions/{contentVersion:int}/runs", HandleRunAsync)
             .WithName("RunAnalysisPackageVersion")
             .WithSummary("Submit an analysis-package version to the canonical geoprocessing runtime.");
 
-        _ = content.MapPost("/items/{itemId}/versions/{contentVersion:int}/reruns", HandleRerunAsync)
+        _ = content.MapPost("/definitions/{definitionId}/versions/{contentVersion:int}/reruns", HandleRerunAsync)
             .WithName("RerunAnalysisPackageVersion")
             .WithSummary("Rerun an analysis-package version with provenance links.");
 
@@ -134,13 +134,13 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static async Task<IResult> HandleGetItemAsync(
-        string itemId,
+        string definitionId,
         [FromServices] AnalysisContentService service,
         HttpContext context)
     {
         try
         {
-            var result = await service.GetItemAsync(itemId, context.RequestAborted).ConfigureAwait(false);
+            var result = await service.GetItemAsync(definitionId, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToItemResponse(result), AnalysisContentApiJsonContext.Default.AnalysisContentItemResponse);
         }
         catch (Exception ex) when (TryMapException(ex, context, out var problem))
@@ -214,7 +214,7 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static async Task<IResult> HandleEstimateAsync(
-        string itemId,
+        string definitionId,
         int contentVersion,
         [FromServices] AnalysisContentService service,
         HttpContext context)
@@ -222,7 +222,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.EstimateVersionAsync(
-                new AnalysisContentVersionAccess(itemId, contentVersion, context.User),
+                new AnalysisContentVersionAccess(definitionId, contentVersion, context.User),
                 context.RequestAborted).ConfigureAwait(false);
 
             return Results.Json(
@@ -250,20 +250,20 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static Task<IResult> HandleGetLatestVersionAsync(
-        string itemId,
+        string definitionId,
         [FromServices] AnalysisContentService service,
         HttpContext context)
-        => HandleGetVersionCoreAsync(itemId, null, service, context);
+        => HandleGetVersionCoreAsync(definitionId, null, service, context);
 
     private static Task<IResult> HandleGetVersionAsync(
-        string itemId,
+        string definitionId,
         int contentVersion,
         [FromServices] AnalysisContentService service,
         HttpContext context)
-        => HandleGetVersionCoreAsync(itemId, contentVersion, service, context);
+        => HandleGetVersionCoreAsync(definitionId, contentVersion, service, context);
 
     private static async Task<IResult> HandleGetVersionCoreAsync(
-        string itemId,
+        string definitionId,
         int? contentVersion,
         AnalysisContentService service,
         HttpContext context)
@@ -271,7 +271,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.GetVersionAsync(
-                itemId,
+                definitionId,
                 contentVersion,
                 context.RequestAborted).ConfigureAwait(false);
             return Results.Json(
@@ -293,7 +293,7 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static async Task<IResult> HandleCreateVersionAsync(
-        string itemId,
+        string definitionId,
         CreateAnalysisContentVersionRequest request,
         [FromServices] AnalysisContentService service,
         HttpContext context)
@@ -301,7 +301,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.AddVersionAsync(
-                itemId,
+                definitionId,
                 new CreateAnalysisContentVersionCommand(
                     request.SavedQuery,
                     request.AnalysisPackage,
@@ -331,7 +331,7 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static async Task<IResult> HandlePreviewAsync(
-        string itemId,
+        string definitionId,
         int contentVersion,
         PreviewSavedQueryRequest request,
         [FromServices] AnalysisContentService service,
@@ -340,7 +340,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.PreviewSavedQueryAsync(
-                new AnalysisContentVersionAccess(itemId, contentVersion, context.User),
+                new AnalysisContentVersionAccess(definitionId, contentVersion, context.User),
                 request.Limit,
                 context.RequestAborted).ConfigureAwait(false);
             return Results.Json(result, AnalysisContentApiJsonContext.Default.SavedQueryPreviewResult);
@@ -360,7 +360,7 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static async Task<IResult> HandleRunAsync(
-        string itemId,
+        string definitionId,
         int contentVersion,
         RunAnalysisContentVersionRequest request,
         [FromServices] AnalysisContentService service,
@@ -369,7 +369,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.SubmitAnalysisPackageAsync(
-                itemId,
+                definitionId,
                 contentVersion,
                 new RunAnalysisContentVersionCommand(request.IdempotencyKey, request.Parameters),
                 context.User,
@@ -391,7 +391,7 @@ internal static partial class AnalysisContentEndpoints
     }
 
     private static async Task<IResult> HandleRerunAsync(
-        string itemId,
+        string definitionId,
         int contentVersion,
         RerunAnalysisContentVersionRequest request,
         [FromServices] AnalysisContentService service,
@@ -400,7 +400,7 @@ internal static partial class AnalysisContentEndpoints
         try
         {
             var result = await service.RerunAnalysisPackageAsync(
-                itemId,
+                definitionId,
                 contentVersion,
                 new RerunAnalysisContentVersionCommand(
                     request.IdempotencyKey,

@@ -180,7 +180,7 @@ public sealed class SavedLayerPresentationRenderingTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{layerId}/drawing-info")]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task SavedDrawingInfo_IsServedByTheCollectionStyleLink()
     {
         (await CollectionStyleDocumentsAsync()).Should().NotContain(style => RedColor.IsMatch(style), "the default symbol is not red");

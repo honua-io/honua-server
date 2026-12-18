@@ -127,7 +127,7 @@ accurate `/conformance` declaration:
   When the official OGC Styles ETS becomes available it will be wired in like the
   other suites and reflected here (issue #1417 item 3). The canonical `styleId`
   surface serves named styles independently of a Layer. The public Layer style
-  route `/api/styles/{publicationId}.json` uses the exact graph Layer ID; global
+  route `/api/styles/{layerId}.json` uses the exact graph Layer ID; global
   admin `…/layers/{storageLayerId}/style` addresses the storage handle. Public
   storage-handle aliases are removed in rc.2.
   See [`docs/gis/style-engine-protocol-consumption.md`](guides/style/style-maps.md).

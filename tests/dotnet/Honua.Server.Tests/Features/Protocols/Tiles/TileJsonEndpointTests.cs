@@ -202,7 +202,7 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task GetStyle_ReturnsMapLibreStyle()
     {
         var response = await _fixture.Client.GetAsync($"/api/styles/{Uri.EscapeDataString(StylePublicationId)}.json");
@@ -220,7 +220,7 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetStyle_OwnedTileSource_AdvertisesTileRouteZoomRange()
     {
@@ -245,7 +245,7 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task GetStyle_PublicationId_DoesNotAdvertiseStorageAliasDeprecation()
     {
         using var response = await _fixture.Client.GetAsync($"/api/styles/{Uri.EscapeDataString(StylePublicationId)}.json");

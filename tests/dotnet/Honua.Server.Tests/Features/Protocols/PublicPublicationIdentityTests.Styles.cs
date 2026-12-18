@@ -17,7 +17,7 @@ public sealed partial class PublicPublicationIdentityTests
     [IntegrationTest]
     [Protocol(TestProtocols.OgcApiStyles)]
     [Operation(Operations.GetMetadata)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task Style_StorageRebound_KeepsPublicationUrlAndResolvesCurrentStorage()
     {
         var path = $"/api/styles/{Uri.EscapeDataString(PublicationId)}.json";
@@ -46,7 +46,7 @@ public sealed partial class PublicPublicationIdentityTests
     [InlineData(true)]
     [Protocol(TestProtocols.OgcApiStyles)]
     [Operation(Operations.Security)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task Style_PrivatePublication_ConcealsOrChallengesBeforeStyleRead(bool authenticated)
     {
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
@@ -70,7 +70,7 @@ public sealed partial class PublicPublicationIdentityTests
     [IntegrationTest]
     [Protocol(TestProtocols.OgcApiStyles)]
     [Operation(Operations.GetMetadata)]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task Style_DistinctPublications_KeepsCachedRepresentationsSeparate()
     {
         const string secondResourceId = "second-style-resource";

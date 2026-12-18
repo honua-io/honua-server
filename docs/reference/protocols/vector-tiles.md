@@ -15,7 +15,7 @@ Honua serves MVT vector tiles per layer with TileJSON metadata and a generated M
 | GET | `/tiles/{layerId}/{z}/{x}/{y}.mvt` | Vector tile for a layer (XYZ scheme, WebMercator). |
 | GET | `/tiles/{layerId}/h3/{z}/{x}/{y}.mvt` | H3 hexagon-aggregated vector tile (returns `501` when the configured feature provider does not support H3). |
 | GET | `/tiles/{layerId}/tile.json` | TileJSON 3.0 metadata for the layer. |
-| GET | `/api/styles/{publicationId}.json` | Generated MapLibre style document for the layer. |
+| GET | `/api/styles/{layerId}.json` | Generated MapLibre style document for the layer. |
 | GET, HEAD | `/api/v1/tiles/pmtiles/{*artifactId}` | Range-proxied access to a published PMTiles artifact. |
 
 OGC API Tiles offers the standards-based equivalent of the XYZ routes — see [OGC APIs](ogc-apis.md). Cached raster tiles for GeoServices clients are served at `/rest/services/{serviceId}/MapServer/tile/{z}/{y}/{x}` ([GeoServices REST](geoservices-rest.md)).

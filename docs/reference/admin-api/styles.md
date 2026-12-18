@@ -61,9 +61,9 @@ Run `POST /api/v1/admin/metadata/layers/{storageLayerId}/suggest-style` with `{}
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/styles/{publicationId}.json` | Public MapLibre style fetch; optional `?theme=default\|dark\|colorblind-safe\|print` applies a deterministic theme transform |
+| GET | `/api/styles/{layerId}.json` | Public MapLibre style fetch; optional `?theme=default\|dark\|colorblind-safe\|print` applies a deterministic theme transform |
 
-`publicationId` is the exact graph Layer ID, independent of its storage handle and Service-local index. Follow the style URL advertised by TileJSON or the OGC Features collection.
+`layerId` is the exact graph Layer ID, independent of its storage handle and Service-local index. Follow the style URL advertised by TileJSON or the OGC Features collection.
 
 The output cache varies per theme; the admin update endpoint invalidates every variant on each revision.
 

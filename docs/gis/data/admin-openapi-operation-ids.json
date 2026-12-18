@@ -2088,7 +2088,7 @@
       "operationId": "previewPackage",
       "catalogOperationId": null,
       "method": "POST",
-      "path": "/packages/preview"
+      "path": "/reviews/preview"
     },
     {
       "operationId": "promoteDeployOperation",
@@ -2856,7 +2856,7 @@
       "operationId": "validatePackage",
       "catalogOperationId": null,
       "method": "POST",
-      "path": "/packages/validate"
+      "path": "/reviews/validate"
     },
     {
       "operationId": "validateToolboxTranslation",

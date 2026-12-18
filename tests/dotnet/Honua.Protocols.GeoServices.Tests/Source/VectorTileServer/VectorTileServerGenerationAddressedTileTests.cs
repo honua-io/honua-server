@@ -37,7 +37,7 @@ public sealed class VectorTileServerGenerationAddressedTileTests : IAsyncLifetim
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
-    [Endpoint("GET /api/styles/{publicationId}.json")]
+    [Endpoint("GET /api/styles/{layerId}.json")]
     public async Task AdvertisedTileUrls_AfterAnEdit_MoveToTheNewGeneration()
     {
         var before = await AdvertisedGenerationsAsync();

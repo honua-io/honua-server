@@ -1622,8 +1622,8 @@
       "capability": "scene.catalog"
     },
     {
-      "id": "get-api-styles-publicationid-json",
-      "route": "/api/styles/{publicationId}.json",
+      "id": "get-api-styles-layerid-json",
+      "route": "/api/styles/{layerId}.json",
       "method": "GET",
       "family": "MVT \u002B TileJSON \u002B PMTiles",
       "protocol": "http-route-family",
@@ -6388,8 +6388,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items",
-      "route": "/api/v1/analysis/content/items",
+      "id": "get-api-v1-analysis-content-definitions",
+      "route": "/api/v1/analysis/content/definitions",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -6403,8 +6403,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items-itemid",
-      "route": "/api/v1/analysis/content/items/{itemId}",
+      "id": "get-api-v1-analysis-content-definitions-definitionid",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -6418,8 +6418,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items-itemid-versions-latest",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/latest",
+      "id": "get-api-v1-analysis-content-definitions-definitionid-versions-latest",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/latest",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -6433,8 +6433,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "get-api-v1-analysis-content-items-itemid-versions-contentversion",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}",
+      "id": "get-api-v1-analysis-content-definitions-definitionid-versions-contentversion",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}",
       "method": "GET",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -23135,38 +23135,6 @@
       "capability": "admin.control-plane"
     },
     {
-      "id": "post-api-v1-admin-packages-preview",
-      "route": "/api/v1/admin/packages/preview",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-admin-packages-validate",
-      "route": "/api/v1/admin/packages/validate",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
       "id": "post-api-v1-admin-performance-enhanced-resources-scan-leaks",
       "route": "/api/v1/admin/performance/enhanced/resources/scan-leaks",
       "method": "POST",
@@ -23372,6 +23340,38 @@
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_AfterBadUpdate_RestoresThePreviousPolicy",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_OfDelete_RestoresThePolicy",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_StaleOrMissingExpectedRevision_IsRefused"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "post-api-v1-admin-reviews-preview",
+      "route": "/api/v1/admin/reviews/preview",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "post-api-v1-admin-reviews-validate",
+      "route": "/api/v1/admin/reviews/validate",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval",
+        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23972,8 +23972,8 @@
       "capability": "admin.control-plane"
     },
     {
-      "id": "post-api-v1-analysis-content-items",
-      "route": "/api/v1/analysis/content/items",
+      "id": "post-api-v1-analysis-content-definitions",
+      "route": "/api/v1/analysis/content/definitions",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -23995,8 +23995,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24010,8 +24010,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-estimate",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/estimate",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-estimate",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/estimate",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24025,8 +24025,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-preview",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/preview",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-preview",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/preview",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24040,8 +24040,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-reruns",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/reruns",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-reruns",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/reruns",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",
@@ -24055,8 +24055,8 @@
       "capability": "analytics.content"
     },
     {
-      "id": "post-api-v1-analysis-content-items-itemid-versions-contentversion-runs",
-      "route": "/api/v1/analysis/content/items/{itemId}/versions/{contentVersion}/runs",
+      "id": "post-api-v1-analysis-content-definitions-definitionid-versions-contentversion-runs",
+      "route": "/api/v1/analysis/content/definitions/{definitionId}/versions/{contentVersion}/runs",
       "method": "POST",
       "family": "Analysis Content",
       "protocol": "http-route-family",

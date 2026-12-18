@@ -14,7 +14,7 @@ You'll turn a published layer into a live MapLibre map using vector tiles, TileJ
 > The browser fetches tiles without credentials, so steps 2–6 require anonymous reads to be
 > enabled on the published service. Do not proceed after a refused policy change.
 
-Every published layer is automatically served as MVT vector tiles at `/tiles/{layerId}/{z}/{x}/{y}.mvt`, described by TileJSON at `/tiles/{layerId}/tile.json`, with a ready-made MapLibre style at `/api/styles/{publicationId}.json` (the graph Layer ID) — no tile cache to build, no style to author.
+Every published layer is automatically served as MVT vector tiles at `/tiles/{layerId}/{z}/{x}/{y}.mvt`, described by TileJSON at `/tiles/{layerId}/tile.json`, with a ready-made MapLibre style at `/api/styles/{layerId}.json` (the graph Layer ID) — no tile cache to build, no style to author.
 
 ## Steps
 
@@ -110,7 +110,7 @@ Open `$HONUA_BASE_URL/tiles/$HONUA_LAYER_ID/tile.json` in a browser (`http://loc
 {"tilejson":"3.0.0","name":"hawaii-cities","scheme":"xyz",
  "tiles":["http://localhost:18080/tiles/1/{z}/{x}/{y}.mvt"],
  "minzoom":0,"maxzoom":22,"bounds":[…],"vector_layers":[{"id":"layer",…}],
- "style":"http://localhost:18080/api/styles/<publicationId>.json"}
+ "style":"http://localhost:18080/api/styles/<layerId>.json"}
 ```
 
 3. Fetch the auto-generated MapLibre style. It is a complete MapLibre v8 style document with geometry-appropriate defaults; add `?theme=dark`, `?theme=colorblind-safe`, or `?theme=print` for variants.

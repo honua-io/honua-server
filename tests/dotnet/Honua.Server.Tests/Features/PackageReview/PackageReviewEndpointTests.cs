@@ -47,7 +47,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/validate")]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
     public async Task ValidatePackage_WithMissingBinding_ReturnsCanonicalBlockedResponse()
     {
         var request = new PackageReviewRequest
@@ -69,7 +69,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
         };
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/validate", Serialize(request));
+        var response = await _client.PostAsync("/api/v1/admin/reviews/validate", Serialize(request));
 
         response.Be200Ok();
         var apiResponse = await ReadResponseAsync(response);
@@ -84,7 +84,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/preview")]
+    [Endpoint("POST /api/v1/admin/reviews/preview")]
     public async Task PreviewPackage_WithReadyPackage_ReturnsReadOnlyPreviewPlan()
     {
         var request = new PackageReviewRequest
@@ -114,7 +114,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
         };
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/preview", Serialize(request));
+        var response = await _client.PostAsync("/api/v1/admin/reviews/preview", Serialize(request));
 
         response.Be200Ok();
         var apiResponse = await ReadResponseAsync(response);
@@ -128,7 +128,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/preview")]
+    [Endpoint("POST /api/v1/admin/reviews/preview")]
     public async Task PreviewPackage_WithDuplicateAnalysisStep_ReturnsBlockedFindingWithoutPreviewPlan()
     {
         var request = CreateAnalysisPlanRequest(
@@ -153,7 +153,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
             """);
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/preview", Serialize(request));
+        var response = await _client.PostAsync("/api/v1/admin/reviews/preview", Serialize(request));
 
         response.Be200Ok();
         var apiResponse = await ReadResponseAsync(response);
@@ -167,7 +167,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
-    [Endpoint("POST /api/v1/admin/packages/validate")]
+    [Endpoint("POST /api/v1/admin/reviews/validate")]
     public async Task ValidatePackage_WithAdminDestructiveAnalysisPlan_DoesNotRequireApproval()
     {
         var request = CreateAnalysisPlanRequest(
@@ -191,7 +191,7 @@ public sealed class PackageReviewEndpointTests : IAsyncLifetime
             }
             """);
 
-        var response = await _client.PostAsync("/api/v1/admin/packages/validate", Serialize(request));
+        var response = await _client.PostAsync("/api/v1/admin/reviews/validate", Serialize(request));
 
         response.Be200Ok();
         var apiResponse = await ReadResponseAsync(response);
