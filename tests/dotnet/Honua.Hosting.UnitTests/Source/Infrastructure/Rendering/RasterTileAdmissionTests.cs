@@ -96,6 +96,19 @@ public sealed class RasterTileAdmissionTests
         gate.ActiveOperations.Should().Be(0);
     }
 
+    [UnitTest]
+    public async Task TryAcquireCombinedRenderLeaseAsync_GateResolutionFails_ReleasesPriorLeaseOnce()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<HeavyWorkAdmissionGate>(_ => throw new InvalidOperationException("Invalid gate options"))
+            .BuildServiceProvider();
+        using var prior = new CountingLease();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => AcquireExportAsync(services, prior).AsTask());
+
+        prior.DisposeCount.Should().Be(1);
+    }
+
     private static ValueTask<(RasterAdmissionLeaseScope? Lease, IResult? Error)> AcquireExportAsync(
         IServiceProvider services, IDisposable? prior = null, CancellationToken cancellationToken = default)
         => HeavyWorkAdmissionHttpResults.TryAcquireCombinedRenderLeaseAsync(

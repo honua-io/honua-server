@@ -71,10 +71,22 @@ internal static class HeavyWorkAdmissionHttpResults
         (string Operation, int Width, int Height) work,
         (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
     {
+        RasterRenderCapacityLimiter? limiter;
+        HeavyWorkAdmissionGate? gate;
+        try
+        {
+            limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
+            gate = context.RequestServices.GetService<HeavyWorkAdmissionGate>();
+        }
+        catch
+        {
+            scope.PriorLease?.Dispose();
+            throw;
+        }
+
+        // The scope owns the prior lease from here, including on cancellation or failure.
         var (combined, heavyRetryAfter) = await RasterAdmissionLeaseScope.TryAcquireAsync(
-            (context.RequestServices.GetService<RasterRenderCapacityLimiter>(),
-                context.RequestServices.GetService<HeavyWorkAdmissionGate>(),
-                scope.PriorLease),
+            (limiter, gate, scope.PriorLease),
             work,
             scope.CancellationToken).ConfigureAwait(false);
         if (combined is not null)
