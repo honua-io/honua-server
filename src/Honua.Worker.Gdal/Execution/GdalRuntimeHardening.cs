@@ -28,7 +28,9 @@ internal static class GdalRuntimeHardening
         ArgumentNullException.ThrowIfNull(options);
 
         var skipValue = GdalRegisteredDriverCatalog.FormatSkipEnvironmentValue(
-            EffectiveSkipDrivers(options, allowVrtOutputProbe));
+            allowVrtOutputProbe
+                ? EffectiveSkipDriversForVrtOutputProbe(options)
+                : EffectiveSkipDrivers(options));
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -85,9 +87,15 @@ internal static class GdalRuntimeHardening
         return env;
     }
 
-    public static IReadOnlyList<string> EffectiveSkipDrivers(
+    public static IReadOnlyList<string> EffectiveSkipDrivers(GdalHardeningOptions options)
+        => ComputeEffectiveSkipDrivers(options, GdalVrtProbeMode.DisallowVrt);
+
+    public static IReadOnlyList<string> EffectiveSkipDriversForVrtOutputProbe(GdalHardeningOptions options)
+        => ComputeEffectiveSkipDrivers(options, GdalVrtProbeMode.AllowVrtOutputProbe);
+
+    private static IReadOnlyList<string> ComputeEffectiveSkipDrivers(
         GdalHardeningOptions options,
-        bool allowVrtOutputProbe = false)
+        GdalVrtProbeMode vrtProbeMode)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -101,9 +109,7 @@ internal static class GdalRuntimeHardening
         {
             AllowedDrivers = allowed,
             ExplicitSkipDrivers = (IReadOnlyCollection<string>)(options.SkipDrivers ?? []),
-            VrtProbeMode = allowVrtOutputProbe
-                ? GdalVrtProbeMode.AllowVrtOutputProbe
-                : GdalVrtProbeMode.DisallowVrt,
+            VrtProbeMode = vrtProbeMode,
         });
     }
 

@@ -90,7 +90,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         skipped.Should().NotContain("GTiff");
         skipped.Should().Contain("PNG").And.Contain("JPEG").And.Contain("PDS").And.Contain("VRT");
 
-        var vrtProbeSkipped = GdalRuntimeHardening.EffectiveSkipDrivers(hardening, allowVrtOutputProbe: true);
+        var vrtProbeSkipped = GdalRuntimeHardening.EffectiveSkipDriversForVrtOutputProbe(hardening);
         vrtProbeSkipped.Should().NotContain("GTiff").And.NotContain("VRT");
         vrtProbeSkipped.Should().Contain("PNG").And.Contain("JPEG");
     }
