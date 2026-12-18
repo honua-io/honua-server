@@ -56,14 +56,25 @@ public sealed class SharedCacheMetricsTests : IDisposable
         }
         OutputCacheStatus.Apply(context);
         OutputCacheStatus.Apply(context);
-        var sample = _samples.Should().ContainSingle().Which;
-        sample.Name.Should().Be("honua_shared_cache_output_requests_total");
-        sample.Value.Should().Be(1);
-        sample.Tags.Should().BeEquivalentTo(new Dictionary<string, object?>
+        var outputSample = _samples.Should()
+            .ContainSingle(s => s.Name == "honua_shared_cache_output_requests_total").Which;
+        outputSample.Value.Should().Be(1);
+        outputSample.Tags.Should().BeEquivalentTo(new Dictionary<string, object?>
         {
             ["cache_class"] = "Tile",
             ["outcome"] = outcome,
         });
+        if (outcome == "hit")
+        {
+            var ageSample = _samples.Should()
+                .ContainSingle(s => s.Name == "honua_shared_cache_entry_age_seconds").Which;
+            ageSample.Tags.Should().BeEquivalentTo(new Dictionary<string, object?> { ["cache_class"] = "Tile" });
+            _samples.Should().HaveCount(2);
+        }
+        else
+        {
+            _samples.Should().HaveCount(1);
+        }
     }
 
     [UnitTest]

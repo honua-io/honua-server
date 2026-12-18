@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.OData;
@@ -17,9 +18,16 @@ public sealed class ODataProHost : IAsyncLifetime
 
     public Task DisposeAsync() => Fixture.DisposeAsync();
 
-    public static async Task<WebAppFixture> StartPrivateAsync()
+    public static Task<WebAppFixture> StartPrivateAsync()
+        => StartPrivateAsync(configure: null);
+
+    public static Task<WebAppFixture> StartPrivateWithAuthorizationAsync()
+        => StartPrivateAsync(static fixture => fixture.WithTestAuthorization());
+
+    private static async Task<WebAppFixture> StartPrivateAsync(Action<WebAppFixture>? configure)
     {
         var fixture = CreateFixture();
+        configure?.Invoke(fixture);
         try
         {
             await fixture.InitializeAsync();

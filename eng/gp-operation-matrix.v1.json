@@ -8,7 +8,7 @@
     "catalogSourceRevision": "14d101ec17f4b7ccdc6106ee2cb5bd4d621d779f",
     "candidateBinding": "https://github.com/honua-io/honua-server/issues/3848",
     "layerReceiptEnforcement": "Full CI step 'Prove the layer execution cases ran, not skipped' reads back layer-execution-proof.trx and fails unless every evidence test these rows still call proven in the Category=LayerExecutionProof files reports its own Passed receipt: source.honua-layer, source.esri-featureserver and sink.honua-layer. dotnet test exits 0 on a filter that matches nothing and on a cleanly-skipping fixture, so the step count alone could not tell a real PostGIS run from no run at all.",
-    "catalogSourceContentDigest": "sha256:f1a10f240c0799794f531d18042dc0b27f65a92a8ce0801f104828ea22c8460e",
+    "catalogSourceContentDigest": "sha256:c82a1bb27c7af1bc285ae90ac09dda82a20ec3bd062d184f77f37e8606fc2227",
     "importEpochSourceAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-import-epoch-source-audit-20261028.md",
     "gpCorrectnessAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-correctness-audit-20261016.md",
     "releaseBindingRegistrationAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-release-binding-audit-20261015.md",
@@ -1028,7 +1028,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalRasterConversionExecutorTests.cs",
           "test": "RasterFormat_GTiff_RunsGdalTranslate_AndPublishesGeoTiff",
           "assertion": "Fake-runner driver/arguments and artifact shape only.",
-          "bodyDigest": "sha256:3b560ffabbe9791ec951345489f454f478f5578776879228ce071ae7f6ed099c"
+          "bodyDigest": "sha256:6884cfc98d7aa3a537704724183103d3d2635c5d6f982ea2b45cc421a0aa79c9"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.Conversion.cs",
@@ -1047,7 +1047,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalRasterConversionExecutorTests.cs",
           "test": "RasterReproject_ConversionId_RunsGdalwarp_WithTargetSrs",
           "assertion": "Fake-runner target-SRS argument only.",
-          "bodyDigest": "sha256:2ad816ed040e8423de694c12f2cf0a30d753ff93b51df45f992f10de2339153a"
+          "bodyDigest": "sha256:7b596c715e18a2518da6c21429b0ba0e95c87a3f77198a1942412c10cd7ef637"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.cs",
@@ -1066,7 +1066,7 @@
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/GdalPolygonizeExecutorTests.cs",
           "test": "Polygonize_EightConnected_ProjectsFlagsAndField_AndPublishesGeoJson",
           "assertion": "Fake-runner flags/artifact shape only.",
-          "bodyDigest": "sha256:53a2cf54b5720cfd7dfa77c7e3792d5c2760dd12b42d42b09db85c1c123b647b"
+          "bodyDigest": "sha256:a714645ba9fe9f462161eb443463cb00bd5992b4ee346b7293a06e2464894667"
         },
         {
           "path": "tests/dotnet/Honua.Worker.Gdal.Tests/RasterExecutionProofTests.Conversion.cs",

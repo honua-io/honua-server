@@ -59,10 +59,13 @@ internal sealed partial class PostgresVersionManager
         VersionReconcilePolicy policy = VersionReconcilePolicy.None,
         VersionConflictDetection detection = VersionConflictDetection.ByAttribute,
         CancellationToken cancellationToken = default)
-        => RunUnderVersionLockAsync(
+    {
+        AgentFeatureWriteGuard.EnsureAllowed();
+        return RunUnderVersionLockAsync(
             versionId,
             token => ReconcileUnderLockAsync(versionId, policy, detection, token),
             cancellationToken);
+    }
 
     private async Task<VersionReconcileResult> ReconcileUnderLockAsync(
         Guid versionId,
@@ -182,6 +185,7 @@ internal sealed partial class PostgresVersionManager
         IReadOnlyList<VersionConflictResolution> resolutions,
         CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         ArgumentNullException.ThrowIfNull(resolutions);
 
         // A manual resolve rewrites the overlay, so it takes the reconcile/post lock.
@@ -209,7 +213,10 @@ internal sealed partial class PostgresVersionManager
     }
 
     public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
-        => RunUnderVersionLockAsync(versionId, token => PostUnderLockAsync(versionId, token), cancellationToken);
+    {
+        AgentFeatureWriteGuard.EnsureAllowed();
+        return RunUnderVersionLockAsync(versionId, token => PostUnderLockAsync(versionId, token), cancellationToken);
+    }
 
     private async Task<VersionPostResult> PostUnderLockAsync(Guid versionId, CancellationToken cancellationToken)
     {

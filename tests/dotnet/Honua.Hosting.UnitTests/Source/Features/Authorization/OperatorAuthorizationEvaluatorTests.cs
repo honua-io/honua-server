@@ -96,7 +96,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_PersonalWorkspace_OwnerAllowed()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipal("user-1", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -114,7 +114,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_PersonalWorkspace_NonOwnerDenied()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipal("user-2", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -133,7 +133,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_PersonalWorkspace_MissingOwnerDenied()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipal("user-1", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -174,6 +174,54 @@ public sealed class OperatorAuthorizationEvaluatorTests
         }
     }
 
+    [UnitTheory]
+    [InlineData("job", OperatorResourceType.Job)]
+    [InlineData("process", OperatorResourceType.Process)]
+    [InlineData("catalog", OperatorResourceType.Catalog)]
+    [InlineData("deployment", OperatorResourceType.Deployment)]
+    [InlineData("workspace", OperatorResourceType.Workspace)]
+    [InlineData("5", OperatorResourceType.Job)]
+    [InlineData("+5", OperatorResourceType.Job)]
+    [InlineData("0", OperatorResourceType.Catalog)]
+    [InlineData("Catalog,Job", OperatorResourceType.Job)]
+    public async Task Evaluate_UnnamespacedOrNumericOrCommaServiceGrant_IsDenied(
+        string collidingService,
+        OperatorResourceType requested)
+    {
+        _roleStore.AddGrant("data-reader", collidingService, "*", "read");
+        var principal = CreatePrincipal("user-1", "data-reader");
+
+        var request = new OperatorAuthorizationRequest
+        {
+            ResourceType = requested,
+            Operation = OperatorOperation.Read,
+            WorkspaceVisibility = requested == OperatorResourceType.Workspace
+                ? WorkspaceVisibility.Organization
+                : null
+        };
+
+        (await _evaluator.EvaluateAsync(principal, request)).IsAllowed.Should().BeFalse(
+            $"grant on '{collidingService}' must not match operator resource {requested}");
+    }
+
+    [UnitTheory]
+    [InlineData("0")]
+    [InlineData("+0")]
+    [InlineData("Read,Execute")]
+    public async Task Evaluate_NumericOrCommaOperationGrant_IsDenied(string collidingOperation)
+    {
+        _roleStore.AddGrant("operator-reader", "operator:job", "*", collidingOperation);
+        var principal = CreatePrincipal("user-1", "operator-reader");
+
+        var request = new OperatorAuthorizationRequest
+        {
+            ResourceType = OperatorResourceType.Job,
+            Operation = OperatorOperation.Read,
+        };
+
+        (await _evaluator.EvaluateAsync(principal, request)).IsAllowed.Should().BeFalse();
+    }
+
     [UnitTest]
     public async Task Evaluate_ExplicitOperatorWildcardGrant_MatchesAllResourceTypes()
     {
@@ -199,7 +247,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_SpecificResourceTypeGrant_MatchesOnly()
     {
-        _roleStore.AddGrant("executor", "process", "*", "execute");
+        _roleStore.AddGrant("executor", "operator:process", "*", "execute");
         var principal = CreatePrincipal("user-1", "executor");
 
         var allowed = new OperatorAuthorizationRequest
@@ -220,7 +268,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_SpecificResourceId_MatchesExact()
     {
-        _roleStore.AddGrant("scoped", "process", "proc-42", "execute");
+        _roleStore.AddGrant("scoped", "operator:process", "proc-42", "execute");
         var principal = CreatePrincipal("user-1", "scoped");
 
         var matchingRequest = new OperatorAuthorizationRequest
@@ -243,7 +291,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_NullResourceId_ScopedGrant_Denied()
     {
-        _roleStore.AddGrant("scoped", "process", "proc-42", "execute");
+        _roleStore.AddGrant("scoped", "operator:process", "proc-42", "execute");
         var principal = CreatePrincipal("user-1", "scoped");
 
         var request = new OperatorAuthorizationRequest
@@ -259,7 +307,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_NullResourceId_WildcardGrant_Allowed()
     {
-        _roleStore.AddGrant("executor", "process", "*", "execute");
+        _roleStore.AddGrant("executor", "operator:process", "*", "execute");
         var principal = CreatePrincipal("user-1", "executor");
 
         var request = new OperatorAuthorizationRequest
@@ -306,7 +354,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_WildcardOperationGrant_MatchesAllOperations()
     {
-        _roleStore.AddGrant("full-process", "process", "*", "*");
+        _roleStore.AddGrant("full-process", "operator:process", "*", "*");
         var principal = CreatePrincipal("user-1", "full-process");
 
         foreach (var op in Enum.GetValues<OperatorOperation>())
@@ -325,7 +373,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_CaseInsensitiveConventionMapping_Works()
     {
-        _roleStore.AddGrant("caser", "Catalog", "*", "Discover");
+        _roleStore.AddGrant("caser", "operator:Catalog", "*", "Discover");
         var principal = CreatePrincipal("user-1", "caser");
 
         var request = new OperatorAuthorizationRequest
@@ -340,8 +388,8 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_MultipleRoles_CombinesPermissions()
     {
-        _roleStore.AddGrant("reader", "catalog", "*", "read");
-        _roleStore.AddGrant("executor", "process", "*", "execute");
+        _roleStore.AddGrant("reader", "operator:catalog", "*", "read");
+        _roleStore.AddGrant("executor", "operator:process", "*", "execute");
         var principal = CreatePrincipal("user-1", "reader", "executor");
 
         (await _evaluator.EvaluateAsync(principal, new OperatorAuthorizationRequest
@@ -366,7 +414,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_BaselineProcessExecuteGrant_DoesNotMatchMutatingExecution()
     {
-        _roleStore.AddGrant("analyst", "process", "*", "execute");
+        _roleStore.AddGrant("analyst", "operator:process", "*", "execute");
         var principal = CreatePrincipal("user-1", "analyst");
 
         var baselineDecision = await _evaluator.EvaluateAsync(principal, new OperatorAuthorizationRequest
@@ -400,7 +448,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_StandardRoleClaim_GrantMatched()
     {
-        _roleStore.AddGrant("operator", "process", "*", "execute");
+        _roleStore.AddGrant("operator", "operator:process", "*", "execute");
         var principal = CreatePrincipalWithStandardRoleClaim("user-1", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -414,8 +462,8 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_MixedRoleClaims_CombinesPermissions()
     {
-        _roleStore.AddGrant("reader", "catalog", "*", "read");
-        _roleStore.AddGrant("executor", "process", "*", "execute");
+        _roleStore.AddGrant("reader", "operator:catalog", "*", "read");
+        _roleStore.AddGrant("executor", "operator:process", "*", "execute");
 
         var claims = new List<Claim>
         {
@@ -496,7 +544,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [InlineData(OperatorOperation.Publish)]
     public async Task Evaluate_PublicWorkspaceMutation_AuthenticatedWithGrant_Denied(OperatorOperation operation)
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "*");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "*");
         var principal = CreatePrincipal("user-1", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -515,7 +563,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_SharedWorkspace_MatchingScope_Allowed()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipalWithScopeClaim("user-1", "team-alpha", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -533,7 +581,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_SharedWorkspace_NonMatchingScope_Denied()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipalWithScopeClaim("user-1", "team-alpha", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -552,7 +600,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_SharedWorkspace_MissingScopeId_Denied()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipalWithScopeClaim("user-1", "team-alpha", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -571,7 +619,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_Workspace_MissingVisibility_Denied()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipal("user-1", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -589,7 +637,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_OrganizationWorkspace_AuthenticatedWithGrant_Allowed()
     {
-        _roleStore.AddGrant("operator", "workspace", "*", "read");
+        _roleStore.AddGrant("operator", "operator:workspace", "*", "read");
         var principal = CreatePrincipal("user-1", "operator");
         var request = new OperatorAuthorizationRequest
         {
@@ -612,7 +660,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
         // match and a role-level grant authorizes every scoped key. The grant-lookup subject
         // must be the api_key_id, mirroring StudioAuthorizationService.ResolveCallerId so
         // ownership ids and grant-subject ids agree.
-        _roleStore.AddGrant("scoped-api-key", "process", "*", "execute");
+        _roleStore.AddGrant("scoped-api-key", "operator:process", "*", "execute");
         var principal = CreateApiKeyPrincipal("key-1111", "alice-key", "scoped-api-key");
 
         var decision = await _evaluator.EvaluateAsync(principal, new OperatorAuthorizationRequest
@@ -629,7 +677,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_ApiKeyPrincipal_WithoutKeyId_FallsBackToApiKeyName()
     {
-        _roleStore.AddGrant("scoped-api-key", "process", "*", "execute");
+        _roleStore.AddGrant("scoped-api-key", "operator:process", "*", "execute");
         var principal = CreateApiKeyPrincipal(apiKeyId: null, apiKeyName: "alice-key", "scoped-api-key");
 
         var decision = await _evaluator.EvaluateAsync(principal, new OperatorAuthorizationRequest
@@ -646,7 +694,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     [UnitTest]
     public async Task Evaluate_NameIdentifierTakesPrecedenceOverApiKeyClaims()
     {
-        _roleStore.AddGrant("operator", "process", "*", "execute");
+        _roleStore.AddGrant("operator", "operator:process", "*", "execute");
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, "user-1"),
@@ -733,7 +781,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     {
         // A genuinely non-admin scoped key (e.g. layer-scoped write) carries neither
         // the "admin" nor "scoped-admin-key" role and must stay denied.
-        _roleStore.AddGrant("scoped-api-key", "workspace", "*", "read");
+        _roleStore.AddGrant("scoped-api-key", "operator:workspace", "*", "read");
         var principal = CreatePrincipal("user-1", "scoped-api-key");
         var request = new OperatorAuthorizationRequest
         {
@@ -766,7 +814,7 @@ public sealed class OperatorAuthorizationEvaluatorTests
     {
         // The same resolved subject id is used for personal-workspace ownership, so an API-key
         // principal can own a personal workspace under its api_key_id.
-        _roleStore.AddGrant("scoped-api-key", "workspace", "*", "read");
+        _roleStore.AddGrant("scoped-api-key", "operator:workspace", "*", "read");
         var principal = CreateApiKeyPrincipal("key-1111", "alice-key", "scoped-api-key");
 
         var decision = await _evaluator.EvaluateAsync(principal, new OperatorAuthorizationRequest

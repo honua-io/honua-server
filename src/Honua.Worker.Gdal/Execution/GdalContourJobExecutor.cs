@@ -96,9 +96,11 @@ internal sealed partial class GdalContourJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var probe = await new RasterProbeSession(runner, workspace, opts)
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+                return probe.Failure!;
             }
 
             var args = new List<string>
@@ -119,6 +121,7 @@ internal sealed partial class GdalContourJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_contour", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GeoJSON");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_contour", args, workspace, outputPath,

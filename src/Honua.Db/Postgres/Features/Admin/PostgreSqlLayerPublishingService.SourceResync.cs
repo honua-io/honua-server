@@ -67,7 +67,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             var name = reader.GetString(0);
             if (Enum.TryParse<MetadataV2FieldType>(reader.GetString(1), ignoreCase: true, out var type)
-                && type != MetadataV2FieldType.Geometry)
+                && type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
             {
                 fields.Add(new PublishedField(name, sourceColumns.GetValueOrDefault(name) ?? name, type));
             }

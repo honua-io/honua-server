@@ -4,8 +4,11 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Stac;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
@@ -25,6 +28,14 @@ internal sealed class PortalTokenAuthenticationHandler(
     private const string InvalidTokenMessage = "The supplied portal token is invalid, expired, or bound to a different client.";
     private const string SourceRefusedMessage = "Too many failed authentication attempts from this source.";
     private const int PortalTokenLength = 64;
+    private const long MaxFormTokenBodyBytes = 1_048_576;
+    private const int FormTokenBufferThresholdBytes = 32 * 1024;
+
+    private static readonly FormOptions FormTokenOptions = new()
+    {
+        ValueLengthLimit = (int)MaxFormTokenBodyBytes,
+        BufferBodyLengthLimit = MaxFormTokenBodyBytes,
+    };
 
     private readonly IPortalTokenIssuer _tokenIssuer = tokenIssuer ?? throw new ArgumentNullException(nameof(tokenIssuer));
 
@@ -307,19 +318,17 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     private async ValueTask<(string? Token, bool HasConflictingValues)> TryReadFormTokenAsync()
     {
-        // Form tokens are a GSR POST transport. Do not parse multipart or
-        // arbitrary request bodies as credentials: those surfaces have their own
-        // validation and must not gain an implicit authentication path.
-        if (!HasFormUrlEncodedContentType(Request))
+        if (!CanReadFormToken())
         {
             return default;
         }
 
-        Request.EnableBuffering();
         try
         {
-            var form = await Request.ReadFormAsync(Context.RequestAborted).ConfigureAwait(false);
-            if (!form.TryGetValue(TokenQueryParameter, out var formToken) || StringValues.IsNullOrEmpty(formToken))
+            var form = await ReadBoundedFormAsync().ConfigureAwait(false);
+            if (form is null
+                || !form.TryGetValue(TokenQueryParameter, out var formToken)
+                || StringValues.IsNullOrEmpty(formToken))
             {
                 return default;
             }
@@ -328,19 +337,70 @@ internal sealed class PortalTokenAuthenticationHandler(
         }
         catch (InvalidDataException)
         {
-            // A malformed form is not a credential. Let the endpoint retain its
-            // normal request-validation behavior rather than failing auth parsing.
+            return default;
+        }
+        catch (IOException) when (!Context.RequestAborted.IsCancellationRequested)
+        {
             return default;
         }
         finally
         {
-            // Preserve the raw body for downstream endpoint handlers as well as
-            // Request.Form's cached collection.
             if (Request.Body.CanSeek)
             {
                 Request.Body.Position = 0;
             }
         }
+    }
+
+    private bool CanReadFormToken()
+    {
+        if (!LimitsEnforcementMiddleware.HasRequestBody(Context)
+            || !HasFormUrlEncodedContentType(Request)
+            || Request.ContentLength is > MaxFormTokenBodyBytes
+            || !IsFormTokenPath(Request.Path))
+        {
+            return false;
+        }
+
+        var endpointFeature = Context.Features.Get<IEndpointFeature>();
+        if (endpointFeature is not null && endpointFeature.Endpoint is null)
+        {
+            return false;
+        }
+
+        var endpoint = endpointFeature?.Endpoint;
+        return endpoint is null
+               || endpoint.Metadata.GetMetadata<IAuthorizeData>() is null
+               || endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+    }
+
+    private static bool IsFormTokenPath(PathString path)
+        => path.StartsWithSegments("/rest/services", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/services", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/sharing", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/portal", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<IFormCollection?> ReadBoundedFormAsync()
+    {
+        if (Context.Features.Get<IFormFeature>()?.Form is { } existing)
+        {
+            return existing;
+        }
+
+        if (Request.Body.CanSeek)
+        {
+            if (Request.Body.Length - Request.Body.Position > MaxFormTokenBodyBytes)
+            {
+                return null;
+            }
+        }
+        else
+        {
+            Request.EnableBuffering(FormTokenBufferThresholdBytes, MaxFormTokenBodyBytes);
+        }
+
+        var boundedFormFeature = new FormFeature(Request, FormTokenOptions);
+        return await boundedFormFeature.ReadFormAsync(Context.RequestAborted).ConfigureAwait(false);
     }
 
     private static (string? Token, bool HasConflictingValues) ReadRepeatedToken(StringValues values)

@@ -18,4 +18,6 @@ public sealed class AuditChainVerificationOptions
     public TimeSpan InitialDelay { get; set; } = TimeSpan.FromMinutes(2);
 
     public string? Key { get; set; }
+
+    public string? PreviousKey { get; set; }
 }

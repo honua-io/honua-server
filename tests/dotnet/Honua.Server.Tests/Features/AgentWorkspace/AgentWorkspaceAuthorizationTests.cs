@@ -47,7 +47,7 @@ public sealed class AgentWorkspaceAuthorizationTests
             RoleId = Guid.NewGuid(),
             Name = "custom-code-operator",
             Description = "Permitted to execute custom code",
-            Permissions = [new PermissionGrant { Service = "process", Layer = "*", Operation = "ExecuteCustomCode" }]
+            Permissions = [new PermissionGrant { Service = "operator:Process", Layer = "*", Operation = "ExecuteCustomCode" }]
         });
         await using var provider = BuildServices(roleStore);
         var authorization = CreateAuthorization(provider);

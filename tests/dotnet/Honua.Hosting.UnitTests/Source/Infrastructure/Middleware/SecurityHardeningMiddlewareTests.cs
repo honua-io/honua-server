@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Metadata.Caching;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
@@ -206,6 +207,254 @@ public sealed class SecurityHardeningMiddlewareTests
         called.Should().BeTrue();
         context.Features.Get<IFormFeature>()?.Form.Should().BeNull();
         context.Request.Body.Position.Should().Be(0);
+    }
+
+    public static IEnumerable<object[]> JunkCredentialHeaders()
+    {
+        yield return ["Authorization", "Bearer junk-token"];
+        yield return ["X-API-Key", "junk-key"];
+        yield return [PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, "junk-token"];
+    }
+
+    [UnitTheory]
+    [MemberData(nameof(JunkCredentialHeaders))]
+    public async Task Limits_WfsPostWithJunkCredentialHeader_StillEnforcesReadOnlyCeiling(string headerName, string headerValue)
+    {
+        var limits = new LimitsOptions();
+        var called = false;
+        var middleware = new LimitsEnforcementMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+        var context = CreatePostContext("/wfs", "application/xml", limits.Query.MaxReadOnlyPayloadSize + 1);
+        context.Request.Headers[headerName] = headerValue;
+        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, EndpointMetadataCollection.Empty, "wfs"));
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    [UnitTheory]
+    [InlineData("GET")]
+    [InlineData("DELETE")]
+    public async Task Limits_GetAndDeleteWithOversizedBody_EnforcesReadOnlyCeiling(string method)
+    {
+        var limits = new LimitsOptions();
+        var called = false;
+        var middleware = new LimitsEnforcementMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+        var context = CreatePostContext("/ogc/features/collections/roads/items", "application/x-www-form-urlencoded", limits.Query.MaxReadOnlyPayloadSize + 1);
+        context.Request.Method = method;
+        var bodyLimitFeature = new MutableBodyLimitFeature();
+        context.Features.Set<IHttpMaxRequestBodySizeFeature>(bodyLimitFeature);
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeFalse();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+        bodyLimitFeature.MaxRequestBodySize.Should().Be(limits.Query.MaxReadOnlyPayloadSize);
+    }
+
+    [UnitTheory]
+    [InlineData("GET")]
+    [InlineData("DELETE")]
+    public async Task InputValidation_GetAndDeleteFormContentType_DoesNotReadFormBody(string method)
+    {
+        var called = false;
+        var middleware = CreateInputValidationMiddleware(() => called = true);
+        var bytes = Encoding.UTF8.GetBytes("where=1%3D1--");
+        var context = CreatePostContext("/rest/services/test/FeatureServer/0/query", "application/x-www-form-urlencoded", bytes.Length);
+        context.Request.Method = method;
+        context.Request.Body = new MemoryStream(bytes);
+        context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(new AllowAnonymousAttribute()), "query"));
+
+        await middleware.InvokeAsync(context);
+
+        called.Should().BeTrue();
+        context.Features.Get<IFormFeature>()?.Form.Should().BeNull();
+        context.Request.Body.Position.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task LimitsAndClamp_OgcFeaturesCreateItem_AllowsAuthenticatedOverOneMibAndClampsAnonymous()
+    {
+        var limits = new LimitsOptions();
+        var endpoint = new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new AllowAnonymousAttribute(), HandlerAuthorizedEndpointMetadata.Instance),
+            "CreateItem");
+
+        var limitsPassed = false;
+        var limitsMiddleware = new LimitsEnforcementMiddleware(
+            _ => { limitsPassed = true; return Task.CompletedTask; },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+
+        var tokenContext = CreatePostContext("/ogc/features/collections/roads/items", "application/geo+json", limits.Query.MaxReadOnlyPayloadSize + 4096);
+        tokenContext.Request.QueryString = new QueryString("?token=valid-portal-token");
+        tokenContext.SetEndpoint(endpoint);
+        await limitsMiddleware.InvokeAsync(tokenContext);
+        limitsPassed.Should().BeTrue();
+
+        var clampPassedForAuth = false;
+        var clampMiddleware = new AnonymousImportPayloadClampMiddleware(
+            _ => { clampPassedForAuth = true; return Task.CompletedTask; },
+            Options.Create(limits));
+        tokenContext.User = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "user-1")], "PortalToken"));
+        await clampMiddleware.InvokeAsync(tokenContext);
+        clampPassedForAuth.Should().BeTrue();
+
+        var clampPassedForAnon = false;
+        var anonClamp = new AnonymousImportPayloadClampMiddleware(
+            _ => { clampPassedForAnon = true; return Task.CompletedTask; },
+            Options.Create(limits));
+        var anonContext = CreatePostContext("/ogc/features/collections/roads/items", "application/geo+json", limits.Query.MaxReadOnlyPayloadSize + 4096);
+        anonContext.SetEndpoint(endpoint);
+        await anonClamp.InvokeAsync(anonContext);
+        clampPassedForAnon.Should().BeFalse();
+        anonContext.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
+    }
+
+    [UnitTest]
+    public async Task InputValidation_ChunkedFormOnAuthorizedRoute_ValidatesBothAuthenticatedAndUnauthenticated()
+    {
+        var endpoint = new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new AllowAnonymousAttribute(), HandlerAuthorizedEndpointMetadata.Instance),
+            "submitJob");
+        var payload = Encoding.UTF8.GetBytes("where=1+UNION+SELECT+password+FROM+users");
+
+        var anonCalled = false;
+        var anonMiddleware = CreateInputValidationMiddleware(() => anonCalled = true);
+        var anonContext = CreatePostContext("/ogc/processes/buffer/execution", "application/x-www-form-urlencoded", 0);
+        anonContext.Request.ContentLength = null;
+        anonContext.Request.Body = new MemoryStream(payload);
+        anonContext.SetEndpoint(endpoint);
+
+        await anonMiddleware.InvokeAsync(anonContext);
+
+        anonCalled.Should().BeFalse();
+        anonContext.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+
+        var authCalled = false;
+        var authMiddleware = CreateInputValidationMiddleware(() => authCalled = true);
+        var authContext = CreatePostContext("/ogc/processes/buffer/execution", "application/x-www-form-urlencoded", 0);
+        authContext.Request.ContentLength = null;
+        authContext.Request.Body = new MemoryStream(payload);
+        authContext.User = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "operator")], "PortalToken"));
+        authContext.SetEndpoint(endpoint);
+
+        await authMiddleware.InvokeAsync(authContext);
+
+        authCalled.Should().BeFalse();
+        authContext.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
+    public async Task Limits_LinksRequestTimeoutIntoRequestAbortedAndRestoresOriginalToken()
+    {
+        var limits = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(50) },
+        };
+        using var originalCts = new CancellationTokenSource();
+        CancellationToken observedDuringNext = default;
+        var middleware = new LimitsEnforcementMiddleware(
+            async ctx =>
+            {
+                observedDuringNext = ctx.RequestAborted;
+                await Task.Delay(TimeSpan.FromSeconds(5), ctx.RequestAborted);
+            },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+
+        var context = CreatePostContext("/stac/search", "application/json", 2);
+        context.RequestAborted = originalCts.Token;
+
+        await middleware.InvokeAsync(context);
+
+        observedDuringNext.IsCancellationRequested.Should().BeTrue();
+        context.RequestAborted.Should().Be(originalCts.Token);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status408RequestTimeout);
+        context.Response.Body.Position = 0;
+        using var bodyReader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        (await bodyReader.ReadToEndAsync()).Should().Contain("Request timeout");
+    }
+
+    [UnitTest]
+    public async Task Limits_StreamedMultipartUpload_DoesNotCancelRequestAbortedOnRequestTimeout()
+    {
+        var limits = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) },
+        };
+        using var originalCts = new CancellationTokenSource();
+        var completed = false;
+        var middleware = new LimitsEnforcementMiddleware(
+            async ctx =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(120), ctx.RequestAborted);
+                completed = !ctx.RequestAborted.IsCancellationRequested;
+            },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+
+        var context = CreatePostContext("/api/v1/admin/import/preview", "multipart/form-data; boundary=abc", 128);
+        context.RequestAborted = originalCts.Token;
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(StreamedUploadEndpointMetadata.Instance),
+            "import-preview"));
+
+        await middleware.InvokeAsync(context);
+
+        completed.Should().BeTrue();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+    }
+
+    [UnitTest]
+    public async Task Limits_StreamedUploadWithUrlEncodedForm_StillCancelsRequestAbortedOnRequestTimeout()
+    {
+        var limits = new LimitsOptions
+        {
+            Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) },
+        };
+        CancellationToken observedDuringNext = default;
+        var middleware = new LimitsEnforcementMiddleware(
+            async ctx =>
+            {
+                observedDuringNext = ctx.RequestAborted;
+                await Task.Delay(TimeSpan.FromSeconds(5), ctx.RequestAborted);
+            },
+            NullLogger<LimitsEnforcementMiddleware>.Instance,
+            Options.Create(limits));
+
+        var context = CreatePostContext("/rest/services/test/FeatureServer/0/1/addAttachment", "application/x-www-form-urlencoded", 64);
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(StreamedUploadEndpointMetadata.Instance),
+            "add-attachment"));
+
+        await middleware.InvokeAsync(context);
+
+        observedDuringNext.IsCancellationRequested.Should().BeTrue();
+        context.Response.Body.Position = 0;
+        using var bodyReader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        var responseBody = await bodyReader.ReadToEndAsync();
+        responseBody.Should().Contain("408").And.Contain("Request timeout");
+    }
+
+    private sealed class MutableBodyLimitFeature : IHttpMaxRequestBodySizeFeature
+    {
+        public bool IsReadOnly => false;
+
+        public long? MaxRequestBodySize { get; set; }
     }
 
     private static InputValidationMiddleware CreateInputValidationMiddleware(Action onNext)

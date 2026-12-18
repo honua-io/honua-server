@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Server.Features.DataEnrichment.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
 
@@ -10,33 +11,51 @@ internal static class DataEnrichmentEndpoints
 {
     private const string EnrichmentTag = "Data Enrichment";
 
-    public static IEndpointRouteBuilder MapDataEnrichmentEndpoints(this IEndpointRouteBuilder endpoints)
+    public static IEndpointRouteBuilder MapDataEnrichmentEndpoints(
+        this IEndpointRouteBuilder endpoints,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
 
+        if (plane.IncludesPublic)
+        {
+            MapPublicEnrichmentEndpoints(endpoints);
+        }
+
+        if (plane.IncludesAdmin)
+        {
+            // Admin registration surface for the managed catalog. No-ops on
+            // non-Postgres profiles where the registry store is unavailable.
+            endpoints.MapEnrichmentDatasetAdminEndpoints();
+        }
+
+        return endpoints;
+    }
+
+    private static void MapPublicEnrichmentEndpoints(IEndpointRouteBuilder endpoints)
+    {
+        MapEnrichmentDiscoveryEndpoints(endpoints);
+        MapEnrichExecutionEndpoint(endpoints);
+    }
+
+    private static void MapEnrichmentDiscoveryEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/api/enrich/catalog", DataEnrichmentRequestHandlers.HandleCatalogGet)
             .WithName("ListEnrichmentCatalog")
             .WithDisplayName("List Enrichment Catalog")
             .WithSummary("List registered enrichment datasets")
-            .WithDescription(
-                "Returns the operator-curated catalog of enrichment datasets (administrative "
-                + "boundary, POI, and demographic reference layers) that callers may reference "
-                + "by key from POST /api/enrich.")
+            .WithDescription("Returns the operator-curated catalog of enrichment datasets that callers may reference by key from POST /api/enrich.")
             .WithTags(EnrichmentTag)
             .Produces<EnrichmentCatalogResponse>(StatusCodes.Status200OK, contentType: "application/json")
             .Produces(StatusCodes.Status402PaymentRequired)
             .AllowAnonymous();
 
-        // Managed enrichment-dataset catalog discovery. Edition-filtered: a
-        // caller sees only datasets whose minimum edition is at or below theirs.
         endpoints.MapGet("/api/enrich/datasets", (Delegate)DataEnrichmentRequestHandlers.HandleDatasetsGet)
             .WithName("ListEnrichmentDatasets")
             .WithDisplayName("List Enrichment Datasets")
             .WithSummary("Discover managed enrichment datasets")
-            .WithDescription(
-                "Returns the managed enrichment-dataset catalog (boundary, demographic, and POI "
-                + "reference datasets) visible to the caller's edition, with provenance, "
-                + "attribution, and license metadata.")
+            .WithDescription("Returns the managed enrichment-dataset catalog visible to the caller's edition, with provenance, attribution, and license metadata.")
             .WithTags(EnrichmentTag)
             .Produces<EnrichmentDatasetsResponse>(StatusCodes.Status200OK, contentType: "application/json")
             .Produces(StatusCodes.Status402PaymentRequired)
@@ -52,7 +71,10 @@ internal static class DataEnrichmentEndpoints
             .Produces(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status404NotFound)
             .AllowAnonymous();
+    }
 
+    private static void MapEnrichExecutionEndpoint(IEndpointRouteBuilder endpoints)
+    {
         // Cast to Delegate so the route-handler MapPost overload is selected rather
         // than the RequestDelegate overload (the handler's single-HttpContext /
         // Task<IResult> shape otherwise matches RequestDelegate and trips ASP0016).
@@ -73,11 +95,5 @@ internal static class DataEnrichmentEndpoints
             .Produces(StatusCodes.Status501NotImplemented)
             .Produces(StatusCodes.Status413PayloadTooLarge)
             .RequireAuthorization();
-
-        // Admin registration surface for the managed catalog. No-ops on
-        // non-Postgres profiles where the registry store is unavailable.
-        endpoints.MapEnrichmentDatasetAdminEndpoints();
-
-        return endpoints;
     }
 }

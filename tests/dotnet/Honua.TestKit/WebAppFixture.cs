@@ -19,6 +19,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Infrastructure;
 using Honua.TestKit.Mixins;
 using Honua.TestKit.Seeding;
@@ -408,6 +409,8 @@ public sealed class WebAppFixture : IAsyncLifetime
 
         Client = CreateAdminClient();
         _serviceScope = Honua.TestKit.Mixins.WebAppFixtureSharedBootstrapMixin.Factory.Services.CreateScope();
+        Honua.TestKit.Mixins.WebAppFixtureSharedBootstrapMixin.Factory.Services
+            .GetService<McpAgentTokenRegistry>()?.Clear();
 
         ApplySeedSpecificMetadataV2Graph();
 
@@ -798,6 +801,7 @@ public sealed class WebAppFixture : IAsyncLifetime
 
     public async Task ResetAsync()
     {
+        ActiveFactory.Services.GetService<McpAgentTokenRegistry>()?.Clear();
         await Postgres.ResetAsync();
         await RefreshConfigurationGenerationAsync();
     }

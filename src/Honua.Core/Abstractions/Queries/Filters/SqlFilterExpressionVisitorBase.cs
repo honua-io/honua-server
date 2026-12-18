@@ -24,6 +24,7 @@ public abstract class SqlFilterExpressionVisitorBase
     public SqlFragment Translate(FilterExpression filter, FilterTranslationContext context)
     {
         ArgumentNullException.ThrowIfNull(filter);
+        ValidateFilterBeforeTranslate(filter);
         _paramIndex = 0;
         _depth = 0;
         _parameters.Clear();
@@ -37,6 +38,10 @@ public abstract class SqlFilterExpressionVisitorBase
             Dialect = Dialect.Name,
             SourceExpression = filter
         };
+    }
+
+    protected virtual void ValidateFilterBeforeTranslate(FilterExpression filter)
+    {
     }
 
     protected string TranslateExpression(FilterExpression filter, FilterTranslationContext context)

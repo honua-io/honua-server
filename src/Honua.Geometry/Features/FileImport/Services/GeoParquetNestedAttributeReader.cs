@@ -23,8 +23,9 @@ internal static class GeoParquetNestedAttributeReader
         }
 
         // The annotated schema says how to format each leaf; the physical reader supplies its raw values.
-        await using var annotatedStream = ParquetNetCompatibleFooter.WithoutGeospatialAnnotations(stream);
-        await using var physicalStream = ParquetNetCompatibleFooter.WithPhysicalValues(stream);
+        var (annotatedStream, physicalStream) = ParquetNetCompatibleFooter.CreateAnnotatedAndPhysicalStreams(stream);
+        await using var annotatedScope = annotatedStream;
+        await using var physicalScope = physicalStream;
         using var annotated = await OpenAsync(annotatedStream, cancellationToken);
         using var physical = await OpenAsync(physicalStream, cancellationToken);
         using var rows = physical.OpenRowGroupReader(rowGroup);

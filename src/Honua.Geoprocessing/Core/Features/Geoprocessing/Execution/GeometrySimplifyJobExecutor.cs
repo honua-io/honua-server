@@ -61,8 +61,7 @@ internal sealed partial class GeometrySimplifyJobExecutor : IProcessExecutor
         Geometry geometry;
         try
         {
-            var reader = new WKBReader { HandleSRID = true };
-            geometry = reader.Read(inputs.WkbBytes);
+            geometry = GeometryExecutorSupport.ReadBoundedWkb(inputs.WkbBytes);
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
         {

@@ -224,7 +224,9 @@ public sealed partial class LayerPublishingIntegrationTests
 
     private async Task<JsonElement> CallGeometryCatalogAsync(string name, object arguments)
     {
-        using var response = await _client.PostAsJsonAsync("/mcp", new
+        using var mcpClient = _fixture.CreateClient();
+        await McpPublicationFixtureSetup.UseManagedPublicationKeyAsync(_fixture.Services, mcpClient);
+        using var response = await mcpClient.PostAsJsonAsync("/mcp", new
         {
             jsonrpc = "2.0",
             id = "import-geometry",

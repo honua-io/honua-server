@@ -28,7 +28,7 @@ Work through this checklist before exposing Honua to the internet. Where an item
 - [ ] PostgreSQL connection string uses `SSL Mode=VerifyFull` (or at minimum `Require`) with `Trust Server Certificate=false`.
 - [ ] `Cors__AllowedOrigins__0..n` is an explicit allowlist of your apps' origins and `Cors__AllowCredentials=false` unless cookies are truly required.
 - [ ] Rate limiting is enforced at the edge (WAF/ALB/Application Gateway); the application's general request limits (`RateLimiting__General__Enabled`) are off by default and only supplement it, while the sign-in, token and invalid-credential throttles (`RateLimiting__Throttles__*`) stay on. Its counters, including those of rate policies set through the admin API, are kept per server task: with two tasks a limit of N admits up to 2N requests per window, so size edge limits for the whole service.
-- [ ] `/api/v1/admin/*`, `/metrics`, and `/monitoring/*` are additionally restricted at the edge (network allowlist or VPN); they require admin auth in-app but should not be internet-reachable.
+- [ ] Separate the public and administrative planes by deploying internet-facing replicas with `Server__SurfacePlane=Public` (which omits `/api/v1/admin/*`, `/api/v1/console/*`, `/api/v1/operations/*`, `/mcp`, `/scim/*`, `/saml/*`, `/monitoring/*`, and `/metrics` from the route table) and internal/VPN-only replicas with `Server__SurfacePlane=Admin` rather than relying on edge path rules alone. Keep edge network allowlists or VPN restrictions on the `Admin` plane as defense in depth.
 - [ ] A CSP for any hosted UI is rolled out at the edge, report-only first — violations land on `POST /csp-violation-report`.
 
 ### Limits and upload/import posture

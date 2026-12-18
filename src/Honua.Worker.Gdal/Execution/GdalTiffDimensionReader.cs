@@ -9,10 +9,17 @@ internal static class GdalTiffDimensionReader
 {
     internal const int MaxIfdEntries = 4096;
 
+    private const int MaxBitsPerSampleCount = 512;
+
     private const int TagImageWidth = 256;
     private const int TagImageLength = 257;
     private const int TagBitsPerSample = 258;
     private const int TagSamplesPerPixel = 277;
+    private const int TagRowsPerStrip = 278;
+    private const int TagTileWidth = 322;
+    private const int TagTileLength = 323;
+    private const int TagImageDepth = 32997;
+    private const int TagTileDepth = 32998;
 
     private const int TypeByte = 1;
     private const int TypeShort = 3;
@@ -26,36 +33,29 @@ internal static class GdalTiffDimensionReader
     private readonly record struct IfdLayout
     {
         public required TiffByteOrder ByteOrder { get; init; }
-
         public required long EntriesStart { get; init; }
-
         public required int EntryCount { get; init; }
-
         public required int EntrySize { get; init; }
-
         public required int InlineWidth { get; init; }
     }
 
     private readonly record struct TagEntry
     {
         public required int Tag { get; init; }
-
         public required int Type { get; init; }
-
         public required long Count { get; init; }
-
         public required int ValueFieldOffset { get; init; }
     }
 
     private sealed class DimensionAccumulator
     {
-        public long Width { get; private set; }
-
-        public long Height { get; private set; }
-
-        public long Samples { get; private set; }
-
-        public long Bits { get; private set; }
+        private long _width;
+        private long _height;
+        private long _samples;
+        private long _bits;
+        private long _rowsPerStrip;
+        private long _tileWidth;
+        private long _tileLength;
 
         public bool Invalid { get; private set; }
 
@@ -63,22 +63,30 @@ internal static class GdalTiffDimensionReader
         {
             switch (entry.Tag)
             {
-                case TagImageWidth:
-                    RecordWidth(ReadScalarTag(data, layout, entry));
-                    break;
-                case TagImageLength:
-                    RecordHeight(ReadScalarTag(data, layout, entry));
-                    break;
-                case TagSamplesPerPixel:
-                    RecordSamples(ReadScalarTag(data, layout, entry));
-                    break;
-                case TagBitsPerSample:
-                    RecordBits(ReadBitsPerSample(data, layout, entry));
-                    break;
+                case TagImageWidth: _width = RecordPositiveMax(ReadScalarTag(data, layout, entry), _width); break;
+                case TagImageLength: _height = RecordPositiveMax(ReadScalarTag(data, layout, entry), _height); break;
+                case TagSamplesPerPixel: _samples = RecordPositiveMax(ReadScalarTag(data, layout, entry), _samples); break;
+                case TagBitsPerSample: RecordBits(ReadBitsPerSample(data, layout, entry), entry.Count); break;
+                case TagRowsPerStrip: _rowsPerStrip = RecordPositiveMax(ReadScalarTag(data, layout, entry), _rowsPerStrip); break;
+                case TagTileWidth: _tileWidth = RecordPositiveMax(ReadScalarTag(data, layout, entry), _tileWidth); break;
+                case TagTileLength: _tileLength = RecordPositiveMax(ReadScalarTag(data, layout, entry), _tileLength); break;
+                case TagImageDepth:
+                case TagTileDepth: RecordUnitDepth(ReadScalarTag(data, layout, entry)); break;
             }
         }
 
-        private void RecordWidth(long? value)
+        private long RecordPositiveMax(long? value, long current)
+        {
+            if (value is not > 0)
+            {
+                Invalid = true;
+                return current;
+            }
+
+            return Math.Max(current, value.Value);
+        }
+
+        private void RecordBits(long? value, long count)
         {
             if (value is not > 0)
             {
@@ -86,51 +94,50 @@ internal static class GdalTiffDimensionReader
                 return;
             }
 
-            Width = Math.Max(Width, value.Value);
+            _bits = Math.Max(_bits, value.Value);
+            _samples = Math.Max(_samples, count);
         }
 
-        private void RecordHeight(long? value)
+        private void RecordUnitDepth(long? value)
         {
-            if (value is not > 0)
+            if (value is not 1)
             {
                 Invalid = true;
-                return;
-            }
-
-            Height = Math.Max(Height, value.Value);
-        }
-
-        private void RecordSamples(long? value)
-        {
-            if (value is not > 0)
-            {
-                Invalid = true;
-                return;
-            }
-
-            Samples = Math.Max(Samples, value.Value);
-        }
-
-        private void RecordBits(long? value)
-        {
-            if (value is > 0)
-            {
-                Bits = Math.Max(Bits, value.Value);
             }
         }
 
         public GdalRasterDimensionGuard.RasterDimensions? Build()
         {
-            if (Invalid || Width <= 0 || Height <= 0)
+            if (Invalid || _width <= 0 || _height <= 0 || (_tileWidth > 0) != (_tileLength > 0))
             {
                 return null;
             }
 
-            var resolvedSamples = Samples < 1 ? 1L : Samples;
-            var resolvedBits = Bits < 1 ? 8L : Bits;
+            var resolvedSamples = _samples < 1 ? 1L : _samples;
+            var resolvedBits = _bits < 1 ? 8L : _bits;
             var bands = resolvedSamples > int.MaxValue ? int.MaxValue : (int)resolvedSamples;
             var bitsPerSample = resolvedBits > int.MaxValue ? int.MaxValue : (int)resolvedBits;
-            return new GdalRasterDimensionGuard.RasterDimensions(Width, Height, bands, bitsPerSample);
+            var (blockWidth, blockHeight) = ResolveBlockDimensions();
+            return new GdalRasterDimensionGuard.RasterDimensions(_width, _height, bands, bitsPerSample)
+            {
+                BlockWidth = blockWidth,
+                BlockHeight = blockHeight,
+            };
+        }
+
+        private (long BlockWidth, long BlockHeight) ResolveBlockDimensions()
+        {
+            if (_tileWidth > 0 && _tileLength > 0)
+            {
+                return (_tileWidth, _tileLength);
+            }
+
+            if (_rowsPerStrip > 0)
+            {
+                return (_width, Math.Min(_rowsPerStrip, _height));
+            }
+
+            return (0L, 0L);
         }
     }
 
@@ -268,13 +275,7 @@ internal static class GdalTiffDimensionReader
             return new TagEntry { Tag = tag, Type = type, Count = count, ValueFieldOffset = pos + 12 };
         }
 
-        return new TagEntry
-        {
-            Tag = tag,
-            Type = type,
-            Count = ReadU32(data, pos + 4, layout.ByteOrder),
-            ValueFieldOffset = pos + 8,
-        };
+        return new TagEntry { Tag = tag, Type = type, Count = ReadU32(data, pos + 4, layout.ByteOrder), ValueFieldOffset = pos + 8 };
     }
 
     private static long? ReadScalarTag(ReadOnlySpan<byte> data, IfdLayout layout, TagEntry entry)
@@ -300,29 +301,35 @@ internal static class GdalTiffDimensionReader
 
     private static long? ReadBitsPerSample(ReadOnlySpan<byte> data, IfdLayout layout, TagEntry entry)
     {
-        if (entry.Type != TypeShort)
+        if (entry.Type != TypeShort || entry.Count <= 0 || entry.Count > MaxBitsPerSampleCount)
         {
             return null;
         }
 
-        var sampleCount = entry.Count > 0 ? entry.Count : 1L;
-        var readAtLong = sampleCount <= layout.InlineWidth / 2
+        var sampleCount = entry.Count;
+        var byteLength = sampleCount * 2L;
+        var readAtLong = byteLength <= layout.InlineWidth
             ? entry.ValueFieldOffset
             : ReadOffset(data, layout, entry.ValueFieldOffset);
-        if (readAtLong < 0 || readAtLong + 2 > data.Length)
+        if (readAtLong < 0 || readAtLong > data.Length - byteLength)
         {
             return null;
         }
 
         var readAt = (int)readAtLong;
-        var toRead = (int)Math.Min(sampleCount, Math.Min(512L, (data.Length - readAt) / 2L));
         long maxBits = 0;
-        for (var idx = 0; idx < toRead; idx++)
+        for (var idx = 0; idx < sampleCount; idx++)
         {
-            maxBits = Math.Max(maxBits, ReadU16(data, readAt + (idx * 2), layout.ByteOrder));
+            var sampleBits = ReadU16(data, readAt + (idx * 2), layout.ByteOrder);
+            if (sampleBits == 0)
+            {
+                return null;
+            }
+
+            maxBits = Math.Max(maxBits, sampleBits);
         }
 
-        return maxBits > 0 ? maxBits : null;
+        return maxBits;
     }
 
     private static long ReadOffset(ReadOnlySpan<byte> data, IfdLayout layout, int offset)

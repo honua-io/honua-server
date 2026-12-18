@@ -41,6 +41,13 @@ internal static class GdalVectorDriverAllowlist
     public static string SupportedFormatList { get; } =
         string.Join(", ", Formats.Keys.OrderBy(key => key, StringComparer.Ordinal));
 
+    public static IReadOnlyList<string> AllDrivers { get; } =
+        Formats.Values
+            .SelectMany(static spec => spec.Drivers)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
     public static VectorFormatSpec? ResolveFormat(string? sourceFormat)
     {
         if (string.IsNullOrWhiteSpace(sourceFormat))

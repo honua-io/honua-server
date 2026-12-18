@@ -10,7 +10,13 @@ public static class HonuaCacheMetrics
 {
     public const string CacheNameTag = "cache_name";
 
+    public const string TaskTag = "task";
+
     private const string UnknownCacheName = "unknown";
+
+    private static readonly string TaskName = string.IsNullOrWhiteSpace(Environment.MachineName)
+        ? "unknown"
+        : Environment.MachineName;
 
     // Share the canonical "Honua" meter name with PerformanceMetrics and HonuaTelemetry so a single
     // OpenTelemetry exporter selector picks all Honua counters up. Using an independent Meter instance
@@ -40,6 +46,16 @@ public static class HonuaCacheMetrics
         unit: null,
         "Total number of cache evictions, partitioned by cache_name.");
 
+    public static readonly Gauge<long> CatalogRevision = Meter.CreateGauge<long>(
+        "honua_cache_catalog_revision",
+        unit: null,
+        "Current catalog revision served by this task.");
+
+    public static readonly Histogram<double> InvalidationLagSeconds = Meter.CreateHistogram<double>(
+        "honua_cache_invalidation_lag_seconds",
+        unit: "s",
+        "Elapsed seconds from a catalog change or invalidation until this task serves the new revision.");
+
     public static void RecordHit(string? cacheName)
     {
         Hits.Add(1, new KeyValuePair<string, object?>(CacheNameTag, Normalize(cacheName)));
@@ -53,6 +69,20 @@ public static class HonuaCacheMetrics
     public static void RecordEviction(string? cacheName)
     {
         Evictions.Add(1, new KeyValuePair<string, object?>(CacheNameTag, Normalize(cacheName)));
+    }
+
+    public static void RecordCatalogRevision(long revision)
+    {
+        if (revision >= 0)
+        {
+            CatalogRevision.Record(revision, new KeyValuePair<string, object?>(TaskTag, TaskName));
+        }
+    }
+
+    public static void RecordInvalidationLag(TimeSpan lag)
+    {
+        var seconds = Math.Max(0d, lag.TotalSeconds);
+        InvalidationLagSeconds.Record(seconds, new KeyValuePair<string, object?>(TaskTag, TaskName));
     }
 
     private static string Normalize(string? cacheName)

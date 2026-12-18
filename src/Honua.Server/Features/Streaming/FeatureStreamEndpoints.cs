@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -28,7 +29,24 @@ internal static partial class FeatureStreamEndpoints
     private const int BaselineGuidanceMaxProbeFeatures = 5000;
     private static readonly TimeSpan BaselineGuidanceLookupBudget = TimeSpan.FromSeconds(1);
 
-    public static void MapFeatureStreamEndpoints(this IEndpointRouteBuilder endpoints)
+    public static void MapFeatureStreamEndpoints(
+        this IEndpointRouteBuilder endpoints,
+        ServerSurfacePlaneSelection? surfacePlane = null)
+    {
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
+
+        if (plane.IncludesPublic)
+        {
+            MapPublicFeatureStreamEndpoints(endpoints);
+        }
+
+        if (plane.IncludesAdmin)
+        {
+            MapAdminFeatureStreamEndpoints(endpoints);
+        }
+    }
+
+    private static void MapPublicFeatureStreamEndpoints(IEndpointRouteBuilder endpoints)
     {
         var streamGroup = endpoints.MapGroup("/api/v{version:apiVersion}/streaming")
             // Opt-in Experimental: streams deliver from the PostgreSQL event log; several nodes need the cross-node provider.
@@ -59,7 +77,10 @@ internal static partial class FeatureStreamEndpoints
             .WithDescription("Returns edition-aware feature-stream transport, filter, replay, and per-layer capability metadata.")
             .Produces<ApiResponse<FeatureStreamCapabilitiesResponse>>()
             .AllowAnonymous();
+    }
 
+    private static void MapAdminFeatureStreamEndpoints(IEndpointRouteBuilder endpoints)
+    {
         // Admin endpoints for session visibility
         var adminGroup = endpoints.MapGroup("/api/v{version:apiVersion}/admin/streaming/features")
             .WithCapabilityGate("realtime.feature-streams")

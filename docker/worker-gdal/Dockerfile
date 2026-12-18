@@ -265,7 +265,32 @@ RUN command -v gdalwarp && command -v ogr2ogr && command -v gdalmdiminfo && comm
  && command -v projinfo \
  # OGR import-reader (source.ogr) format breadth the managed readers cannot serve.
  && ogr2ogr --formats | grep -qi OpenFileGDB \
- && ogr2ogr --formats | grep -qi GML
+ && ogr2ogr --formats | grep -qi GML \
+ # Bake the exact registered GDAL/OGR driver short-name inventory for this image
+ # into a root-owned read-only manifest. The worker uses this manifest to compute
+ # positive driver allowlists (GDAL_SKIP = all registered drivers minus the
+ # per-invocation allowlist), while retaining ubuntu-full for netCDF/HDF5/GRIB
+ # and OpenFileGDB support.
+ && mkdir -p /opt/honua \
+ && python3 -c "from osgeo import gdal; gdal.AllRegister(); names = sorted({gdal.GetDriver(i).ShortName for i in range(gdal.GetDriverCount()) if gdal.GetDriver(i) is not None}); assert len(names) > 0; print('\n'.join(names))" \
+      > /opt/honua/gdal-registered-drivers.txt \
+ && grep -Fxq GTiff /opt/honua/gdal-registered-drivers.txt \
+ && grep -Fxq GeoJSON /opt/honua/gdal-registered-drivers.txt \
+ && grep -Fxq VRT /opt/honua/gdal-registered-drivers.txt \
+ && ! grep -Fxqi Memory /opt/honua/gdal-registered-drivers.txt \
+ && chown 0:0 /opt/honua/gdal-registered-drivers.txt \
+ && chmod 0444 /opt/honua/gdal-registered-drivers.txt \
+ # Build-time proof that unloading every non-allowlisted driver via positive GDAL_SKIP
+ # succeeds cleanly in both gdalinfo and ogr2ogr without crashes or unknown-driver warnings.
+ && raster_skip="$(grep -vxF GTiff /opt/honua/gdal-registered-drivers.txt | paste -sd, -)" \
+ && raster_out="$(GDAL_SKIP="${raster_skip}" gdalinfo --formats 2>&1)" \
+ && printf '%s\n' "${raster_out}" | grep -q 'GTiff -raster-' \
+ && ! printf '%s\n' "${raster_out}" | grep -qiE 'Unable to find driver|\bPDS -raster-|\bVRT -raster-' \
+ && vector_skip="$(grep -vxF -e CSV -e GeoJSON /opt/honua/gdal-registered-drivers.txt | paste -sd, -)" \
+ && vector_out="$(GDAL_SKIP="${vector_skip}" ogr2ogr --formats 2>&1)" \
+ && printf '%s\n' "${vector_out}" | grep -q 'GeoJSON -vector-' \
+ && printf '%s\n' "${vector_out}" | grep -q 'CSV -vector-' \
+ && ! printf '%s\n' "${vector_out}" | grep -qiE 'Unable to find driver|\bOGR_VRT -vector-'
 
 # Keep the independently testable native-tools stage free of application bits;
 # the final worker stage adds only the published managed host and runtime user.
@@ -291,15 +316,17 @@ COPY LICENSE THIRD-PARTY-NOTICES.md /app/
 COPY --chown=0:0 --chmod=0444 scripts/qualification/gp_native_observer.py /app/gp_native_observer.py
 COPY --from=pdal-build --chown=0:0 --chmod=0444 /opt/honua/libhonua_gp_entry.so /app/libhonua_gp_entry.so
 
-# Guard: the custom worker steps (e.g. the Euclidean allocation step, #2255) must
-# be published alongside the worker assemblies so the executors can invoke them.
+# Guard: the custom worker steps (e.g. the Euclidean allocation step, #2255) and
+# baked GDAL driver inventory manifest must be present in the runtime image.
 RUN test -f /app/Scripts/gdal_euclidean_allocation.py \
+ && test -r /opt/honua/gdal-registered-drivers.txt \
  && chown 0:0 /app \
  && chmod 0555 /app
 
 ENV DOTNET_RUNNING_IN_CONTAINER=true \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
     DOTNET_EnableDiagnostics=0 \
+    GDAL_PAM_ENABLED=NO \
     GdalWorker__ScratchRoot=/tmp/honua-gdal-worker
 
 LABEL org.opencontainers.image.title="honua-worker-etl" \

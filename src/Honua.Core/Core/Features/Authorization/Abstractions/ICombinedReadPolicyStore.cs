@@ -23,6 +23,11 @@ public interface ILayerRlsPolicyLookup
         IReadOnlyCollection<string> services,
         string layer,
         CancellationToken cancellationToken = default);
+
+    Task<bool> HasScopedNamedRolePoliciesForLayerAsync(
+        IReadOnlyCollection<string> services,
+        string layer,
+        CancellationToken cancellationToken = default);
 }
 
 public interface ILayerFieldMaskPolicyLookup
@@ -38,6 +43,8 @@ public readonly record struct EffectiveReadPolicies(
     IReadOnlyList<FieldMaskPolicy> FieldPolicies)
 {
     public bool HasAnyLayerRowPolicies { get; init; }
+
+    public bool HasScopedNamedRoleRowPolicies { get; init; }
 
     public IReadOnlyList<FieldMaskPolicy>? AllLayerFieldPolicies { get; init; }
 }

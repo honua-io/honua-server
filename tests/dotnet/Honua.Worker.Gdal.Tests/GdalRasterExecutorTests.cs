@@ -20,7 +20,7 @@ public sealed class GdalRasterExecutorTests
     private const string ScratchSuite = "honua-gdal-raster-test";
 
     private const string ZonalGdalinfoFixture =
-        """{"bands":[{"band":1,"type":"Float32","minimum":1.0,"maximum":5.0,"mean":3.0,"stdDev":1.4,"validCount":25}]}""";
+        """{"driverShortName":"GTiff","size":[5,5],"bands":[{"band":1,"type":"Float32","block":[5,5],"minimum":1.0,"maximum":5.0,"mean":3.0,"stdDev":1.4,"validCount":25}]}""";
 
     private static string Base64(string text) => GdalCli.Base64(text);
 
@@ -210,7 +210,7 @@ public sealed class GdalRasterExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/tiff");
 
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments;
             args.Should().ContainInOrder("-t_srs", "EPSG:3857");
             args.Should().ContainInOrder("-r", "bilinear");
         }
@@ -235,7 +235,7 @@ public sealed class GdalRasterExecutorTests
 
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
             result.Status.Should().Be(ExecutionJobStatus.Succeeded);
-            runner.Invocations.Single().Arguments.Should().ContainInOrder("-r", "near");
+            runner.Invocations.Single(i => i.Tool == "gdalwarp").Arguments.Should().ContainInOrder("-r", "near");
         }
         finally
         {
@@ -330,7 +330,7 @@ public sealed class GdalRasterExecutorTests
     public async Task RasterStatistics_PublishesScalarFromGdalinfoStdout()
     {
         const string fakeGdalinfo =
-            """{"bands":[{"band":1,"type":"Float32","minimum":0.0,"maximum":100.0,"mean":50.0,"stdDev":15.0,"validCount":256}]}""";
+            """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"Float32","block":[16,16],"minimum":0.0,"maximum":100.0,"mean":50.0,"stdDev":15.0,"validCount":256}]}""";
 
         var runner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult
         {
@@ -369,7 +369,7 @@ public sealed class GdalRasterExecutorTests
     public async Task RasterStatistics_FiltersBands_WhenBandsParameterSupplied()
     {
         const string fakeGdalinfo =
-            """{"bands":[{"band":1,"mean":10,"validCount":4},{"band":2,"mean":20,"validCount":4},{"band":3,"mean":30,"validCount":4}]}""";
+            """{"driverShortName":"GTiff","size":[2,2],"bands":[{"band":1,"type":"Byte","block":[2,2],"mean":10,"validCount":4},{"band":2,"type":"Byte","block":[2,2],"mean":20,"validCount":4},{"band":3,"type":"Byte","block":[2,2],"mean":30,"validCount":4}]}""";
 
         var runner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult
         {
@@ -408,7 +408,7 @@ public sealed class GdalRasterExecutorTests
         // disclosure on the artifact so callers know not to assume the
         // catalog can drive bin granularity.
         const string fakeGdalinfo =
-            """{"bands":[{"band":1,"histogram":{"min":0,"max":255,"buckets":[10,20,30,40]}}]}""";
+            """{"driverShortName":"GTiff","size":[10,10],"bands":[{"band":1,"type":"Byte","block":[10,10],"histogram":{"min":0,"max":255,"buckets":[10,20,30,40]}}]}""";
 
         var runner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult
         {
@@ -433,8 +433,8 @@ public sealed class GdalRasterExecutorTests
             var band = doc.RootElement.GetProperty("bands").EnumerateArray().Single();
             band.GetProperty("buckets").EnumerateArray().Count().Should().Be(4);
 
-            // -hist must be passed to gdalinfo only for the histogram process id.
-            runner.Invocations.Single().Arguments.Should().Contain("-hist");
+            // -hist must be passed to gdalinfo for the histogram computation after the metadata-only probe.
+            runner.Invocations.Should().ContainSingle(i => i.Tool == "gdalinfo" && i.Arguments.Contains("-hist"));
         }
         finally
         {
@@ -445,7 +445,7 @@ public sealed class GdalRasterExecutorTests
     [UnitTest]
     public async Task RasterStatistics_ReadsMetadataWithoutScanningBeforeSharedStatistics()
     {
-        const string fakeGdalinfo = """{"bands":[{"band":1,"mean":1,"validCount":4}]}""";
+        const string fakeGdalinfo = """{"driverShortName":"GTiff","size":[2,2],"bands":[{"band":1,"type":"Byte","block":[2,2],"mean":1,"validCount":4}]}""";
         var runner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult
         {
             ExitCode = 0,
@@ -575,7 +575,7 @@ public sealed class GdalRasterExecutorTests
             {
                 ExitCode = 0,
                 StandardOutput =
-                    """{"bands":[{"band":1,"type":"Float32","minimum":7.0,"maximum":11.0,"mean":9.0,"stdDev":1.0,"validCount":4}]}"""
+                    """{"driverShortName":"GTiff","size":[2,2],"bands":[{"band":1,"type":"Float32","block":[2,2],"minimum":7.0,"maximum":11.0,"mean":9.0,"stdDev":1.0,"validCount":4}]}"""
             };
         });
 

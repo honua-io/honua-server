@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Server.Features.Admin.Services;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -110,5 +111,19 @@ public sealed class InMemoryRoleStoreTests
         });
         await recreate.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*already exists*");
+    }
+
+    [UnitTest]
+    public async Task BuiltInViewerRole_MatchesPostgresQueryAndMetadataGrants()
+    {
+        var store = new InMemoryRoleStore();
+        var effective = await store.GetEffectivePermissionsAsync("viewer-1", ["viewer"]);
+
+        effective.Permissions.Select(static p => (p.Service, p.Layer, p.Operation))
+            .Should().BeEquivalentTo(new[]
+            {
+                ("*", "*", "query"),
+                ("*", "*", "metadata"),
+            });
     }
 }

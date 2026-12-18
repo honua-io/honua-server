@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -21,6 +22,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         Func<AttachmentUploadSession, CancellationToken, Task<string>> publishContent,
         CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         ArgumentNullException.ThrowIfNull(publishContent);
         var publisher = _attachmentStore ?? throw new InvalidOperationException("Attachment publication is not configured.");
 

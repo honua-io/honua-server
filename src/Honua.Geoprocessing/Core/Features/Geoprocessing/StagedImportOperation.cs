@@ -28,6 +28,10 @@ internal static class StagedImportOperation
 
     public const string DiscardOperationId = "dataset.stage.discard";
 
+    public const string AppendOperationId = "dataset.ingest.append";
+
+    public const string ReplaceOperationId = "dataset.ingest.replace";
+
     public const string PreviewFingerprintParameter = "previewFingerprint";
 
     internal static readonly TimeSpan ApprovalWindow = TimeSpan.FromMinutes(30);
@@ -52,6 +56,55 @@ internal static class StagedImportOperation
         }),
         DiscardDescriptor(),
     ];
+
+    // Policy-only operation descriptors for approved MCP dataset ingest load modes; these are not
+    // exposed as standalone executable catalog operations and are evaluated during replay authority checks.
+    public static OperationDescriptor? FindPolicyDescriptor(string operationId) => operationId switch
+    {
+        AppendOperationId => IngestMutationDescriptor(new IngestMutationSpec
+        {
+            OperationId = AppendOperationId,
+            Title = "Append rows to existing dataset table",
+            Description = "Appends inline dataset rows into an existing catalog table after human approval.",
+            SideEffect = OperationSideEffectClass.MutatesData,
+        }),
+        ReplaceOperationId => IngestMutationDescriptor(new IngestMutationSpec
+        {
+            OperationId = ReplaceOperationId,
+            Title = "Replace rows of existing dataset table",
+            Description = "Replaces every row of an existing catalog table after human approval.",
+            SideEffect = OperationSideEffectClass.DestroysState,
+        }),
+        _ => null,
+    };
+
+    private sealed record IngestMutationSpec
+    {
+        public required string OperationId { get; init; }
+        public required string Title { get; init; }
+        public required string Description { get; init; }
+        public required OperationSideEffectClass SideEffect { get; init; }
+    }
+
+    private static OperationDescriptor IngestMutationDescriptor(IngestMutationSpec spec) => new()
+    {
+        OperationId = spec.OperationId,
+        ProviderId = ProviderId,
+        Title = spec.Title,
+        Description = spec.Description,
+        Category = "import",
+        ExecutionKind = OperationExecutionKind.Synchronous,
+        ApprovalModel = OperationApprovalModel.OperatorGate,
+        Policy = new OperationPolicyMetadata
+        {
+            BlastRadiusClass = OperationBlastRadiusClass.ResourceScope,
+            SideEffectClass = spec.SideEffect,
+            Determinism = OperationDeterminism.RuntimeDynamic,
+            SupportsDryRun = false,
+        },
+        InputSchema = [],
+        OutputSchema = [],
+    };
 
     private static OperationDescriptor DiscardDescriptor() => new()
     {

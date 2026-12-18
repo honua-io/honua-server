@@ -88,7 +88,8 @@ services:
       # Studio customers retain resource authorization and publication approval.
       # This does not enable the optional AI proxy or provider calls.
       Studio__EndUserAuthorization__Enabled: "true"
-      AuditLog__ChainVerification__Key: "${AuditLog__ChainVerification__Key:-}"
+      AuditLog__ChainVerification__Key: "${AuditLog__ChainVerification__Key:?Run python3 scripts/docker/quickstart.py to initialize per-install credentials}"
+      AuditLog__ChainVerification__PreviousKey: "${AuditLog__ChainVerification__PreviousKey:-}"
       FileStorage__Provider: "${HONUA_STORAGE_PROVIDER:-Local}"
       FileStorage__LocalStorage__BasePath: "/var/lib/honua/storage"
       SceneGeneration__OutputRoot: /var/lib/honua/storage/scenes-generated

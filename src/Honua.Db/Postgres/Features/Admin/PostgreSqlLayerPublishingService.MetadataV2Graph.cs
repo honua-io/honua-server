@@ -1030,7 +1030,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 DisplayField = fields
                     .FirstOrDefault(field =>
-                        field.Type != MetadataV2FieldType.Geometry &&
+                        field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography) &&
                         !string.Equals(field.Name, primaryKeyColumn, StringComparison.OrdinalIgnoreCase))
                     ?.Name,
                 Queryable = true,
@@ -1420,7 +1420,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SemanticRoles = semanticRoles.ToArray(),
             Alias = field.SourceTitle ?? field.SourceColumn ?? field.Name,
             SourceColumn = field.SourceColumn,
-            Editable = field.Type != MetadataV2FieldType.Geometry,
+            Editable = field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography),
             Length = field.MaxLength,
             // Carry the captured GSR coded-value/range domain into the canonical
             // graph so it survives the compat-compile snapshot and is served via the
@@ -1444,6 +1444,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             MetadataV2FieldType.Date => MetadataV2FieldType.Date,
             MetadataV2FieldType.Time => MetadataV2FieldType.Time,
             MetadataV2FieldType.Geometry => MetadataV2FieldType.Geometry,
+            MetadataV2FieldType.Geography => MetadataV2FieldType.Geography,
             MetadataV2FieldType.Json => MetadataV2FieldType.Json,
             MetadataV2FieldType.Binary => MetadataV2FieldType.Binary,
             MetadataV2FieldType.Uuid => MetadataV2FieldType.Uuid,

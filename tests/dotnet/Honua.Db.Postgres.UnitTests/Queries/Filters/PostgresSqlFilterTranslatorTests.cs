@@ -120,6 +120,21 @@ public class PostgresSqlFilterTranslatorTests
     }
 
     [Fact]
+    public void Translate_WrappedReplaceAmplificationExpression_ThrowsArgumentException()
+    {
+        var seed = new Literal(new string('a', 1_000), LiteralType.Text);
+        var coalesce1 = new FunctionCall("COALESCE", [seed, new Literal(string.Empty, LiteralType.Text)]);
+        var replace1 = new FunctionCall("REPLACE", [coalesce1, new Literal("a", LiteralType.Text), new Literal(new string('b', 256), LiteralType.Text)]);
+        var coalesce2 = new FunctionCall("COALESCE", [replace1, new Literal(string.Empty, LiteralType.Text)]);
+        var replace2 = new FunctionCall("REPLACE", [coalesce2, new Literal("b", LiteralType.Text), new Literal(new string('c', 256), LiteralType.Text)]);
+
+        var act = () => _translator.Translate(replace2, _resource);
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*derived string exceeds the maximum length*");
+    }
+
+    [Fact]
     public void Translate_UnknownPropertyInIsNull_ThrowsUnknownFilterFieldException()
     {
         // Normalisation only resolves properties that appear in comparison-to-literal position,

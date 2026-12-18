@@ -7,10 +7,20 @@ namespace Honua.Core.Features.AuditLog;
 
 public sealed class AuditChainKeySnapshot
 {
-    public AuditChainKeySnapshot(string? configuredKey)
+    public const string PreviousKeySettingName = "AuditLog:ChainVerification:PreviousKey";
+
+    public AuditChainKeySnapshot(string? configuredKey, string? configuredPreviousKey = null)
     {
-        Key = AuditChainKeyMaterial.Decode(configuredKey);
+        Key = AuditChainKeyMaterial.Decode(configuredKey, AuditChainKeyMaterial.DefaultSettingName);
+        PreviousKey = AuditChainKeyMaterial.Decode(configuredPreviousKey, PreviousKeySettingName);
+        if (AuditChainKeyMaterial.IsConfigured(PreviousKey) && !AuditChainKeyMaterial.IsConfigured(Key))
+        {
+            throw new InvalidOperationException(
+                $"{PreviousKeySettingName} cannot be configured without {AuditChainKeyMaterial.DefaultSettingName}.");
+        }
     }
 
     public ReadOnlyMemory<byte> Key { get; }
+
+    public ReadOnlyMemory<byte> PreviousKey { get; }
 }

@@ -24,8 +24,12 @@ internal sealed class AdminCredentialManagementAuthorizationHandler(
     {
         var httpContext = context.Resource as HttpContext ?? _httpContextAccessor.HttpContext;
         var method = httpContext?.Request.Method;
+        var hasAuthority = httpContext is not null
+            ? !AgentPrincipal.IsAgent(httpContext)
+                && AdminApiKeyPermission.HasCredentialManagementAuthority(context.User, method, httpContext.Request.Path.Value)
+            : AdminApiKeyPermission.HasCredentialManagementAuthority(context.User, method, null);
 
-        if (AdminApiKeyPermission.HasCredentialManagementAuthority(context.User, method, httpContext?.Request.Path.Value))
+        if (hasAuthority)
         {
             context.Succeed(requirement);
         }

@@ -160,8 +160,14 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 // nodata sentinel (zero may be a legitimate source value).
                 "-dstalpha",
             };
-            var sourceInfoJson = await GdalNoData.TryReadSourceInfoJsonAsync(
-                runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
+            var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid clip inputs" }
+                .VerifyPathAsync(inputPath, sourceInput.ExpectedETag, cancellationToken).ConfigureAwait(false);
+            if (!inputProbe.IsAdmitted)
+            {
+                return inputProbe.Failure!;
+            }
+
+            var sourceInfoJson = inputProbe.RawJson;
             var postInfoDecision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
             {
                 Source = sourceInput,
@@ -211,6 +217,7 @@ internal sealed partial class GdalRasterClipJobExecutor(
             GdalCommandResult result;
             try
             {
+                using var warpScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff", "GeoJSON");
                 result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalwarp", args, opts, workspace, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -240,6 +247,7 @@ internal sealed partial class GdalRasterClipJobExecutor(
             const string MaskScript = "gdal_cutline_mask.py";
             var scriptPath = Path.Join(workspace, MaskScript);
             File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", MaskScript), scriptPath);
+            using var maskScope = GdalDriverAllowlistScope.Allow("GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId, "python3", [scriptPath, warpedPath, outputPath],
                 workspace, outputPath, GeoTiffContentType, "Clipped raster",

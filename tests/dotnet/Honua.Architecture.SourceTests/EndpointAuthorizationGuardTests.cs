@@ -14,7 +14,7 @@ namespace Honua.Architecture.Tests;
 public sealed class EndpointAuthorizationGuardTests
 {
     private static readonly string[] FeaturesRelativePaths = ["src/Honua.Server/Features", "src/Honua.Ai/Features"];
-    private const string ProgramRelativePath = "src/Honua.Server/Program.cs";
+    private const string SurfacePlaneEndpointsRelativePath = "src/Honua.Server/Startup/ServerSurfacePlaneEndpoints.cs";
     private const string BaselineRelativePath = "tests/dotnet/Honua.Architecture.SourceTests/endpoint-authorization-baseline.txt";
     private static readonly string[] MutationVerbs = ["MapPost", "MapPut", "MapDelete", "MapPatch"];
     private static readonly string[] BaselinedVerbs = ["MapGet", "MapMethods"];
@@ -97,14 +97,14 @@ public sealed class EndpointAuthorizationGuardTests
     public void GrpcSpecServiceMapping_RequiresCanonicalAdminAuthorization()
     {
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var programPath = ArchitectureTestHelpers.CombinePath(repoRoot, ProgramRelativePath);
-        var program = File.ReadAllText(programPath);
+        var endpointsPath = ArchitectureTestHelpers.CombinePath(repoRoot, SurfacePlaneEndpointsRelativePath);
+        var endpointsSource = File.ReadAllText(endpointsPath);
 
         var authorizedMapping = new Regex(
             @"MapGrpcService<Honua\.Server\.Features\.Spec\.HonuaSpecService>\s*\(\s*\)\s*\.RequireAdminAuthorization\s*\(\s*\)",
             RegexOptions.CultureInvariant);
 
-        authorizedMapping.IsMatch(program).Should().BeTrue(
+        authorizedMapping.IsMatch(endpointsSource).Should().BeTrue(
             "geospatial.v1.SpecService plan/apply/cancel operations must inherit the same "
             + "Admin authorization policy as their POST-based REST twins before handler execution");
     }

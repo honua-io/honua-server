@@ -42,6 +42,8 @@ internal sealed class SharedCacheOptions
 
     public CdnPurgeBudgetOptions PurgeBudget { get; set; } = new();
 
+    public SharedCacheWarmingOptions Warming { get; set; } = new();
+
     internal bool CacheTagsEnabled => !string.IsNullOrWhiteSpace(CacheTagHeader);
 
     // Generation-addressed tiles get a purge-backed lifetime whenever tags are on, so edit purges then always need

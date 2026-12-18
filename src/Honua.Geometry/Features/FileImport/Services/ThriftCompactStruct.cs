@@ -24,11 +24,20 @@ internal sealed class ThriftCompactStruct
     private const byte MapType = 11;
     private const byte StructType = 12;
     private const int MaxDepth = 64;
+    private const int MaxInitialListCapacity = 4096;
+    internal const int MaxPayloadBytes = ParquetFooter.MaxFooterBytes;
+    internal const int MaxElementCount = 500_000;
 
     private readonly List<Field> _fields = [];
 
     public static ThriftCompactStruct Read(ReadOnlySpan<byte> payload)
     {
+        if (payload.Length > MaxPayloadBytes)
+        {
+            throw new InvalidDataException(
+                $"Thrift metadata size ({payload.Length:N0} bytes) exceeds the maximum allowed size of {MaxPayloadBytes:N0} bytes.");
+        }
+
         var reader = new CompactReader(payload);
         return reader.ReadStruct(depth: 0);
     }
@@ -196,6 +205,7 @@ internal sealed class ThriftCompactStruct
     {
         private readonly ReadOnlySpan<byte> _payload = payload;
         private int _position;
+        private int _elementCount;
 
         public ThriftCompactStruct ReadStruct(int depth)
         {
@@ -211,12 +221,24 @@ internal sealed class ThriftCompactStruct
                     return result;
                 }
 
+                ConsumeElement();
                 var type = (byte)(header & 0x0F);
                 var delta = header >> 4;
-                var id = delta == 0 ? checked((short)ReadZigZag()) : checked((short)(lastId + delta));
+                var id = ResolveFieldId(delta, lastId);
                 lastId = id;
                 result._fields.Add(new Field(id, type, ReadValue(type, depth)));
             }
+        }
+
+        private short ResolveFieldId(int delta, short lastId)
+        {
+            var rawId = delta == 0 ? ReadZigZag() : (long)lastId + delta;
+            if (rawId is < short.MinValue or > short.MaxValue)
+            {
+                throw new InvalidDataException("Thrift field identifier is out of range.");
+            }
+
+            return (short)rawId;
         }
 
         private object ReadValue(byte type, int depth) => type switch
@@ -226,25 +248,59 @@ internal sealed class ThriftCompactStruct
             ByteType => ReadByte(),
             I16 or I32 or I64 => ReadZigZag(),
             DoubleType => ReadBytes(sizeof(double)),
-            Binary => ReadBytes(checked((int)ReadVarint())),
+            Binary => ReadBinary(),
             ListType or SetType => ReadList(depth),
             StructType => ReadStruct(depth + 1),
             _ => throw new InvalidDataException($"Thrift compact type {type} is not supported in a Parquet footer.")
         };
 
+        private byte[] ReadBinary()
+        {
+            var rawLength = ReadVarint();
+            if (rawLength > (ulong)(_payload.Length - _position))
+            {
+                throw new InvalidDataException("Thrift struct ends early.");
+            }
+
+            return ReadBytes((int)rawLength);
+        }
+
         private ThriftList ReadList(int depth)
         {
             RequireDepth(depth);
             var header = ReadByte();
-            var count = header >> 4 == 0x0F ? checked((int)ReadVarint()) : header >> 4;
+            var rawCount = header >> 4 == 0x0F ? ReadVarint() : (ulong)(header >> 4);
+            var remainingElements = (ulong)(MaxElementCount - _elementCount);
+            if (rawCount > remainingElements)
+            {
+                throw new InvalidDataException(
+                    $"Thrift metadata exceeds the maximum allowed element count of {MaxElementCount:N0}.");
+            }
+
+            if (rawCount > (ulong)(_payload.Length - _position))
+            {
+                throw new InvalidDataException("Thrift struct ends early.");
+            }
+
+            var count = (int)rawCount;
             var elementType = (byte)(header & 0x0F);
-            var items = new List<object>(Math.Min(count, _payload.Length - _position));
+            var items = new List<object>(Math.Min(count, MaxInitialListCapacity));
             for (var i = 0; i < count; i++)
             {
+                ConsumeElement();
                 items.Add(ReadValue(ListElementType(elementType), depth + 1));
             }
 
             return new ThriftList(elementType, items);
+        }
+
+        private void ConsumeElement()
+        {
+            if (++_elementCount > MaxElementCount)
+            {
+                throw new InvalidDataException(
+                    $"Thrift metadata exceeds the maximum allowed element count of {MaxElementCount:N0}.");
+            }
         }
 
         private static void RequireDepth(int depth)

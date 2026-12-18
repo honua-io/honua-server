@@ -285,9 +285,17 @@ internal sealed class OidcClaimsTransformation(
                 ReferenceEquals(candidate, identity) ? normalized : candidate));
         }
 
-        return await ManagedMembershipRevalidation
+        var revalidated = await ManagedMembershipRevalidation
             .ApplyAsync(result, membershipSource)
             .ConfigureAwait(false);
+
+        if (revalidated.Identity?.IsAuthenticated == true
+            && AgentPrincipal.HasAgentCredentialBinding(revalidated, _options))
+        {
+            AgentPrincipal.MarkAgent(revalidated);
+        }
+
+        return revalidated;
     }
 
     private bool HasCustomRoleClaimType()

@@ -5,7 +5,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 
 namespace Honua.Infrastructure.Authentication;
 
-// A refused source is checked before the store; only the fallback password comparison reserves an in-flight slot.
+// Managed keys are verified before source-IP refusal; only unknown credentials and the fallback password comparison enter the attempt limiter.
 internal sealed class AttemptCountingPortalCredentialVerifier(
     AdminPortalCredentialVerifier inner,
     AuthenticationAttemptGate gate,
@@ -15,8 +15,12 @@ internal sealed class AttemptCountingPortalCredentialVerifier(
         string username,
         string password,
         CancellationToken cancellationToken)
-        => inner.VerifyAsync(
-            new PortalCredentialAttempt(username, password, httpContextAccessor.HttpContext?.Connection.RemoteIpAddress),
+    {
+        var context = httpContextAccessor.HttpContext;
+        gate.ReportUntrustedProxyIfPresent(context);
+        return inner.VerifyAsync(
+            new PortalCredentialAttempt(username, password, context?.Connection.RemoteIpAddress),
             gate,
             cancellationToken);
+    }
 }

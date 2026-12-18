@@ -106,7 +106,7 @@ internal sealed class OperatorApprovalGate(
         }
 
         var detail = $"This operation requires approval (policy: {approval.PolicyRef}).";
-        if (operation == OperatorOperation.Publish && AgentPrincipal.IsAgent(context.User))
+        if (operation == OperatorOperation.Publish && AgentPrincipal.IsAgent(context))
         {
             detail += " " + AgentApprovalGuidance;
         }

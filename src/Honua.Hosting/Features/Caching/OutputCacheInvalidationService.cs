@@ -23,6 +23,8 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
     private readonly ILogger<OutputCacheInvalidationService> _logger;
     private readonly CdnInvalidationService? _cdnInvalidation;
     private readonly MetadataDocumentByteCache? _metadataDocumentCache;
+    private readonly Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker? _revisionLagTracker;
+    private readonly SharedCacheObservabilityTracker? _cacheObservability;
 
     public OutputCacheInvalidationService(
         IOutputCacheStore? cacheStore,
@@ -42,10 +44,14 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
         _logger = logger;
         using var scope = _scopeFactory.CreateScope();
         _metadataDocumentCache = scope.ServiceProvider.GetService<MetadataDocumentByteCache>();
+        _revisionLagTracker = scope.ServiceProvider.GetService<Honua.Core.Features.Infrastructure.Monitoring.CatalogRevisionLagTracker>();
+        _cacheObservability = scope.ServiceProvider.GetService<SharedCacheObservabilityTracker>();
     }
 
     public async Task InvalidateStorageLayerAsync(int storageLayerId, CancellationToken cancellationToken)
     {
+        _revisionLagTracker?.RecordInvalidationInitiated();
+        _cacheObservability?.RecordAccessChange();
         await EvictStorageLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
         await InvalidateCdnForAdministrativeChangeAsync(cancellationToken).ConfigureAwait(false);
         await NotifyPublicExportAccessChangeAsync(serviceId: null, [storageLayerId], cancellationToken).ConfigureAwait(false);

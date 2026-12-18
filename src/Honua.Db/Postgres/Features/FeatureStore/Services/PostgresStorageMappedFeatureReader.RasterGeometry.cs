@@ -23,13 +23,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using var features = new PooledFeatureBuffer();
+        var omittedGeometryCount = 0L;
         var batch = new RasterRows(batchSize, FeatureSelectProjection.RasterGeometry,
-            (id, reader) => features.Add(Feature.Create(id, reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1))));
-        await foreach (var count in StreamRasterRowsAsync(query, batch, cancellationToken).ConfigureAwait(false))
+            (id, reader) =>
+            {
+                var geometry = ReadGeometryBytes(reader, 1);
+                if (geometry.Omitted)
+                {
+                    omittedGeometryCount++;
+                }
+
+                features.Add(Feature.Create(id, geometry.Bytes));
+            });
+        try
         {
-            var page = features.ToImmutable(count);
-            features.Clear();
-            yield return page;
+            await foreach (var count in StreamRasterRowsAsync(query, batch, cancellationToken).ConfigureAwait(false))
+            {
+                var page = features.ToImmutable(count);
+                features.Clear();
+                yield return page;
+            }
+        }
+        finally
+        {
+            ReportOmittedGeometries(omittedGeometryCount, query);
         }
     }
 
@@ -41,34 +58,56 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // The largest EWKB point includes an SRID and four ordinates. One extra byte
         // distinguishes larger geometries without allocating a buffer for each row.
         var buffer = new byte[1 + 4 + 4 + (4 * sizeof(double)) + 1];
-        var project = (query.OutputSrid ?? _advertisedSrid) == 3857;
-        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, AddPoint);
-        await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
+        var state = new RasterPointReadState(batch, buffer, query.OutputSrid ?? _advertisedSrid);
+        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, (_, reader) => ReadRasterPoint(reader, state));
+        try
         {
-            yield return count;
-        }
-
-        void AddPoint(long _, NpgsqlDataReader reader)
-        {
-            if (!reader.IsDBNull(1))
+            await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
             {
-                var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
-                if (length < buffer.Length)
-                {
-                    batch.AddGeometry(buffer.AsSpan(0, length));
-                }
+                yield return count;
             }
-            else if (!reader.IsDBNull(2))
+        }
+        finally
+        {
+            ReportOmittedGeometries(state.OmittedGeometryCount, query);
+        }
+    }
+
+    private sealed class RasterPointReadState(RasterPointBatch batch, byte[] buffer, int outputSrid)
+    {
+        public RasterPointBatch Batch { get; } = batch;
+
+        public byte[] Buffer { get; } = buffer;
+
+        public bool ProjectToWebMercator { get; } = outputSrid == 3857;
+
+        public long OmittedGeometryCount { get; set; }
+    }
+
+    private static void ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)
+    {
+        if (!reader.IsDBNull(1))
+        {
+            var length = (int)reader.GetBytes(1, 0, state.Buffer, 0, state.Buffer.Length);
+            if (length == 0)
             {
-                var point = reader.GetFieldValue<NpgsqlPoint>(2);
-                if (project)
-                {
-                    AddWebMercatorPoint(point, batch);
-                }
-                else
-                {
-                    batch.AddPoint(point.X, point.Y);
-                }
+                state.OmittedGeometryCount++;
+            }
+            else if (length < state.Buffer.Length)
+            {
+                state.Batch.AddGeometry(state.Buffer.AsSpan(0, length));
+            }
+        }
+        else if (!reader.IsDBNull(2))
+        {
+            var point = reader.GetFieldValue<NpgsqlPoint>(2);
+            if (state.ProjectToWebMercator)
+            {
+                AddWebMercatorPoint(point, state.Batch);
+            }
+            else
+            {
+                state.Batch.AddPoint(point.X, point.Y);
             }
         }
     }

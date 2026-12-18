@@ -200,11 +200,33 @@ internal sealed class PostgresAuditLog : IAuditLog
 
     private async Task<string?> ReadChainTailAsync(ChainWriter writer, CancellationToken cancellationToken)
     {
-        await using var tailCommand = writer.Command(
-            $"SELECT entry_hash FROM {_table} WHERE entry_hash IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
-        var tail = await tailCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        var previousHash = tail is null or DBNull ? null : ((string)tail).Trim();
-        return previousHash is { Length: 0 } ? null : previousHash;
+        if (AuditChainKeyMaterial.IsConfigured(_chainKey))
+        {
+            await using var tailCommand = writer.Command(
+                $"SELECT entry_hash FROM {_table} WHERE entry_hash IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
+            var tail = await tailCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return tail is null or DBNull ? null : PostgresAuditLinkReader.Normalize((string)tail);
+        }
+
+        // Without an active chain key, inspect the tail row before appending so a missing key
+        // never silently downgrades a keyed chain to unkeyed SHA-256 digests.
+        await using var fullTailCommand = writer.Command(
+            $"SELECT {PostgresAuditLinkReader.LinkSelectColumns} FROM {_table} WHERE entry_hash IS NOT NULL ORDER BY audit_id DESC LIMIT 1");
+        await using var reader = await fullTailCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var link = PostgresAuditLinkReader.ReadLink(reader);
+        if (!PostgresAuditLinkReader.IsLegacyDigest(in link))
+        {
+            throw new InvalidOperationException(
+                $"Refusing to write an unkeyed audit row after keyed audit_id {link.AuditId}. " +
+                $"Configure {AuditChainKeyMaterial.DefaultSettingName}.");
+        }
+
+        return link.EntryHash;
     }
 
     // Inserts one linked entry and returns its id and the hash the next entry links to.

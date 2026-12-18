@@ -363,7 +363,7 @@ public sealed class UrlImportOperationMiddlewareTests
             if (scope is not null) claims.Add(new Claim("scp", scope));
             var context = new DefaultHttpContext { RequestServices = _services, User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer")) };
             context.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(new UrlImportOperationMetadata()), "URL import"));
-            context.Request.Method = "POST"; context.Request.Path = path; context.Request.Headers["Idempotency-Key"] = key;
+            context.Request.Method = "POST"; context.Request.Path = path; context.Request.ContentType = "application/json"; context.Request.Headers["Idempotency-Key"] = key;
             context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body)); context.Response.Body = new MemoryStream();
             return context;
         }

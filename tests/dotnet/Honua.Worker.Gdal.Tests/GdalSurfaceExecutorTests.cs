@@ -64,7 +64,7 @@ public sealed class GdalSurfaceExecutorTests
             context.Artifacts.Should().ContainSingle();
             context.Artifacts[0].Should().StartWith("data:image/tiff");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "gdaldem");
             invocation.Tool.Should().Be("gdaldem");
             invocation.Arguments.Should().StartWith(new[] { "slope" });
             invocation.Arguments.Should().NotContain("-p", because: "default slope units are degrees");
@@ -90,7 +90,7 @@ public sealed class GdalSurfaceExecutorTests
 
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
             result.Status.Should().Be(ExecutionJobStatus.Succeeded);
-            runner.Invocations.Single().Arguments.Should().Contain("-p");
+            runner.Invocations.Single(i => i.Tool == "gdaldem").Arguments.Should().Contain("-p");
         }
         finally
         {
@@ -142,7 +142,7 @@ public sealed class GdalSurfaceExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
 
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdaldem").Arguments;
             args.Should().StartWith(new[] { "hillshade" });
             args.Should().ContainInOrder("-az", "270");
             args.Should().ContainInOrder("-alt", "30");
@@ -193,7 +193,7 @@ public sealed class GdalSurfaceExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
 
-            var args = runner.Invocations.Single().Arguments;
+            var args = runner.Invocations.Single(i => i.Tool == "gdaldem").Arguments;
             args.Should().StartWith(new[] { "aspect" });
             args.Should().Contain("-q");
             args.Should().NotContain("-az");
@@ -228,7 +228,7 @@ public sealed class GdalSurfaceExecutorTests
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Single().Arguments[0].Should().Be(expectedSubcommand);
+            runner.Invocations.Single(i => i.Tool == "gdaldem").Arguments[0].Should().Be(expectedSubcommand);
         }
         finally
         {
@@ -367,8 +367,13 @@ public sealed class GdalSurfaceExecutorTests
     {
         GdalRemoteInputs? classified = null;
         string? inputArgument = null;
-        var runner = new FakeGdalCommandRunner((_, args, _) =>
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             classified = GdalRemoteInputScope.Classify(args);
             inputArgument = args[^2];
             return new GdalCommandResult { ExitCode = 1, StandardError = "stop" };

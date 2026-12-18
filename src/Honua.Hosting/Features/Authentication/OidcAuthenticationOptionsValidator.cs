@@ -26,30 +26,35 @@ internal sealed class OidcAuthenticationOptionsValidator : ConfigurationValidato
         ValidateProviderSettings(options, errors);
         ValidateClaimsMapping(options.ClaimsMapping, errors);
         ValidateTokenValidation(options.TokenValidation, errors);
-        if (_environment.IsProduction())
+        if (!_environment.IsDevelopment() && !_environment.IsEnvironment("Test"))
         {
-            ValidateProductionTokenSettings(options.TokenValidation, errors);
+            ValidateNonDevelopmentTokenSettings(options.TokenValidation, _environment.EnvironmentName, errors);
         }
     }
 
-
-    private static void ValidateProductionTokenSettings(TokenValidationOptions options, List<string> errors)
+    private static void ValidateNonDevelopmentTokenSettings(
+        TokenValidationOptions options,
+        string? environmentName,
+        List<string> errors)
     {
+        var scope = string.IsNullOrWhiteSpace(environmentName)
+            ? "non-Development environments"
+            : environmentName;
         if (!options.ValidateIssuer)
         {
-            errors.Add("TokenValidation.ValidateIssuer must be enabled in Production");
+            errors.Add($"TokenValidation.ValidateIssuer must be enabled in {scope} (only Development and Test may disable it)");
         }
         if (!options.ValidateAudience)
         {
-            errors.Add("TokenValidation.ValidateAudience must be enabled in Production");
+            errors.Add($"TokenValidation.ValidateAudience must be enabled in {scope} (only Development and Test may disable it)");
         }
         if (!options.ValidateLifetime)
         {
-            errors.Add("TokenValidation.ValidateLifetime must be enabled in Production");
+            errors.Add($"TokenValidation.ValidateLifetime must be enabled in {scope} (only Development and Test may disable it)");
         }
         if (!options.ValidateIssuerSigningKey)
         {
-            errors.Add("TokenValidation.ValidateIssuerSigningKey must be enabled in Production");
+            errors.Add($"TokenValidation.ValidateIssuerSigningKey must be enabled in {scope} (only Development and Test may disable it)");
         }
     }
 

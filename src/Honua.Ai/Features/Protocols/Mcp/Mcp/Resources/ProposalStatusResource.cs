@@ -153,19 +153,23 @@ internal sealed class ProposalStatusResource : IMcpResource
             .ConfigureAwait(false);
         if (!adminAuthorized)
         {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller is not authorized to read another user's operation proposal.",
-                resourceType: resourceType,
-                operation: OperatorOperation.Read);
+            // Return 404 rather than 403 so non-proposers cannot probe whether a proposal ID exists.
+            throw new GeoprocessingNotFoundException($"Proposal '{proposal.ProposalId}' was not found.");
         }
 
         var authorization = httpContext.RequestServices.GetService<IGeoprocessingJobService>()
             ?? throw new InvalidOperationException("The authorization service is unavailable.");
-        await authorization.EnsureCallerAuthorizedAsync(
-            httpContext.User,
-            resourceType,
-            OperatorOperation.Read,
-            cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await authorization.EnsureCallerAuthorizedAsync(
+                httpContext.User,
+                resourceType,
+                OperatorOperation.Read,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (GeoprocessingAuthorizationException ex) when (!ex.RequiresAuthentication)
+        {
+            throw new GeoprocessingNotFoundException($"Proposal '{proposal.ProposalId}' was not found.");
+        }
     }
 }

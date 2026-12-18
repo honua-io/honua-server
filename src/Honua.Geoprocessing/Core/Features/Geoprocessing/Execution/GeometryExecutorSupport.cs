@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Honua.ControlPlane;
+using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -104,8 +105,7 @@ internal static partial class GeometryExecutorSupport
         Geometry geometry;
         try
         {
-            var reader = new WKBReader { HandleSRID = true };
-            geometry = reader.Read(bytes);
+            geometry = ReadBoundedWkb(bytes);
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
         {
@@ -117,13 +117,26 @@ internal static partial class GeometryExecutorSupport
             : new GeometryDecodeResult(geometry, null);
     }
 
+    public static Geometry ReadBoundedWkb(byte[] wkbBytes)
+    {
+        ArgumentNullException.ThrowIfNull(wkbBytes);
+        BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkbBytes, "WKB geometry");
+        var reader = new WKBReader { HandleSRID = true };
+        return reader.Read(wkbBytes);
+    }
+
+    public static Geometry ReadBoundedWkt(string wkt, string description)
+    {
+        BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, description);
+        return new WKTReader().Read(wkt);
+    }
+
     public static ValidatedGeometryDecodeResult DecodeWkbAndValidateSrid(byte[] wkbBytes, int srid)
     {
         Geometry geometry;
         try
         {
-            var reader = new WKBReader { HandleSRID = true };
-            geometry = reader.Read(wkbBytes);
+            geometry = ReadBoundedWkb(wkbBytes);
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
         {

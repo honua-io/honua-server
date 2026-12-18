@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.Infrastructure.Health;
 using Honua.Core.Features.Infrastructure.Monitoring;
@@ -23,8 +24,11 @@ internal static class HealthEndpoints
         HttpMethods.Patch
     ];
 
-    public static void MapHealthEndpoints(this IEndpointRouteBuilder endpoints)
+    public static void MapHealthEndpoints(
+        this IEndpointRouteBuilder endpoints,
+        ServerSurfacePlaneSelection? surfacePlane = null)
     {
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
         // Probe answers must reflect the live process on every request: the
         // entitled output-cache base policy otherwise stores the anonymous 200 for its default
         // expiration, so a store loss or dependency outage stays invisible to orchestration.
@@ -46,6 +50,14 @@ internal static class HealthEndpoints
 
         MapDeepHealthEndpoints(endpoints);
 
+        if (plane.IncludesAdmin)
+        {
+            MapHealthMetricsEndpoints(endpoints);
+        }
+    }
+
+    private static void MapHealthMetricsEndpoints(IEndpointRouteBuilder endpoints)
+    {
         // PERFORMANCE OPTIMIZATION: Add performance metrics endpoint for monitoring
         var metricsEndpoint = endpoints.MapMethods("/healthz/metrics", [HttpMethods.Get], HandlePerformanceMetrics)
             .WithDisplayName("Performance Metrics")

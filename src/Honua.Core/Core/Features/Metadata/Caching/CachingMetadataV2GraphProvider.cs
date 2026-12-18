@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,6 +15,7 @@ public sealed class CachingMetadataV2GraphProvider : IMetadataV2GraphProvider
     private readonly string _environment;
     private readonly Func<CancellationToken, ValueTask<MetadataV2GraphSnapshot>> _loadCurrent;
     private readonly IConfigurationGenerationSource? _generationSource;
+    private readonly CatalogRevisionLagTracker? _revisionLagTracker;
 
     public CachingMetadataV2GraphProvider(
         IMetadataV2GraphProvider inner,
@@ -55,19 +57,31 @@ public sealed class CachingMetadataV2GraphProvider : IMetadataV2GraphProvider
         : this(inner, cache, configuration.Environment, configuration.LoadScopeFactory, configuration.ResolveLoader)
     {
         _generationSource = configuration.GenerationSource;
+        _revisionLagTracker = configuration.RevisionLagTracker;
     }
 
     public async ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
     {
+        MetadataV2GraphSnapshot snapshot;
         if (_generationSource is null)
         {
-            return await _cache.GetOrLoadAsync(_environment, _loadCurrent, cancellationToken).ConfigureAwait(false);
+            snapshot = await _cache.GetOrLoadAsync(_environment, _loadCurrent, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var generation = await _generationSource.GetGenerationAsync(cancellationToken).ConfigureAwait(false);
+            var cache = _cache.ForGeneration(_environment, generation);
+            cache.RenewExpired(_environment);
+            snapshot = await cache.GetOrLoadAsync(_environment, _loadCurrent, cancellationToken).ConfigureAwait(false);
         }
 
-        var generation = await _generationSource.GetGenerationAsync(cancellationToken).ConfigureAwait(false);
-        var cache = _cache.ForGeneration(_environment, generation);
-        cache.RenewExpired(_environment);
-        return await cache.GetOrLoadAsync(_environment, _loadCurrent, cancellationToken).ConfigureAwait(false);
+        _revisionLagTracker?.RecordRevisionServed(new CatalogRevisionObservation
+        {
+            Revision = snapshot.Revision,
+            GeneratedAt = snapshot.Graph.GeneratedAt,
+            LoadedAt = snapshot.LoadedAt,
+        });
+        return snapshot;
     }
 
     public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)

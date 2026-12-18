@@ -146,9 +146,6 @@ internal static class FolderApprovalAuthorization
         return expiry;
     }
 
-    internal static async Task<FolderMutationFailure?> ValidateCurrentAsync(OperationProposal proposal, IServiceProvider services, CancellationToken cancellationToken)
-        => (await ResolveCurrentRequesterAsync(proposal, services, cancellationToken).ConfigureAwait(false)).Failure;
-
     internal static async Task<FolderRequesterCheck> ResolveCurrentRequesterAsync(
         OperationProposal proposal, IServiceProvider services, CancellationToken cancellationToken)
     {

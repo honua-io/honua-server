@@ -13,7 +13,11 @@ public sealed partial class BoundedGeometryReaderGuardTests
     private static readonly HashSet<string> ApprovedBoundedHelpers = new(StringComparer.Ordinal)
     {
         "src/Honua.Db/Postgres/Features/FileImport/GeoPackageRows.cs",
+        "src/Honua.Geometry/Features/FileImport/Services/GeoParquetReader.cs",
+        "src/Honua.Geometry/Features/FileImport/Services/GeometryValueParser.cs",
+        "src/Honua.Geometry/Features/FileImport/Services/WkbFormatReader.cs",
         "src/Honua.Geometry/Queries/Filters/FilterParserGeometryGuard.cs",
+        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryExecutorSupport.cs",
         "src/Honua.Hosting/Features/Services/GeometryService.cs",
         "src/Honua.Core/Core/Features/Geometry/Services/VertexDimensions.cs",
     };
@@ -27,22 +31,10 @@ public sealed partial class BoundedGeometryReaderGuardTests
         "src/Honua.Geometry/Features/Authorization/RlsPolicyRestrictions.cs",
         "src/Honua.Geometry/Features/FeatureExport/FlatGeobufFeatureWriter.cs",
         "src/Honua.Geometry/Features/FileImport/Services/CsvFormatReader.cs",
-        "src/Honua.Geometry/Features/FileImport/Services/GeoParquetReader.cs",
-        "src/Honua.Geometry/Features/FileImport/Services/WkbFormatReader.cs",
         "src/Honua.Geometry/Features/FileImport/Services/WktFormatReader.cs",
         "src/Honua.Geometry/Features/Spec/Canonical/SpecJsonReader.cs",
         "src/Honua.Geometry/Features/Spec/Grammar/SpecParser.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/CsvSourceExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryBufferJobExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryDissolveJobExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryExecutorSupport.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryFormatConvertJobExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryProjectJobExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometrySimplifyJobExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometrySnapJobExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/GeometryUnionJobExecutor.cs",
         "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/LayerBufferAggregateExecutor.cs",
-        "src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/SpatialFilterTransformExecutor.cs",
         "src/Honua.Hosting/Features/Events/WkbReaderCache.cs",
         "src/Honua.Hosting/Features/Filtering/Cql2FilterProcessor.cs",
         "src/Honua.Hosting/Features/Services/GeoParquetFeatureWriter.cs",
@@ -101,6 +93,6 @@ public sealed partial class BoundedGeometryReaderGuardTests
         => file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
             || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
 
-    [GeneratedRegex(@"\bnew\s+(?:WK[TB]Reader|GeoPackageGeoReader)\b|\b(?:WK[TB]Reader|GeoPackageGeoReader)\s+[^;]*=\s*new\s*\(")]
+    [GeneratedRegex(@"\bnew\s+(?:WK[TB]Reader|GeoPackageGeoReader)\b|\b(?:WK[TB]Reader|GeoPackageGeoReader)\s+[^;]*(?:=|=>)\s*new\s*\(")]
     private static partial Regex ReaderConstructionPattern();
 }

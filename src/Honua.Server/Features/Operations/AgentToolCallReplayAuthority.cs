@@ -26,7 +26,9 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
 {
     public async Task EnsurePermittedAsync(ApprovedToolCall call, CancellationToken cancellationToken)
     {
-        foreach (var operation in call.Tool.ReplayedOperations)
+        using var document = JsonDocument.Parse(call.Arguments);
+        var operations = call.Tool.ResolveReplayedOperations(document.RootElement);
+        foreach (var operation in operations)
         {
             if (await RefusalAsync(operation, cancellationToken).ConfigureAwait(false) is { } refusal)
             {
@@ -34,7 +36,7 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
             }
         }
 
-        if (await SourceJobRefusalAsync(call, cancellationToken).ConfigureAwait(false) is { } jobRefusal)
+        if (await SourceJobRefusalAsync(call, document.RootElement, cancellationToken).ConfigureAwait(false) is { } jobRefusal)
         {
             throw Refused(call.Tool, jobRefusal);
         }
@@ -45,10 +47,12 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
 
     // The tool reads its source job as the approving person, so the agent's own access is established again
     // from the stored job: the agent must be its recorded submitter in the proposal's tenant.
-    private async Task<string?> SourceJobRefusalAsync(ApprovedToolCall call, CancellationToken cancellationToken)
+    private async Task<string?> SourceJobRefusalAsync(
+        ApprovedToolCall call,
+        JsonElement arguments,
+        CancellationToken cancellationToken)
     {
-        using var document = JsonDocument.Parse(call.Arguments);
-        if (call.Tool.SourceJobId(document.RootElement) is not { } jobId)
+        if (call.Tool.SourceJobId(arguments) is not { } jobId)
         {
             return null;
         }
@@ -94,7 +98,8 @@ internal sealed class AgentToolCallReplayAuthority(IServiceProvider services, Op
         }
 
         var descriptor = await services.GetRequiredService<IOperationCatalog>()
-            .GetDescriptorAsync(operation.OperationId, cancellationToken).ConfigureAwait(false);
+            .GetDescriptorAsync(operation.OperationId, cancellationToken).ConfigureAwait(false)
+            ?? StagedImportOperation.FindPolicyDescriptor(operation.OperationId);
         if (descriptor is null)
         {
             return "it is not in the operation catalog";

@@ -71,4 +71,22 @@ public sealed class OpsFindingsProductionWriterTests
         wiresPoolMetrics.Should().BeTrue(
             "CachingDatabaseConnectionProvider must receive ConnectionPoolMetrics so its counters have a production writer");
     }
+
+    [Fact]
+    public void CacheObservabilityFindings_SignalIsBackedByLiveTrackers()
+    {
+        var serverAssembly = typeof(Honua.Infrastructure.Monitoring.OpsFindingsOptions).Assembly;
+        var signalType = serverAssembly.GetType("Honua.Infrastructure.Monitoring.LiveOpsCacheObservabilitySignal");
+        signalType.Should().NotBeNull(
+            "cache observability findings must read from LiveOpsCacheObservabilitySignal backed by live trackers");
+
+        signalType!.GetInterfaces().Should().Contain(
+            i => i.FullName == "Honua.Infrastructure.Monitoring.IOpsCacheObservabilitySignal",
+            "LiveOpsCacheObservabilitySignal must implement IOpsCacheObservabilitySignal");
+
+        var depsType = serverAssembly.GetType("Honua.Infrastructure.Monitoring.LiveOpsCacheSignalDependencies");
+        depsType.Should().NotBeNull();
+        depsType!.GetProperty("ObservabilityTracker").Should().NotBeNull();
+        depsType.GetProperty("RevisionLagTracker").Should().NotBeNull();
+    }
 }

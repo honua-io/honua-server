@@ -54,8 +54,16 @@ public sealed partial class RateLimitingMiddlewareTests
         inner.Request.Headers[OperationLineageHeaders.Attestation] = scenario == "spoofed" ? "caller-invented" : token;
         var attest = new OperationLineageAttestationMiddleware(limiter.InvokeAsync);
         await attest.InvokeAsync(inner, store);
-        inner.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        await policies.Received(checks).ListPoliciesAsync(Arg.Any<CancellationToken>());
+        if (scenario == "spoofed")
+        {
+            inner.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+            await policies.Received(1).ListPoliciesAsync(Arg.Any<CancellationToken>());
+        }
+        else
+        {
+            inner.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+            await policies.Received(checks).ListPoliciesAsync(Arg.Any<CancellationToken>());
+        }
 
         // The original caller still spent its sole permit, regardless of internal execution.
         var retry = CreateContext("198.51.100.241", subject: actor, tenantId: "tenant-a");

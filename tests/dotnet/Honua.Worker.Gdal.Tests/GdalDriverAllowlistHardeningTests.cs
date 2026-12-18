@@ -200,7 +200,7 @@ public sealed class GdalDriverAllowlistHardeningTests : IDisposable
         var statsRunner = new FakeGdalCommandRunner((_, _, _) => new GdalCommandResult
         {
             ExitCode = 0,
-            StandardOutput = """{"bands":[{"band":1,"type":"Byte","validCount":4,"minimum":0,"maximum":1,"mean":0.5,"stdDev":0.5}]}""",
+            StandardOutput = """{"driverShortName":"GTiff","size":[2,2],"bands":[{"band":1,"type":"Byte","block":[2,2],"validCount":4,"minimum":0,"maximum":1,"mean":0.5,"stdDev":0.5}]}""",
         });
         var statsExecutor = new GdalRasterStatisticsJobExecutor(
             statsRunner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterStatisticsJobExecutor>.Instance);
@@ -213,8 +213,13 @@ public sealed class GdalDriverAllowlistHardeningTests : IDisposable
         statsRunner.Invocations.Single(i => i.Tool == "python3").Arguments
             .Should().Contain("--allowed-drivers=GTiff,PNG,JPEG");
 
-        var allocRunner = new FakeGdalCommandRunner((_, args, _) =>
+        var allocRunner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             File.WriteAllBytes(args.First(a => a.EndsWith("output.tif", StringComparison.Ordinal)), [1, 2, 3]);
             return new GdalCommandResult { ExitCode = 0 };
         });
@@ -226,7 +231,7 @@ public sealed class GdalDriverAllowlistHardeningTests : IDisposable
         var allocResult = await allocExecutor.ExecuteAsync(allocJob, new RecordingJobExecutionContext(allocJob.OperationId), default);
 
         allocResult.Status.Should().Be(ExecutionJobStatus.Succeeded, allocResult.ErrorMessage);
-        allocRunner.Invocations.Single().Arguments.Should().ContainInOrder("--allowed-drivers", "GTiff,PNG,JPEG");
+        allocRunner.Invocations.Single(i => i.Tool == "python3").Arguments.Should().ContainInOrder("--allowed-drivers", "GTiff,PNG,JPEG");
     }
 
     [UnitTest]

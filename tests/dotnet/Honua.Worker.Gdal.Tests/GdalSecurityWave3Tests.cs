@@ -138,7 +138,7 @@ public sealed class GdalSecurityWave3Tests
         {
             if (tool == "gdalinfo")
             {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" };
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
             }
 
             if (tool == "gdalwarp" && args.Contains("VRT"))
@@ -272,6 +272,11 @@ public sealed class GdalSecurityWave3Tests
     {
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             if (tool == "gdalwarp" && args.Contains("VRT"))
             {
                 File.WriteAllText(
@@ -309,7 +314,7 @@ public sealed class GdalSecurityWave3Tests
 
             result.Status.Should().Be(ExecutionJobStatus.Failed);
             result.ErrorMessage.Should().Contain("MaxRasterWidth");
-            runner.Invocations.Should().ContainSingle().Which.Arguments.Should().ContainInOrder("-of", "VRT");
+            runner.Invocations.Where(i => i.Tool == "gdalwarp").Should().ContainSingle().Which.Arguments.Should().ContainInOrder("-of", "VRT");
         }
         finally
         {
@@ -348,6 +353,11 @@ public sealed class GdalSecurityWave3Tests
 
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             if (tool == "gdalwarp" && args.Contains("VRT"))
             {
                 File.WriteAllText(
@@ -374,7 +384,7 @@ public sealed class GdalSecurityWave3Tests
 
             result.Status.Should().Be(ExecutionJobStatus.Failed);
             result.ErrorMessage.Should().Contain("MaxRasterWidth");
-            runner.Invocations.Should().ContainSingle().Which.Arguments.Should().ContainInOrder("-of", "VRT");
+            runner.Invocations.Where(i => i.Tool == "gdalwarp").Should().ContainSingle().Which.Arguments.Should().ContainInOrder("-of", "VRT");
         }
         finally
         {
@@ -387,14 +397,14 @@ public sealed class GdalSecurityWave3Tests
     {
         var hardening = new GdalHardeningOptions();
         var normalSkip = GdalRuntimeHardening.BuildEnvironment(hardening, inputReferencesRemoteVsi: false)["GDAL_SKIP"]
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
         normalSkip.Should().Contain("VRT");
         normalSkip.Should().Contain("OGR_VRT");
         normalSkip.Should().Contain("GDALG");
 
         var probeSkip = GdalRuntimeHardening.BuildEnvironment(
                 hardening, inputReferencesRemoteVsi: false, allowVrtOutputProbe: true)["GDAL_SKIP"]
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
         probeSkip.Should().NotContain("VRT");
         probeSkip.Should().Contain("OGR_VRT");
         probeSkip.Should().Contain("GDALG");
@@ -428,12 +438,12 @@ public sealed class GdalSecurityWave3Tests
             // 1. Normal gdalwarp -of GTiff must keep VRT in GDAL_SKIP.
             await dockerRunner.RunAsync("gdalwarp", ["-of", "GTiff", "in.tif", "out.tif"], scratch, CancellationToken.None);
             invoker.Recorded[^1].Environment!["GDAL_SKIP"]
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries).Should().Contain("VRT");
+                .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Should().Contain("VRT");
 
             // 2. Unscoped gdalwarp -of VRT (outside GdalOutputGridProbe) must STILL keep VRT in GDAL_SKIP.
             await dockerRunner.RunAsync("gdalwarp", ["-of", "VRT", "in.tif", Path.Join(scratch, "unscoped.vrt")], scratch, CancellationToken.None);
             invoker.Recorded[^1].Environment!["GDAL_SKIP"]
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries).Should().Contain("VRT");
+                .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Should().Contain("VRT");
 
             // 3. Scoped GdalOutputGridProbe invocation omits ONLY "VRT" and restricts input drivers via -if.
             var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
@@ -446,7 +456,7 @@ public sealed class GdalSecurityWave3Tests
                 CancellationToken.None);
             probeFailure.Should().BeNull();
             var probeCall = invoker.Recorded[^1];
-            var probeCallSkip = probeCall.Environment!["GDAL_SKIP"].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var probeCallSkip = probeCall.Environment!["GDAL_SKIP"].Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
             probeCallSkip.Should().NotContain("VRT");
             probeCallSkip.Should().Contain("OGR_VRT");
             probeCallSkip.Should().Contain("GDALG");
@@ -456,7 +466,7 @@ public sealed class GdalSecurityWave3Tests
             // 4. After probe completes, scope is restored and VRT is back in GDAL_SKIP.
             await dockerRunner.RunAsync("gdalwarp", ["-of", "GTiff", "in.tif", "out.tif"], scratch, CancellationToken.None);
             invoker.Recorded[^1].Environment!["GDAL_SKIP"]
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries).Should().Contain("VRT");
+                .Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Should().Contain("VRT");
 
             // 5. Scope refuses mismatched tool or mismatched output path even while active.
             using (GdalVrtProbeScope.AllowForProbeOutput("/tmp/probe-1.vrt"))
@@ -512,7 +522,7 @@ public sealed class GdalSecurityWave3Tests
                 };
             }
 
-            return new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" };
+            return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
         });
 
         var scratch = GdalCli.NewScratch(ScratchSuite);

@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Authentication;
@@ -15,10 +17,11 @@ internal sealed class DefaultOperatorApprovalEvaluator(
     {
         var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier)
                   ?? principal.FindFirstValue("sub");
+        var isAgent = IsAgent(principal);
 
         // A server-minted approved-operation credential exists only after a person approved this exact
         // method and path, which admin authorization has already matched.
-        if (AdminApiKeyPermission.IsServerMintedApprovedOperation(principal) && !AgentPrincipal.IsAgent(principal))
+        if (AdminApiKeyPermission.IsServerMintedApprovedOperation(principal) && !isAgent)
         {
             OperatorAuthorizationLog.ApprovalNotRequired(
                 logger, userId, request.ResourceType, request.Operation);
@@ -26,7 +29,7 @@ internal sealed class DefaultOperatorApprovalEvaluator(
         }
 
         // Admins bypass approval gates when configured; an agent holding an admin credential does not.
-        if (options.Value.AdminExemptFromApproval && IsAdmin(principal) && !AgentPrincipal.IsAgent(principal))
+        if (options.Value.AdminExemptFromApproval && IsAdmin(principal) && !isAgent)
         {
             OperatorAuthorizationLog.ApprovalNotRequired(
                 logger, userId, request.ResourceType, request.Operation);
@@ -72,7 +75,7 @@ internal sealed class DefaultOperatorApprovalEvaluator(
 
         // An agent's destructive change needs a person whatever the operator option says,
         // matching the agent approval rule for operations.
-        if (request.IsDestructive && (options.Value.DestructiveActionsRequireApproval || AgentPrincipal.IsAgent(principal)))
+        if (request.IsDestructive && (options.Value.DestructiveActionsRequireApproval || isAgent))
         {
             // Resource-qualified policy ref: include the resource family so downstream consumers
             // get inspectable reason codes per resource type.
@@ -86,6 +89,17 @@ internal sealed class DefaultOperatorApprovalEvaluator(
         OperatorAuthorizationLog.ApprovalNotRequired(
             logger, userId, request.ResourceType, request.Operation);
         return ApprovalRequirement.NotRequired();
+    }
+
+    private bool IsAgent(ClaimsPrincipal principal)
+    {
+        if (AgentPrincipal.IsAgent(principal))
+        {
+            return true;
+        }
+
+        var httpContext = serviceProvider?.GetService<IHttpContextAccessor>()?.HttpContext;
+        return httpContext is not null && AgentPrincipal.IsAgent(httpContext);
     }
 
     private bool IsAdmin(ClaimsPrincipal principal)

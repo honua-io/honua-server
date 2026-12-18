@@ -110,7 +110,7 @@ public static partial class GeoParquetFeatureWriter
         private (HashSet<string> GeometryTypes, bool IncludeCovering) ScanGeometry(ImmutableArray<Feature> features)
         {
             var geometryTypes = new HashSet<string>(StringComparer.Ordinal);
-            var includeCovering = true;
+            var includeCovering = !HasSphericalEdges(resource, _srid);
             if (!_includeGeometry)
             {
                 return (geometryTypes, includeCovering);

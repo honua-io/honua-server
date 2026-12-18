@@ -35,7 +35,8 @@ Restore these keys with the database; without them the restored records cannot b
 | `Operations__SecretChannel__KeyRingProvider` | Selects `AwsKms` or `VaultTransit` for the two wrapping keys below |
 | `Operations__SecretChannel__AwsKmsKeyArn` or `Operations__SecretChannel__VaultTransitKey` | The operation key ring stored in the database: sign-in providers, rate-limit and agent-authority policies, sessions, job secrets and recorded approvals |
 | `Operations__SecretChannel__AwsKmsConnectionKeyArn` or `Operations__SecretChannel__VaultTransitConnectionKey` | Saved connection credentials |
-| `AuditLog__ChainVerification__Key` | Verification of the restored audit-log hash chain |
+| `AuditLog__ChainVerification__Key` | Signing and verification of the restored audit-log hash chain (required on startup once keyed rows exist) |
+| `AuditLog__ChainVerification__PreviousKey` | Optional retired audit-chain key retained during key rotation so pre-rotation rows continue to verify |
 
 Startup refuses when it cannot read the restored key ring or a saved connection, and names the check that failed. A server without managed wrapping keys (the repo Compose stack in Development) uses process-local keys that are new on every start and are never stored. Records it protected cannot be recovered by any key, so startup refuses a database that holds them. Configure managed wrapping keys before saving any state that must survive a restart or restore.
 

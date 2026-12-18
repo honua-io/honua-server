@@ -23,6 +23,7 @@ internal static class SharedCacheGuard
         response.Headers.Remove(HeaderNames.Age);
 
         var cacheControl = response.Headers.CacheControl.ToString();
+        RecordSharedHeaderSecurityViolationIfNeeded(context, cacheControl);
         // Every refusal leaves in one form: a refusal that also carries a lifetime contradicts itself, and caches resolve the contradiction differently.
         if (cacheControl.Contains("no-store", StringComparison.OrdinalIgnoreCase))
         {
@@ -90,6 +91,44 @@ internal static class SharedCacheGuard
         }
 
         return count == 2 && hasPrivate && hasMustRevalidate;
+    }
+
+    private static void RecordSharedHeaderSecurityViolationIfNeeded(HttpContext context, string cacheControl)
+    {
+        if (string.IsNullOrWhiteSpace(cacheControl)
+            || cacheControl.Contains("no-store", StringComparison.OrdinalIgnoreCase)
+            || cacheControl.Contains("private", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var claimsShared = cacheControl.Contains("public", StringComparison.OrdinalIgnoreCase)
+            || cacheControl.Contains("s-maxage", StringComparison.OrdinalIgnoreCase);
+        if (!claimsShared)
+        {
+            return;
+        }
+
+        string? reason = !RequestAnonymity.IsAnonymous(context)
+            ? "credentialed-shared-cacheable"
+            : ResponseAccessVerdict.Restricted(context)
+                ? "protected-shared-cacheable"
+                : null;
+        if (reason is null)
+        {
+            return;
+        }
+
+        var tracker = context.RequestServices?.GetService<SharedCacheObservabilityTracker>();
+        var routeOrPath = SharedCacheObservabilityTracker.ResolveLogicalKey(context);
+        if (tracker is not null)
+        {
+            tracker.RecordSecurityViolation(new CacheSecurityViolationInput(reason, routeOrPath));
+        }
+        else
+        {
+            SharedCacheMetrics.RecordSecurityViolation(reason);
+        }
     }
 
     private static void LeaveAsNotShared(HttpContext context)

@@ -19,8 +19,7 @@ public static class CredentialManagementAuthorityFilter
         where TBuilder : IEndpointConventionBuilder
         => builder.AddEndpointFilter(async (invocation, next) =>
         {
-            var request = invocation.HttpContext.Request;
-            return AdminApiKeyPermission.HasCredentialManagementAuthority(invocation.HttpContext.User, request.Method, request.Path.Value)
+            return AdminApiKeyPermission.HasCredentialManagementAuthority(invocation.HttpContext)
                 ? await next(invocation).ConfigureAwait(false)
                 : ProblemDetailsHelpers.CreateAdminProblem(invocation.HttpContext, StatusCodes.Status403Forbidden, Refusal);
         });

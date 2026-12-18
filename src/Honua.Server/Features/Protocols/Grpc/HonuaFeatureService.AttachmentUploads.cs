@@ -18,11 +18,15 @@ internal sealed partial class HonuaFeatureService
 
     public override async Task<Proto.BeginAttachmentUploadResponse> BeginAttachmentUpload(
         Proto.BeginAttachmentUploadRequest request, ServerCallContext context)
-        => new() { Session = ToAttachmentSession(await BeginAttachmentSessionAsync(request.Upload, "chunked", context).ConfigureAwait(false), context) };
+    {
+        EnsureAttachmentWriteAllowed();
+        return new() { Session = ToAttachmentSession(await BeginAttachmentSessionAsync(request.Upload, "chunked", context).ConfigureAwait(false), context) };
+    }
 
     public override async Task<Proto.UploadAttachmentResponse> UploadAttachment(
         Proto.UploadAttachmentRequest request, ServerCallContext context)
     {
+        EnsureAttachmentWriteAllowed();
         if (request.Content.Length > AttachmentPayloadLimit(context, AttachmentUnaryEnvelopeBytes) || request.Upload is null ||
             request.Upload.SizeBytes != request.Content.Length || request.Upload.Sha256.Length != SHA256.HashSizeInBytes ||
             !CryptographicOperations.FixedTimeEquals(SHA256.HashData(request.Content.Span), request.Upload.Sha256.Span))
@@ -46,6 +50,7 @@ internal sealed partial class HonuaFeatureService
     public override async Task<Proto.UploadAttachmentChunkResponse> UploadAttachmentChunk(
         Proto.UploadAttachmentChunkRequest request, ServerCallContext context)
     {
+        EnsureAttachmentWriteAllowed();
         var session = await ResolveAttachmentSessionAsync(request.SessionId, context).ConfigureAwait(false);
         ValidateAttachmentMimeType(session.Request.ContentType, context);
         return new Proto.UploadAttachmentChunkResponse
@@ -57,6 +62,7 @@ internal sealed partial class HonuaFeatureService
     public override async Task<Proto.CommitAttachmentUploadResponse> CommitAttachmentUpload(
         Proto.CommitAttachmentUploadRequest request, ServerCallContext context)
     {
+        EnsureAttachmentWriteAllowed();
         var session = await ResolveAttachmentSessionAsync(request.SessionId, context).ConfigureAwait(false);
         if (session.State == AttachmentUploadState.Uploading)
         {
@@ -69,6 +75,7 @@ internal sealed partial class HonuaFeatureService
     public override async Task<Proto.AbortAttachmentUploadResponse> AbortAttachmentUpload(
         Proto.AbortAttachmentUploadRequest request, ServerCallContext context)
     {
+        EnsureAttachmentWriteAllowed();
         var session = await ResolveAttachmentSessionAsync(request.SessionId, context).ConfigureAwait(false);
         await AttachmentService<IAttachmentUploadSessionStore>(context).AbortAsync(
             new AttachmentUploadSessionKey(session.Request.OwnerId, session.SessionId), context.CancellationToken).ConfigureAwait(false);

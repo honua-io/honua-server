@@ -30,12 +30,12 @@ public sealed class ExportMcpToolsIntegrationTests
         try
         {
             using var admin = fixture.CreateAdminClient();
+            using var reader = await KeyClientAsync(fixture, admin, "read:*");
             var listed = await CallAsync(admin, "honua_admin_exports_list", new { });
             var structured = listed.GetProperty("result").GetProperty("structuredContent");
             structured.GetProperty("status").GetString().Should().Be("Completed", structured.GetRawText());
             structured.GetProperty("details").GetProperty("response").GetString().Should().NotBeNullOrWhiteSpace();
 
-            using var reader = await KeyClientAsync(fixture, admin, "read:*");
             foreach (var (tool, arguments) in ExportToolCalls())
             {
                 var denied = await CallAsync(reader, tool, arguments);

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -26,7 +27,24 @@ internal static class CogEndpoints
     private const string StorageLayerIdRequiredMessage =
         "layerId must be a storage layer id; a service layer index is not accepted.";
 
-    public static void MapCogEndpoints(this IEndpointRouteBuilder endpoints)
+    public static void MapCogEndpoints(
+        this IEndpointRouteBuilder endpoints,
+        ServerSurfacePlaneSelection? surfacePlane = null)
+    {
+        var plane = surfacePlane ?? ServerSurfacePlaneSelection.All;
+
+        if (plane.IncludesAdmin)
+        {
+            MapCogAdminEndpoints(endpoints);
+        }
+
+        if (plane.IncludesPublic)
+        {
+            MapCogTileEndpoints(endpoints);
+        }
+    }
+
+    private static void MapCogAdminEndpoints(IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/cloud-rasters")
             .WithApiVersionSet()
@@ -54,7 +72,10 @@ internal static class CogEndpoints
         group.MapPost("/{id:long}/refresh", HandleRefresh)
             .WithDisplayName("Refresh COG Metadata")
             .WithSummary("Re-scan COG metadata from cloud storage");
+    }
 
+    private static void MapCogTileEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var publicTiles = endpoints.MapGroup("/api/v{version:apiVersion}/cloud-rasters")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)

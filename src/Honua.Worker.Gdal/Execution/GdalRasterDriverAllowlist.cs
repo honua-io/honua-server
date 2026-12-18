@@ -3,13 +3,15 @@
 
 namespace Honua.Worker.Gdal.Execution;
 
-// Positive GDAL driver restriction for raster tools that accept the input-format
-// flag. Legacy gdal_contour does not accept it (its synopsis is the classic
-// executable, not "gdal raster contour"). gdalinfo on an object-store path declared
-// through GdalRemoteInputScope, gdaldem, gdal_viewshed, gdal_polygonize.py,
-// gdal_grid, ogr2ogr and Python calc scripts are also left unrestricted: those tools
-// either do not accept the flag or must open NetCDF/HDF5/Zarr/GRIB. Contour inputs
-// are still admitted by the byte guard before the process is spawned.
+// Positive GDAL driver restriction for raster tools that accept the -if
+// input-format flag (gdal_translate, gdalwarp, and non-multidim gdalinfo).
+// Tools that do not accept -if (gdaldem, gdal_viewshed, gdal_contour,
+// gdal_polygonize.py, gdal_calc.py, gdal_proximity.py, gdal_rasterize,
+// gdal_grid) are positively restricted through GdalDriverAllowlistScope (which
+// computes GDAL_SKIP / OGR_SKIP as all registered drivers minus the per-tool
+// allowlist) and, for Python helper scripts, through explicit allowed_drivers
+// passed to gdal.OpenEx. Every raster input is additionally verified by the
+// pre-flight byte guard and post-open gdalinfo -json inspection.
 internal static class GdalRasterDriverAllowlist
 {
     public static Task<GdalCommandResult> RunAsync(

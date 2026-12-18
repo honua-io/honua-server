@@ -104,9 +104,11 @@ internal sealed partial class GdalViewshedJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var probe = await new RasterProbeSession(runner, workspace, opts)
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+                return probe.Failure!;
             }
 
             var args = new List<string>
@@ -134,6 +136,7 @@ internal sealed partial class GdalViewshedJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_viewshed", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId,
                 "gdal_viewshed", args, workspace, outputPath,

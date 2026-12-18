@@ -22,7 +22,11 @@ internal sealed class DoubleSlashPathNormalizationStartupFilter : IStartupFilter
                     path.Contains("//", StringComparison.Ordinal) &&
                     !IsMissingAdminConnectionIdPath(path))
                 {
-                    context.Request.Path = new PathString(CollapseConsecutiveSlashes(path));
+                    var collapsed = CollapseConsecutiveSlashes(path);
+                    if (!IsRestrictedAliasPath(collapsed))
+                    {
+                        context.Request.Path = new PathString(collapsed);
+                    }
                 }
 
                 return nextMiddleware(context);
@@ -30,6 +34,67 @@ internal sealed class DoubleSlashPathNormalizationStartupFilter : IStartupFilter
 
             next(app);
         };
+    }
+
+    private static readonly PathString[] RestrictedControlPlanePrefixes =
+    [
+        new("/admin"),
+        new("/rest/admin"),
+        new("/metrics"),
+        new("/monitoring"),
+        new("/healthz/metrics"),
+        new("/mcp"),
+        new("/scim"),
+        new("/saml"),
+        new("/internal"),
+        new("/v1/spec"),
+        new("/v1/grounding/spec"),
+    ];
+
+    private static readonly PathString[] VersionedControlPlaneSegments =
+    [
+        new("/admin"),
+        new("/console"),
+        new("/operations"),
+        new("/operate"),
+        new("/agent"),
+        new("/metrics"),
+    ];
+
+    internal static bool IsRestrictedAliasPath(string collapsedPath)
+    {
+        var candidate = new PathString(collapsedPath);
+        foreach (var prefix in RestrictedControlPlanePrefixes)
+        {
+            if (candidate.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        if (!candidate.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase, out var afterApi)
+            || !afterApi.HasValue)
+        {
+            return false;
+        }
+
+        var value = afterApi.Value;
+        var nextSlash = value.IndexOf('/', 1);
+        if (nextSlash <= 2 || (value[1] != 'v' && value[1] != 'V'))
+        {
+            return false;
+        }
+
+        var afterVersion = new PathString(value[nextSlash..]);
+        foreach (var segment in VersionedControlPlaneSegments)
+        {
+            if (afterVersion.StartsWithSegments(segment, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool IsMissingAdminConnectionIdPath(string path)

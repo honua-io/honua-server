@@ -117,7 +117,7 @@ public sealed class GdalRasterAdmissionExecutorTests
         {
             if (tool == "gdalinfo")
             {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = "{}" };
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
             }
             if (tool == "python3")
             {
@@ -182,21 +182,7 @@ public sealed class GdalRasterAdmissionExecutorTests
     public async Task Zonal_NormalZones_Succeeds()
     {
         var zones = PolygonZonesBase64(count: 2);
-        const string StatsJson =
-            "{\"bands\":[{\"band\":1,\"minimum\":0,\"maximum\":10,\"mean\":5,\"stdDev\":2,\"validCount\":100}]}";
-
-        var runner = new FakeGdalCommandRunner((tool, args, _) =>
-        {
-            if (tool == "gdalwarp")
-            {
-                // gdalwarp writes the clipped raster as its last argument.
-                File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("clipped"));
-                return new GdalCommandResult { ExitCode = 0 };
-            }
-
-            // gdalinfo -stats returns the per-band JSON the executor projects.
-            return new GdalCommandResult { ExitCode = 0, StandardOutput = StatsJson };
-        });
+        var runner = CreateZonalRunner();
 
         var scratch = GdalCli.NewScratch(ScratchSuite);
         var executor = new GdalRasterZonalStatisticsJobExecutor(
@@ -216,6 +202,27 @@ public sealed class GdalRasterAdmissionExecutorTests
         {
             GdalCli.CleanupScratch(scratch);
         }
+    }
+
+    private static FakeGdalCommandRunner CreateZonalRunner()
+    {
+        const string StatsJson =
+            "{\"bands\":[{\"band\":1,\"minimum\":0,\"maximum\":10,\"mean\":5,\"stdDev\":2,\"validCount\":100}]}";
+        return new((tool, args, _) =>
+        {
+            if (tool == "gdalwarp")
+            {
+                File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("clipped"));
+                return new GdalCommandResult { ExitCode = 0 };
+            }
+
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
+            return new GdalCommandResult { ExitCode = 0, StandardOutput = StatsJson };
+        });
     }
 
     private static string PolygonZonesBase64(int count)

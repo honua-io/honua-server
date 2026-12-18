@@ -79,7 +79,7 @@ public sealed class WorkerCrashIsolationAndQuarantineTests : IDisposable
                 $"  File \"/app/Scripts/crash.py\", line 12, in run\n" +
                 $"    boom()\n" +
                 $"Segmentation fault at {jobWorkspace}/input.tif AWS_SECRET_ACCESS_KEY=leak-me /etc/shadow";
-            var executor = CreateSurfaceExecutor(FakeGdalCommandRunner.Failing(exitCode, stderr));
+            var executor = CreateSurfaceExecutor(FakeGdalCommandRunner.FailingAfterProbe(exitCode, stderr));
 
             var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), CancellationToken.None);
 
@@ -264,7 +264,7 @@ public sealed class WorkerCrashIsolationAndQuarantineTests : IDisposable
         var validResult = await surfaceExecutor.ExecuteAsync(validJob, validContext, CancellationToken.None);
 
         validResult.Status.Should().Be(ExecutionJobStatus.Succeeded, validResult.ErrorMessage);
-        runner.Invocations.Should().ContainSingle();
+        runner.Invocations.Should().ContainSingle(i => i.Tool == "gdaldem");
         validContext.Artifacts.Should().ContainSingle();
         Directory.Exists(Path.Join(_scratchRoot, validJob.OperationId)).Should().BeFalse();
     }

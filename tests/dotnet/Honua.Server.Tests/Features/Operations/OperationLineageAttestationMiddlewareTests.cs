@@ -29,10 +29,12 @@ public sealed class OperationLineageAttestationMiddlewareTests
         var first = LoopbackContext(id, token);
         await middleware.InvokeAsync(first, store);
         first.Features.Get<OperationLoopbackAdmission>().Should().Be(expired ? null : admission);
+        first.Response.StatusCode.Should().Be(expired ? StatusCodes.Status403Forbidden : StatusCodes.Status200OK);
 
         var replay = LoopbackContext(id, token);
         await middleware.InvokeAsync(replay, store);
         replay.Features.Get<OperationLoopbackAdmission>().Should().BeNull();
+        replay.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
     private static DefaultHttpContext LoopbackContext(Guid credential, string token)
@@ -107,14 +109,18 @@ public sealed class OperationLineageAttestationMiddlewareTests
         var replay = new DefaultHttpContext();
         replay.Request.Headers[OperationLineageHeaders.Attestation] =
             message.Headers.GetValues(OperationLineageHeaders.Attestation).Single();
-        var replayMiddleware = new OperationLineageAttestationMiddleware(nextContext =>
+        var replayInvokedNext = false;
+        var replayMiddleware = new OperationLineageAttestationMiddleware(_ =>
         {
-            nextContext.Request.Headers.ContainsKey(OperationLineageHeaders.OperationInstanceId).Should().BeFalse();
-            nextContext.Request.Headers.ContainsKey(OperationLineageHeaders.AuditId).Should().BeFalse();
-            nextContext.Request.Headers.ContainsKey(OperationLineageHeaders.ProposalId).Should().BeFalse();
+            replayInvokedNext = true;
             return Task.CompletedTask;
         });
         await replayMiddleware.InvokeAsync(replay, store);
+        replayInvokedNext.Should().BeFalse("replayed attestation tokens must fail closed");
+        replay.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        replay.Request.Headers.ContainsKey(OperationLineageHeaders.OperationInstanceId).Should().BeFalse();
+        replay.Request.Headers.ContainsKey(OperationLineageHeaders.AuditId).Should().BeFalse();
+        replay.Request.Headers.ContainsKey(OperationLineageHeaders.ProposalId).Should().BeFalse();
     }
 
     [UnitTest]

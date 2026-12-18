@@ -648,7 +648,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.PolicyCrud_CreateGetUpdateDelete_CompletesLifecycle"
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.PolicyCrud_CreateGetUpdateDelete_CompletesLifecycle",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.CreatePolicy_AfterDeletingExistingEnabledPolicy_IsAllowed"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -5280,7 +5281,9 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.PlatformAdminAuthorityEndpointTests.GlobalAdministration_TenantAdmin_RequiresPlatformAuthority",
         "Honua.Server.Tests.Features.Admin.ProcessLocalAdminStoreGuardEndpointTests.CreateRateLimitPolicy_DeploymentOfTwoTasks_RefusesOnlyProcessLocalWrites",
-        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.ListPolicies_Activated_ReturnsSuccessEnvelope"
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.ListPolicies_Activated_ReturnsSuccessEnvelope",
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.Policies_WhenApplicationRateLimitingIsOff_AreReportedNotEnforced",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.CreatePolicy_DuplicateEnabledScopeAndKey_ReturnsConflictNamingExistingPolicy"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -5297,6 +5300,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.GetStatus_ForKnownPolicyKey_ReturnsStatusEnvelope",
         "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.GetStatus_MissingKey_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.Policies_WhenApplicationRateLimitingIsOff_AreReportedNotEnforced",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRoutes_TenantlessValidBearer_ReachHandlers"
       ],
@@ -5794,6 +5798,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Export_SourceColumnDropped_FailsInsteadOfWritingAHeaderOnlyFile",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Export_SourceTableChangedAfterPublish_WritesTheLiveRows",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Export_SourceTableDropped_FailsInsteadOfWritingAnEmptyFile",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_PostGisGeographyColumn_RecordsGeographyAndExportsGeoParquetGeography",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_AsyncProgressPersistenceFails_DoesNotQueueHeadlessBackgroundJob",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_AsyncSubmission_CapturesResolvedTenantAndProjection",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_CsvFormat_ReturnsValidCsvWithWktGeometry",
@@ -13707,6 +13712,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_FeatureServerQuery_ReadsSourceBackedPostGisTable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_IntoManagedStoreDeclaringCreate_AcceptsOgcInsertAndReadsItBack",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_MaterializesFeaturesAndExtentForFeatureServer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_PostGisGeographyColumn_RecordsGeographyAndExportsGeoParquetGeography",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_SmallintSource_PersistsHintAndPreservesQueriesAfterTypeChange",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_TypedZColumnWithoutDimensionFlags_AdvertisesZAndServesIt",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_UntypedZColumnWithoutDimensionFlags_AdvertisesZAndServesIt",
@@ -20722,6 +20728,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_ManagedWithGlobalIdFieldOverDuplicates_RefusesWithValidationError",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_ManagedWithGlobalIdField_BuildsIdentityIndexInsideThePublish",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_MaterializesFeaturesAndExtentForFeatureServer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_PostGisGeographyColumn_RecordsGeographyAndExportsGeoParquetGeography",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_PrimaryKeyNotInFields_ReturnsBadRequest",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_RawEnabledProperty_PreservesDefaultAndActualReadback",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_ServiceNameOutsideTheRule_IsRefusedNamingTheRule",
@@ -21876,9 +21883,10 @@
       "proving_tests": [
         "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithBigTiffHeader_AcceptsFormat",
         "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithEmptyFile_Returns400",
-        "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithInvalidTiffHeader_Returns400",
+        "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithInvalidTiffHeader_Returns415",
         "Honua.Server.Tests.Import.CogImportEndpointTests.ImportCog_WithValidTiffHeader_AcceptsFormat",
         "Honua.Server.Tests.Import.ImportUploadIdempotencyTests.Raster_RetriedWithSameKey_ImportsOnce",
+        "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_AbovePixelCeiling_Returns413NamingTheLimit",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_PngWithSridButNoWorldFile_Returns400",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_PngWithoutWorldFile_Returns400",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WhenGdalDriversDisabled_Returns503NamingTheDrivers",
@@ -21886,7 +21894,7 @@
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WhenPostgisRasterMissing_Returns503WithOperatorAction",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithEmptyFile_Returns400",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithInvalidAcquisitionDate_Returns400",
-        "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithInvalidTiffHeader_Returns400",
+        "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithInvalidTiffHeader_Returns415NamingTheFormat",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithInvalidTileZoomLevels_Returns400",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithMissingLayerId_Returns400",
         "Honua.Server.Tests.Import.RasterImportEndpointTests.ImportRaster_WithMissingName_Returns400",
@@ -23338,7 +23346,14 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.ProcessLocalAdminStoreGuardEndpointTests.CreateRateLimitPolicy_DeploymentOfTwoTasks_RefusesOnlyProcessLocalWrites",
         "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.CreateAndUpdatePolicy_WithControlCharactersInName_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.PolicyCrud_CreateGetUpdateDelete_CompletesLifecycle"
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.Policies_WhenApplicationRateLimitingIsOff_AreReportedNotEnforced",
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.Policies_WhenApplicationRateLimitingIsOn_AreReportedEnforcedOnlyForRuntimeTiers",
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.PolicyCrud_CreateGetUpdateDelete_CompletesLifecycle",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.CreatePolicy_AfterDeletingExistingEnabledPolicy_IsAllowed",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.CreatePolicy_ConcurrentDuplicateEnabledRequests_AdmitsOnlyOne",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.CreatePolicy_DisabledDuplicateOrDifferentScope_IsAllowed",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.CreatePolicy_DuplicateEnabledScopeAndKey_ReturnsConflictNamingExistingPolicy",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.UpdatePolicy_EnablingDuplicateScopeAndKey_ReturnsConflictUntilExistingIsDisabled"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23353,6 +23368,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.UndoPolicy_WhenAnotherEnabledPolicyCoversSameScopeAndKey_ReturnsConflict",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_AfterBadUpdate_RestoresThePreviousPolicy",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_OfDelete_RestoresThePolicy",
         "Honua.Server.Tests.Features.Admin.SettingsRevisionEndpointsTests.RateLimitUndo_StaleOrMissingExpectedRevision_IsRefused"
@@ -31513,7 +31529,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.CreateAndUpdatePolicy_WithControlCharactersInName_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.PolicyCrud_CreateGetUpdateDelete_CompletesLifecycle"
+        "Honua.Server.Tests.Features.Admin.RateLimitEndpointsTests.PolicyCrud_CreateGetUpdateDelete_CompletesLifecycle",
+        "Honua.Server.Tests.Features.Admin.RateLimitPolicyUniquenessTests.UpdatePolicy_EnablingDuplicateScopeAndKey_ReturnsConflictUntilExistingIsDisabled"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -31549,6 +31566,8 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.EnableLayerAndRoleGrants_AgentKey_RequireHumanApproval",
         "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.OperationalWriteKey_CannotChangeRoles",
         "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.SetPermissions_BuiltInRole_ReturnsBadRequestAndKeepsGrants",
+        "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.SetPermissions_ReservedScopesAndOperatorGrants_AreAccepted",
+        "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.SetPermissions_UnknownOperationOrService_ReturnsBadRequestAndStoresNothing",
         "Honua.Server.Tests.Features.Admin.RoleEndpointsTests.SetPermissions_ValidRequest_ReturnsUpdatedPermissions",
         "Honua.Server.Tests.Features.Console.ConsoleAccessEndpointsTests.AdminPermissionReplacement_PreservesConsoleEnvironmentOwnership"
       ],

@@ -35,6 +35,7 @@ internal static class GdalOutputGridProbe
             GdalCommandResult probeResult;
             try
             {
+                using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(options, "GTiff", "GeoJSON");
                 using var vrtProbeScope = GdalVrtProbeScope.AllowForProbeOutput(probePath);
                 probeResult = await GdalRasterDriverAllowlist
                     .RunAsync(runner, "gdalwarp", probeArgs, options, workspace, linked.Token)

@@ -145,12 +145,13 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
             unrestricted.Should().HaveCount(TestFeatureCount);
             unrestricted.Should().OnlyContain(attrs => attrs.ContainsKey(MaskedAttribute));
 
-            // An unmatched non-admin caller fails closed and has 'description' masked.
+            // A global (service='*', layer='*') named-role policy only restricts that role and
+            // does not silently mask unrelated non-admin callers on every layer.
             var unmapped = await QueryFeatureAttributesAsync(role: "analyst");
             unmapped.Should().HaveCount(TestFeatureCount);
             unmapped.Should().OnlyContain(
-                attrs => !attrs.ContainsKey(MaskedAttribute),
-                "an unmatched non-admin caller must fail closed when field-mask policies exist on the layer");
+                attrs => attrs.ContainsKey(MaskedAttribute),
+                "a global wildcard named-role field-mask policy must not mask unrelated non-admin roles");
 
             // The policy is listed via the admin API.
             var listed = await ListPoliciesAsync(adminClient);
@@ -162,6 +163,30 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
             {
                 _ = await adminClient.DeleteAsync($"/api/v1/admin/field-mask-policies/{policyId.Value}");
             }
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task FieldMaskPolicy_LayerScopedPolicy_FailsClosedForUnmatchedNonAdmin()
+    {
+        var policyId = await StorePolicyAsync(new FieldMaskTarget("*", LayerName, MaskedAttribute));
+        try
+        {
+            var unmapped = await QueryFeatureAttributesAsync(role: "analyst");
+            unmapped.Should().HaveCount(TestFeatureCount);
+            unmapped.Should().OnlyContain(
+                attrs => !attrs.ContainsKey(MaskedAttribute),
+                "an unmatched non-admin caller must fail closed when a layer-scoped field-mask policy exists");
+
+            var adminRows = await QueryFeatureAttributesAsync(role: "admin");
+            adminRows.Should().HaveCount(TestFeatureCount);
+            adminRows.Should().OnlyContain(attrs => attrs.ContainsKey(MaskedAttribute));
+        }
+        finally
+        {
+            await DeleteStoredPolicyAsync(policyId);
         }
     }
 

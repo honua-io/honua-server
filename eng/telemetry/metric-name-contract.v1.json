@@ -77,6 +77,57 @@
       "source": "src/Honua.Hosting/Features/SharedCaching/SharedCacheMetrics.cs"
     },
     {
+      "instrument": "honua_shared_cache_entry_age_seconds",
+      "kind": "Histogram",
+      "unit": "s",
+      "series": [
+        "honua_shared_cache_entry_age_seconds_bucket",
+        "honua_shared_cache_entry_age_seconds_count",
+        "honua_shared_cache_entry_age_seconds_sum"
+      ],
+      "source": "src/Honua.Hosting/Features/SharedCaching/SharedCacheMetrics.cs"
+    },
+    {
+      "instrument": "honua_shared_cache_key_variants",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_shared_cache_key_variants_bucket",
+        "honua_shared_cache_key_variants_count",
+        "honua_shared_cache_key_variants_sum"
+      ],
+      "source": "src/Honua.Hosting/Features/SharedCaching/SharedCacheMetrics.cs"
+    },
+    {
+      "instrument": "honua_shared_cache_security_violations_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_shared_cache_security_violations_total"
+      ],
+      "source": "src/Honua.Hosting/Features/SharedCaching/SharedCacheMetrics.cs"
+    },
+    {
+      "instrument": "honua_shared_cache_warm_requests_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_shared_cache_warm_requests_total"
+      ],
+      "source": "src/Honua.Hosting/Features/SharedCaching/SharedCacheMetrics.cs"
+    },
+    {
+      "instrument": "honua_shared_cache_warm_duration_seconds",
+      "kind": "Histogram",
+      "unit": "s",
+      "series": [
+        "honua_shared_cache_warm_duration_seconds_bucket",
+        "honua_shared_cache_warm_duration_seconds_count",
+        "honua_shared_cache_warm_duration_seconds_sum"
+      ],
+      "source": "src/Honua.Hosting/Features/SharedCaching/SharedCacheMetrics.cs"
+    },
+    {
       "instrument": "honua.ogc.capabilities.omitted_layers",
       "kind": "Counter",
       "unit": null,
@@ -751,6 +802,24 @@
       "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/HonuaCacheMetrics.cs"
     },
     {
+      "instrument": "honua_cache_catalog_revision",
+      "kind": "Gauge",
+      "unit": null,
+      "series": ["honua_cache_catalog_revision"],
+      "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/HonuaCacheMetrics.cs"
+    },
+    {
+      "instrument": "honua_cache_invalidation_lag_seconds",
+      "kind": "Histogram",
+      "unit": "s",
+      "series": [
+        "honua_cache_invalidation_lag_seconds_bucket",
+        "honua_cache_invalidation_lag_seconds_count",
+        "honua_cache_invalidation_lag_seconds_sum"
+      ],
+      "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/HonuaCacheMetrics.cs"
+    },
+    {
       "instrument": "honua_cache_operation_duration_ms",
       "kind": "Histogram",
       "unit": null,
@@ -1327,6 +1396,13 @@
       "unit": "{fallback}",
       "series": ["honua_gp_gpu_fallback_to_cpu_total"],
       "source": "src/Honua.Geoprocessing/Core/Features/Geoprocessing/GpuTelemetry.cs"
+    },
+    {
+      "instrument": "honua.features.geometry_omitted",
+      "kind": "Counter",
+      "unit": null,
+      "series": ["honua_features_geometry_omitted_total"],
+      "source": "src/Honua.Core/Core/Features/Infrastructure/Monitoring/FeatureGeometryOmissionMetrics.cs"
     }
   ]
 }

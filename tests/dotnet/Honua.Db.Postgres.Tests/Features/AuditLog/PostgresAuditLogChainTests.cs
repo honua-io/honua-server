@@ -293,11 +293,11 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         {
             await EnsureAuditLogTableAsync(schema);
             await WriteDowngradeHistoryAsync(schema);
-            var anchor = (await ReadChainAsync(schema))[1].EntryHash!;
+            var chain = await ReadChainAsync(schema);
             var forged = new AuditChainGapAttestation
             {
                 AnchorAuditId = 2,
-                AnchorEntryHash = anchor,
+                AnchorEntryHash = chain[1].EntryHash!,
                 GapFirstAuditId = 3,
                 GapLastAuditId = 4,
                 GapRowCount = 2,
@@ -305,20 +305,138 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
                 Reason = "forged without the key",
             };
 
-            // Anyone with INSERT can append a row through an unkeyed writer.
-            var unkeyed = new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
-            await unkeyed.RecordAsync(Event("corr-forged", AuditChainGapAttestation.Action) with
-            {
-                EventType = AuditEventType.AdminAction,
-                ResourceType = AuditChainGapAttestation.ResourceType,
-                ResourceId = forged.ResourceId,
-                Details = forged.ToDetails(),
-            });
+            // Simulate an attacker with raw SQL INSERT appending an unkeyed SHA-256 attestation row.
+            await InsertLegacyRowAsync(schema, BuildForgedAttestationEvent(forged), chain[^1].EntryHash!);
 
             var report = await KeyedVerifier(schema).VerifyAsync();
             report.Verified.Should().BeFalse();
             report.FirstBrokenAuditId.Should().Be(7);
             report.FailureReason.Should().Contain("gap attestation");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static AuditEvent BuildForgedAttestationEvent(AuditChainGapAttestation forged)
+        => Event("corr-forged", AuditChainGapAttestation.Action) with
+        {
+            Timestamp = new DateTimeOffset(2026, 7, 5, 23, 5, 0, TimeSpan.Zero),
+            EventType = AuditEventType.AdminAction,
+            ResourceType = AuditChainGapAttestation.ResourceType,
+            ResourceId = forged.ResourceId,
+            Outcome = AuditOutcome.Success,
+            Details = forged.ToDetails(),
+        };
+
+    private async Task<string> InsertLegacyRowAsync(string schema, AuditEvent auditEvent, string? previousHash)
+    {
+        var hash = AuditEntryHasher.ComputeEntryHash(
+            previousHash, auditEvent.Timestamp, auditEvent.EventType, auditEvent.Actor, auditEvent.ActorType,
+            auditEvent.ResourceType, auditEvent.ResourceId, auditEvent.Action, auditEvent.Outcome,
+            auditEvent.CorrelationId, auditEvent.RemoteIp, auditEvent.UserAgent, auditEvent.Details);
+        var ts = auditEvent.Timestamp.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var escapedDetails = auditEvent.Details.Replace("'", "''", StringComparison.Ordinal);
+        var prevSql = previousHash is null ? "NULL" : $"'{previousHash}'";
+        var resourceIdSql = auditEvent.ResourceId is null ? "NULL" : $"'{auditEvent.ResourceId}'";
+        await ExecuteAsync(schema, $$"""
+            INSERT INTO "{{schema}}".audit_log (
+                timestamp, event_type, actor, actor_type, resource_type, resource_id,
+                action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash)
+            VALUES (
+                '{{ts}}', '{{auditEvent.EventType}}', '{{auditEvent.Actor}}', '{{auditEvent.ActorType}}',
+                '{{auditEvent.ResourceType}}', {{resourceIdSql}}, '{{auditEvent.Action}}', '{{auditEvent.Outcome}}',
+                '{{auditEvent.CorrelationId}}', '{{auditEvent.RemoteIp}}', '{{auditEvent.UserAgent}}',
+                '{{escapedDetails}}', {{prevSql}}, '{{hash}}');
+            """);
+        return hash;
+    }
+
+    [IntegrationTest]
+    public async Task RecordAsync_WithoutKeyAfterKeyedRow_RefusesSilentDowngrade()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            await KeyedSink(schema).RecordAsync(Event("corr-keyed", "auth.success"));
+
+            var unkeyed = new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
+            var dropped = await unkeyed.RecordAsync(Event("corr-unkeyed", "auth.failure"));
+
+            dropped.Should().BeNull("an unkeyed writer must refuse to append to a keyed audit chain");
+            (await ReadChainAsync(schema)).Should().HaveCount(1);
+            (await KeyedVerifier(schema).VerifyAsync()).Verified.Should().BeTrue();
+            (await new PostgresAuditChainKeyStateProbe(Provider(schema), schema).HasKeyedRowsAsync()).Should().BeTrue();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task AttestGap_AfterKeyedThenUnkeyedThenRestored_SucceedsAndChainVerifies()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            await KeyedSink(schema).RecordAsync(Event("corr-1", "auth.success"));
+            await KeyedSink(schema).RecordAsync(Event("corr-2", "auth.success"));
+
+            var anchorHash = (await ReadChainAsync(schema))[^1].EntryHash!;
+            var t3 = new DateTimeOffset(2026, 7, 6, 0, 1, 0, TimeSpan.Zero);
+            var h3 = AuditEntryHasher.ComputeEntryHash(
+                anchorHash, t3, AuditEventType.Authentication, "user-1", AuditActorType.UserId, "http",
+                "/api/v1/admin/x", "auth.success", AuditOutcome.Success, "corr-3", "10.0.0.1", "agent/1.0", "{}");
+            await ExecuteAsync(schema, $$"""
+                INSERT INTO "{{schema}}".audit_log (
+                    timestamp, event_type, actor, actor_type, resource_type, resource_id,
+                    action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash)
+                VALUES (
+                    '2026-07-06T00:01:00Z', 'Authentication', 'user-1', 'UserId', 'http', '/api/v1/admin/x',
+                    'auth.success', 'Success', 'corr-3', '10.0.0.1', 'agent/1.0', '{}', '{{anchorHash}}', '{{h3}}');
+                """);
+            await KeyedSink(schema).RecordAsync(Event("corr-4", "auth.success"));
+
+            var before = await KeyedVerifier(schema).VerifyAsync();
+            before.Verified.Should().BeFalse();
+            before.FirstBrokenAuditId.Should().Be(3);
+
+            var outcome = await Attestor(schema, ChainKey).AttestAsync(GapRequest(3));
+            outcome.Status.Should().Be(AuditChainGapAttestationStatus.Attested, outcome.Detail);
+            outcome.Attestation!.GapLastEntryHash.Should().Be(h3);
+            outcome.Report!.Verified.Should().BeTrue(outcome.Report.FailureReason);
+            outcome.Report.AttestedGapRows.Should().Be(1);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task Verify_WithPreviousKeyAfterRotation_VerifiesPreAndPostRotationRows()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var rotatedKey = Enumerable.Repeat((byte)0x5A, 32).ToArray();
+            await KeyedSink(schema).RecordAsync(Event("corr-old", "auth.success"));
+            var rotatedSink = new PostgresAuditLog(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema, rotatedKey);
+            await rotatedSink.RecordAsync(Event("corr-new", "auth.success"));
+
+            var withoutPrevious = new PostgresAuditLogIntegrityVerifier(Provider(schema), schema, rotatedKey);
+            (await withoutPrevious.VerifyAsync()).Verified.Should().BeFalse();
+
+            var withPrevious = new PostgresAuditLogIntegrityVerifier(
+                Provider(schema), schema, new AuditChainKeySet(rotatedKey, ChainKey));
+            var report = await withPrevious.VerifyAsync();
+            report.Verified.Should().BeTrue(report.FailureReason);
+            report.RowsChecked.Should().Be(2);
         }
         finally
         {

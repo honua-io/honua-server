@@ -82,9 +82,18 @@ internal sealed partial class HonuaFeatureService
         return result.Features[0].Id;
     }
 
+    private static void EnsureAttachmentWriteAllowed()
+    {
+        if (AgentFeatureWriteGuard.IsBlocked)
+        {
+            throw AttachmentError(StatusCode.PermissionDenied, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
+        }
+    }
+
     private async Task EnsureAttachmentEditAccessAsync(
         AttachmentTarget target, ServerCallContext context, AuthorizationOperation operation)
     {
+        EnsureAttachmentWriteAllowed();
         var layer = target.Layer;
         var httpContext = context.GetHttpContext();
         RememberValidatedSnapshot(httpContext, layer);

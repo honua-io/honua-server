@@ -9,7 +9,7 @@ public static class FilterStringAmplificationGuard
 {
     public const int MaxDerivedStringLength = FilterParserGuard.MaxStringLiteralLength;
     public const int MaxStringReplacementDepth = 8;
-    private const long AssumedDynamicStringLength = 256;
+    private const long AssumedDynamicStringLength = 4096;
 
     public static void EnsureWithinBounds(FilterExpression expression)
     {
@@ -132,7 +132,18 @@ public static class FilterStringAmplificationGuard
         IReadOnlyList<FilterExpression> arguments,
         int replaceDepth)
     {
+        if (normalizedName == "CASE")
+        {
+            return EstimateCaseLength(arguments, replaceDepth);
+        }
+
+        if (normalizedName == "IIF" && arguments.Count == 3)
+        {
+            return EstimateIifLength(arguments, replaceDepth);
+        }
+
         long firstArgLength = 0;
+        long maxArgLength = 0;
         for (var i = 0; i < arguments.Count; i++)
         {
             var argLength = EstimateDerivedStringLength(arguments[i], replaceDepth);
@@ -140,11 +151,62 @@ public static class FilterStringAmplificationGuard
             {
                 firstArgLength = argLength;
             }
+
+            if (argLength > maxArgLength)
+            {
+                maxArgLength = argLength;
+            }
         }
 
-        return IsLengthPreservingStringFunction(normalizedName)
-            ? firstArgLength
-            : AssumedDynamicStringLength;
+        return ResolveFunctionDerivedLength(normalizedName, firstArgLength, maxArgLength);
+    }
+
+    private static long ResolveFunctionDerivedLength(
+        string normalizedName,
+        long firstArgLength,
+        long maxArgLength)
+    {
+        if (IsLengthPreservingStringFunction(normalizedName) || normalizedName == "NULLIF")
+        {
+            return firstArgLength;
+        }
+
+        if (normalizedName == "COALESCE")
+        {
+            return maxArgLength;
+        }
+
+        if (normalizedName == "CAST")
+        {
+            return firstArgLength > 0 ? firstArgLength : AssumedDynamicStringLength;
+        }
+
+        return Math.Max(maxArgLength, AssumedDynamicStringLength);
+    }
+
+    private static long EstimateIifLength(IReadOnlyList<FilterExpression> arguments, int replaceDepth)
+    {
+        _ = EstimateDerivedStringLength(arguments[0], replaceDepth);
+        var thenLength = EstimateDerivedStringLength(arguments[1], replaceDepth);
+        var elseLength = EstimateDerivedStringLength(arguments[2], replaceDepth);
+        return Math.Max(thenLength, elseLength);
+    }
+
+    private static long EstimateCaseLength(IReadOnlyList<FilterExpression> arguments, int replaceDepth)
+    {
+        long maxResultLength = 0;
+        var hasElse = (arguments.Count & 1) == 1;
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            var argLength = EstimateDerivedStringLength(arguments[i], replaceDepth);
+            var isResultBranch = (i & 1) == 1 || (hasElse && i == arguments.Count - 1);
+            if (isResultBranch && argLength > maxResultLength)
+            {
+                maxResultLength = argLength;
+            }
+        }
+
+        return maxResultLength;
     }
 
     private static bool IsLengthPreservingStringFunction(string normalizedName)
@@ -153,12 +215,17 @@ public static class FilterStringAmplificationGuard
 
     private static long VisitArgumentList(IReadOnlyList<FilterExpression> arguments, int replaceDepth)
     {
+        long maxArgLength = 0;
         for (var i = 0; i < arguments.Count; i++)
         {
-            _ = EstimateDerivedStringLength(arguments[i], replaceDepth);
+            var argLength = EstimateDerivedStringLength(arguments[i], replaceDepth);
+            if (argLength > maxArgLength)
+            {
+                maxArgLength = argLength;
+            }
         }
 
-        return AssumedDynamicStringLength;
+        return Math.Max(maxArgLength, AssumedDynamicStringLength);
     }
 
     private static long VisitChildren(FilterExpression expression, int replaceDepth)

@@ -45,7 +45,7 @@ public sealed class GdalViewshedExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:image/tiff");
 
-            var invocation = runner.Invocations.Single();
+            var invocation = runner.Invocations.Single(i => i.Tool == "gdal_viewshed");
             invocation.Tool.Should().Be("gdal_viewshed");
             invocation.Arguments.Should().ContainInOrder("-a_nodata", "127");
             invocation.Arguments.Should().ContainInOrder("-ov", "127");

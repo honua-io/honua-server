@@ -20,6 +20,8 @@ internal sealed partial class CdnInvalidationService(
     private readonly ILeaseStore? _leaseStore = coordination?.LeaseStore;
     private readonly ICdnPurgeBudget? _budget = coordination?.Budget;
     private readonly CdnPurgeReliability? _reliability = coordination?.Reliability;
+    private readonly SharedCacheObservabilityTracker? _observability = coordination?.Observability;
+    private readonly PostPurgeTileWarmingService? _tileWarmer = coordination?.TileWarmer;
     private readonly CancellationToken _applicationStopping = coordination?.ApplicationStopping ?? CancellationToken.None;
 
     internal const string ResultHeader = "Honua-Cdn-Invalidation";
@@ -208,6 +210,10 @@ internal sealed partial class CdnInvalidationService(
         else if (result.Outcome is CdnInvalidationOutcome.Submitted)
         {
             _reliability?.RecordDeliveredPurge();
+            if (cause.Kind is CdnPurgeKind.Change or CdnPurgeKind.Settle)
+            {
+                _tileWarmer?.NotifyPurgeSubmitted(paths);
+            }
         }
 
         if (logger.IsEnabled(LogLevel.Information))
@@ -243,6 +249,7 @@ internal sealed partial class CdnInvalidationService(
             if (outcome != "notconfigured")
             {
                 SharedCacheMetrics.RecordPurge(cause, new CdnPurgeSample(paths, outcome, Stopwatch.GetElapsedTime(started)));
+                _observability?.RecordPurge(new CachePurgeEvent(SharedCacheMetrics.ResolvePurgeScope(paths), outcome, cause.Reason));
             }
         }
     }

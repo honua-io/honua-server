@@ -20,6 +20,11 @@ public sealed class GdalPolygonizeExecutorTests
     private static FakeGdalCommandRunner SucceedingGeoJson(byte[] bytes)
         => new((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             var outputPath = args.First(a => a.EndsWith(tool == "ogr2ogr" ? "valid.geojson" : "output.geojson", StringComparison.Ordinal));
             File.WriteAllBytes(outputPath, bytes);
             return new GdalCommandResult { ExitCode = 0 };
@@ -55,10 +60,11 @@ public sealed class GdalPolygonizeExecutorTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             context.Artifacts.Single().Should().StartWith("data:application/geo+json");
 
-            runner.Invocations.Should().HaveCount(2);
-            var invocation = runner.Invocations[0];
-            runner.Invocations[1].Tool.Should().Be("ogr2ogr");
-            runner.Invocations[1].Arguments.Should().Contain("-makevalid");
+            runner.Invocations.Should().HaveCount(3);
+            runner.Invocations[0].Tool.Should().Be("gdalinfo");
+            var invocation = runner.Invocations[1];
+            runner.Invocations[2].Tool.Should().Be("ogr2ogr");
+            runner.Invocations[2].Arguments.Should().Contain("-makevalid");
             invocation.Tool.Should().Be("gdal_polygonize.py");
             invocation.Arguments.Should().Contain("-8");
             invocation.Arguments.Should().ContainInOrder("-b", "2");
@@ -89,7 +95,7 @@ public sealed class GdalPolygonizeExecutorTests
                 new GeoprocessingOutputStagingOptions { Enabled = true, MaxInlineArtifactBytes = 1024 });
             var result = await executor.ExecuteAsync(job, context, default);
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-            runner.Invocations.Should().HaveCount(2);
+            runner.Invocations.Should().HaveCount(3);
             store.Objects.Should().ContainSingle().Which.Value.Should().Equal(bytes);
             inner.Artifacts.Should().ContainSingle();
         }
@@ -104,6 +110,11 @@ public sealed class GdalPolygonizeExecutorTests
     {
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
         {
+            if (tool == "gdalinfo")
+            {
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
+            }
+
             if (tool == "ogr2ogr")
             {
                 return new GdalCommandResult { ExitCode = 1, StandardError = "validity conversion failed" };
@@ -120,7 +131,7 @@ public sealed class GdalPolygonizeExecutorTests
             var result = await executor.ExecuteAsync(job, context, default);
             result.Status.Should().Be(ExecutionJobStatus.Failed);
             context.Artifacts.Should().BeEmpty();
-            runner.Invocations.Should().HaveCount(2);
+            runner.Invocations.Should().HaveCount(3);
         }
         finally
         {

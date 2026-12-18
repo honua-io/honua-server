@@ -16,7 +16,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin;
 
-internal static class CacheOperationsEndpoints
+internal static partial class CacheOperationsEndpoints
 {
     private const string CacheHealthCheckFailedMessage = "Cache health check failed.";
     private const string CacheInvalidationFailedMessage = "Cache invalidation failed.";
@@ -44,6 +44,17 @@ internal static class CacheOperationsEndpoints
             .WithDisplayName("Invalidate Cache")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
             .Produces<ApiResponse<CacheOperationsInvalidationResponse>>()
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        group.MapGet("/warming", HandleGetCacheWarmingStatus)
+            .WithDisplayName("Get Cache Warming Status")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
+            .Produces<ApiResponse<CacheWarmingStatusResponse>>();
+
+        group.MapPost("/warm", HandleTriggerCacheWarming)
+            .WithDisplayName("Warm Hot Tile Cache")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
+            .Produces<ApiResponse<CacheWarmingRunResponse>>()
             .ProducesProblem(StatusCodes.Status400BadRequest);
     }
 

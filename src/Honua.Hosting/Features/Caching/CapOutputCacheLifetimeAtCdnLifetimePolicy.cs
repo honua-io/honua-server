@@ -49,6 +49,9 @@ internal sealed class CapOutputCacheLifetimeAtCdnLifetimePolicy : IOutputCachePo
         var lifetime = context.ResponseExpirationTimeSpan ?? DefaultLifetime(context.HttpContext);
         if (lifetime > cdnLifetime)
         {
+            context.HttpContext.RequestServices?
+                .GetService<SharedCacheObservabilityTracker>()?
+                .RecordTtlMismatch(SharedCacheMetrics.ResolveCacheClass(context.HttpContext), lifetime, cdnLifetime);
             context.ResponseExpirationTimeSpan = cdnLifetime;
         }
     }

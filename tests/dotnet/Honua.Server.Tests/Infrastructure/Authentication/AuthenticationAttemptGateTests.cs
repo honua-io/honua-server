@@ -4,7 +4,9 @@
 using System.Net;
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -99,6 +101,27 @@ public sealed class AuthenticationAttemptGateTests
         }
 
         _limiter.DidNotReceive().EndAttempt(Arg.Any<AuthenticationAttemptKey>(), Arg.Any<AuthenticationAttemptOutcome>());
+    }
+
+    [UnitTest]
+    public void HasUntrustedForwardingHeaders_DetectsBothDisabledAndUntrustedProxyHops()
+    {
+        var disabledForwarding = new DefaultHttpContext();
+        disabledForwarding.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.5");
+        disabledForwarding.Request.Headers["X-Forwarded-For"] = "203.0.113.9";
+        AuthenticationAttemptGate.HasUntrustedForwardingHeaders(disabledForwarding).Should().BeTrue();
+
+        var untrustedHop = new DefaultHttpContext();
+        untrustedHop.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.99");
+        untrustedHop.Items[ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress] = IPAddress.Parse("10.0.0.99");
+        untrustedHop.Request.Headers["X-Forwarded-For"] = "203.0.113.9";
+        AuthenticationAttemptGate.HasUntrustedForwardingHeaders(untrustedHop).Should().BeTrue();
+
+        var trustedHop = new DefaultHttpContext();
+        trustedHop.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.9");
+        trustedHop.Items[ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress] = IPAddress.Parse("10.0.0.5");
+        trustedHop.Request.Headers["X-Forwarded-For"] = "198.51.100.2";
+        AuthenticationAttemptGate.HasUntrustedForwardingHeaders(trustedHop).Should().BeFalse();
     }
 
     private AuthenticationAttemptGate CreateGate(

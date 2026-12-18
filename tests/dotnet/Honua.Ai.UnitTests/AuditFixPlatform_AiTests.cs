@@ -44,7 +44,7 @@ public sealed class AuditFixPlatform_AiTests
             {
                 UserId = call.ArgAt<string>(0),
                 Roles = call.ArgAt<IReadOnlyList<string>>(1),
-                Permissions = [new PermissionGrant { Service = "workspace", Layer = "*", Operation = "read" }],
+                Permissions = [new PermissionGrant { Service = "operator:workspace", Layer = "*", Operation = "read" }],
             });
         var evaluator = new OperatorAuthorizationEvaluator(
             new SingleServiceScopeFactory(typeof(IRoleStore), roleStore),

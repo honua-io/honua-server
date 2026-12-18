@@ -416,7 +416,7 @@ internal static partial class ImportEndpoints
         var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.PreviewUrlImportRequest, cancellationToken);
         if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, body.StatusCode);
             return;
         }
 
@@ -502,7 +502,7 @@ internal static partial class ImportEndpoints
         var body = await ImportRequestFields.ReadJsonAsync(context, ImportJsonContext.Default.ImportUrlImportRequest, cancellationToken);
         if (body.Error is not null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, body.Error, StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, body.Error, body.StatusCode);
             return;
         }
 

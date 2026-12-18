@@ -458,12 +458,12 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData(257)]
-    [InlineData(87000)]
+    [InlineData(257, "256 output bands")]
+    [InlineData(87000, "Malformed SOAP request.")]
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.ImageServer, "GetKeyPropertiesX")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
-    public async Task KeyPropertiesRenderingRule_RejectsExcessiveDuplicatesBeforeStatisticsOrHistogramWork(int count)
+    public async Task KeyPropertiesRenderingRule_RejectsExcessiveDuplicatesBeforeStatisticsOrHistogramWork(int count, string expectedFault)
     {
         var store = _fixture.GetService<IRasterStore>();
         store.ClearReceivedCalls();
@@ -476,7 +476,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
             </GetKeyPropertiesX>
             """);
         response.Status.Should().Be(HttpStatusCode.BadRequest, response.Body);
-        response.Body.Should().Contain("256 output bands");
+        response.Body.Should().Contain(expectedFault);
         response.Document.Descendants().Select(item => item.Name.LocalName).Should().NotContain("RasterInfo");
         store.ReceivedCalls().Select(call => call.GetMethodInfo().Name).Should().NotContain([
             nameof(IRasterStore.GetStatisticsAsync), nameof(IRasterStore.GetMosaicStatisticsAsync),

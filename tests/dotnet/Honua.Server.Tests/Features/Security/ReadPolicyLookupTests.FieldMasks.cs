@@ -59,7 +59,7 @@ public sealed partial class ReadPolicyLookupTests
             await store.CreatePolicyAsync(new() { Service = "*", Layer = "other", Role = "*", Attribute = "wrong_layer" });
             await AssertMasksAsync(["phone"]);
             await store.CreatePolicyAsync(new() { Service = "beta", Layer = "*", Role = "*", Attribute = "owner" });
-            await AssertMasksAsync(["owner"]);
+            await AssertMasksAsync(["phone", "owner"]);
 
             async Task AssertMasksAsync(string[] expected)
             {
@@ -71,12 +71,12 @@ public sealed partial class ReadPolicyLookupTests
     }
 
     [UnitTheory]
-    [InlineData("anonymous", "  owner  ", "owner")]
-    [InlineData("anonymous", "  ", "phone")]
-    [InlineData("admin", "  owner  ", "owner")]
-    [InlineData("admin", "  ", null)]
-    public async Task ResolveAsync_NoRoles_AppliesWildcardBeforeNonAdminFallback(
-        string caller, string wildcard, string? expected)
+    [InlineData("anonymous", "  owner  ", new[] { "owner", "phone" })]
+    [InlineData("anonymous", "  ", new[] { "phone" })]
+    [InlineData("admin", "  owner  ", new[] { "owner" })]
+    [InlineData("admin", "  ", new string[0])]
+    public async Task ResolveAsync_NoRoles_AppliesWildcardAndRetainsNamedRoleUnionForNonAdmin(
+        string caller, string wildcard, string[] expected)
     {
         var principal = caller == "admin"
             ? new ClaimsPrincipal(new ClaimsIdentity([new Claim("permission", "admin:*")], "ApiKey"))
@@ -90,7 +90,7 @@ public sealed partial class ReadPolicyLookupTests
 
         var actual = await CreateMaskSource(resource, store, principal).ResolveAsync(resource);
 
-        actual.Should().BeEquivalentTo(expected is null ? Array.Empty<string>() : [expected]);
+        actual.Should().BeEquivalentTo(expected);
         await ((ILayerFieldMaskPolicyLookup)store).Received(1).GetPoliciesForLayerAsync(
             Arg.Is<IReadOnlyCollection<string>>(names => names.Count == 2 && names.Contains("alpha") && names.Contains("beta")),
             "parcels", Arg.Any<CancellationToken>());
@@ -106,7 +106,7 @@ public sealed partial class ReadPolicyLookupTests
         var resource = CreateParcelsResource();
         var store = LayerMaskStore([new()
         {
-            Role = policyRole, Service = "*", Layer = "*", Attribute = MetadataV2ObjectIdField.ResolveName(resource)
+            Role = policyRole, Service = "*", Layer = policyRole == "*" ? "*" : "parcels", Attribute = MetadataV2ObjectIdField.ResolveName(resource)
         }]);
         var source = CreateMaskSource(resource, store, CreateUnmatchedPrincipal("anonymous"));
 
@@ -133,7 +133,15 @@ public sealed partial class ReadPolicyLookupTests
         var store = LayerMaskStore([]);
         store.GetEffectivePoliciesAsync(Arg.Is<IReadOnlyList<string>>(roles => roles.Contains("reader")),
             Arg.Any<string>(), "parcels", Arg.Any<CancellationToken>())
-            .Returns(call => Task.FromResult<IReadOnlyList<FieldMaskPolicy>>([Mask(call.ArgAt<string>(1))]));
+            .Returns(call => Task.FromResult<IReadOnlyList<FieldMaskPolicy>>([
+                new FieldMaskPolicy
+                {
+                    Role = "reader",
+                    Service = "*",
+                    Layer = "*",
+                    Attribute = call.ArgAt<string>(1)
+                }
+            ]));
         var resource = CreateParcelsResource();
         var source = CreateMaskSource(resource, store, Principal("reader", "west"));
 

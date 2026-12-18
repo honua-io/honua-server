@@ -141,6 +141,9 @@ public sealed record OperationProposal
 
     public string? RequestedByAgent { get; init; }
 
+    // Sealed non-agent roles held by the proposer at proposal time, kept separate from agent classification.
+    public IReadOnlyList<string> RequestedByRoles { get; init; } = [];
+
     public long Version { get; init; }
 
     public OperationProposalPlan Plan { get; init; } = new();

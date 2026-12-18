@@ -26,7 +26,7 @@ internal static class AdminApiKeyKind
     {
         ArgumentNullException.ThrowIfNull(context);
         var lineage = context.Features.Get<AttestedOperationLineage>();
-        return AgentPrincipal.IsAgent(context.User)
+        return AgentPrincipal.IsAgent(context)
             || lineage?.AgentRequested == true
             || (lineage is null && IsApprovedOperationCredential(context.User))
             ? AdminApiKeyCaller.Agent

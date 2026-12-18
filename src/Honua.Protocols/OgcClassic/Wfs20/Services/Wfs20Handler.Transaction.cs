@@ -2371,9 +2371,12 @@ internal sealed partial class Wfs20Handler
 
         request.EnableBuffering();
         request.Body.Position = 0;
+        var maxXmlBodyBytes = Math.Min(
+            Wfs20DispatcherEndpoint.MaxXmlRequestBodyBytes,
+            RequestBodySizeGuard.ResolveMaxBodyBytes(request.HttpContext));
         var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
             request.HttpContext,
-            RequestBodySizeGuard.ResolveMaxBodyBytes(request.HttpContext),
+            maxXmlBodyBytes,
             cancellationToken).ConfigureAwait(false);
         if (request.Body.CanSeek)
         {
@@ -2394,7 +2397,7 @@ internal sealed partial class Wfs20Handler
 
         try
         {
-            return SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace);
+            return SecureXmlDocumentParser.Parse(body, LoadOptions.PreserveWhitespace, maxXmlBodyBytes);
         }
         catch (XmlException ex)
         {

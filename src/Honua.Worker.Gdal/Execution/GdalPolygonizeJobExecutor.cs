@@ -106,9 +106,11 @@ internal sealed partial class GdalPolygonizeJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var probe = await new RasterProbeSession(runner, workspace, opts)
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
+            if (!probe.IsAdmitted)
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+                return probe.Failure!;
             }
 
             // gdal_polygonize.py [-8] -b band -f fmt -q raster out_file layer fieldname.
@@ -131,6 +133,7 @@ internal sealed partial class GdalPolygonizeJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(40, "Running gdal_polygonize", cancellationToken).ConfigureAwait(false);
 
+            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GeoJSON");
             return await GdalToolExecution.RunAndPublishAsync(
                 eightConnected ? new ValidPolygonRunner(runner, context,
                     context is GdalStagedOutputContext ? opts.MaxStagedArtifactBytes : opts.MaxArtifactBytes) : runner,
@@ -172,6 +175,7 @@ internal sealed partial class GdalPolygonizeJobExecutor(
                 ["GeoJSON"],
                 ["-f", "GeoJSON", "-makevalid", valid, raw]);
             await GdalCommandLog.LogCommandAsync(context, "ogr2ogr", args, workingDirectory, cancellationToken).ConfigureAwait(false);
+            using var ogrScope = GdalDriverAllowlistScope.Allow("GeoJSON");
             result = await inner.RunAsync("ogr2ogr", args, workingDirectory, cancellationToken).ConfigureAwait(false);
             if (!result.Succeeded)
             {

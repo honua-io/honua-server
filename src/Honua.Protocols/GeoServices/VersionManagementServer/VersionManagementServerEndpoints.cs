@@ -601,6 +601,11 @@ public static class VersionManagementServerEndpoints
             return gate;
         }
 
+        if (AgentFeatureWriteGuard.IsBlocked)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
+        }
+
         var (policy, policyError) = ParseReconcilePolicy(context, values!);
         if (policyError is not null)
         {
@@ -663,6 +668,10 @@ public static class VersionManagementServerEndpoints
             await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
             return Results.Json(response, VersionManagementJsonContext.Default.ReconcileResponse,
                 contentType: "application/json");
+        }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
         }
         catch (VersionLockedException ex)
         {
@@ -756,6 +765,11 @@ public static class VersionManagementServerEndpoints
             return gate;
         }
 
+        if (AgentFeatureWriteGuard.IsBlocked)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
+        }
+
         var (resolutions, parseError) = ParseResolutions(context, values!);
         if (parseError is not null)
         {
@@ -784,6 +798,10 @@ public static class VersionManagementServerEndpoints
             return Results.Json(response, VersionManagementJsonContext.Default.ResolveConflictsResponse,
                 contentType: "application/json");
         }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
+        }
         catch (VersionLockedException ex)
         {
             return InProgress(context, ex);
@@ -803,6 +821,11 @@ public static class VersionManagementServerEndpoints
         if (gate is not null)
         {
             return gate;
+        }
+
+        if (AgentFeatureWriteGuard.IsBlocked)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
         }
 
         // Async fast path: start a durable, pollable post job under the version lock.
@@ -826,6 +849,10 @@ public static class VersionManagementServerEndpoints
             await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
             return Results.Json(response, VersionManagementJsonContext.Default.PostResponse,
                 contentType: "application/json");
+        }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
         }
         catch (VersionLockedException ex)
         {

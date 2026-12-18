@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using Honua.Core.Features.Attachments.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
@@ -13,6 +14,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
 {
     public async Task<AttachmentUploadSession> BeginAsync(AttachmentUploadRequest request, CancellationToken cancellationToken = default)
     {
+        AgentFeatureWriteGuard.EnsureAllowed();
         ValidateRequest(request);
         request = request with { Sha256 = (byte[])request.Sha256.Clone(), Keywords = (string[])request.Keywords.Clone() };
         var digest = Fingerprint(request);

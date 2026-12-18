@@ -80,7 +80,7 @@ internal sealed class SpatialFilterTransformExecutor(
         {
             try
             {
-                return new WKTReader().Read(wkt);
+                return GeometryExecutorSupport.ReadBoundedWkt(wkt, "WKT region");
             }
             catch (Exception ex) when (ex is ParseException or ArgumentException)
             {

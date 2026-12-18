@@ -58,12 +58,10 @@ internal sealed partial class GeometrySnapJobExecutor : IProcessExecutor
             return JobExecutionResult.InvalidInput($"Invalid snap inputs: {inputError}");
         }
 
-        var reader = new WKBReader { HandleSRID = true };
-
         Geometry input;
         try
         {
-            input = reader.Read(inputs.WkbBytes);
+            input = GeometryExecutorSupport.ReadBoundedWkb(inputs.WkbBytes);
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
         {
@@ -79,7 +77,7 @@ internal sealed partial class GeometrySnapJobExecutor : IProcessExecutor
         Geometry reference;
         try
         {
-            reference = reader.Read(inputs.ReferenceWkbBytes);
+            reference = GeometryExecutorSupport.ReadBoundedWkb(inputs.ReferenceWkbBytes);
         }
         catch (Exception ex) when (ex is ParseException or ArgumentException or IndexOutOfRangeException)
         {

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.TestKit;
@@ -65,11 +66,22 @@ public sealed partial class GeoParquetActiveCoverageTests
     [UnitTheory]
     [InlineData("v2-pyarrow-geography.parquet")]
     [InlineData("v2-gdal-native-geography.parquet")]
-    public async Task GeoParquet2GeographyFromCurrentWriters_IsRefusedAsNonPlanar(string fileName)
+    public async Task GeoParquet2GeographyFromCurrentWriters_ImportsWithSphericalEdges(string fileName)
     {
         await using var stream = OpenWriterFixture(fileName);
         var metadata = await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
-        metadata.UnsupportedReason.Should().Be(GeoParquetReader.UnsupportedEdgesMessage);
+        metadata.UnsupportedReason.Should().BeNull();
+        metadata.Warnings.Should().Contain(GeoParquetReader.SphericalEdgesImportedWarning);
+
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in GeoParquetReader.ReadStreamingAsync(stream, new ImportLimits(), CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        features.Should().NotBeEmpty();
+        features.Should().AllSatisfy(feature =>
+            feature.Should().BeAssignableTo<IImportGeometrySource>().Which.HasPlanarEdges.Should().BeFalse());
     }
 
     [UnitTheory]
