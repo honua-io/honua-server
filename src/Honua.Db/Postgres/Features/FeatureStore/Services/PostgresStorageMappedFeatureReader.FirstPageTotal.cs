@@ -86,6 +86,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         connection.Transaction is null &&
         query.Offset.GetValueOrDefault() == 0 &&
         ShouldUseSerialSpatialPlan(query) &&
+        // A short first page already proves its total. For very small native windows avoid
+        // materializing and rejoining keys. A full page still gets the ordinary exact count.
+        !CanReuseTinyPointPagePlan(query) &&
         CanUsePrimaryKeyPaging() &&
         !query.IncludeReadStateToken &&
         query.SpatialFilter is { ReturnDistance: false } viewport &&

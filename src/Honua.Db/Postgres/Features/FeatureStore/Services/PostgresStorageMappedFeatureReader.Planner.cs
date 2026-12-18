@@ -144,10 +144,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
         {
-            if (options.PagingMode == FeatureReadPagingMode.ProbeNextPage &&
-                options.Projection == FeatureSelectProjection.Default)
+            if (options.PagingMode is FeatureReadPagingMode.ProbeNextPage or FeatureReadPagingMode.Exact &&
+                options.Projection == FeatureSelectProjection.Default && !sql.CountsMatchedKeys)
             {
-                if (ShouldReplanPointPage(query))
+                if (ShouldReplanPointPage(query) &&
+                    (options.PagingMode == FeatureReadPagingMode.ProbeNextPage || CanReuseTinyPointPagePlan(query)))
                 {
                     return CustomPointViewportPlan;
                 }

@@ -10,6 +10,46 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
     [IntegrationTest]
+    public async Task QueryAsync_TinyNativeView_ProvesShortPageAndCountsFullPage()
+    {
+        _publishedExtent = new MetadataV2Bbox { West = -180, East = 180, South = -90, North = 90 };
+        var reader = CreateReader("points", Reads.OnePass);
+        var viewport = Viewport(0, 0);
+        var query = viewport with
+        {
+            SpatialFilter = viewport.SpatialFilter!.Value with
+            {
+                EnvelopeMinX = -0.05,
+                EnvelopeMaxX = 0.05,
+                EnvelopeMinY = -0.05,
+                EnvelopeMaxY = 0.05
+            }
+        };
+
+        var single = await reader.QueryAsync(1, query);
+        single.Items.Should().ContainSingle(f => f.Id == 1);
+        single.TotalCount.Should().Be(1);
+        single.HasMoreResults.Should().BeFalse();
+        var empty = await reader.QueryAsync(1, query with
+        {
+            SpatialFilter = query.SpatialFilter!.Value with { EnvelopeMinX = 0.1, EnvelopeMaxX = 0.2 }
+        });
+        empty.Items.Should().BeEmpty();
+        empty.TotalCount.Should().Be(0);
+        await AssertTinyViewportPlansAsync();
+        var statements = await PreparedStatementsAsync();
+        statements.Should().NotContain(sql => sql.Contains(OnePass, StringComparison.Ordinal) ||
+            sql.Contains("COUNT(*)::bigint", StringComparison.Ordinal));
+
+        var full = await reader.QueryAsync(1, query with { Limit = 1 });
+        full.Items.Should().ContainSingle(f => f.Id == 1);
+        full.TotalCount.Should().Be(1);
+        full.HasMoreResults.Should().BeFalse();
+        (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains("COUNT(*)::bigint", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
     public async Task QueryAsync_RegionalFirstPageWithTotal_BindsOneGeometryAndRechecksExactEdges()
     {
         var reader = CreateReader("points", Reads.OnePass);
