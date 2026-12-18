@@ -164,11 +164,7 @@ public sealed class GdalRasterResampleWave4Tests
         {
             if (tool == "gdalinfo")
             {
-                return new GdalCommandResult
-                {
-                    ExitCode = 0,
-                    StandardOutput = """{"driverShortName":"JP2OpenJPEG","size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""",
-                };
+                return new GdalCommandResult { ExitCode = 0, StandardOutput = """{"driverShortName":"JP2OpenJPEG","size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""" };
             }
 
             if (IsVrtProbe(args))

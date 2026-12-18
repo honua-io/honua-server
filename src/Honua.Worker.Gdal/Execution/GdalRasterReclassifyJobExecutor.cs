@@ -107,22 +107,8 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid reclassify inputs: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
-            {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
-            }
-
-            var probe = await GdalRasterInputProbe.VerifyAsync(
-                new RasterInputProbeRequest
-                {
-                    Runner = runner,
-                    InputPath = inputPath,
-                    Workspace = workspace,
-                    Options = opts,
-                    ExpectedETag = sourceInput.ExpectedETag,
-                    ErrorPrefix = "Invalid reclassify inputs",
-                },
-                cancellationToken).ConfigureAwait(false);
+            var probe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid reclassify inputs" }
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
             if (!probe.IsAdmitted)
             {
                 return probe.Failure!;

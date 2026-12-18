@@ -244,17 +244,8 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 if (!probedSourceInfo)
                 {
                     probedSourceInfo = true;
-                    var inputProbe = await GdalRasterInputProbe.VerifyAsync(
-                        new RasterInputProbeRequest
-                        {
-                            Runner = runner,
-                            InputPath = inputPath,
-                            Workspace = workspace,
-                            Options = opts,
-                            ExpectedETag = sourceInput.ExpectedETag,
-                            ErrorPrefix = "Invalid zonal statistics inputs",
-                        },
-                        cancellationToken).ConfigureAwait(false);
+                    var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid zonal statistics inputs" }
+                        .VerifyPathAsync(inputPath, sourceInput.ExpectedETag, cancellationToken).ConfigureAwait(false);
                     if (!inputProbe.IsAdmitted)
                     {
                         return inputProbe.Failure!;
@@ -366,7 +357,13 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                     await GdalCommandLog.LogCommandAsync(context, "python3", infoArgs, workspace, cancellationToken).ConfigureAwait(false);
 
                     var (infoResult, infoTimeoutFailure) = await RunZonalStatsScriptAsync(
-                        new ZonalStatsRunRequest(infoArgs, workspace, opts.ToolTimeout, job.OperationId),
+                        new ZonalStatsRunRequest
+                        {
+                            Arguments = infoArgs,
+                            Workspace = workspace,
+                            ToolTimeout = opts.ToolTimeout,
+                            OperationId = job.OperationId,
+                        },
                         cancellationToken).ConfigureAwait(false);
                     if (infoTimeoutFailure is not null || infoResult is null)
                     {
@@ -440,11 +437,13 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         return (int)Math.Round(from + ratio * (to - from));
     }
 
-    private readonly record struct ZonalStatsRunRequest(
-        IReadOnlyList<string> Arguments,
-        string Workspace,
-        TimeSpan ToolTimeout,
-        string OperationId);
+    private readonly record struct ZonalStatsRunRequest
+    {
+        public required IReadOnlyList<string> Arguments { get; init; }
+        public required string Workspace { get; init; }
+        public required TimeSpan ToolTimeout { get; init; }
+        public required string OperationId { get; init; }
+    }
 
     private async Task<(GdalCommandResult? Result, JobExecutionResult? Failure)> RunZonalStatsScriptAsync(
         ZonalStatsRunRequest request,

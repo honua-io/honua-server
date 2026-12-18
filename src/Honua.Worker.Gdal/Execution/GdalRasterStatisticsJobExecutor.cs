@@ -86,76 +86,20 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid {processId} inputs: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
+            var stageRequest = new RasterStageRequest
             {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (isHistogram)
+                Source = sourceInput,
+                InputPath = inputPath,
+                Workspace = workspace,
+                Options = opts,
+                ProcessId = processId,
+                IsHistogram = isHistogram,
+                OperationId = job.OperationId,
+            };
+            var (infoStdout, infoFailure) = await RunAndAdmitGdalInfoAsync(stageRequest, context, cancellationToken).ConfigureAwait(false);
+            if (infoFailure is not null)
             {
-                var inputProbe = await GdalRasterInputProbe.VerifyAsync(
-                    new RasterInputProbeRequest
-                    {
-                        Runner = runner,
-                        InputPath = inputPath,
-                        Workspace = workspace,
-                        Options = opts,
-                        ExpectedETag = sourceInput.ExpectedETag,
-                        ErrorPrefix = $"Invalid {processId} inputs",
-                    },
-                    cancellationToken).ConfigureAwait(false);
-                if (!inputProbe.IsAdmitted)
-                {
-                    return inputProbe.Failure!;
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(40, "Running gdalinfo", cancellationToken).ConfigureAwait(false);
-
-            var args = new List<string> { "-json" };
-            if (isHistogram)
-            {
-                args.Add("-stats");
-                args.Add("-hist");
-            }
-            sourceInput.AddReadPin(args);
-            args.Add(inputPath);
-
-            await GdalCommandLog.LogCommandAsync(context, "gdalinfo", args, workspace, cancellationToken).ConfigureAwait(false);
-
-            using var timeoutCts = new CancellationTokenSource(opts.ToolTimeout);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-
-            GdalCommandResult result;
-            try
-            {
-                using var infoScope = GdalDriverAllowlistScope.AllowRasterRead(opts);
-                result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalinfo", args, opts, workspace, linked.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
-                return JobExecutionResult.Failed($"gdalinfo timed out after {opts.ToolTimeout}.");
-            }
-
-            if (!result.Succeeded)
-            {
-                Log.ToolFailed(logger, job.OperationId, result.ExitCode, GdalErrorSanitizer.TruncateForLog(result.StandardError));
-                return JobExecutionResult.Failed(
-                    $"gdalinfo exited with code {result.ExitCode}: {GdalErrorSanitizer.Sanitize(result.StandardError, workspace)}");
-            }
-
-            if (!isHistogram)
-            {
-                var admitted = GdalRasterInputProbe.ParseAndAdmitJson(
-                    result.StandardOutput,
-                    opts,
-                    $"Invalid {processId} inputs");
-                if (!admitted.IsAdmitted)
-                {
-                    return admitted.Failure!;
-                }
+                return infoFailure;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -165,8 +109,8 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             try
             {
                 scalar = isHistogram
-                    ? ProjectHistogramScalar(result.StandardOutput, bandFilter)
-                    : ProjectStatisticsScalar(result.StandardOutput, bandFilter,
+                    ? ProjectHistogramScalar(infoStdout!, bandFilter)
+                    : ProjectStatisticsScalar(infoStdout!, bandFilter,
                         await ReadStatisticsAsync(sourceInput, inputPath, workspace, opts,
                             context, cancellationToken).ConfigureAwait(false));
             }
@@ -203,6 +147,108 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             GdalScratch.TryCleanup(workspace, logger);
         }
     }
+
+    private readonly record struct RasterStageRequest
+    {
+        public required GdalRasterInput Source { get; init; }
+        public required string InputPath { get; init; }
+        public required string Workspace { get; init; }
+        public required GdalWorkerOptions Options { get; init; }
+        public required string ProcessId { get; init; }
+        public required bool IsHistogram { get; init; }
+        public required string OperationId { get; init; }
+    }
+
+    private async Task<(string? Output, JobExecutionResult? Failure)> RunAndAdmitGdalInfoAsync(
+        RasterStageRequest request,
+        IJobExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        var stageFailure = await StageAndVerifyHistogramInputAsync(request, cancellationToken).ConfigureAwait(false);
+        if (stageFailure is not null)
+        {
+            return (null, stageFailure);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await context.ReportProgressAsync(40, "Running gdalinfo", cancellationToken).ConfigureAwait(false);
+
+        var (result, runFailure) = await RunGdalInfoCommandAsync(request, context, cancellationToken).ConfigureAwait(false);
+        if (runFailure is not null)
+        {
+            return (null, runFailure);
+        }
+
+        var admissionFailure = VerifyMetadataOutput(request, result!.StandardOutput);
+        return admissionFailure is not null ? (null, admissionFailure) : (result.StandardOutput, null);
+    }
+
+    private async Task<(GdalCommandResult? Result, JobExecutionResult? Failure)> RunGdalInfoCommandAsync(
+        RasterStageRequest request,
+        IJobExecutionContext context,
+        CancellationToken cancellationToken)
+    {
+        var args = new List<string> { "-json" };
+        if (request.IsHistogram)
+        {
+            args.Add("-stats");
+            args.Add("-hist");
+        }
+        request.Source.AddReadPin(args);
+        args.Add(request.InputPath);
+
+        await GdalCommandLog.LogCommandAsync(context, "gdalinfo", args, request.Workspace, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = new CancellationTokenSource(request.Options.ToolTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        GdalCommandResult result;
+        try
+        {
+            using var infoScope = GdalDriverAllowlistScope.AllowRasterRead(request.Options);
+            result = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalinfo", args, request.Options, request.Workspace, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            Log.ToolTimedOut(logger, request.OperationId, request.Options.ToolTimeout);
+            return (null, JobExecutionResult.Failed($"gdalinfo timed out after {request.Options.ToolTimeout}."));
+        }
+
+        if (!result.Succeeded)
+        {
+            Log.ToolFailed(logger, request.OperationId, result.ExitCode, GdalErrorSanitizer.TruncateForLog(result.StandardError));
+            return (null, JobExecutionResult.Failed(
+                $"gdalinfo exited with code {result.ExitCode}: {GdalErrorSanitizer.Sanitize(result.StandardError, request.Workspace)}"));
+        }
+
+        return (result, null);
+    }
+
+    private async Task<JobExecutionResult?> StageAndVerifyHistogramInputAsync(
+        RasterStageRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.IsHistogram)
+        {
+            var probe = await new RasterProbeSession(runner, request.Workspace, request.Options)
+            {
+                ErrorPrefix = $"Invalid {request.ProcessId} inputs",
+            }.StageAndVerifyAsync(request.Source, request.InputPath, cancellationToken).ConfigureAwait(false);
+            return probe.IsAdmitted ? null : probe.Failure!;
+        }
+
+        if (request.Source.InlineBytes is { } inlineBytes)
+        {
+            await File.WriteAllBytesAsync(request.InputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private static JobExecutionResult? VerifyMetadataOutput(
+        RasterStageRequest request,
+        string standardOutput)
+        => request.IsHistogram
+            ? null
+            : GdalRasterInputProbe.ParseAndAdmitJson(standardOutput, request.Options, $"Invalid {request.ProcessId} inputs").Failure;
 
     private async Task<string> ReadStatisticsAsync(
         GdalRasterInput sourceInput, string inputPath, string workspace, GdalWorkerOptions opts,

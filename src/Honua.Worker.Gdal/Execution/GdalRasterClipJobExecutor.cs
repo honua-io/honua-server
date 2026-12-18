@@ -160,17 +160,8 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 // nodata sentinel (zero may be a legitimate source value).
                 "-dstalpha",
             };
-            var inputProbe = await GdalRasterInputProbe.VerifyAsync(
-                new RasterInputProbeRequest
-                {
-                    Runner = runner,
-                    InputPath = inputPath,
-                    Workspace = workspace,
-                    Options = opts,
-                    ExpectedETag = sourceInput.ExpectedETag,
-                    ErrorPrefix = "Invalid clip inputs",
-                },
-                cancellationToken).ConfigureAwait(false);
+            var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid clip inputs" }
+                .VerifyPathAsync(inputPath, sourceInput.ExpectedETag, cancellationToken).ConfigureAwait(false);
             if (!inputProbe.IsAdmitted)
             {
                 return inputProbe.Failure!;

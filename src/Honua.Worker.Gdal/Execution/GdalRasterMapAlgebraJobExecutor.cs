@@ -108,17 +108,8 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
                 // Second segment is a generated relative literal (a loop counter, never
                 // user input), so it can never be rooted and silently discard workspace.
                 var inputPath = Path.Join(workspace, $"input{i.ToString(CultureInfo.InvariantCulture)}.tif");
-                await File.WriteAllBytesAsync(inputPath, sources[i], cancellationToken).ConfigureAwait(false);
-                var probe = await GdalRasterInputProbe.VerifyAsync(
-                    new RasterInputProbeRequest
-                    {
-                        Runner = runner,
-                        InputPath = inputPath,
-                        Workspace = workspace,
-                        Options = opts,
-                        ErrorPrefix = "Invalid map-algebra inputs",
-                    },
-                    cancellationToken).ConfigureAwait(false);
+                var probe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid map-algebra inputs" }
+                    .StageAndVerifyAsync(sources[i], inputPath, cancellationToken).ConfigureAwait(false);
                 if (!probe.IsAdmitted)
                 {
                     return probe.Failure!;

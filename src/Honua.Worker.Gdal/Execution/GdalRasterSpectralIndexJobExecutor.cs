@@ -113,73 +113,28 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             for (var i = 0; i < roles.Count; i++)
             {
                 var letter = (char)('A' + i);
-                var rasterInput = rasterInputs[i];
-
-                // Second segment is built from roles[i], which is always one of the
-                // fixed band-role literals ("red", "nir", "green", "swir", "blue")
-                // assigned by TryBuildIndex's switch above (never user-supplied), so
-                // it can never be rooted and silently discard workspace.
                 var inputPath = Path.Join(workspace, $"{roles[i]}.tif");
-                if (rasterInput.InlineBytes is { } inlineBytes)
-                {
-                    await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    // gdal_calc accepts one process-wide HTTP header, while spectral
-                    // indices can bind several independently pinned objects. Stage each
-                    // source through a conditional GDAL read inside the worker so every
-                    // object gets its own If-Match check and no payload enters the web job.
-                    using var remoteInputScope = GdalRemoteInputScope.Trust(rasterInput.ReferencedPath);
-                    var stageArgs = new List<string> { "-of", "GTiff" };
-                    rasterInput.AddReadPin(stageArgs);
-                    stageArgs.Add(rasterInput.ReferencedPath!);
-                    stageArgs.Add(inputPath);
-
-                    using var stageTimeoutCts = new CancellationTokenSource(opts.ToolTimeout);
-                    using var stageLinked = CancellationTokenSource.CreateLinkedTokenSource(
-                        cancellationToken,
-                        stageTimeoutCts.Token);
-                    GdalCommandResult stageResult;
-                    try
+                var (infoJson, bandFailure) = await StageAndVerifyBandAsync(
+                    new BandStageRequest
                     {
-                        using var stageDriverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
-                        stageResult = await GdalRasterDriverAllowlist
-                            .RunAsync(runner, "gdal_translate", stageArgs, opts, workspace, stageLinked.Token)
-                            .ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (stageTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                    {
-                        Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
-                        return JobExecutionResult.Failed(
-                            $"gdal_translate timed out after {opts.ToolTimeout} while staging raster source '{roles[i]}'.");
-                    }
-                    if (!stageResult.Succeeded || !File.Exists(inputPath))
-                    {
-                        return JobExecutionResult.Failed(
-                            $"Raster source '{roles[i]}' failed its pinned worker read: "
-                            + GdalErrorSanitizer.Sanitize(stageResult.StandardError, workspace));
-                    }
-                }
-                var probe = await GdalRasterInputProbe.VerifyAsync(
-                    new RasterInputProbeRequest
-                    {
-                        Runner = runner,
+                        Role = roles[i],
+                        Source = rasterInputs[i],
                         InputPath = inputPath,
                         Workspace = workspace,
                         Options = opts,
-                        ErrorPrefix = "Invalid spectral-index inputs",
+                        OperationId = job.OperationId,
                     },
                     cancellationToken).ConfigureAwait(false);
-                if (!probe.IsAdmitted)
+                if (bandFailure is not null)
                 {
-                    return probe.Failure!;
+                    return bandFailure;
                 }
 
                 if (i == 0)
                 {
-                    firstInputInfoJson = probe.RawJson;
+                    firstInputInfoJson = infoJson;
                 }
+
                 args.Add($"-{letter}");
                 args.Add(inputPath);
             }
@@ -219,6 +174,84 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
+    }
+
+    private readonly record struct BandStageRequest
+    {
+        public required string Role { get; init; }
+        public required GdalRasterInput Source { get; init; }
+        public required string InputPath { get; init; }
+        public required string Workspace { get; init; }
+        public required GdalWorkerOptions Options { get; init; }
+        public required string OperationId { get; init; }
+    }
+
+    private async Task<(string? InfoJson, JobExecutionResult? Failure)> StageAndVerifyBandAsync(
+        BandStageRequest request,
+        CancellationToken cancellationToken)
+    {
+        var probeSession = new RasterProbeSession(runner, request.Workspace, request.Options)
+        {
+            ErrorPrefix = "Invalid spectral-index inputs",
+        };
+
+        if (request.Source.InlineBytes is not null)
+        {
+            var inlineProbe = await probeSession
+                .StageAndVerifyAsync(request.Source, request.InputPath, cancellationToken)
+                .ConfigureAwait(false);
+            return inlineProbe.IsAdmitted ? (inlineProbe.RawJson, null) : (null, inlineProbe.Failure!);
+        }
+
+        // Verify the remote object's metadata and dimension/block bounds BEFORE
+        // gdal_translate decodes or stages pixels into local scratch.
+        using var remoteInputScope = GdalRemoteInputScope.Trust(request.Source.ReferencedPath);
+        var remoteProbe = await probeSession
+            .VerifyPathAsync(request.Source.ReferencedPath!, request.Source.ExpectedETag, cancellationToken)
+            .ConfigureAwait(false);
+        if (!remoteProbe.IsAdmitted)
+        {
+            return (null, remoteProbe.Failure!);
+        }
+
+        var stageFailure = await StageRemoteBandAsync(request, cancellationToken).ConfigureAwait(false);
+        return stageFailure is not null ? (null, stageFailure) : (remoteProbe.RawJson, null);
+    }
+
+    private async Task<JobExecutionResult?> StageRemoteBandAsync(
+        BandStageRequest request,
+        CancellationToken cancellationToken)
+    {
+        var stageArgs = new List<string> { "-of", "GTiff" };
+        request.Source.AddReadPin(stageArgs);
+        stageArgs.Add(request.Source.ReferencedPath!);
+        stageArgs.Add(request.InputPath);
+
+        using var stageTimeoutCts = new CancellationTokenSource(request.Options.ToolTimeout);
+        using var stageLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stageTimeoutCts.Token);
+        GdalCommandResult stageResult;
+        try
+        {
+            using var stageDriverScope = GdalDriverAllowlistScope.AllowRasterTool(request.Options, "GTiff");
+            stageResult = await GdalRasterDriverAllowlist
+                .RunAsync(runner, "gdal_translate", stageArgs, request.Options, request.Workspace, stageLinked.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stageTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            Log.ToolTimedOut(logger, request.OperationId, request.Options.ToolTimeout);
+            return JobExecutionResult.Failed(
+                $"gdal_translate timed out after {request.Options.ToolTimeout} while staging raster source '{request.Role}'.");
+        }
+
+        if (!stageResult.Succeeded || !File.Exists(request.InputPath))
+        {
+            return JobExecutionResult.Failed(
+                $"Raster source '{request.Role}' failed its pinned worker read: "
+                + GdalErrorSanitizer.Sanitize(stageResult.StandardError, request.Workspace));
+        }
+
+        return null;
     }
 
     private static bool TryBuildIndex(

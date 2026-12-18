@@ -365,13 +365,9 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             predictionTranslateArgs.AddRange(KrigingGridInputs.ExtentArguments(grid));
             predictionTranslateArgs.Add(predictionGridPath);
             predictionTranslateArgs.Add(predictionPath);
-            JobExecutionResult? predictionFailure;
-            using (GdalDriverAllowlistScope.Allow("AAIGrid", "GTiff"))
-            {
-                predictionFailure = await RunGdalToolAsync(
-                    "gdal_translate", predictionTranslateArgs, workspace, context, opts, job, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            var predictionFailure = await RunGdalToolAsync(
+                "gdal_translate", predictionTranslateArgs, workspace, context, opts, job, cancellationToken)
+                .ConfigureAwait(false);
             if (predictionFailure is not null)
             {
                 return predictionFailure;
@@ -381,13 +377,9 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             stdErrorTranslateArgs.AddRange(KrigingGridInputs.ExtentArguments(grid));
             stdErrorTranslateArgs.Add(stdErrorGridPath);
             stdErrorTranslateArgs.Add(stdErrorPath);
-            JobExecutionResult? stdErrorFailure;
-            using (GdalDriverAllowlistScope.Allow("AAIGrid", "GTiff"))
-            {
-                stdErrorFailure = await RunGdalToolAsync(
-                    "gdal_translate", stdErrorTranslateArgs, workspace, context, opts, job, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            var stdErrorFailure = await RunGdalToolAsync(
+                "gdal_translate", stdErrorTranslateArgs, workspace, context, opts, job, cancellationToken)
+                .ConfigureAwait(false);
             if (stdErrorFailure is not null)
             {
                 return stdErrorFailure;
@@ -405,13 +397,9 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             {
                 "-separate", "-o", outputPath, "-of", "GTiff", predictionPath, stdErrorPath,
             };
-            JobExecutionResult? mergeFailure;
-            using (GdalDriverAllowlistScope.Allow("GTiff"))
-            {
-                mergeFailure = await RunGdalToolAsync(
-                    "gdal_merge.py", mergeArgs, workspace, context, opts, job, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            var mergeFailure = await RunGdalToolAsync(
+                "gdal_merge.py", mergeArgs, workspace, context, opts, job, cancellationToken)
+                .ConfigureAwait(false);
             if (mergeFailure is not null)
             {
                 return mergeFailure;
@@ -464,6 +452,9 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
         GdalCommandResult result;
         try
         {
+            using var driverScope = string.Equals(tool, "gdal_merge.py", StringComparison.Ordinal)
+                ? GdalDriverAllowlistScope.Allow("GTiff")
+                : GdalDriverAllowlistScope.Allow("AAIGrid", "GTiff");
             result = await runner.RunAsync(tool, args, workspace, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

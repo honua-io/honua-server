@@ -122,21 +122,8 @@ internal sealed partial class GdalProximityJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
-            {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
-            }
-
-            var probe = await GdalRasterInputProbe.VerifyAsync(
-                new RasterInputProbeRequest
-                {
-                    Runner = runner,
-                    InputPath = inputPath,
-                    Workspace = workspace,
-                    Options = opts,
-                    ExpectedETag = sourceInput.ExpectedETag,
-                },
-                cancellationToken).ConfigureAwait(false);
+            var probe = await new RasterProbeSession(runner, workspace, opts)
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
             if (!probe.IsAdmitted)
             {
                 return probe.Failure!;

@@ -12,10 +12,12 @@ internal static class GdalRasterDimensionGuard
         long Width,
         long Height,
         int Bands,
-        int BitsPerSample,
-        long BlockWidth = 0,
-        long BlockHeight = 0)
+        int BitsPerSample)
     {
+        public long BlockWidth { get; init; }
+
+        public long BlockHeight { get; init; }
+
         public long PixelCount => checked(Width * Height);
 
         public long EstimatedDecodedBytes =>
@@ -280,35 +282,43 @@ internal static class GdalRasterDimensionGuard
             return false;
         }
 
-        return IsBlockWithinLimits(dims, options, out error);
+        var blockError = ValidateBlockLimits(dims, options);
+        if (blockError is not null)
+        {
+            error = blockError;
+            return false;
+        }
+
+        return true;
     }
 
-    private static bool IsBlockWithinLimits(RasterDimensions dims, GdalWorkerOptions options, out string error)
+    private static string? ValidateBlockLimits(RasterDimensions dims, GdalWorkerOptions options)
     {
-        error = "";
         if (dims.BlockWidth == 0 && dims.BlockHeight == 0)
         {
-            return true;
+            return null;
         }
 
         if (dims.BlockWidth <= 0 || dims.BlockHeight <= 0)
         {
-            error = "declared raster block dimensions must both be positive";
-            return false;
+            return "declared raster block dimensions must both be positive";
         }
 
         if (dims.BlockWidth > options.MaxRasterWidth)
         {
-            error = $"declared raster block width {dims.BlockWidth.ToString(CultureInfo.InvariantCulture)} exceeds configured MaxRasterWidth={options.MaxRasterWidth.ToString(CultureInfo.InvariantCulture)}";
-            return false;
+            return $"declared raster block width {dims.BlockWidth.ToString(CultureInfo.InvariantCulture)} exceeds configured MaxRasterWidth={options.MaxRasterWidth.ToString(CultureInfo.InvariantCulture)}";
         }
 
         if (dims.BlockHeight > options.MaxRasterHeight)
         {
-            error = $"declared raster block height {dims.BlockHeight.ToString(CultureInfo.InvariantCulture)} exceeds configured MaxRasterHeight={options.MaxRasterHeight.ToString(CultureInfo.InvariantCulture)}";
-            return false;
+            return $"declared raster block height {dims.BlockHeight.ToString(CultureInfo.InvariantCulture)} exceeds configured MaxRasterHeight={options.MaxRasterHeight.ToString(CultureInfo.InvariantCulture)}";
         }
 
+        return ValidateBlockFootprint(dims, options);
+    }
+
+    private static string? ValidateBlockFootprint(RasterDimensions dims, GdalWorkerOptions options)
+    {
         long blockPixels;
         long blockBytes;
         try
@@ -318,23 +328,20 @@ internal static class GdalRasterDimensionGuard
         }
         catch (OverflowException)
         {
-            error = "declared raster block dimensions overflow the pixel-count bound";
-            return false;
+            return "declared raster block dimensions overflow the pixel-count bound";
         }
 
         if (blockPixels > options.MaxRasterPixels)
         {
-            error = $"declared raster block pixel count {blockPixels.ToString(CultureInfo.InvariantCulture)} (blockWidth×blockHeight) exceeds configured MaxRasterPixels={options.MaxRasterPixels.ToString(CultureInfo.InvariantCulture)}";
-            return false;
+            return $"declared raster block pixel count {blockPixels.ToString(CultureInfo.InvariantCulture)} (blockWidth×blockHeight) exceeds configured MaxRasterPixels={options.MaxRasterPixels.ToString(CultureInfo.InvariantCulture)}";
         }
 
         if (blockBytes > options.MaxDecodedRasterBytes)
         {
-            error = $"estimated decoded raster block size {blockBytes.ToString(CultureInfo.InvariantCulture)} bytes (blockWidth×blockHeight×bands×dtype) exceeds configured MaxDecodedRasterBytes={options.MaxDecodedRasterBytes.ToString(CultureInfo.InvariantCulture)}";
-            return false;
+            return $"estimated decoded raster block size {blockBytes.ToString(CultureInfo.InvariantCulture)} bytes (blockWidth×blockHeight×bands×dtype) exceeds configured MaxDecodedRasterBytes={options.MaxDecodedRasterBytes.ToString(CultureInfo.InvariantCulture)}";
         }
 
-        return true;
+        return null;
     }
 
     internal static bool TryReadGeoTiffDimensions(ReadOnlySpan<byte> data, out RasterDimensions dims)

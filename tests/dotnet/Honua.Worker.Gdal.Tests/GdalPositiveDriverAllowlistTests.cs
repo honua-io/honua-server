@@ -1,14 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Text;
 using FluentAssertions;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
-using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
@@ -16,9 +17,21 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
 {
     private const string GeoJson = """{"type":"FeatureCollection","features":[]}""";
 
+    private static readonly string ShapefileDriver =
+        GdalVectorDriverAllowlist.ResolveDriversForPath("input.shp")[0];
+
     private readonly string _scratch = Path.Join(
         Path.GetTempPath(),
         "honua-gdal-positive-allowlist-" + Guid.NewGuid().ToString("N"));
+
+    private readonly record struct RasterToolScopeCase
+    {
+        public required string ExpectedTool { get; init; }
+        public required Func<IGdalCommandRunner, IProcessExecutor> ExecutorFactory { get; init; }
+        public required ExecutionJobRecord Job { get; init; }
+        public required string[] ExpectedAllowed { get; init; }
+        public required string[] ExpectedSkipped { get; init; }
+    }
 
     public GdalPositiveDriverAllowlistTests()
     {
@@ -31,7 +44,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
     public void RegisteredDriverCatalog_ComputesPositiveSkipList_SkippingAllUnlistedDrivers()
     {
         var manifestPath = Path.Join(_scratch, "drivers.txt");
-        File.WriteAllLines(manifestPath, ["GTiff", "PNG", "JPEG", "PDS", "PDS4", "ISIS3", "CustomImageDriver", "ESRI Shapefile"]);
+        File.WriteAllLines(manifestPath, ["GTiff", "PNG", "JPEG", "PDS", "PDS4", "ISIS3", "CustomImageDriver", ShapefileDriver]);
         var catalog = GdalRegisteredDriverCatalog.LoadFromManifest(manifestPath);
 
         var skipped = GdalRegisteredDriverCatalog.ComputeSkipList(new GdalDriverSkipRequest
@@ -42,38 +55,44 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
             RegisteredDriversOverride = catalog,
         });
 
-        skipped.Should().NotContain("GTiff");
-        skipped.Should().NotContain("PNG");
-        skipped.Should().NotContain("JPEG");
-        skipped.Should().Contain("PDS");
-        skipped.Should().Contain("PDS4");
-        skipped.Should().Contain("ISIS3");
-        skipped.Should().Contain("CustomImageDriver");
-        skipped.Should().Contain("ESRI Shapefile");
-        skipped.Should().Contain("VRT");
-        skipped.Should().Contain("OGR_VRT");
-        skipped.Should().Contain("GDALG");
+        skipped.Should().NotContain("GTiff").And.NotContain("PNG").And.NotContain("JPEG");
+        skipped.Should().Contain("PDS").And.Contain("PDS4").And.Contain("ISIS3")
+            .And.Contain("CustomImageDriver").And.Contain(ShapefileDriver);
+        skipped.Should().NotContain("Memory");
     }
 
     [UnitTest]
-    public void BuildEnvironment_EmitsCommaSeparatedGdalSkipAndOgrSkip_PreservingSpacedDriverNames()
+    public void BuildEnvironment_EmitsCommaSeparatedGdalSkip_PreservingSpacedDriverNamesAndExcludingMemoryAlias()
     {
         using var scope = GdalDriverAllowlistScope.Allow("GTiff");
-        var env = GdalRuntimeHardening.BuildEnvironment(new GdalHardeningOptions(), inputReferencesRemoteVsi: false);
+        var options = new GdalHardeningOptions();
+        options.SkipDrivers.Add("Memory");
+        var env = GdalRuntimeHardening.BuildEnvironment(options, inputReferencesRemoteVsi: false);
 
         env.Should().ContainKey("GDAL_SKIP");
-        env.Should().ContainKey("OGR_SKIP");
-        env["GDAL_SKIP"].Should().Be(env["OGR_SKIP"]);
+        env.Should().NotContainKey("OGR_SKIP");
 
         var tokens = env["GDAL_SKIP"].Split(',', StringSplitOptions.RemoveEmptyEntries);
-        tokens.Should().NotContain("GTiff");
-        tokens.Should().Contain("PDS");
-        tokens.Should().Contain("PDS4");
-        tokens.Should().Contain("ISIS3");
-        tokens.Should().Contain("VICAR");
-        tokens.Should().Contain("VRT");
-        tokens.Should().Contain("ESRI Shapefile");
-        tokens.Should().Contain("MapInfo File");
+        tokens.Should().NotContain("GTiff").And.NotContain("Memory");
+        tokens.Should().Contain("PDS").And.Contain("PDS4").And.Contain("ISIS3")
+            .And.Contain("VICAR").And.Contain("VRT").And.Contain(ShapefileDriver).And.Contain("MapInfo File");
+    }
+
+    [UnitTest]
+    public void EffectiveSkipDrivers_IntersectsActiveScopeWithConfiguredAllowedDrivers()
+    {
+        var hardening = new GdalHardeningOptions { AllowedDrivers = ["GTiff"] };
+        var workerOptions = new GdalWorkerOptions();
+
+        using var scope = GdalDriverAllowlistScope.AllowRasterRead(workerOptions);
+        var skipped = GdalRuntimeHardening.EffectiveSkipDrivers(hardening);
+
+        skipped.Should().NotContain("GTiff");
+        skipped.Should().Contain("PNG").And.Contain("JPEG").And.Contain("PDS").And.Contain("VRT");
+
+        var vrtProbeSkipped = GdalRuntimeHardening.EffectiveSkipDrivers(hardening, allowVrtOutputProbe: true);
+        vrtProbeSkipped.Should().NotContain("GTiff").And.NotContain("VRT");
+        vrtProbeSkipped.Should().Contain("PNG").And.Contain("JPEG");
     }
 
     [UnitTest]
@@ -99,38 +118,38 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
     [UnitTest]
     public async Task AllEightRemainingToolFamilies_EnforcePositiveDriverAllowlistScope()
     {
-        await AssertRasterToolScopeAsync(
-            "gdaldem",
-            runner => new GdalSurfaceJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalSurfaceJobExecutor>.Instance),
-            GdalJobFactory.Job(GdalSurfaceJobExecutor.SlopeProcessId, ("source", GdalCli.RasterBase64("dem"))),
-            expectedAllowed: ["GTiff", "PNG", "JPEG"],
-            expectedSkipped: ["PDS", "PDS4", "ISIS3", "VRT", "GeoJSON", "ESRI Shapefile", "netCDF"]);
+        await AssertRasterToolScopeAsync(new RasterToolScopeCase
+        {
+            ExpectedTool = "gdaldem",
+            ExecutorFactory = runner => new GdalSurfaceJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalSurfaceJobExecutor>.Instance),
+            Job = GdalJobFactory.Job(GdalSurfaceJobExecutor.SlopeProcessId, ("source", GdalCli.RasterBase64("dem"))),
+            ExpectedAllowed = ["GTiff", "PNG", "JPEG"],
+            ExpectedSkipped = ["PDS", "PDS4", "ISIS3", "VRT", "GeoJSON", ShapefileDriver, "netCDF"],
+        });
 
-        await AssertRasterToolScopeAsync(
-            "gdal_viewshed",
-            runner => new GdalViewshedJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalViewshedJobExecutor>.Instance),
-            GdalJobFactory.Job(
-                GdalViewshedJobExecutor.HandledProcessId,
-                ("source", GdalCli.RasterBase64("dem")),
-                ("observerX", "1"),
-                ("observerY", "1")),
-            expectedAllowed: ["GTiff", "PNG", "JPEG"],
-            expectedSkipped: ["PDS", "ISIS3", "VRT", "GeoJSON", "ESRI Shapefile"]);
+        await AssertRasterToolScopeAsync(new RasterToolScopeCase
+        {
+            ExpectedTool = "gdal_viewshed",
+            ExecutorFactory = runner => new GdalViewshedJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalViewshedJobExecutor>.Instance),
+            Job = GdalJobFactory.Job(GdalViewshedJobExecutor.HandledProcessId, ("source", GdalCli.RasterBase64("dem")), ("observerX", "1"), ("observerY", "1")),
+            ExpectedAllowed = ["GTiff", "PNG", "JPEG"],
+            ExpectedSkipped = ["PDS", "ISIS3", "VRT", "GeoJSON", ShapefileDriver],
+        });
 
-        await AssertRasterToolScopeAsync(
-            "gdal_contour",
-            runner => new GdalContourJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalContourJobExecutor>.Instance),
-            GdalJobFactory.Job(
-                GdalContourJobExecutor.HandledProcessId,
-                ("source", GdalCli.RasterBase64("dem")),
-                ("interval", "10")),
-            expectedAllowed: ["GTiff", "PNG", "JPEG", "GeoJSON"],
-            expectedSkipped: ["PDS", "ISIS3", "VRT", "ESRI Shapefile", "OpenFileGDB"]);
+        await AssertRasterToolScopeAsync(new RasterToolScopeCase
+        {
+            ExpectedTool = "gdal_contour",
+            ExecutorFactory = runner => new GdalContourJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalContourJobExecutor>.Instance),
+            Job = GdalJobFactory.Job(GdalContourJobExecutor.HandledProcessId, ("source", GdalCli.RasterBase64("dem")), ("interval", "10")),
+            ExpectedAllowed = ["GTiff", "PNG", "JPEG", "GeoJSON"],
+            ExpectedSkipped = ["PDS", "ISIS3", "VRT", ShapefileDriver, "OpenFileGDB"],
+        });
 
         await AssertPolygonizeScopeAsync();
         await AssertCalcExecutorsScopeAsync();
         await AssertProximityDistanceScopeAsync();
-        await AssertVectorToRasterToolsScopeAsync();
+        await AssertRasterizeScopeAsync();
+        await AssertGridScopeAsync();
     }
 
     private async Task AssertPolygonizeScopeAsync()
@@ -160,44 +179,39 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
 
         captured["gdal_polygonize.py"].Should().NotContain("GTiff").And.NotContain("GeoJSON");
-        captured["gdal_polygonize.py"].Should().Contain("PDS").And.Contain("VRT").And.Contain("ESRI Shapefile");
+        captured["gdal_polygonize.py"].Should().Contain("PDS").And.Contain("VRT").And.Contain(ShapefileDriver);
         captured["ogr2ogr"].Should().NotContain("GeoJSON");
         captured["ogr2ogr"].Should().Contain("GTiff").And.Contain("PDS").And.Contain("OGR_VRT");
     }
 
     private async Task AssertCalcExecutorsScopeAsync()
     {
-        await AssertRasterToolScopeAsync(
-            "gdal_calc.py",
-            runner => new GdalRasterReclassifyJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterReclassifyJobExecutor>.Instance),
-            GdalJobFactory.Job(
-                GdalRasterReclassifyJobExecutor.HandledProcessId,
-                ("source", GdalCli.RasterBase64("dem")),
-                ("remap", "0..10:1")),
-            expectedAllowed: ["GTiff", "PNG", "JPEG"],
-            expectedSkipped: ["PDS", "VRT", "GeoJSON", "ESRI Shapefile"]);
+        await AssertRasterToolScopeAsync(new RasterToolScopeCase
+        {
+            ExpectedTool = "gdal_calc.py",
+            ExecutorFactory = runner => new GdalRasterReclassifyJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterReclassifyJobExecutor>.Instance),
+            Job = GdalJobFactory.Job(GdalRasterReclassifyJobExecutor.HandledProcessId, ("source", GdalCli.RasterBase64("dem")), ("remap", "0..10:1")),
+            ExpectedAllowed = ["GTiff", "PNG", "JPEG"],
+            ExpectedSkipped = ["PDS", "VRT", "GeoJSON", ShapefileDriver],
+        });
 
-        await AssertRasterToolScopeAsync(
-            "gdal_calc.py",
-            runner => new GdalRasterMapAlgebraJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterMapAlgebraJobExecutor>.Instance),
-            GdalJobFactory.Job(
-                GdalRasterMapAlgebraJobExecutor.HandledProcessId,
-                ("sources", GdalCli.RasterBase64("dem")),
-                ("expression", "A*2"),
-                ("noData", "-9999")),
-            expectedAllowed: ["GTiff", "PNG", "JPEG"],
-            expectedSkipped: ["PDS", "VRT", "GeoJSON", "ESRI Shapefile"]);
+        await AssertRasterToolScopeAsync(new RasterToolScopeCase
+        {
+            ExpectedTool = "gdal_calc.py",
+            ExecutorFactory = runner => new GdalRasterMapAlgebraJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterMapAlgebraJobExecutor>.Instance),
+            Job = GdalJobFactory.Job(GdalRasterMapAlgebraJobExecutor.HandledProcessId, ("sources", GdalCli.RasterBase64("dem")), ("expression", "A*2"), ("noData", "-9999")),
+            ExpectedAllowed = ["GTiff", "PNG", "JPEG"],
+            ExpectedSkipped = ["PDS", "VRT", "GeoJSON", ShapefileDriver],
+        });
 
-        await AssertRasterToolScopeAsync(
-            "gdal_calc.py",
-            runner => new GdalRasterSpectralIndexJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterSpectralIndexJobExecutor>.Instance),
-            GdalJobFactory.Job(
-                GdalRasterSpectralIndexJobExecutor.HandledProcessId,
-                ("index", "NDVI"),
-                ("nir", GdalCli.RasterBase64("nir")),
-                ("red", GdalCli.RasterBase64("red"))),
-            expectedAllowed: ["GTiff", "PNG", "JPEG"],
-            expectedSkipped: ["PDS", "VRT", "GeoJSON", "ESRI Shapefile"]);
+        await AssertRasterToolScopeAsync(new RasterToolScopeCase
+        {
+            ExpectedTool = "gdal_calc.py",
+            ExecutorFactory = runner => new GdalRasterSpectralIndexJobExecutor(runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterSpectralIndexJobExecutor>.Instance),
+            Job = GdalJobFactory.Job(GdalRasterSpectralIndexJobExecutor.HandledProcessId, ("index", "NDVI"), ("nir", GdalCli.RasterBase64("nir")), ("red", GdalCli.RasterBase64("red"))),
+            ExpectedAllowed = ["GTiff", "PNG", "JPEG"],
+            ExpectedSkipped = ["PDS", "VRT", "GeoJSON", ShapefileDriver],
+        });
     }
 
     private async Task AssertProximityDistanceScopeAsync()
@@ -217,9 +231,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
 
         var executor = new GdalProximityJobExecutor(
             runner, GdalJobFactory.Options(_scratch), NullLogger<GdalProximityJobExecutor>.Instance);
-        var job = GdalJobFactory.Job(
-            GdalProximityJobExecutor.DistanceProcessId,
-            ("source", GdalCli.RasterBase64("dem")));
+        var job = GdalJobFactory.Job(GdalProximityJobExecutor.DistanceProcessId, ("source", GdalCli.RasterBase64("dem")));
 
         var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
@@ -231,52 +243,53 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         skipped.Should().Contain("PDS").And.Contain("VRT").And.Contain("GeoJSON");
     }
 
-    private async Task AssertVectorToRasterToolsScopeAsync()
+    private async Task AssertRasterizeScopeAsync()
     {
-        IReadOnlyList<string>? rasterizeSkipped = null;
-        var rasterizeRunner = new FakeGdalCommandRunner((_, args, _) =>
+        IReadOnlyList<string>? skipped = null;
+        var runner = new FakeGdalCommandRunner((_, args, _) =>
         {
-            rasterizeSkipped = CaptureEffectiveSkipList();
+            skipped = CaptureEffectiveSkipList();
             File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("tif"));
             return new GdalCommandResult { ExitCode = 0 };
         });
-        var rasterizeExecutor = new GdalRasterizeJobExecutor(
-            rasterizeRunner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterizeJobExecutor>.Instance);
-        var rasterizeJob = GdalJobFactory.Job(
+        var executor = new GdalRasterizeJobExecutor(
+            runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterizeJobExecutor>.Instance);
+        var job = GdalJobFactory.Job(
             GdalRasterizeJobExecutor.HandledProcessId,
             ("source", GdalCli.Base64(GeoJson)),
             ("burnValue", "1"),
             ("width", "16"),
             ("height", "16"));
 
-        var rasterizeResult = await rasterizeExecutor.ExecuteAsync(
-            rasterizeJob, new RecordingJobExecutionContext(rasterizeJob.OperationId), default);
-        rasterizeResult.Status.Should().Be(ExecutionJobStatus.Succeeded, rasterizeResult.ErrorMessage);
-        rasterizeSkipped.Should().NotBeNull();
-        rasterizeSkipped!.Should().NotContain("GeoJSON").And.NotContain("GTiff");
-        rasterizeSkipped.Should().Contain("ESRI Shapefile").And.Contain("GPKG").And.Contain("OGR_VRT").And.Contain("PDS");
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        skipped.Should().NotBeNull();
+        skipped!.Should().NotContain("GeoJSON").And.NotContain("GTiff");
+        skipped.Should().Contain(ShapefileDriver).And.Contain("GPKG").And.Contain("OGR_VRT").And.Contain("PDS");
+    }
 
-        IReadOnlyList<string>? gridSkipped = null;
-        var gridRunner = new FakeGdalCommandRunner((_, args, _) =>
+    private async Task AssertGridScopeAsync()
+    {
+        IReadOnlyList<string>? skipped = null;
+        var runner = new FakeGdalCommandRunner((_, args, _) =>
         {
-            gridSkipped = CaptureEffectiveSkipList();
+            skipped = CaptureEffectiveSkipList();
             File.WriteAllBytes(args[^1], Encoding.UTF8.GetBytes("tif"));
             return new GdalCommandResult { ExitCode = 0 };
         });
-        var gridExecutor = new GdalRasterInterpolateJobExecutor(
-            gridRunner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterInterpolateJobExecutor>.Instance);
-        var gridJob = GdalJobFactory.Job(
+        var executor = new GdalRasterInterpolateJobExecutor(
+            runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterInterpolateJobExecutor>.Instance);
+        var job = GdalJobFactory.Job(
             GdalRasterInterpolateJobExecutor.IdwProcessId,
             ("points", GdalCli.Base64(GeoJson)),
             ("width", "16"),
             ("height", "16"));
 
-        var gridResult = await gridExecutor.ExecuteAsync(
-            gridJob, new RecordingJobExecutionContext(gridJob.OperationId), default);
-        gridResult.Status.Should().Be(ExecutionJobStatus.Succeeded, gridResult.ErrorMessage);
-        gridSkipped.Should().NotBeNull();
-        gridSkipped!.Should().NotContain("GeoJSON").And.NotContain("GTiff");
-        gridSkipped.Should().Contain("ESRI Shapefile").And.Contain("CSV").And.Contain("OGR_VRT").And.Contain("PDS");
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        skipped.Should().NotBeNull();
+        skipped!.Should().NotContain("GeoJSON").And.NotContain("GTiff");
+        skipped.Should().Contain(ShapefileDriver).And.Contain("CSV").And.Contain("OGR_VRT").And.Contain("PDS");
     }
 
     [GdalCliFact("gdalinfo", "gdaldem")]
@@ -290,10 +303,10 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
             Microsoft.Extensions.Options.Options.Create(new AzureBlobOptions()),
             NullLogger<ProcessGdalCommandRunner>.Instance);
 
-        var pdsLabel = Encoding.ASCII.GetBytes(
+        var polyglotBytes = BuildJpegWithPdsComment(
             "PDS_VERSION_ID = PDS3\r\nRECORD_TYPE = FIXED_LENGTH\r\nRECORD_BYTES = 16\r\n^IMAGE = \"/etc/passwd\"\r\nEND\r\n");
-        var polyglot = Path.Join(_scratch, "polyglot.tif");
-        await File.WriteAllBytesAsync(polyglot, pdsLabel);
+        var polyglot = Path.Join(_scratch, "polyglot.jpg");
+        await File.WriteAllBytesAsync(polyglot, polyglotBytes);
 
         var opts = new GdalWorkerOptions { ScratchRoot = _scratch };
         using var scope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
@@ -304,12 +317,22 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
         File.Exists(output).Should().BeFalse();
     }
 
-    private async Task AssertRasterToolScopeAsync(
-        string expectedTool,
-        Func<IGdalCommandRunner, Honua.Core.Features.ControlPlane.Abstractions.IProcessExecutor> executorFactory,
-        ExecutionJobRecord job,
-        string[] expectedAllowed,
-        string[] expectedSkipped)
+    private static byte[] BuildJpegWithPdsComment(string pdsLabel)
+    {
+        var comment = Encoding.ASCII.GetBytes(pdsLabel);
+        var bytes = new byte[2 + 2 + 2 + comment.Length + 2];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xD8;
+        bytes[2] = 0xFF;
+        bytes[3] = 0xFE;
+        BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(4, 2), (ushort)(comment.Length + 2));
+        comment.CopyTo(bytes, 6);
+        bytes[^2] = 0xFF;
+        bytes[^1] = 0xD9;
+        return bytes;
+    }
+
+    private async Task AssertRasterToolScopeAsync(RasterToolScopeCase testCase)
     {
         IReadOnlyList<string>? capturedSkip = null;
         var runner = new FakeGdalCommandRunner((tool, args, _) =>
@@ -319,7 +342,7 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
                 return new GdalCommandResult { ExitCode = 0, StandardOutput = FakeGdalCommandRunner.DefaultGdalInfoJson };
             }
 
-            if (tool == expectedTool)
+            if (tool == testCase.ExpectedTool)
             {
                 capturedSkip = CaptureEffectiveSkipList();
             }
@@ -328,17 +351,17 @@ public sealed class GdalPositiveDriverAllowlistTests : IDisposable
             return new GdalCommandResult { ExitCode = 0 };
         });
 
-        var executor = executorFactory(runner);
-        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+        var executor = testCase.ExecutorFactory(runner);
+        var result = await executor.ExecuteAsync(testCase.Job, new RecordingJobExecutionContext(testCase.Job.OperationId), default);
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-        capturedSkip.Should().NotBeNull($"{expectedTool} must have executed under an allowlist scope");
-        foreach (var allowed in expectedAllowed)
+        capturedSkip.Should().NotBeNull($"{testCase.ExpectedTool} must have executed under an allowlist scope");
+        foreach (var allowed in testCase.ExpectedAllowed)
         {
             capturedSkip!.Should().NotContain(allowed);
         }
 
-        foreach (var skipped in expectedSkipped)
+        foreach (var skipped in testCase.ExpectedSkipped)
         {
             capturedSkip!.Should().Contain(skipped);
         }

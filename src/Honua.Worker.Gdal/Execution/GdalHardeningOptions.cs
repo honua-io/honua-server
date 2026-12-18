@@ -14,32 +14,28 @@ internal sealed class GdalHardeningOptions
     // Positive GDAL/OGR driver allowlist. Every registered driver outside this set
     // (or outside an executor's narrower GdalDriverAllowlistScope) is added to
     // GDAL_SKIP and OGR_SKIP before GDALAllRegister() runs.
-    public IList<string> AllowedDrivers { get; set; } = new List<string>
+    public IList<string> AllowedDrivers { get; set; } = CreateDefaultAllowedDrivers();
+
+    private static List<string> CreateDefaultAllowedDrivers()
     {
-        // Dimension-guarded raster input and output drivers.
-        "GTiff",
-        "COG",
-        "PNG",
-        "JPEG",
-        "AAIGrid",
-        // Allowlisted OGR vector drivers.
-        "GeoJSON",
-        "GML",
-        "LIBKML",
-        "KML",
-        "GPKG",
-        "FlatGeobuf",
-        "MapInfo File",
-        "CSV",
-        "ESRI Shapefile",
-        "OpenFileGDB",
-        // Multidimensional catalog coverage drivers (used only on trusted remote scopes).
-        "netCDF",
-        "HDF5",
-        "HDF5Image",
-        "Zarr",
-        "GRIB",
-    };
+        var drivers = new List<string>
+        {
+            // Dimension-guarded raster input and output drivers.
+            "GTiff",
+            "COG",
+            "PNG",
+            "JPEG",
+            "AAIGrid",
+            // Multidimensional catalog coverage drivers (used only on trusted remote scopes).
+            "netCDF",
+            "HDF5",
+            "HDF5Image",
+            "Zarr",
+            "GRIB",
+        };
+        drivers.AddRange(GdalVectorDriverAllowlist.AllDrivers);
+        return drivers;
+    }
 
     // Defense-in-depth explicit denials merged on top of the positive allowlist.
     // Operators may also add an otherwise-allowed driver (such as PNG) here to

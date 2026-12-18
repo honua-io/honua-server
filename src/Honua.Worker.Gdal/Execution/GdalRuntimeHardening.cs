@@ -32,13 +32,12 @@ internal static class GdalRuntimeHardening
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            // Positive driver allowlist enforced through GDAL_SKIP / OGR_SKIP:
-            // every registered driver outside the active allowlist (plus explicit
-            // SkipDrivers denials) is unregistered before GDAL opens any input.
-            // Only an explicit GdalVrtProbeScope-authorized gdalwarp -of VRT probe
-            // omits "VRT".
+            // Positive driver allowlist enforced through GDAL_SKIP: in GDAL 3.x,
+            // GDALDriverManager::AutoSkipDrivers() unloads both raster and vector
+            // drivers from GDAL_SKIP (every registered driver outside the active
+            // allowlist plus explicit SkipDrivers denials). Only an explicit
+            // GdalVrtProbeScope-authorized gdalwarp -of VRT probe omits "VRT".
             ["GDAL_SKIP"] = skipValue,
-            ["OGR_SKIP"] = skipValue,
 
             // Never negotiate around an invalid TLS certificate.
             ["GDAL_HTTP_UNSAFESSL"] = "NO",
@@ -92,10 +91,11 @@ internal static class GdalRuntimeHardening
     {
         ArgumentNullException.ThrowIfNull(options);
 
+        var configuredAllowed = (IReadOnlyCollection<string>)(options.AllowedDrivers ?? []);
         var scopedAllowed = GdalDriverAllowlistScope.CurrentAllowedDrivers;
         var allowed = scopedAllowed is { Count: > 0 }
-            ? (IReadOnlyCollection<string>)scopedAllowed
-            : (IReadOnlyCollection<string>)(options.AllowedDrivers ?? []);
+            ? IntersectAllowedDrivers(scopedAllowed, configuredAllowed)
+            : configuredAllowed;
 
         return GdalRegisteredDriverCatalog.ComputeSkipList(new GdalDriverSkipRequest
         {
@@ -105,6 +105,38 @@ internal static class GdalRuntimeHardening
                 ? GdalVrtProbeMode.AllowVrtOutputProbe
                 : GdalVrtProbeMode.DisallowVrt,
         });
+    }
+
+    private static List<string> IntersectAllowedDrivers(
+        IReadOnlyCollection<string> scopedAllowed,
+        IReadOnlyCollection<string> configuredAllowed)
+    {
+        if (configuredAllowed.Count == 0)
+        {
+            return [];
+        }
+
+        var configuredSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var driver in configuredAllowed)
+        {
+            var trimmed = driver?.Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                configuredSet.Add(trimmed);
+            }
+        }
+
+        var intersection = new List<string>(scopedAllowed.Count);
+        foreach (var driver in scopedAllowed)
+        {
+            var trimmed = driver?.Trim();
+            if (!string.IsNullOrEmpty(trimmed) && configuredSet.Contains(trimmed))
+            {
+                intersection.Add(trimmed);
+            }
+        }
+
+        return intersection;
     }
 
     private static void AddAmbientS3Credentials(

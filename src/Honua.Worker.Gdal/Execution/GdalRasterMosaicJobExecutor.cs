@@ -142,17 +142,8 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
                 // Second segment is a generated relative literal (a loop counter, never
                 // user input), so it can never be rooted and silently discard workspace.
                 var inputPath = Path.Join(workspace, $"input{i.ToString(CultureInfo.InvariantCulture)}.tif");
-                await File.WriteAllBytesAsync(inputPath, sources[i], cancellationToken).ConfigureAwait(false);
-                var inputProbe = await GdalRasterInputProbe.VerifyAsync(
-                    new RasterInputProbeRequest
-                    {
-                        Runner = runner,
-                        InputPath = inputPath,
-                        Workspace = workspace,
-                        Options = opts,
-                        ErrorPrefix = "Invalid mosaic inputs",
-                    },
-                    cancellationToken).ConfigureAwait(false);
+                var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid mosaic inputs" }
+                    .StageAndVerifyAsync(sources[i], inputPath, cancellationToken).ConfigureAwait(false);
                 if (!inputProbe.IsAdmitted)
                 {
                     return inputProbe.Failure!;

@@ -4,6 +4,8 @@
 using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,7 +31,13 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     private const int TypeRational = 5;
     private const int TypeSLong = 9;
 
-    private readonly record struct ClassicEntry(int Tag, int Type, uint Count, uint ValueOrOffset);
+    private sealed record ClassicEntry
+    {
+        public required int Tag { get; init; }
+        public required int Type { get; init; }
+        public uint Count { get; init; } = 1;
+        public required uint ValueOrOffset { get; init; }
+    }
 
     private readonly string _scratch = Path.Join(
         Path.GetTempPath(),
@@ -44,7 +52,8 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
 
     private static GdalWorkerOptions Options() => new();
 
-    // --- Fail-closed BitsPerSample -------------------------------------------
+    private static ClassicEntry Entry(int tag, int type, uint valueOrOffset)
+        => new() { Tag = tag, Type = type, ValueOrOffset = valueOrOffset };
 
     [Theory]
     [Trait("Category", "Unit")]
@@ -55,15 +64,12 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     [InlineData(TypeRational)]
     public void TryAdmit_NonShortBitsPerSample_FailsClosedInsteadOfDefaultingTo8Bit(int bitsTagType)
     {
-        // A 22000 x 22000, 2-band TIFF with BitsPerSample typed LONG=64 would be
-        // admitted if BitsPerSample silently fell back to 8-bit (~968 MB < 4 GiB),
-        // whereas 64-bit is ~7.7 GB (> 4 GiB). Non-SHORT BitsPerSample must fail closed.
         var crafted = BuildClassicTiff(
             [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 22_000),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 22_000),
-                new ClassicEntry(TagBitsPerSample, bitsTagType, 1, 64),
-                new ClassicEntry(TagSamplesPerPixel, TypeShort, 1, 2),
+                Entry(TagImageWidth, TypeLong, 22_000),
+                Entry(TagImageLength, TypeLong, 22_000),
+                Entry(TagBitsPerSample, bitsTagType, 64),
+                Entry(TagSamplesPerPixel, TypeShort, 2),
             ]);
 
         GdalRasterDimensionGuard.TryReadGeoTiffDimensions(crafted, out _).Should().BeFalse();
@@ -76,10 +82,10 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     {
         var oversized = BuildClassicTiff(
             [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 22_000),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 22_000),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 2, PackTwoShorts(64, 64)),
-                new ClassicEntry(TagSamplesPerPixel, TypeShort, 1, 2),
+                Entry(TagImageWidth, TypeLong, 22_000),
+                Entry(TagImageLength, TypeLong, 22_000),
+                new ClassicEntry { Tag = TagBitsPerSample, Type = TypeShort, Count = 2, ValueOrOffset = PackTwoShorts(64, 64) },
+                Entry(TagSamplesPerPixel, TypeShort, 2),
             ]);
 
         GdalRasterDimensionGuard.TryAdmit(oversized, Options(), out var error).Should().BeFalse();
@@ -90,30 +96,13 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     public void TryAdmit_MalformedOrTruncatedBitsPerSample_FailsClosed()
     {
         var zeroCount = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 0, 8),
-            ]);
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), new ClassicEntry { Tag = TagBitsPerSample, Type = TypeShort, Count = 0, ValueOrOffset = 8 }]);
         var zeroValue = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 2, PackTwoShorts(16, 0)),
-            ]);
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), new ClassicEntry { Tag = TagBitsPerSample, Type = TypeShort, Count = 2, ValueOrOffset = PackTwoShorts(16, 0) }]);
         var outOfBoundsOffset = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 3, 9999),
-            ]);
-        // Out-of-line 3 SHORTs requires 6 bytes, but trailing payload only supplies 4 bytes.
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), new ClassicEntry { Tag = TagBitsPerSample, Type = TypeShort, Count = 3, ValueOrOffset = 9999 }]);
         var truncatedArray = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 3, 50),
-            ],
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), new ClassicEntry { Tag = TagBitsPerSample, Type = TypeShort, Count = 3, ValueOrOffset = 50 }],
             trailingBytes: [16, 0, 16, 0]);
 
         GdalRasterDimensionGuard.TryAdmit(zeroCount, Options(), out _).Should().BeFalse();
@@ -122,21 +111,17 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
         GdalRasterDimensionGuard.TryAdmit(truncatedArray, Options(), out _).Should().BeFalse();
     }
 
-    // --- Tile and strip block-size inspection --------------------------------
-
     [UnitTest]
     public void TryAdmit_OneByOneTiffWithHugeTileDimensions_RejectsBlockPixelBomb()
     {
-        // A 1 x 1 image declaring a 65536 x 65536 tile forces libtiff to allocate a
-        // full tile buffer (4.29 billion pixels) despite tiny image dimensions.
         var tileBomb = BuildClassicTiff(
             [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 1),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 1),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 1, 8),
-                new ClassicEntry(TagSamplesPerPixel, TypeShort, 1, 1),
-                new ClassicEntry(TagTileWidth, TypeLong, 1, 65_536),
-                new ClassicEntry(TagTileLength, TypeLong, 1, 65_536),
+                Entry(TagImageWidth, TypeLong, 1),
+                Entry(TagImageLength, TypeLong, 1),
+                Entry(TagBitsPerSample, TypeShort, 8),
+                Entry(TagSamplesPerPixel, TypeShort, 1),
+                Entry(TagTileWidth, TypeLong, 65_536),
+                Entry(TagTileLength, TypeLong, 65_536),
             ]);
 
         GdalRasterDimensionGuard.TryReadGeoTiffDimensions(tileBomb, out var dims).Should().BeTrue();
@@ -151,12 +136,12 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     {
         var tileByteBomb = BuildClassicTiff(
             [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 1),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 1),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 2, PackTwoShorts(64, 64)),
-                new ClassicEntry(TagSamplesPerPixel, TypeShort, 1, 2),
-                new ClassicEntry(TagTileWidth, TypeLong, 1, 20_000),
-                new ClassicEntry(TagTileLength, TypeLong, 1, 20_000),
+                Entry(TagImageWidth, TypeLong, 1),
+                Entry(TagImageLength, TypeLong, 1),
+                new ClassicEntry { Tag = TagBitsPerSample, Type = TypeShort, Count = 2, ValueOrOffset = PackTwoShorts(64, 64) },
+                Entry(TagSamplesPerPixel, TypeShort, 2),
+                Entry(TagTileWidth, TypeLong, 20_000),
+                Entry(TagTileLength, TypeLong, 20_000),
             ]);
 
         GdalRasterDimensionGuard.TryAdmit(tileByteBomb, Options(), out var error).Should().BeFalse();
@@ -167,31 +152,13 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     public void TryAdmit_HalfTiledOr3DDepthOrInvalidStripTags_FailClosed()
     {
         var onlyTileWidth = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagTileWidth, TypeLong, 1, 256),
-            ]);
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), Entry(TagTileWidth, TypeLong, 256)]);
         var tileDepthBomb = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagTileWidth, TypeLong, 1, 256),
-                new ClassicEntry(TagTileLength, TypeLong, 1, 256),
-                new ClassicEntry(TagTileDepth, TypeLong, 1, 65_536),
-            ]);
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), Entry(TagTileWidth, TypeLong, 256), Entry(TagTileLength, TypeLong, 256), Entry(TagTileDepth, TypeLong, 65_536)]);
         var imageDepthBomb = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagImageDepth, TypeLong, 1, 4),
-            ]);
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), Entry(TagImageDepth, TypeLong, 4)]);
         var zeroRowsPerStrip = BuildClassicTiff(
-            [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 64),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 64),
-                new ClassicEntry(TagRowsPerStrip, TypeLong, 1, 0),
-            ]);
+            [Entry(TagImageWidth, TypeLong, 64), Entry(TagImageLength, TypeLong, 64), Entry(TagRowsPerStrip, TypeLong, 0)]);
 
         GdalRasterDimensionGuard.TryAdmit(onlyTileWidth, Options(), out _).Should().BeFalse();
         GdalRasterDimensionGuard.TryAdmit(tileDepthBomb, Options(), out _).Should().BeFalse();
@@ -204,28 +171,25 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
     {
         var validTiled = BuildClassicTiff(
             [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 512),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 512),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 1, 16),
-                new ClassicEntry(TagSamplesPerPixel, TypeShort, 1, 1),
-                new ClassicEntry(TagTileWidth, TypeShort, 1, 256),
-                new ClassicEntry(TagTileLength, TypeShort, 1, 256),
+                Entry(TagImageWidth, TypeLong, 512),
+                Entry(TagImageLength, TypeLong, 512),
+                Entry(TagBitsPerSample, TypeShort, 16),
+                Entry(TagSamplesPerPixel, TypeShort, 1),
+                Entry(TagTileWidth, TypeShort, 256),
+                Entry(TagTileLength, TypeShort, 256),
             ]);
-        // TIFF 6.0 default for single-strip images is RowsPerStrip = 0xFFFFFFFF.
         var validSingleStrip = BuildClassicTiff(
             [
-                new ClassicEntry(TagImageWidth, TypeLong, 1, 512),
-                new ClassicEntry(TagImageLength, TypeLong, 1, 512),
-                new ClassicEntry(TagBitsPerSample, TypeShort, 1, 8),
-                new ClassicEntry(TagSamplesPerPixel, TypeShort, 1, 3),
-                new ClassicEntry(TagRowsPerStrip, TypeLong, 1, uint.MaxValue),
+                Entry(TagImageWidth, TypeLong, 512),
+                Entry(TagImageLength, TypeLong, 512),
+                Entry(TagBitsPerSample, TypeShort, 8),
+                Entry(TagSamplesPerPixel, TypeShort, 3),
+                Entry(TagRowsPerStrip, TypeLong, uint.MaxValue),
             ]);
 
         GdalRasterDimensionGuard.TryAdmit(validTiled, Options(), out var tiledError).Should().BeTrue(tiledError);
         GdalRasterDimensionGuard.TryAdmit(validSingleStrip, Options(), out var stripError).Should().BeTrue(stripError);
     }
-
-    // --- Post-open gdalinfo -json guard --------------------------------------
 
     [UnitTest]
     public void InputProbe_ParseAndAdmitJson_RejectsDisallowedDriverOversizedCanvasAndOversizedBlock()
@@ -233,32 +197,51 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
         var options = Options();
 
         var wrongDriver = GdalRasterInputProbe.ParseAndAdmitJson(
-            """{"driverShortName":"PDS","size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""",
-            options);
+            """{"driverShortName":"PDS","size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""", options);
         wrongDriver.IsAdmitted.Should().BeFalse();
         wrongDriver.Failure!.ErrorMessage.Should().Contain("PDS").And.Contain("allowlist");
 
         var oversizedCanvas = GdalRasterInputProbe.ParseAndAdmitJson(
-            """{"driverShortName":"GTiff","size":[200000,16],"bands":[{"band":1,"type":"Byte","block":[256,256]}]}""",
-            options);
+            """{"driverShortName":"GTiff","size":[200000,16],"bands":[{"band":1,"type":"Byte","block":[256,256]}]}""", options);
         oversizedCanvas.IsAdmitted.Should().BeFalse();
         oversizedCanvas.Failure!.ErrorMessage.Should().Contain("MaxRasterWidth");
 
         var oversizedBlock = GdalRasterInputProbe.ParseAndAdmitJson(
-            """{"driverShortName":"GTiff","size":[1,1],"bands":[{"band":1,"type":"Byte","block":[65536,65536]}]}""",
-            options);
+            """{"driverShortName":"GTiff","size":[1,1],"bands":[{"band":1,"type":"Byte","block":[65536,65536]}]}""", options);
         oversizedBlock.IsAdmitted.Should().BeFalse();
         oversizedBlock.Failure!.ErrorMessage.Should().Contain("MaxRasterPixels");
 
         var unknownBandType = GdalRasterInputProbe.ParseAndAdmitJson(
-            """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"BogusType","block":[16,16]}]}""",
-            options);
+            """{"driverShortName":"GTiff","size":[16,16],"bands":[{"band":1,"type":"BogusType","block":[16,16]}]}""", options);
         unknownBandType.IsAdmitted.Should().BeFalse();
 
         var missingDriver = GdalRasterInputProbe.ParseAndAdmitJson(
-            """{"size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""",
-            options);
+            """{"size":[16,16],"bands":[{"band":1,"type":"Byte","block":[16,16]}]}""", options);
         missingDriver.IsAdmitted.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task InputProbe_InvalidAllowlistConfiguration_ReturnsGenericErrorWithoutLeakingExceptionText()
+    {
+        var runner = new FakeGdalCommandRunner((_, _, _) =>
+            throw new InvalidOperationException("internal-secret-detail-must-not-leak"));
+        var options = new GdalWorkerOptions { AllowedRasterInputFormats = [] };
+
+        var probe = await GdalRasterInputProbe.VerifyAsync(
+            new RasterInputProbeRequest
+            {
+                Runner = runner,
+                InputPath = Path.Join(_scratch, "input.tif"),
+                Workspace = _scratch,
+                Options = options,
+                ErrorPrefix = "Invalid raster inputs",
+            },
+            default);
+
+        probe.IsAdmitted.Should().BeFalse();
+        probe.Failure!.ErrorMessage.Should().Contain("driver allowlist configuration is invalid");
+        probe.Failure.ErrorMessage.Should().NotContain("AllowedRasterInputFormats");
+        probe.Failure.ErrorMessage.Should().NotContain("internal-secret-detail-must-not-leak");
     }
 
     [UnitTest]
@@ -282,9 +265,7 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
 
         var executor = new GdalSurfaceJobExecutor(
             runner, GdalJobFactory.Options(_scratch), NullLogger<GdalSurfaceJobExecutor>.Instance);
-        var job = GdalJobFactory.Job(
-            GdalSurfaceJobExecutor.SlopeProcessId,
-            ("source", GdalCli.RasterBase64("crafted")));
+        var job = GdalJobFactory.Job(GdalSurfaceJobExecutor.SlopeProcessId, ("source", GdalCli.RasterBase64("crafted")));
 
         var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
 
@@ -293,14 +274,92 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
         runner.Invocations.Should().ContainSingle().Which.Tool.Should().Be("gdalinfo");
     }
 
-    private static uint PackTwoShorts(ushort first, ushort second)
-        => first | ((uint)second << 16);
+    [UnitTest]
+    public async Task SpectralIndexExecutor_RemoteOversizedRaster_ProbesBeforeStagingAndNeverRunsGdalTranslate()
+    {
+        var runner = new FakeGdalCommandRunner((tool, args, _) =>
+        {
+            if (tool == "gdalinfo")
+            {
+                args.Should().Contain("/vsis3/imagery/nir.tif");
+                return new GdalCommandResult
+                {
+                    ExitCode = 0,
+                    StandardOutput = """{"driverShortName":"GTiff","size":[200000,16],"bands":[{"band":1,"type":"UInt16","block":[256,256]}]}""",
+                };
+            }
+
+            throw new InvalidOperationException($"{tool} must not run when remote post-open probe rejects the input");
+        });
+
+        var executor = new GdalRasterSpectralIndexJobExecutor(
+            runner, GdalJobFactory.Options(_scratch), NullLogger<GdalRasterSpectralIndexJobExecutor>.Instance);
+        var job = GdalJobFactory.Job(
+            GdalRasterSpectralIndexJobExecutor.HandledProcessId,
+            ("index", "NDVI"),
+            ("red", GdalCli.RasterBase64("red")));
+        ((Dictionary<string, string>)job.Spec.Parameters)[GdalWorkerParameterKeys.StepRasterSourcePrefix + "nir"] =
+            RasterSourceJson.Serialize(CreateRemoteCogDescriptor("nir.tif"));
+
+        var result = await executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), default);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.ErrorMessage.Should().Contain("MaxRasterWidth");
+        runner.Invocations.Should().ContainSingle().Which.Tool.Should().Be("gdalinfo");
+    }
+
+    private static ObjectStoreCogRasterSourceDescriptor CreateRemoteCogDescriptor(string objectKey)
+        => new()
+        {
+            Provider = CloudStorageProvider.AwsS3,
+            StoreReference = "imagery",
+            ObjectKey = objectKey,
+            DeclaredDimensions = new RasterSourceDimensions(16, 16, 1, 16),
+            Version = "v1",
+            Content = new RasterContentIdentity { SizeBytes = 1024, MediaType = "image/tiff", ETag = "etag-nir" },
+            SecurityContext = new RasterSecurityContextReference { TenantId = "tenant-a", AuthorizationSnapshotReference = "catalog:1" },
+        };
+
+    [GdalCliFact("gdalinfo", "gdal_translate")]
+    [Protocol(Honua.TestKit.Constants.ProtocolNames.TestQuality)]
+    [Operation(Honua.TestKit.Constants.Operations.TestInfrastructure)]
+    public async Task RealGdal_PostOpenProbe_RejectsTiffExceedingConfiguredDimensionCap()
+    {
+        var runner = new ProcessGdalCommandRunner(
+            Microsoft.Extensions.Options.Options.Create(new GdalHardeningOptions()),
+            Microsoft.Extensions.Options.Options.Create(new AwsS3Options()),
+            Microsoft.Extensions.Options.Options.Create(new AzureBlobOptions()),
+            NullLogger<ProcessGdalCommandRunner>.Instance);
+
+        var ascPath = Path.Join(_scratch, "grid.asc");
+        await File.WriteAllTextAsync(ascPath, "ncols 8\nnrows 8\nxllcorner 0\nyllcorner 0\ncellsize 1\n" + string.Join('\n', Enumerable.Repeat("1 1 1 1 1 1 1 1", 8)));
+        var tifPath = Path.Join(_scratch, "grid.tif");
+        using (GdalDriverAllowlistScope.Allow("AAIGrid", "GTiff"))
+        {
+            var createResult = await runner.RunAsync("gdal_translate", ["-of", "GTiff", ascPath, tifPath], _scratch, default);
+            createResult.Succeeded.Should().BeTrue(createResult.StandardError);
+        }
+
+        var probe = await GdalRasterInputProbe.VerifyAsync(
+            new RasterInputProbeRequest
+            {
+                Runner = runner,
+                InputPath = tifPath,
+                Workspace = _scratch,
+                Options = new GdalWorkerOptions { ScratchRoot = _scratch, MaxRasterWidth = 4 },
+            },
+            default);
+
+        probe.IsAdmitted.Should().BeFalse();
+        probe.Failure!.ErrorMessage.Should().Contain("MaxRasterWidth");
+    }
+
+    private static uint PackTwoShorts(ushort first, ushort second) => first | ((uint)second << 16);
 
     private static byte[] BuildClassicTiff(ClassicEntry[] entries, byte[]? trailingBytes = null)
     {
         var headerLength = 8 + 2 + (entries.Length * 12) + 4;
-        var totalLength = headerLength + (trailingBytes?.Length ?? 0);
-        var bytes = new byte[totalLength];
+        var bytes = new byte[headerLength + (trailingBytes?.Length ?? 0)];
         bytes[0] = 0x49;
         bytes[1] = 0x49;
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2, 2), 42);
@@ -316,11 +375,7 @@ public sealed class GdalTiffAndPostOpenGuardTests : IDisposable
             BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 8, 4), entries[i].ValueOrOffset);
         }
 
-        if (trailingBytes is not null)
-        {
-            trailingBytes.CopyTo(bytes, headerLength);
-        }
-
+        trailingBytes?.CopyTo(bytes, headerLength);
         return bytes;
     }
 }

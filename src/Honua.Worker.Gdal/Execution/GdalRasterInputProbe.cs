@@ -6,6 +6,52 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 
 namespace Honua.Worker.Gdal.Execution;
 
+internal readonly record struct RasterProbeSession(
+    IGdalCommandRunner Runner,
+    string Workspace,
+    GdalWorkerOptions Options)
+{
+    public string ErrorPrefix { get; init; }
+
+    public Task<RasterInputProbeResult> VerifyPathAsync(
+        string inputPath,
+        string? expectedETag,
+        CancellationToken cancellationToken)
+        => GdalRasterInputProbe.VerifyAsync(
+            new RasterInputProbeRequest
+            {
+                Runner = Runner,
+                InputPath = inputPath,
+                Workspace = Workspace,
+                Options = Options,
+                ExpectedETag = expectedETag,
+                ErrorPrefix = ErrorPrefix,
+            },
+            cancellationToken);
+
+    public async Task<RasterInputProbeResult> StageAndVerifyAsync(
+        GdalRasterInput source,
+        string inputPath,
+        CancellationToken cancellationToken)
+    {
+        if (source.InlineBytes is { } inlineBytes)
+        {
+            await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await VerifyPathAsync(inputPath, source.ExpectedETag, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RasterInputProbeResult> StageAndVerifyAsync(
+        byte[] inlineBytes,
+        string inputPath,
+        CancellationToken cancellationToken)
+    {
+        await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
+        return await VerifyPathAsync(inputPath, expectedETag: null, cancellationToken).ConfigureAwait(false);
+    }
+}
+
 internal readonly record struct RasterInputProbeRequest
 {
     public required IGdalCommandRunner Runner { get; init; }
@@ -57,39 +103,14 @@ internal static class GdalRasterInputProbe
         ArgumentNullException.ThrowIfNull(request.Options);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.InputPath);
 
-        var prefix = string.IsNullOrWhiteSpace(request.ErrorPrefix)
-            ? DefaultErrorPrefix
-            : request.ErrorPrefix;
-
-        var args = new List<string> { "-json" };
-        GdalRasterInput.AddReadPin(args, request.ExpectedETag);
-        args.Add(request.InputPath);
-
-        GdalCommandResult commandResult;
-        try
+        var prefix = NormalizePrefix(request.ErrorPrefix);
+        var (commandResult, failure) = await RunGdalInfoAsync(request, prefix, cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
         {
-            using var allowScope = GdalDriverAllowlistScope.AllowRasterRead(request.Options);
-            using var timeoutCts = new CancellationTokenSource(request.Options.ToolTimeout);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-            try
-            {
-                commandResult = await GdalRasterDriverAllowlist
-                    .RunAsync(request.Runner, "gdalinfo", args, request.Options, request.Workspace, linked.Token)
-                    .ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                return RasterInputProbeResult.Rejected(
-                    JobExecutionResult.Failed($"gdalinfo input inspection timed out after {request.Options.ToolTimeout}."));
-            }
-        }
-        catch (InvalidOperationException ex)
-        {
-            return RasterInputProbeResult.Rejected(
-                JobExecutionResult.InvalidInput($"{prefix}: {ex.Message}"));
+            return RasterInputProbeResult.Rejected(failure);
         }
 
-        if (!commandResult.Succeeded)
+        if (!commandResult!.Succeeded)
         {
             var detail = string.IsNullOrWhiteSpace(commandResult.StandardError)
                 ? "GDAL could not open the input with the configured driver allowlist"
@@ -107,7 +128,7 @@ internal static class GdalRasterInputProbe
         string errorPrefix = DefaultErrorPrefix)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var prefix = string.IsNullOrWhiteSpace(errorPrefix) ? DefaultErrorPrefix : errorPrefix;
+        var prefix = NormalizePrefix(errorPrefix);
 
         if (string.IsNullOrWhiteSpace(gdalInfoJson))
         {
@@ -116,36 +137,77 @@ internal static class GdalRasterInputProbe
 
         try
         {
-            using var document = JsonDocument.Parse(gdalInfoJson);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return FailClosed(prefix, "gdalinfo returned malformed metadata for the raster input");
-            }
-
-            var driverError = ValidateDriver(root, options);
-            if (driverError is not null)
-            {
-                return FailClosed(prefix, driverError);
-            }
-
-            var dims = ReadDimensions(root);
-            if (dims is null)
-            {
-                return FailClosed(prefix, "gdalinfo did not report valid positive raster dimensions, bands, and block sizes");
-            }
-
-            if (!GdalRasterDimensionGuard.IsWithinLimits(dims.Value, options, out var limitError))
-            {
-                return FailClosed(prefix, limitError);
-            }
-
-            return RasterInputProbeResult.Admitted(gdalInfoJson, dims.Value);
+            return AdmitDocument(gdalInfoJson, options, prefix);
         }
         catch (JsonException)
         {
             return FailClosed(prefix, "gdalinfo metadata output could not be parsed as JSON");
         }
+    }
+
+    private static async Task<(GdalCommandResult? Result, JobExecutionResult? Failure)> RunGdalInfoAsync(
+        RasterInputProbeRequest request,
+        string prefix,
+        CancellationToken cancellationToken)
+    {
+        var args = new List<string> { "-json" };
+        GdalRasterInput.AddReadPin(args, request.ExpectedETag);
+        args.Add(request.InputPath);
+
+        try
+        {
+            using var allowScope = GdalDriverAllowlistScope.AllowRasterRead(request.Options);
+            using var timeoutCts = new CancellationTokenSource(request.Options.ToolTimeout);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+            try
+            {
+                var result = await GdalRasterDriverAllowlist
+                    .RunAsync(request.Runner, "gdalinfo", args, request.Options, request.Workspace, linked.Token)
+                    .ConfigureAwait(false);
+                return (result, null);
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return (null, JobExecutionResult.Failed($"gdalinfo input inspection timed out after {request.Options.ToolTimeout}."));
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, JobExecutionResult.InvalidInput(
+                $"{prefix}: unable to verify raster input because the raster driver allowlist configuration is invalid."));
+        }
+    }
+
+    private static RasterInputProbeResult AdmitDocument(
+        string rawJson,
+        GdalWorkerOptions options,
+        string prefix)
+    {
+        using var document = JsonDocument.Parse(rawJson);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return FailClosed(prefix, "gdalinfo returned malformed metadata for the raster input");
+        }
+
+        var driverError = ValidateDriver(root, options);
+        if (driverError is not null)
+        {
+            return FailClosed(prefix, driverError);
+        }
+
+        var dims = ReadDimensions(root);
+        if (dims is null)
+        {
+            return FailClosed(prefix, "gdalinfo did not report valid positive raster dimensions, bands, and block sizes");
+        }
+
+        if (!GdalRasterDimensionGuard.IsWithinLimits(dims.Value, options, out var limitError))
+        {
+            return FailClosed(prefix, limitError);
+        }
+
+        return RasterInputProbeResult.Admitted(rawJson, dims.Value);
     }
 
     private static string? ValidateDriver(JsonElement root, GdalWorkerOptions options)
@@ -196,9 +258,11 @@ internal static class GdalRasterInputProbe
             size.Value.First,
             size.Value.Second,
             bands.GetArrayLength(),
-            bandMetrics.Value.MaxBitsPerSample,
-            bandMetrics.Value.BlockWidth,
-            bandMetrics.Value.BlockHeight);
+            bandMetrics.Value.MaxBitsPerSample)
+        {
+            BlockWidth = bandMetrics.Value.BlockWidth,
+            BlockHeight = bandMetrics.Value.BlockHeight,
+        };
     }
 
     private static (int MaxBitsPerSample, long BlockWidth, long BlockHeight)? ReadBandMetrics(JsonElement bands)
@@ -220,32 +284,29 @@ internal static class GdalRasterInputProbe
                 return null;
             }
 
-            maxBits = Math.Max(maxBits, bits.Value);
-            if (!TryAccumulateBlock(band, ref maxBlockWidth, ref maxBlockHeight))
+            var block = ReadBandBlock(band);
+            if (block is null)
             {
                 return null;
             }
+
+            maxBits = Math.Max(maxBits, bits.Value);
+            maxBlockWidth = Math.Max(maxBlockWidth, block.Value.Width);
+            maxBlockHeight = Math.Max(maxBlockHeight, block.Value.Height);
         }
 
         return maxBits > 0 ? (maxBits, maxBlockWidth, maxBlockHeight) : null;
     }
 
-    private static bool TryAccumulateBlock(JsonElement band, ref long maxBlockWidth, ref long maxBlockHeight)
+    private static (long Width, long Height)? ReadBandBlock(JsonElement band)
     {
         if (!band.TryGetProperty("block", out _))
         {
-            return true;
+            return (0L, 0L);
         }
 
         var block = ReadPositivePair(band, "block");
-        if (block is null)
-        {
-            return false;
-        }
-
-        maxBlockWidth = Math.Max(maxBlockWidth, block.Value.First);
-        maxBlockHeight = Math.Max(maxBlockHeight, block.Value.Second);
-        return true;
+        return block is null ? null : (block.Value.First, block.Value.Second);
     }
 
     private static (long First, long Second)? ReadPositivePair(JsonElement container, string propertyName)
@@ -282,6 +343,9 @@ internal static class GdalRasterInputProbe
             _ => null,
         };
     }
+
+    private static string NormalizePrefix(string? errorPrefix)
+        => string.IsNullOrWhiteSpace(errorPrefix) ? DefaultErrorPrefix : errorPrefix;
 
     private static RasterInputProbeResult FailClosed(string prefix, string reason)
         => RasterInputProbeResult.Rejected(JobExecutionResult.InvalidInput($"{prefix}: {reason}"));

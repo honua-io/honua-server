@@ -68,11 +68,14 @@ def _verify_input_driver(input_path: str, allowed_drivers: list[str], forwarded:
     source = None
 
 
+MIN_POSITIONAL_ARGS = 2
+
+
 def main(args: list[str]) -> int:
     allowed_drivers, forwarded = _extract_allowed_drivers(args)
-    if len(forwarded) < 2:
+    if len(forwarded) < MIN_POSITIONAL_ARGS:
         print("error: gdal_euclidean_distance requires input and output paths", file=sys.stderr)
-        return 2
+        return MIN_POSITIONAL_ARGS
 
     _verify_input_driver(forwarded[-2], allowed_drivers, forwarded)
 

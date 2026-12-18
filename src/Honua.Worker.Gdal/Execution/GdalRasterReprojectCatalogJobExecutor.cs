@@ -123,22 +123,8 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid reproject inputs: {gridDecision.Error}");
             }
 
-            if (sourceInput.InlineBytes is { } inlineBytes)
-            {
-                await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
-            }
-
-            var inputProbe = await GdalRasterInputProbe.VerifyAsync(
-                new RasterInputProbeRequest
-                {
-                    Runner = runner,
-                    InputPath = inputPath,
-                    Workspace = workspace,
-                    Options = opts,
-                    ExpectedETag = sourceInput.ExpectedETag,
-                    ErrorPrefix = "Invalid reproject inputs",
-                },
-                cancellationToken).ConfigureAwait(false);
+            var inputProbe = await new RasterProbeSession(runner, workspace, opts) { ErrorPrefix = "Invalid reproject inputs" }
+                .StageAndVerifyAsync(sourceInput, inputPath, cancellationToken).ConfigureAwait(false);
             if (!inputProbe.IsAdmitted)
             {
                 return inputProbe.Failure!;

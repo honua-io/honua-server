@@ -24,17 +24,26 @@ internal enum GdalVrtProbeMode
 }
 
 // Positive GDAL/OGR driver allowlist engine. Instead of relying on an incomplete
-// denylist of known-bad formats, GDAL_SKIP and OGR_SKIP are computed as:
+// denylist of known-bad formats, GDAL_SKIP is computed as:
 //
 //     (AllRegisteredDrivers \ EffectiveAllowedDrivers) U ExplicitSkipDrivers
 //
 // The worker container image bakes the exact registered driver inventory at build
-// time (/opt/honua/gdal-registered-drivers.txt), which is merged with the static
-// baseline catalog of GDAL 3.13 drivers so both containerized and host runs keep
-// every unneeded raster, label, archive, network, and vector driver unregistered.
+// time (/opt/honua/gdal-registered-drivers.txt). When present, that manifest is
+// used as the authoritative driver universe so GDAL unloads every unneeded driver
+// without emitting warnings for uncompiled drivers; outside the container, the
+// static baseline catalog of GDAL 3.13 drivers is used.
 internal static class GdalRegisteredDriverCatalog
 {
     internal const string DefaultManifestPath = "/opt/honua/gdal-registered-drivers.txt";
+
+    // GDAL 3.11+ registers "Memory" as a hidden legacy alias in oMapNameToDrivers
+    // without inserting it into papoDrivers[]. Passing "Memory" in GDAL_SKIP causes
+    // AutoSkipDrivers() to delete the object while DeregisterDriver() returns early
+    // without erasing the map entry, triggering a deterministic double-free SIGSEGV
+    // (exit 139) in ~GDALDriverManager(). Skip "MEM" instead; never emit "Memory".
+    private static readonly FrozenSet<string> NeverSkipDrivers =
+        new[] { "Memory" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     // Comprehensive baseline of GDAL/OGR short driver names shipped by OSGeo
     // ubuntu-full builds, merged with the runtime image manifest when present.
@@ -47,7 +56,7 @@ internal static class GdalRegisteredDriverCatalog
         "KMLSUPEROVERLAY", "BAG", "KEA", "Zarr", "netCDF", "HDF4", "HDF4Image",
         "HDF5", "HDF5Image", "GRIB",
         // Label-based and sidecar-referencing raster drivers
-        "PDS", "PDS4", "ISIS2", "ISIS3", "VICAR", "ENVI", "EHdr", "EIR", "ESRIC",
+        "PDS", "PDS4", "ISIS2", "ISIS3", "VICAR", "ENVI", "EHdr", "EIR",
         "FAST", "GENBIN", "GSAG", "GSBG", "GS7BG", "HFA", "IDA", "ILWIS", "INGR",
         "ISCE", "LAN", "LCP", "Leveller", "MFF", "MFF2", "NDF", "NITF", "PAux",
         "PCIDSK", "PNM", "R", "RMF", "ROI_PAC", "ROIPAC", "RPFTOC", "RS2", "RST",
@@ -65,14 +74,14 @@ internal static class GdalRegisteredDriverCatalog
         "GPKG", "SQLite", "GeoTIFF", "RRASTER", "Conda", "MIRAMON", "LIBERTIFF",
         "SNAP_TIFF", "NOAA_B", "VSI", "NULL",
         // Vector indirection, network, database, and file drivers
-        "OGR_VRT", "WFS", "OAPIF", "Carto", "Cloudant", "CouchDB", "Elasticsearch",
-        "ESRIJSON", "GFT", "GMLAS", "GeoRSS", "AMIGOCLOUD", "CSW", "OGR_OGDI",
+        "OGR_VRT", "WFS", "OAPIF", "Cloudant", "CouchDB", "Elasticsearch",
+        "GFT", "GMLAS", "GeoRSS", "AMIGOCLOUD", "CSW", "OGR_OGDI",
         "PostgreSQL", "MySQL", "MSSQLSpatial", "OCI", "ODBC", "PGeo", "SQLite",
         "Parquet", "Arrow", "DuckDB", "Adbc", "XLSX", "ODS", "XLS", "OSM",
         "DXF", "DGN", "DWG", "CAD", "AVCBin", "AVCE00", "S57", "VFK", "SVG",
         "LVBAG", "WAsP", "GPX", "TopoJSON", "GeoJSONSeq", "GeoJSON", "GML",
-        "LIBKML", "KML", "FlatGeobuf", "MapInfo File", "CSV", "ESRI Shapefile",
-        "OpenFileGDB", "FileGDB", "Memory", "PCIDSK", "PDS", "Interlis 1",
+        "LIBKML", "KML", "FlatGeobuf", "MapInfo File", "CSV",
+        "OpenFileGDB", "FileGDB", "PCIDSK", "PDS", "Interlis 1",
         "Interlis 2", "TIGER", "UK .NTF", "OGR_SDTS", "Idrisi", "BNA", "REC",
         "SXF", "OpenAir", "SEGUKOOA", "SEGY", "Selafin", "JML", "VDV", "MVT",
         "PMTiles", "GTFS", "S102", "S104", "S111", "S101", "FlatGeobuf", "ODS",
@@ -86,17 +95,22 @@ internal static class GdalRegisteredDriverCatalog
 
     public static FrozenSet<string> LoadFromManifest(string manifestPath)
     {
-        var merged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        AddNormalized(merged, BaselineDrivers);
+        var drivers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(manifestPath) && File.Exists(manifestPath))
         {
             foreach (var line in File.ReadLines(manifestPath))
             {
-                AddSingle(merged, line);
+                AddSingle(drivers, line);
             }
         }
 
-        return merged.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        if (drivers.Count == 0)
+        {
+            AddNormalized(drivers, BaselineDrivers);
+            AddNormalized(drivers, GdalVectorDriverAllowlist.AllDrivers);
+        }
+
+        return drivers.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     }
 
     public static IReadOnlyList<string> ComputeSkipList(GdalDriverSkipRequest request)
@@ -108,7 +122,9 @@ internal static class GdalRegisteredDriverCatalog
         foreach (var driver in universe)
         {
             var trimmed = driver?.Trim();
-            if (!string.IsNullOrEmpty(trimmed) && !allowed.Contains(trimmed))
+            if (!string.IsNullOrEmpty(trimmed)
+                && !allowed.Contains(trimmed)
+                && !NeverSkipDrivers.Contains(trimmed))
             {
                 skipped.Add(trimmed);
             }
@@ -117,7 +133,9 @@ internal static class GdalRegisteredDriverCatalog
         foreach (var driver in request.ExplicitSkipDrivers)
         {
             var trimmed = driver?.Trim();
-            if (!string.IsNullOrEmpty(trimmed) && !ShouldOmitForVrtProbe(trimmed, request.VrtProbeMode))
+            if (!string.IsNullOrEmpty(trimmed)
+                && !NeverSkipDrivers.Contains(trimmed)
+                && !ShouldOmitForVrtProbe(trimmed, request.VrtProbeMode))
             {
                 skipped.Add(trimmed);
             }
@@ -135,7 +153,7 @@ internal static class GdalRegisteredDriverCatalog
         }
 
         // GDAL splits GDAL_SKIP / OGR_SKIP on commas whenever a comma is present,
-        // preserving driver names that contain spaces (such as "ESRI Shapefile").
+        // preserving driver names that contain spaces (such as "MapInfo File").
         if (skippedDrivers.Count == 1 && skippedDrivers[0].Contains(' ', StringComparison.Ordinal))
         {
             return skippedDrivers[0] + ",";

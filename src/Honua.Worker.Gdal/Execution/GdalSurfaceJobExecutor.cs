@@ -102,16 +102,8 @@ internal sealed partial class GdalSurfaceJobExecutor(
                 .PreparePathAsync(workspace, "input.tif", cancellationToken)
                 .ConfigureAwait(false);
 
-            var probe = await GdalRasterInputProbe.VerifyAsync(
-                new RasterInputProbeRequest
-                {
-                    Runner = runner,
-                    InputPath = inputPath,
-                    Workspace = workspace,
-                    Options = opts,
-                    ExpectedETag = sourceInput.ExpectedETag,
-                },
-                cancellationToken).ConfigureAwait(false);
+            var probe = await new RasterProbeSession(runner, workspace, opts)
+                .VerifyPathAsync(inputPath, sourceInput.ExpectedETag, cancellationToken).ConfigureAwait(false);
             if (!probe.IsAdmitted)
             {
                 return probe.Failure!;
