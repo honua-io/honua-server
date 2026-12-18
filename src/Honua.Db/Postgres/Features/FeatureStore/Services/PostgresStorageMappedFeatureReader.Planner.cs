@@ -5,6 +5,7 @@ using System.Transactions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -118,8 +119,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var maxLimit = options.PlanMode == FeatureReadPlanMode.Default
             ? MaxBoundedSpatialPlanLimit + 1
             : MaxBoundedSpatialPlanLimit;
-        if (options.PagingMode == FeatureReadPagingMode.Exact &&
-            options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(query, maxLimit))
+        // Some next-page probes keep an explicit match-all predicate. Normalize
+        // only for plan selection. The secured query and its SQL stay intact.
+        var viewport = options.PagingMode == FeatureReadPagingMode.ProbeNextPage &&
+            query.Where is { } where && LegacyWhereClauseParser.IsTrueLiteral(where.Trim())
+            ? query with { Where = null }
+            : query;
+        if (options.PagingMode is FeatureReadPagingMode.Exact or FeatureReadPagingMode.ProbeNextPage &&
+            options.Projection == FeatureSelectProjection.Default && ShouldReplanOrderedViewport(viewport, maxLimit))
         {
             return CustomOrderedViewportPlan;
         }

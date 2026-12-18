@@ -44,6 +44,52 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertViewportPlansAsync("auto", 8, 0);
     }
 
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData("1=1")]
+    [InlineData(" 1 = 1 ")]
+    [InlineData(" true ")]
+    public async Task QueryPageAsync_MatchAllViewport_ReplansProbeWithoutCounting(string? where)
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        for (var pass = 0; pass < 8; pass++)
+        {
+            var north = pass % 2 == 0 ? 2 : 0;
+            var page = await reader.QueryPageAsync(1, OrderedViewport(49, north) with { Where = where });
+            page.Items[0].Attributes["name"].Should().Be("force_custom_plan 2 on");
+            page.Items.Select(row => row.Id).Should().Equal(
+                Enumerable.Range(1, north == 2 ? 100 : 50).Select(id => (long)id));
+            page.HasMoreResults.Should().Be(north == 2);
+        }
+
+        await AssertSessionRestoredAsync();
+        var prepared = await PreparedStatementsAsync();
+        prepared.Should().Contain(sql => sql.Contains(OrderedViewportTag, StringComparison.Ordinal));
+        prepared.Should().NotContain(sql => sql.Contains("COUNT(*)", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    public async Task QueryPageAsync_RestrictedViewport_KeepsFiltersAndOrdinaryPlan()
+    {
+        await CreateShapesAsync(MetadataV2GeometryType.Polygon);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = OrderedViewport(49, 2);
+        var restricted = new[]
+        {
+            query with { Where = "id > 100" },
+            query with { Where = "1=1", EnforcedSqlFilter = new SqlFragment("\"id\" > @p0", [100L]) }
+        };
+        foreach (var filtered in restricted)
+        {
+            var page = await reader.QueryPageAsync(1, filtered);
+            page.Items[0].Attributes["name"].Should().Be("auto 2 on");
+            page.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(101, 50).Select(id => (long)id));
+            page.HasMoreResults.Should().BeFalse();
+        }
+        await AssertNoOrderedViewportPlanAsync();
+    }
+
     [IntegrationTest]
     public async Task QueryAsync_OrderedPolygonPage_ReplansPageAndAssociatedCount()
     {
