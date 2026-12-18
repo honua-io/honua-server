@@ -15607,6 +15607,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsDeclaredDimensionTests.Wmts_GetTile_DeclaredDimension_ValidatesRequestedValue",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsDeclaredDimensionTests.Wmts_LayerNamedLikeFixtureWithoutMetadata_GetsNoSpecialTreatment",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsDeclaredDimensionTests.Wmts_QueryableFalse_DisablesGetFeatureInfoForTheLayer",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsGetTileAdmissionTests.GetTile_RendererBusy_WaitsWithoutHeavySlotAndRejectsQueueOverflow",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsGetTileParameterValidationTests.GetTile_InvalidParameter_ReturnsExceptionCodeAndLocator",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsJsonFeatureInfoTests.GetFeatureInfo_Json_ReturnsNativeClientGeoJson",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wmts.WmtsRasterLayerTests.GetCapabilities_ListsRasterLayer_AndOmitsNonSpatialTable",
