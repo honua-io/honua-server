@@ -63,7 +63,9 @@ public sealed partial class LayerPublishingIntegrationTests
     // This host has no durable proposal store, so the request fails closed instead of filing one.
     private async Task AssertMcpPublishIsRefusedForAgentAsync()
     {
-        using var agentResponse = await _client.PostAsJsonAsync("/mcp", new
+        using var mcpClient = _fixture.CreateClient();
+        await McpPublicationFixtureSetup.UseManagedPublicationKeyAsync(_fixture.Services, mcpClient);
+        using var agentResponse = await mcpClient.PostAsJsonAsync("/mcp", new
         {
             jsonrpc = "2.0",
             id = 1,

@@ -30,6 +30,8 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
 
     internal int MaxEntries { get; init; } = DefaultMaxEntries;
 
+    internal void Clear() => _entries.Clear();
+
     public void RecordAuthenticatedMcpRequest(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
