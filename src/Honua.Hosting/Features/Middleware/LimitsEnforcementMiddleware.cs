@@ -56,6 +56,10 @@ internal sealed class LimitsEnforcementMiddleware(
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
         {
+            // Restore the original RequestAborted token before writing the 408 body so
+            // response serialization is not immediately canceled by the expired timeout token.
+            context.RequestAborted = originalRequestAborted;
+
             // Request timed out
             InfrastructureLog.RequestTimedOut(_logger, requestPath, _limits.Connections.RequestTimeout.TotalSeconds);
 

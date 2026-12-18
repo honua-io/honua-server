@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Metadata.Caching;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
@@ -208,10 +209,15 @@ public sealed class SecurityHardeningMiddlewareTests
         context.Request.Body.Position.Should().Be(0);
     }
 
+    public static IEnumerable<object[]> JunkCredentialHeaders()
+    {
+        yield return ["Authorization", "Bearer junk-token"];
+        yield return ["X-API-Key", "junk-key"];
+        yield return [PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, "junk-token"];
+    }
+
     [UnitTheory]
-    [InlineData("Authorization", "Bearer junk-token")]
-    [InlineData("X-API-Key", "junk-key")]
-    [InlineData("X-Esri-Authorization", "junk-esri")]
+    [MemberData(nameof(JunkCredentialHeaders))]
     public async Task Limits_WfsPostWithJunkCredentialHeader_StillEnforcesReadOnlyCeiling(string headerName, string headerValue)
     {
         var limits = new LimitsOptions();
@@ -376,6 +382,9 @@ public sealed class SecurityHardeningMiddlewareTests
         observedDuringNext.IsCancellationRequested.Should().BeTrue();
         context.RequestAborted.Should().Be(originalCts.Token);
         context.Response.StatusCode.Should().Be(StatusCodes.Status408RequestTimeout);
+        context.Response.Body.Position = 0;
+        using var bodyReader = new StreamReader(context.Response.Body, Encoding.UTF8);
+        (await bodyReader.ReadToEndAsync()).Should().Contain("Request timeout");
     }
 
     private sealed class MutableBodyLimitFeature : IHttpMaxRequestBodySizeFeature

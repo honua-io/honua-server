@@ -190,26 +190,8 @@ public sealed class Wps20ExceptionMappingTests
     {
         var padding = new string('a', (int)Honua.Protocols.Ogc.Classic.Wfs20.Wfs20DispatcherEndpoint.MaxXmlRequestBodyBytes + 1);
         var xml = $"<wfs:GetCapabilities xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" service=\"WFS\"><!--{padding}--></wfs:GetCapabilities>";
-        var bytes = Encoding.UTF8.GetBytes(xml);
 
-        await using var services = new ServiceCollection()
-            .AddLogging()
-            .Configure<Honua.Core.Configuration.LimitsOptions>(_ => { })
-            .BuildServiceProvider();
-        await using var scope = services.CreateAsyncScope();
-        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
-        context.Request.Method = HttpMethods.Post;
-        context.Request.Path = "/wfs";
-        context.Request.ContentType = "application/xml";
-        context.Request.Body = new MemoryStream(bytes);
-        context.Request.ContentLength = bytes.Length;
-        context.Response.Body = new MemoryStream();
-
-        var result = await Honua.Protocols.Ogc.Classic.Wfs20.Wfs20DispatcherEndpoint.HandleWfsRequest(
-            context,
-            null!,
-            NullLogger<Honua.Protocols.Ogc.Classic.Wfs20.Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
-        await result.ExecuteAsync(context);
+        var context = await DispatchWfsPostXmlAsync(xml);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status413PayloadTooLarge);
     }
@@ -221,8 +203,15 @@ public sealed class Wps20ExceptionMappingTests
         var declarations = string.Concat(Enumerable.Range(0, nsCount).Select(i => $" xmlns:n{i}=\"urn:test:{i}\""));
         var xml = $"<wfs:GetFeature xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" xmlns:fes=\"http://www.opengis.net/fes/2.0\"{declarations} service=\"WFS\" version=\"2.0.0\">" +
                   "<wfs:Query typeNames=\"test\"><fes:Filter/></wfs:Query></wfs:GetFeature>";
-        var bytes = Encoding.UTF8.GetBytes(xml);
 
+        var context = await DispatchWfsPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    private static async Task<DefaultHttpContext> DispatchWfsPostXmlAsync(string xml)
+    {
+        var bytes = Encoding.UTF8.GetBytes(xml);
         await using var services = new ServiceCollection()
             .AddLogging()
             .Configure<Honua.Core.Configuration.LimitsOptions>(_ => { })
@@ -241,8 +230,7 @@ public sealed class Wps20ExceptionMappingTests
             null!,
             NullLogger<Honua.Protocols.Ogc.Classic.Wfs20.Wfs20Endpoints.Wfs20EndpointsLog>.Instance);
         await result.ExecuteAsync(context);
-
-        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        return context;
     }
 
     private static Task<DefaultHttpContext> DispatchPostXmlAsync(string xml)

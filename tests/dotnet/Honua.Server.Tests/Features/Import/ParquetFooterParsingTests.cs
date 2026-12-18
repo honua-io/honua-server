@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
@@ -43,7 +44,7 @@ public sealed class ParquetFooterParsingTests
     public void Read_OversizedFooterDeclaredInTrailer_RefusesBeforeAllocatingFooterBuffer()
     {
         var oversizedFooterLength = ParquetFooter.MaxFooterBytes + 1;
-        using var stream = new SparseFooterStream(oversizedFooterLength);
+        using var stream = new SparseParquetFooterStream(oversizedFooterLength);
 
         var act = () => ParquetFooter.Read(stream);
 
@@ -56,7 +57,6 @@ public sealed class ParquetFooterParsingTests
     [Operation(Operations.Import)]
     public void Read_ThriftPayloadExceedingElementBudget_ThrowsInvalidDataException()
     {
-        // A compact list header with 0xF0 | ByteType (0xF3) followed by a varint count above MaxElementCount.
         var payload = new List<byte> { 0x19, 0xF3 };
         var count = (ulong)(ThriftCompactStruct.MaxElementCount + 1);
         while (count >= 0x80)
@@ -86,71 +86,5 @@ public sealed class ParquetFooterParsingTests
 
         ParquetFooter.Read(annotated).Metadata.Should().NotBeNull();
         ParquetFooter.Read(physical).Metadata.Should().NotBeNull();
-    }
-
-    private sealed class SparseFooterStream : Stream
-    {
-        private readonly long _length;
-        private readonly byte[] _trailer;
-        private long _position;
-
-        public SparseFooterStream(int declaredFooterLength)
-        {
-            _length = 4L + declaredFooterLength + 8L;
-            _trailer = new byte[8];
-            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(_trailer.AsSpan(0, 4), declaredFooterLength);
-            "PAR1"u8.CopyTo(_trailer.AsSpan(4, 4));
-        }
-
-        public bool ReadFooterBodyAttempted { get; private set; }
-
-        public override bool CanRead => true;
-
-        public override bool CanSeek => true;
-
-        public override bool CanWrite => false;
-
-        public override long Length => _length;
-
-        public override long Position
-        {
-            get => _position;
-            set => _position = value;
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var trailerStart = _length - _trailer.Length;
-            if (_position < trailerStart)
-            {
-                ReadFooterBodyAttempted = true;
-                throw new InvalidOperationException("Footer body should never be read when declared size exceeds cap.");
-            }
-
-            var available = (int)Math.Min(count, _length - _position);
-            Buffer.BlockCopy(_trailer, (int)(_position - trailerStart), buffer, offset, available);
-            _position += available;
-            return available;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin)
-        {
-            _position = origin switch
-            {
-                SeekOrigin.Begin => offset,
-                SeekOrigin.Current => _position + offset,
-                SeekOrigin.End => _length + offset,
-                _ => throw new ArgumentOutOfRangeException(nameof(origin)),
-            };
-            return _position;
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

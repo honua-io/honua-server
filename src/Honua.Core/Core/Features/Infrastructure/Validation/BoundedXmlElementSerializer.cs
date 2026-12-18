@@ -100,6 +100,20 @@ public static class BoundedXmlElementSerializer
         XElement element,
         ElementWriteContext context)
     {
+        var declaredPrefixes = WriteElementNamespaceDeclarations(writer, element, context);
+        if (context.ExtraNamespaces is null)
+        {
+            return;
+        }
+
+        WriteExtraNamespaceDeclarations(writer, context, declaredPrefixes);
+    }
+
+    private static HashSet<string>? WriteElementNamespaceDeclarations(
+        XmlWriter writer,
+        XElement element,
+        ElementWriteContext context)
+    {
         HashSet<string>? declaredPrefixes = null;
         foreach (var attribute in element.Attributes())
         {
@@ -112,25 +126,24 @@ public static class BoundedXmlElementSerializer
             declaredPrefixes ??= new HashSet<string>(StringComparer.Ordinal);
             declaredPrefixes.Add(declaredPrefix);
 
-            if (string.Equals(declaredPrefix, context.ElementPrefix, StringComparison.Ordinal)
-                && string.Equals(attribute.Value, context.ElementNs, StringComparison.Ordinal))
+            if (!IsElementOwnNamespace(declaredPrefix, attribute.Value, context))
             {
-                continue;
+                WriteNamespaceDeclaration(writer, declaredPrefix, attribute.Value);
             }
-
-            WriteNamespaceDeclaration(writer, declaredPrefix, attribute.Value);
         }
 
-        if (context.ExtraNamespaces is null)
-        {
-            return;
-        }
+        return declaredPrefixes;
+    }
 
-        foreach (var (prefix, uri) in context.ExtraNamespaces)
+    private static void WriteExtraNamespaceDeclarations(
+        XmlWriter writer,
+        ElementWriteContext context,
+        HashSet<string>? declaredPrefixes)
+    {
+        foreach (var (prefix, uri) in context.ExtraNamespaces!)
         {
             if ((declaredPrefixes is not null && declaredPrefixes.Contains(prefix))
-                || (string.Equals(prefix, context.ElementPrefix, StringComparison.Ordinal)
-                    && string.Equals(uri, context.ElementNs, StringComparison.Ordinal)))
+                || IsElementOwnNamespace(prefix, uri, context))
             {
                 continue;
             }
@@ -138,6 +151,10 @@ public static class BoundedXmlElementSerializer
             WriteNamespaceDeclaration(writer, prefix, uri);
         }
     }
+
+    private static bool IsElementOwnNamespace(string prefix, string uri, ElementWriteContext context)
+        => string.Equals(prefix, context.ElementPrefix, StringComparison.Ordinal)
+           && string.Equals(uri, context.ElementNs, StringComparison.Ordinal);
 
     private static void WriteNamespaceDeclaration(XmlWriter writer, string prefix, string uri)
     {

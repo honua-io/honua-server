@@ -141,30 +141,36 @@ public static class BoundedGeometryNestingGuard
             }
 
             var byteOrder = (WkbByteOrder)rawByteOrder;
-            var rawType = ReadUInt32(byteOrder);
-            if (!rawType.HasValue)
+            if (ReadUInt32(byteOrder) is not { } rawType)
             {
                 _failure = WkbScanFailure.Malformed;
                 return null;
             }
 
-            var typeWithoutFlags = rawType.Value & ~EwkbFlagMask;
-            var isoDimension = typeWithoutFlags / 1000;
-            var baseType = typeWithoutFlags % 1000;
-            if (isoDimension > 3
-                || baseType is < 1 or > 7
-                || (expectedType.HasValue && baseType != expectedType.Value))
+            if (TryResolveBaseType(rawType, expectedType) is not { } baseType)
             {
                 _failure = WkbScanFailure.UnsupportedType;
                 return null;
             }
 
-            if ((rawType.Value & EwkbSridFlag) != 0 && !SkipBytes(sizeof(int)))
+            if ((rawType & EwkbSridFlag) != 0 && !SkipBytes(sizeof(int)))
             {
                 return null;
             }
 
-            return BuildHeader(rawType.Value, baseType, byteOrder);
+            return BuildHeader(rawType, baseType, byteOrder);
+        }
+
+        private static uint? TryResolveBaseType(uint rawType, uint? expectedType)
+        {
+            var typeWithoutFlags = rawType & ~EwkbFlagMask;
+            var isoDimension = typeWithoutFlags / 1000;
+            var baseType = typeWithoutFlags % 1000;
+            return isoDimension <= 3
+                && baseType is >= 1 and <= 7
+                && (!expectedType.HasValue || baseType == expectedType.Value)
+                ? baseType
+                : null;
         }
 
         private static WkbHeader BuildHeader(uint rawType, uint baseType, WkbByteOrder byteOrder)

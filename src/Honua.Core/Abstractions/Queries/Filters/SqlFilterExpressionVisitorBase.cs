@@ -40,7 +40,6 @@ public abstract class SqlFilterExpressionVisitorBase
         };
     }
 
-    // Validates the filter expression tree before SQL translation begins.
     protected virtual void ValidateFilterBeforeTranslate(FilterExpression filter)
     {
     }

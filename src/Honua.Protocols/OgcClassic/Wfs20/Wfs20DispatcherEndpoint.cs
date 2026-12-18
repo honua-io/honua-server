@@ -1391,7 +1391,12 @@ internal static class Wfs20DispatcherEndpoint
         for (var i = 0; i < queries.Length; i++)
         {
             var query = queries[i];
-            var filterXml = SerializeQueryFilter(query, ref remainingFilterBudget);
+            var filterXml = SerializeQueryFilter(query, remainingFilterBudget);
+            if (filterXml is not null)
+            {
+                remainingFilterBudget -= filterXml.Length;
+            }
+
             parsed[i] = new Wfs20XmlQueryParameters(
                 NormalizeXmlTypeNames(query, query.Attributes()
                     .FirstOrDefault(attribute =>
@@ -1413,7 +1418,7 @@ internal static class Wfs20DispatcherEndpoint
         return parsed;
     }
 
-    private static string? SerializeQueryFilter(XElement query, ref int remainingFilterBudget)
+    private static string? SerializeQueryFilter(XElement query, int remainingFilterBudget)
     {
         var filterElement = query.Elements()
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase));
@@ -1432,7 +1437,6 @@ internal static class Wfs20DispatcherEndpoint
             var serialized = BoundedXmlElementSerializer.SerializeElementWithReferencedNamespaces(
                 filterElement,
                 remainingFilterBudget);
-            remainingFilterBudget -= serialized.Length;
             return string.IsNullOrWhiteSpace(serialized) ? null : serialized;
         }
         catch (InvalidOperationException ex)
