@@ -71,25 +71,20 @@ internal static class HeavyWorkAdmissionHttpResults
         (string Operation, int Width, int Height) work,
         (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
     {
-        var (heavyLease, heavyError) = await TryAcquireWithPriorLeaseAsync(
-                context,
-                work.Operation,
-                scope)
-            .ConfigureAwait(false);
-        if (heavyError is not null)
-        {
-            return (null, heavyError);
-        }
-
-        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        var combined = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, scope.PriorLease, heavyLease),
-                (work.Width, work.Height),
-                scope.CancellationToken)
-            .ConfigureAwait(false);
+        var (combined, heavyRetryAfter) = await RasterAdmissionLeaseScope.TryAcquireAsync(
+            (context.RequestServices.GetService<RasterRenderCapacityLimiter>(),
+                context.RequestServices.GetService<HeavyWorkAdmissionGate>(),
+                scope.PriorLease),
+            work,
+            scope.CancellationToken).ConfigureAwait(false);
         if (combined is not null)
         {
             return (combined, null);
+        }
+
+        if (heavyRetryAfter.HasValue)
+        {
+            return (null, new BackpressureHttpResult(BackpressureKind.Saturated, heavyRetryAfter));
         }
 
         return (null, StandardErrorHelpers.CreateServiceUnavailable(

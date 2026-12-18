@@ -39,12 +39,12 @@ internal class RasterRenderCapacityLimiter : IDisposable
         _acquireTimeout = acquireTimeout ?? DefaultAcquireTimeout;
     }
 
-    public ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
-        => TryAcquireAsync((width, height), null, cancellationToken);
+    public async ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
+        => (await TryAcquireForRenderAsync((width, height), null, cancellationToken).ConfigureAwait(false)).Lease;
 
-    internal async ValueTask<Lease?> TryAcquireAsync(
+    internal async ValueTask<(Lease? Lease, int? HeavyRetryAfter)> TryAcquireForRenderAsync(
         (int Width, int Height) size,
-        Func<IDisposable?>? reserveWait,
+        Func<HeavyWorkAdmissionDecision>? reserveWait,
         CancellationToken cancellationToken)
     {
         var (width, height) = size;
@@ -54,27 +54,34 @@ internal class RasterRenderCapacityLimiter : IDisposable
         var estimatedBytes = checked((long)width * height * BytesPerPixel);
         if (estimatedBytes > _maxReservedBytes)
         {
-            return null;
+            return (null, null);
         }
 
         // Only reserve a position if the renderer is actually busy. The reservation ends
         // with the renderer wait, including on timeout or cancellation.
         if (reserveWait is null || !_concurrencyGate.Wait(0, cancellationToken))
         {
-            using var reservation = _acquireTimeout == TimeSpan.Zero ? null : reserveWait?.Invoke();
+            using var reservation = _acquireTimeout > TimeSpan.Zero && reserveWait is not null
+                ? reserveWait()
+                : HeavyWorkAdmissionDecision.Admitted();
+            if (!reservation.IsAdmitted)
+            {
+                return (null, reservation.RetryAfterSeconds);
+            }
+
             if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
             {
-                return null;
+                return (null, null);
             }
         }
 
         if (!TryReserve(estimatedBytes))
         {
             _concurrencyGate.Release();
-            return null;
+            return (null, null);
         }
 
-        return new Lease(this, estimatedBytes);
+        return (new Lease(this, estimatedBytes), null);
     }
 
     private bool TryReserve(long estimatedBytes)

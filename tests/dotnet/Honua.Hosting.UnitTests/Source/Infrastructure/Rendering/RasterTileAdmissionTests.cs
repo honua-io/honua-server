@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Infrastructure.Rendering;
@@ -16,6 +17,98 @@ public sealed class RasterTileAdmissionTests
     private const int TileSize = RasterMapRenderingPipeline.TileSize;
     private const int TileBytes = TileSize * TileSize * 4;
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(30);
+
+    [UnitTest]
+    public async Task TryAcquireCombinedRenderLeaseAsync_TenExports_WaitForRendererWithoutUsingActiveSlots()
+    {
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 8 });
+        using var limiter = new RasterRenderCapacityLimiter(4, TileBytes * 4, WaitTimeout);
+        using var services = CreateServices(gate, limiter);
+        var held = new Stack<IDisposable>();
+        Task[] pending;
+        try
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var (lease, error) = await AcquireExportAsync(services);
+                error.Should().BeNull();
+                held.Push(lease!);
+            }
+
+            pending = Enumerable.Range(0, 6).Select(async _ =>
+            {
+                var (lease, error) = await AcquireExportAsync(services);
+                using var acquired = lease;
+                error.Should().BeNull();
+                acquired.Should().NotBeNull();
+            }).ToArray();
+
+            gate.ActiveOperations.Should().Be(4);
+            gate.WaitingOperations.Should().Be(6);
+        }
+        finally
+        {
+            foreach (var lease in held)
+            {
+                lease.Dispose();
+            }
+        }
+
+        await Task.WhenAll(pending);
+        gate.WaitingOperations.Should().Be(0);
+        gate.ActiveOperations.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task TryAcquireCombinedRenderLeaseAsync_FullQueueAndCancellation_ReleasePriorLeaseOnce()
+    {
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2, MaxQueuedOperations = 1 });
+        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        using var services = CreateServices(gate, limiter);
+        using var held = await limiter.TryAcquireAsync(TileSize, TileSize, CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        var waiting = new CountingLease();
+        var rejected = new CountingLease();
+        var pending = AcquireExportAsync(services, waiting, cancellation.Token).AsTask();
+        gate.WaitingOperations.Should().Be(1);
+        gate.ActiveOperations.Should().Be(0);
+
+        var (lease, error) = await AcquireExportAsync(services, rejected);
+        lease.Should().BeNull();
+        error.Should().BeOfType<BackpressureHttpResult>();
+        rejected.DisposeCount.Should().Be(1);
+        waiting.DisposeCount.Should().Be(0);
+
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        waiting.DisposeCount.Should().Be(1);
+        gate.WaitingOperations.Should().Be(0);
+        gate.ActiveOperations.Should().Be(0);
+
+        held!.Dispose();
+        var prior = new CountingLease();
+        var (acquired, retryError) = await AcquireExportAsync(services, prior);
+        retryError.Should().BeNull();
+        prior.DisposeCount.Should().Be(0);
+        acquired!.Dispose();
+        await acquired.DisposeAsync();
+        prior.DisposeCount.Should().Be(1);
+        gate.ActiveOperations.Should().Be(0);
+    }
+
+    private static ValueTask<(RasterAdmissionLeaseScope? Lease, IResult? Error)> AcquireExportAsync(
+        IServiceProvider services, IDisposable? prior = null, CancellationToken cancellationToken = default)
+        => HeavyWorkAdmissionHttpResults.TryAcquireCombinedRenderLeaseAsync(
+            new DefaultHttpContext { RequestServices = services },
+            ("mapserver.export", TileSize, TileSize),
+            (prior, cancellationToken));
+
+    private sealed class CountingLease : IDisposable
+    {
+        internal int DisposeCount { get; private set; }
+
+        public void Dispose() => DisposeCount++;
+    }
 
     [UnitTest]
     public async Task RenderRasterTileForExportAsync_FourActiveRendersAndSixWaiters_AllWaitersCanRender()

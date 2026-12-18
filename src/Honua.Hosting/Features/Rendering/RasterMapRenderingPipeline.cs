@@ -177,13 +177,6 @@ internal static partial class RasterMapRenderingPipeline
             layerTemporalFilters);
     }
 
-    private static IDisposable? RequireTileAdmission(HeavyWorkAdmissionDecision decision)
-        => decision.IsAdmitted
-            ? decision.Lease
-            : throw new RasterRenderCapacityExceededException(
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                decision.RetryAfterSeconds ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
-
 #pragma warning disable CA1068 // legacy callers/tests pass cancellation before optional temporal filters
     private static async Task<RasterTileRenderResult> RenderRasterTileCoreAsync(
         IServiceProvider services,
@@ -202,35 +195,15 @@ internal static partial class RasterMapRenderingPipeline
             tileBounds.XMax,
             tileBounds.YMax);
 
-        // Timed heavy admission must precede the renderer to avoid waiting with a renderer
-        // held. Fail-fast admission can instead reserve just a queue position while waiting
-        // for a renderer, then take a heavy slot for the actual render.
-        const string operation = "tile.render";
-        var heavyGate = services.GetService<HeavyWorkAdmissionGate>();
-        var immediateGate = heavyGate is { CurrentOptions: { Enabled: true, AcquireTimeoutMs: 0 } } ? heavyGate : null;
-        using var timedLease = immediateGate is null && heavyGate is not null
-            ? RequireTileAdmission(await heavyGate.TryAcquireAsync(operation, cancellationToken).ConfigureAwait(false))
-            : null;
+        var (lease, retryAfter) = await RasterAdmissionLeaseScope.TryAcquireAsync(
+            (services.GetRequiredService<RasterRenderCapacityLimiter>(), services.GetService<HeavyWorkAdmissionGate>(), null),
+            ("tile.render", TileSize, TileSize),
+            cancellationToken).ConfigureAwait(false);
 
-        await using var renderLease = await services
-            .GetRequiredService<RasterRenderCapacityLimiter>()
-            .TryAcquireAsync(
-                (TileSize, TileSize),
-                immediateGate is null ? null : () => RequireTileAdmission(immediateGate.TryReserveWait(operation)),
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            // The core is HTTP-independent: signal the failure through a typed exception so an
-            // HTTP caller can shape a 503 while the durable tile-export producer fails the job.
-            throw new RasterRenderCapacityExceededException(
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds);
-        }
-
-        using var immediateLease = immediateGate is null
-            ? null
-            : RequireTileAdmission(await immediateGate.TryAcquireImmediatelyAsync(operation, cancellationToken).ConfigureAwait(false));
+        // HTTP callers shape a 503. The durable tile-export producer fails the job.
+        await using var renderScope = lease ?? throw new RasterRenderCapacityExceededException(
+            RasterRenderCapacityLimiter.CapacityExceededMessage,
+            retryAfter ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
 
         if (renderLayers.Count == 0)
         {
