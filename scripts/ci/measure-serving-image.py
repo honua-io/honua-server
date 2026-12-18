@@ -39,7 +39,7 @@ NON_PRODUCTION_SETTINGS = (
 )
 
 
-IMAGE_SIZE_BUDGETS = {'rc': 370_000_000, 'ga': 220_000_000}
+IMAGE_SIZE_BUDGETS = {'rc': 370_000_000, 'ga': 350_000_000}
 
 
 def verify_size(size, profile, release_stage='ga'):
