@@ -158,6 +158,7 @@ manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable d
 
   Do not set `ASPNETCORE_FORWARDEDHEADERS_ENABLED`: it trusts forwarded headers from every peer and reads the ALB's `X-Forwarded-Proto`.
 - Canary rollouts: provision a stable and a canary ECS service on two ALB target groups, then drive weighted traffic shifts through Honua's deploy API (backend `honua-aws-ecs-alb`) with an automatic telemetry gate — see [Upgrade and roll back](upgrade-and-rollback.md).
+- Agent-driven rollback (`honua_propose_rollback`): configure `ControlPlane:Restore:Revisions` with each rollback-eligible prior revision and its `MaxSchema` (plus the `ControlPlane:Restore:*` RDS cell settings if rolling back across reader-incompatible migrations); without a matching revision entry, rollback approval fails closed on ECS — see [Agent rollback and restore-gate configuration](upgrade-and-rollback.md#agent-rollback-and-restore-gate-configuration).
 
 ```bash
 aws ecs describe-services --cluster honua-prod --services honua-server \
