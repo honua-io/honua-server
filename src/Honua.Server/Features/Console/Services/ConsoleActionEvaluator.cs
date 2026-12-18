@@ -275,7 +275,7 @@ internal sealed class ConsoleActionEvaluator(
 
     // The grant operations AddCapabilityForGrant maps to Console capabilities.
     internal static readonly string[] GrantOperations =
-        ["*", "read", "write", "edit", "publish", "render", "query", "report", "run", "administer", "admin"];
+        ["*", "read", "write", "edit", "publish", "render", "query", "metadata", "report", "run", "administer", "admin"];
 
     private static void AddCapabilityForGrant(HashSet<string> capabilities, PermissionGrant grant)
     {
@@ -319,6 +319,10 @@ internal sealed class ConsoleActionEvaluator(
             case "query":
                 capabilities.Add("metadata.read");
                 capabilities.Add("features.query");
+                break;
+            case "metadata":
+                capabilities.Add("metadata.read");
+                capabilities.Add("catalog.read");
                 break;
             case "report":
             case "run":

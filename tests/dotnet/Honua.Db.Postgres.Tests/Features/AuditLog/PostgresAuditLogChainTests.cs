@@ -307,21 +307,16 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
 
             // Simulate an attacker with raw SQL INSERT appending an unkeyed SHA-256 attestation row.
             var tailHash = (await ReadChainAsync(schema))[^1].EntryHash!;
-            var forgedAt = new DateTimeOffset(2026, 7, 5, 23, 5, 0, TimeSpan.Zero);
-            var forgedDetails = forged.ToDetails();
-            var forgedHash = AuditEntryHasher.ComputeEntryHash(
-                tailHash, forgedAt, AuditEventType.AdminAction, "user-1", AuditActorType.UserId,
-                AuditChainGapAttestation.ResourceType, forged.ResourceId, AuditChainGapAttestation.Action,
-                AuditOutcome.Success, "corr-forged", "10.0.0.1", "agent/1.0", forgedDetails);
-            await ExecuteAsync(schema, $$"""
-                INSERT INTO "{{schema}}".audit_log (
-                    timestamp, event_type, actor, actor_type, resource_type, resource_id,
-                    action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash)
-                VALUES (
-                    '2026-07-05T23:05:00Z', 'AdminAction', 'user-1', 'UserId', '{{AuditChainGapAttestation.ResourceType}}',
-                    '{{forged.ResourceId}}', '{{AuditChainGapAttestation.Action}}', 'Success', 'corr-forged',
-                    '10.0.0.1', 'agent/1.0', '{{forgedDetails.Replace("'", "''")}}', '{{tailHash}}', '{{forgedHash}}');
-                """);
+            var forgedEvent = Event("corr-forged", AuditChainGapAttestation.Action) with
+            {
+                Timestamp = new DateTimeOffset(2026, 7, 5, 23, 5, 0, TimeSpan.Zero),
+                EventType = AuditEventType.AdminAction,
+                ResourceType = AuditChainGapAttestation.ResourceType,
+                ResourceId = forged.ResourceId,
+                Outcome = AuditOutcome.Success,
+                Details = forged.ToDetails(),
+            };
+            await InsertLegacyRowAsync(schema, forgedEvent, tailHash);
 
             var report = await KeyedVerifier(schema).VerifyAsync();
             report.Verified.Should().BeFalse();
@@ -332,6 +327,29 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private async Task<string> InsertLegacyRowAsync(string schema, AuditEvent auditEvent, string? previousHash)
+    {
+        var hash = AuditEntryHasher.ComputeEntryHash(
+            previousHash, auditEvent.Timestamp, auditEvent.EventType, auditEvent.Actor, auditEvent.ActorType,
+            auditEvent.ResourceType, auditEvent.ResourceId, auditEvent.Action, auditEvent.Outcome,
+            auditEvent.CorrelationId, auditEvent.RemoteIp, auditEvent.UserAgent, auditEvent.Details);
+        var ts = auditEvent.Timestamp.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        var escapedDetails = auditEvent.Details.Replace("'", "''", StringComparison.Ordinal);
+        var prevSql = previousHash is null ? "NULL" : $"'{previousHash}'";
+        var resourceIdSql = auditEvent.ResourceId is null ? "NULL" : $"'{auditEvent.ResourceId}'";
+        await ExecuteAsync(schema, $$"""
+            INSERT INTO "{{schema}}".audit_log (
+                timestamp, event_type, actor, actor_type, resource_type, resource_id,
+                action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash)
+            VALUES (
+                '{{ts}}', '{{auditEvent.EventType}}', '{{auditEvent.Actor}}', '{{auditEvent.ActorType}}',
+                '{{auditEvent.ResourceType}}', {{resourceIdSql}}, '{{auditEvent.Action}}', '{{auditEvent.Outcome}}',
+                '{{auditEvent.CorrelationId}}', '{{auditEvent.RemoteIp}}', '{{auditEvent.UserAgent}}',
+                '{{escapedDetails}}', {{prevSql}}, '{{hash}}');
+            """);
+        return hash;
     }
 
     [IntegrationTest]

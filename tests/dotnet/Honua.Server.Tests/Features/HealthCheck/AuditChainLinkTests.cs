@@ -338,8 +338,8 @@ public sealed class AuditChainLinkTests
     [Fact]
     public void KeyRotation_PreviousKeyPrefixFollowedByCurrentKey_Verifies()
     {
-        var oldRow = LinkWithKey(1, "auth.failure", previous: null, PreviousKey);
-        var rotatedRow = LinkWithKey(2, "auth.token.issue", previous: oldRow.EntryHash, Key);
+        var oldRow = SignLink(Link(1, "auth.failure", previous: null, keyed: false), PreviousKey);
+        var rotatedRow = SignLink(Link(2, "auth.token.issue", previous: oldRow.EntryHash, keyed: false), Key);
 
         var report = Walk(new AuditChainKeySet(Key, PreviousKey), [], [oldRow, rotatedRow]);
 
@@ -350,9 +350,9 @@ public sealed class AuditChainLinkTests
     [Fact]
     public void KeyRotation_RevertingToPreviousKeyAfterCurrentKey_DoesNotVerify()
     {
-        var oldRow = LinkWithKey(1, "auth.failure", previous: null, PreviousKey);
-        var rotatedRow = LinkWithKey(2, "auth.token.issue", previous: oldRow.EntryHash, Key);
-        var revertedRow = LinkWithKey(3, "auth.failure", previous: rotatedRow.EntryHash, PreviousKey);
+        var oldRow = SignLink(Link(1, "auth.failure", previous: null, keyed: false), PreviousKey);
+        var rotatedRow = SignLink(Link(2, "auth.token.issue", previous: oldRow.EntryHash, keyed: false), Key);
+        var revertedRow = SignLink(Link(3, "auth.failure", previous: rotatedRow.EntryHash, keyed: false), PreviousKey);
 
         var report = Walk(new AuditChainKeySet(Key, PreviousKey), [], [oldRow, rotatedRow, revertedRow]);
 
@@ -401,33 +401,35 @@ public sealed class AuditChainLinkTests
     }
 
     [Theory]
-    [InlineData("Production", true)]
-    [InlineData("Staging", true)]
-    [InlineData("Development", false)]
-    [InlineData("Test", false)]
-    public async Task StartupCheck_MissingKeyWhenKeyedRowsExist_RefusesOutsideDevAndTest(
-        string environmentName,
-        bool shouldRefuse)
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public async Task StartupCheck_MissingKeyWhenKeyedRowsExist_RefusesInNonDevelopmentEnvironments(string environmentName)
+    {
+        var act = () => StartKeyedStartupCheckAsync(environmentName);
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*keyed rows*");
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Test")]
+    public async Task StartupCheck_MissingKeyWhenKeyedRowsExist_AllowsInDevelopmentAndTest(string environmentName)
+    {
+        var act = () => StartKeyedStartupCheckAsync(environmentName);
+        await act.Should().NotThrowAsync();
+    }
+
+    private static async Task StartKeyedStartupCheckAsync(string environmentName)
     {
         var probe = Substitute.For<IAuditChainKeyStateProbe>();
         probe.HasKeyedRowsAsync(Arg.Any<CancellationToken>()).Returns(true);
         var env = Substitute.For<IHostEnvironment>();
         env.EnvironmentName.Returns(environmentName);
-        using var provider = new ServiceCollection().AddScoped(_ => probe).BuildServiceProvider();
-        var check = new AuditChainKeyStartupCheck(
+        await using var provider = new ServiceCollection().AddScoped(_ => probe).BuildServiceProvider();
+        var service = new AuditChainKeyStartupCheck(
             new AuditChainKeySnapshot(null),
             env,
             provider.GetRequiredService<IServiceScopeFactory>());
-
-        var act = () => check.StartAsync(CancellationToken.None);
-        if (shouldRefuse)
-        {
-            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*keyed rows*");
-        }
-        else
-        {
-            await act.Should().NotThrowAsync();
-        }
+        await service.StartAsync(CancellationToken.None);
     }
 
     private static AuditIntegrityReport Walk(ReadOnlyMemory<byte> chainKey, params AuditChainLink[] rows)
@@ -456,17 +458,14 @@ public sealed class AuditChainLinkTests
         return cursor.Complete(keys);
     }
 
-    private static AuditChainLink LinkWithKey(long id, string action, string? previous, byte[] key)
-    {
-        var bare = Link(id, action, previous, keyed: false);
-        return bare with
+    private static AuditChainLink SignLink(AuditChainLink bare, byte[] key)
+        => bare with
         {
             EntryHash = AuditEntryHasher.ComputeEntryMac(
                 key, bare.PreviousHash, bare.Timestamp, bare.EventType, bare.Actor, bare.ActorType,
                 bare.ResourceType, bare.ResourceId, bare.Action, bare.Outcome, bare.CorrelationId,
                 bare.RemoteIp, bare.UserAgent, bare.Details),
         };
-    }
 
     private static AuditChainLink AttestationRow(AuditChainGapAttestation gap, string? previous, bool keyed)
     {

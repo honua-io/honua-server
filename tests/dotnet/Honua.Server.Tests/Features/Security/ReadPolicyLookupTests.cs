@@ -314,11 +314,18 @@ public sealed partial class ReadPolicyLookupTests
         await SeedFieldCrewPoliciesAsync(rlsStore, maskStore);
         await rlsStore.CreatePolicyAsync(new RlsPolicy
         {
-            Role = "*", Service = "alpha", Layer = "parcels", Attribute = "tenant_id", ClaimType = "tenant_id"
+            Role = "*",
+            Service = "alpha",
+            Layer = "parcels",
+            Attribute = "tenant_id",
+            ClaimType = "tenant_id"
         });
         await maskStore.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Role = "*", Service = "alpha", Layer = "parcels", Attribute = "internal_notes"
+            Role = "*",
+            Service = "alpha",
+            Layer = "parcels",
+            Attribute = "internal_notes"
         });
 
         var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = CreateUnmatchedPrincipal(callerKind) } };
@@ -361,11 +368,18 @@ public sealed partial class ReadPolicyLookupTests
         // Global (service='*', layer='*') policy for contractor must not deny unrelated non-admin roles.
         await rlsStore.CreatePolicyAsync(new RlsPolicy
         {
-            Role = "contractor", Service = "*", Layer = "*", Attribute = "region", ClaimType = "region"
+            Role = "contractor",
+            Service = "*",
+            Layer = "*",
+            Attribute = "region",
+            ClaimType = "region"
         });
         await maskStore.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Role = "contractor", Service = "*", Layer = "*", Attribute = "contractor_only_mask"
+            Role = "contractor",
+            Service = "*",
+            Layer = "*",
+            Attribute = "contractor_only_mask"
         });
 
         var options = Options.Create(new RbacOptions { UnrestrictedReadRoles = ["auditor"] });

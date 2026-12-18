@@ -46,9 +46,7 @@ internal sealed class AdminPortalCredentialVerifier(
             return null;
         }
 
-        // Verify managed keys before source-IP lockout refusal so failed attempts from a shared
-        // source IP or proxy cannot lock out legitimate 256-bit API keys; unknown credentials and
-        // the break-glass admin password remain gated by the lockout below.
+        // Verify managed keys before source-IP lockout refusal so shared-IP failures cannot lock them out.
         var storedKey = await TryValidateStoredKeyAsync(password, cancellationToken).ConfigureAwait(false);
         if (storedKey is not null)
         {
@@ -60,16 +58,12 @@ internal sealed class AdminPortalCredentialVerifier(
             return null;
         }
 
-        // Reserved only after the managed-key lookup, so valid keys never contend for a slot.
         using var attempt = gate?.Begin(client, password) ?? AuthenticationAttempt.Untracked();
         if (attempt.RetryAfter is not null)
         {
             return null;
         }
 
-        // A managed key is accepted under any username so existing clients pass through unchanged, and a
-        // store outage returns no principal; only the admin username has a break-glass password. Both
-        // refusals count like a wrong password, so they reveal nothing about it.
         if (!string.Equals(username, AdminUsername, StringComparison.OrdinalIgnoreCase) || !PermitsAdminPasswordFromClient())
         {
             attempt.CountFailure();

@@ -251,7 +251,15 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
             if (PostgresAuditLinkReader.IsKeyedMac(in current, _keys))
             {
                 return BuildUnkeyedAttestation(
-                    start.Anchor, start.First.AuditId, new UnkeyedRunSummary(gapLastId, gapLastHash, gapRows, current));
+                    start.Anchor,
+                    start.First.AuditId,
+                    new UnkeyedRunSummary
+                    {
+                        GapLastId = gapLastId,
+                        GapLastHash = gapLastHash,
+                        GapRows = gapRows,
+                        Resume = current,
+                    });
             }
 
             if (current.EntryHash is null
@@ -335,11 +343,13 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         AuditChainLink Anchor,
         AuditChainLink First);
 
-    private readonly record struct UnkeyedRunSummary(
-        long GapLastId,
-        string GapLastHash,
-        long GapRows,
-        AuditChainLink Resume);
+    private readonly record struct UnkeyedRunSummary
+    {
+        public required long GapLastId { get; init; }
+        public required string GapLastHash { get; init; }
+        public required long GapRows { get; init; }
+        public required AuditChainLink Resume { get; init; }
+    }
 
     private readonly record struct GapShape(AuditChainGapAttestation? Attestation, string? Refusal)
     {

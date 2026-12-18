@@ -144,7 +144,8 @@ public sealed class GeoServicesPathBaseTests : IAsyncLifetime
             response.StatusCode.Should().Be(HttpStatusCode.NotFound, $"'{aliasedPath}' must not alias non-GeoServices endpoints");
         }
 
-        using var aliasedMcp = await _client.PostAsync(prefix + "/mcp", new StringContent("{}", Encoding.UTF8, "application/json"));
+        using var mcpBody = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var aliasedMcp = await _client.PostAsync(prefix + "/mcp", mcpBody);
         aliasedMcp.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 

@@ -210,7 +210,7 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
     }
 
     private bool IsExemptFromUnmatchedFallback(ClaimsPrincipal principal, IReadOnlyList<string> roles)
-        => IsFullAdmin(principal) || ReadPolicyScopeRules.HasUnrestrictedReadRole(roles, _rbacOptions);
+        => IsFullAdmin(principal) || UnrestrictedReadRolePolicy.Matches(roles, _rbacOptions);
 
     private bool IsFullAdmin(ClaimsPrincipal principal)
         => ServiceDataEditorAuthorization.IsFullAdmin(

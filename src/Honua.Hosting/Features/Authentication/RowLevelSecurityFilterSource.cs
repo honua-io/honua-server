@@ -78,24 +78,29 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
         var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         if (principal is null)
         {
-            // Background reads with no caller principal (e.g. tile seeding, scene publishing)
-            // still proceed freely on policy-free layers, but fail closed when the layer carries
-            // RLS policies so restricted rows are never baked into shared artifacts.
+            // Background reads with no caller principal still proceed on policy-free layers,
+            // but fail closed when the layer carries RLS policies.
             return await HasAnyLayerPolicyAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false)
                 ? [BuildFailClosedPredicate()]
                 : [];
         }
 
-        var roles = RbacRoleClaims.Enumerate(
-            principal,
-            _rbacOptions,
-            _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
+        return await ResolvePrincipalPredicatesAsync(
+            new PrincipalPredicateContext(resource, principal, serviceNames),
+            cancellationToken).ConfigureAwait(false);
+    }
 
-        var policies = await CollectPoliciesAsync(roles, serviceNames, layerName, cancellationToken).ConfigureAwait(false);
-        var exempt = IsExemptFromUnmatchedFallback(principal, roles);
+    private async Task<IReadOnlyList<(FilterExpression Expression, SqlFragment Sql)>> ResolvePrincipalPredicatesAsync(
+        PrincipalPredicateContext context,
+        CancellationToken cancellationToken)
+    {
+        var layerName = context.Resource.Metadata.Name;
+        var roles = ResolveRoles(context.Principal);
+        var policies = await CollectPoliciesAsync(roles, context.ServiceNames, layerName, cancellationToken).ConfigureAwait(false);
+        var exempt = IsExemptFromUnmatchedFallback(context.Principal, roles);
         if (policies.Count == 0)
         {
-            return !exempt && await HasAnyLayerPolicyAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false)
+            return !exempt && await HasAnyLayerPolicyAsync(context.ServiceNames, layerName, cancellationToken).ConfigureAwait(false)
                 ? [BuildFailClosedPredicate()]
                 : [];
         }
@@ -103,16 +108,29 @@ internal sealed partial class RowLevelSecurityFilterSource : IRowLevelSecurityFi
         // A role='*' policy must not disable fail-closed enforcement when named-role policies also protect the layer.
         if (!exempt
             && !ReadPolicyScopeRules.HasNamedRoleMatch(policies)
-            && await HasScopedNamedRoleLayerPolicyAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false))
+            && await HasScopedNamedRoleLayerPolicyAsync(context.ServiceNames, layerName, cancellationToken).ConfigureAwait(false))
         {
             return [BuildFailClosedPredicate()];
         }
 
-        return policies.Select(policy => BuildPredicate(policy, principal, resource)).ToArray();
+        return policies.Select(policy => BuildPredicate(policy, context.Principal, context.Resource)).ToArray();
     }
 
+    private List<string> ResolveRoles(ClaimsPrincipal? principal)
+        => principal is null
+            ? []
+            : RbacRoleClaims.Enumerate(
+                principal,
+                _rbacOptions,
+                _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
+
+    private readonly record struct PrincipalPredicateContext(
+        MetadataV2Object Resource,
+        ClaimsPrincipal Principal,
+        IReadOnlyCollection<string> ServiceNames);
+
     private bool IsExemptFromUnmatchedFallback(ClaimsPrincipal principal, IReadOnlyList<string> roles)
-        => IsFullAdmin(principal) || ReadPolicyScopeRules.HasUnrestrictedReadRole(roles, _rbacOptions);
+        => IsFullAdmin(principal) || UnrestrictedReadRolePolicy.Matches(roles, _rbacOptions);
 
     private bool IsFullAdmin(ClaimsPrincipal principal)
         => ServiceDataEditorAuthorization.IsFullAdmin(

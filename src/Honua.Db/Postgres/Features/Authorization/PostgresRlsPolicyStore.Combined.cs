@@ -91,13 +91,13 @@ internal sealed partial class PostgresRlsPolicyStore
             }
         }
 
-        var hasMatchedNamedRowRole = rows.Values.Any(static policy => !IsWildcardRole(policy.Role));
-        var hasAnyRowPolicies = rows.Values.Any(static policy => IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer))
+        var hasMatchedNamedRowRole = ReadPolicyScopeRules.HasNamedRoleMatch(rows.Values);
+        var hasAnyRowPolicies = rows.Values.Any(static policy => ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer))
             || await HasPoliciesForLayerAsync(query.Scopes, query.Layer, cancellationToken).ConfigureAwait(false);
         var hasScopedNamedRoleRowPolicies = hasMatchedNamedRowRole
-            ? rows.Values.Any(static policy => IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer))
+            ? rows.Values.Any(static policy => ReadPolicyScopeRules.IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer))
             : await HasScopedNamedRolePoliciesForLayerAsync(query.Scopes, query.Layer, cancellationToken).ConfigureAwait(false);
-        var hasMatchedNamedFieldRole = fields.Values.Any(static policy => !IsWildcardRole(policy.Role));
+        var hasMatchedNamedFieldRole = ReadPolicyScopeRules.HasNamedRoleMatch(fields.Values);
         var allLayerFields = hasMatchedNamedFieldRole
             ? fields.Values.ToArray()
             : fieldStore is ILayerFieldMaskPolicyLookup fieldLookup
@@ -151,16 +151,22 @@ internal sealed partial class PostgresRlsPolicyStore
         var (fields, allLayerFields) = await ReadFieldPoliciesAsync(reader, roleSet, cancellationToken).ConfigureAwait(false);
         return new EffectiveReadPolicies(rowResult.Matched, fields)
         {
-            HasAnyLayerRowPolicies = rowResult.HasAnyScoped,
-            HasScopedNamedRoleRowPolicies = rowResult.HasScopedNamedRole,
+            HasAnyLayerRowPolicies = rowResult.Presence != LayerRowPolicyPresence.None,
+            HasScopedNamedRoleRowPolicies = rowResult.Presence == LayerRowPolicyPresence.ScopedNamedRole,
             AllLayerFieldPolicies = allLayerFields,
         };
     }
 
+    private enum LayerRowPolicyPresence
+    {
+        None,
+        WildcardOnly,
+        ScopedNamedRole,
+    }
+
     private readonly record struct RowPolicyBatchResult(
         IReadOnlyList<RlsPolicy> Matched,
-        bool HasAnyScoped,
-        bool HasScopedNamedRole);
+        LayerRowPolicyPresence Presence);
 
     private static async Task<RowPolicyBatchResult> ReadRowPoliciesAsync(
         NpgsqlDataReader reader,
@@ -169,40 +175,16 @@ internal sealed partial class PostgresRlsPolicyStore
     {
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            return new RowPolicyBatchResult([], false, false);
+            return new RowPolicyBatchResult([], LayerRowPolicyPresence.None);
         }
 
         var matched = new List<RlsPolicy>();
         var rowIds = new HashSet<Guid>();
-        var hasAnyScoped = false;
-        var hasScopedNamedRole = false;
+        var presence = LayerRowPolicyPresence.None;
         do
         {
-            var policy = new RlsPolicy
-            {
-                PolicyId = reader.GetGuid(0),
-                Role = reader.GetString(1),
-                Service = reader.GetString(2),
-                Layer = reader.GetString(3),
-                Attribute = reader.GetString(4),
-                ClaimType = reader.GetString(5),
-                Comparison = (RlsComparison)reader.GetInt16(6),
-                Description = reader.IsDBNull(7) ? null : reader.GetString(7),
-                CreatedAt = reader.GetFieldValue<DateTimeOffset>(8),
-                UpdatedAt = reader.GetFieldValue<DateTimeOffset>(9),
-                FilterExpression = reader.IsDBNull(10) ? null : reader.GetString(10),
-                AreaGeometry = reader.IsDBNull(11) ? null : reader.GetString(11),
-            };
-            if (IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer))
-            {
-                hasAnyScoped = true;
-            }
-
-            if (IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer))
-            {
-                hasScopedNamedRole = true;
-            }
-
+            var policy = ReadSingleRowPolicy(reader);
+            presence = MergePresence(presence, policy);
             if (IsMatchingRole(policy.Role, roleSet) && rowIds.Add(policy.PolicyId))
             {
                 matched.Add(policy);
@@ -210,21 +192,41 @@ internal sealed partial class PostgresRlsPolicyStore
         }
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
 
-        return new RowPolicyBatchResult(matched, hasAnyScoped, hasScopedNamedRole);
+        return new RowPolicyBatchResult(matched, presence);
     }
 
-    private static bool IsWildcardRole(string role)
-        => string.Equals(role.Trim(), "*", StringComparison.Ordinal);
+    private static RlsPolicy ReadSingleRowPolicy(NpgsqlDataReader reader) => new()
+    {
+        PolicyId = reader.GetGuid(0),
+        Role = reader.GetString(1),
+        Service = reader.GetString(2),
+        Layer = reader.GetString(3),
+        Attribute = reader.GetString(4),
+        ClaimType = reader.GetString(5),
+        Comparison = (RlsComparison)reader.GetInt16(6),
+        Description = reader.IsDBNull(7) ? null : reader.GetString(7),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(8),
+        UpdatedAt = reader.GetFieldValue<DateTimeOffset>(9),
+        FilterExpression = reader.IsDBNull(10) ? null : reader.GetString(10),
+        AreaGeometry = reader.IsDBNull(11) ? null : reader.GetString(11),
+    };
 
-    private static bool IsGlobalWildcardScope(string service, string layer)
-        => string.Equals(service.Trim(), "*", StringComparison.Ordinal)
-           && string.Equals(layer.Trim(), "*", StringComparison.Ordinal);
+    private static LayerRowPolicyPresence MergePresence(LayerRowPolicyPresence current, RlsPolicy policy)
+    {
+        if (current == LayerRowPolicyPresence.ScopedNamedRole)
+        {
+            return current;
+        }
 
-    private static bool IsScopedLayerPolicy(string role, string service, string layer)
-        => IsWildcardRole(role) || !IsGlobalWildcardScope(service, layer);
+        if (ReadPolicyScopeRules.IsScopedNamedRolePolicy(policy.Role, policy.Service, policy.Layer))
+        {
+            return LayerRowPolicyPresence.ScopedNamedRole;
+        }
 
-    private static bool IsScopedNamedRolePolicy(string role, string service, string layer)
-        => !IsWildcardRole(role) && !IsGlobalWildcardScope(service, layer);
+        return ReadPolicyScopeRules.IsScopedLayerPolicy(policy.Role, policy.Service, policy.Layer)
+            ? LayerRowPolicyPresence.WildcardOnly
+            : current;
+    }
 
     private static async Task<(IReadOnlyList<FieldMaskPolicy> Matched, IReadOnlyList<FieldMaskPolicy> All)> ReadFieldPoliciesAsync(
         NpgsqlDataReader reader,

@@ -135,6 +135,7 @@ public sealed class ProgramMiddlewareOrderTests
         (await client.GetAsync("/api//v1/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
         (await client.GetAsync("//metrics")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
         (await client.GetAsync("/api/v1.0/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        (await client.GetAsync("/api/v01/admin/version")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
         (await client.GetAsync("/api/v1.0/console/session")).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
     }
 

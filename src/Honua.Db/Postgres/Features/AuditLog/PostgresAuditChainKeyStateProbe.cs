@@ -10,19 +10,25 @@ namespace Honua.Db.Postgres.Features.AuditLog;
 
 internal sealed class PostgresAuditChainKeyStateProbe : IAuditChainKeyStateProbe
 {
-    private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
+    private readonly IAdoNetDatabaseConnectionProvider? _connectionProvider;
     private readonly string _table;
 
     public PostgresAuditChainKeyStateProbe(
-        IAdoNetDatabaseConnectionProvider connectionProvider,
+        IAdoNetDatabaseConnectionProvider? connectionProvider,
         string? schemaName = null)
     {
-        _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
+        _connectionProvider = connectionProvider;
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
     }
 
     public async Task<bool> HasKeyedRowsAsync(CancellationToken cancellationToken = default)
     {
+        if (_connectionProvider is null)
+        {
+            // No database wired in this host (mirrors AddHonuaAuditLog's NullAuditLog fallback).
+            return false;
+        }
+
         var sql = $"""
             SELECT {PostgresAuditLinkReader.LinkSelectColumns}
             FROM {_table}

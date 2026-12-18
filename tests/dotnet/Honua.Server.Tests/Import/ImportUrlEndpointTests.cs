@@ -179,10 +179,12 @@ public sealed class ImportUrlEndpointTests : IAsyncLifetime
             }
             """;
 
-        using var rejected = await _client.PostAsync(path, new StringContent(payload, Encoding.UTF8, mediaType));
+        using var rejectedContent = new StringContent(payload, Encoding.UTF8, mediaType);
+        using var rejected = await _client.PostAsync(path, rejectedContent);
         rejected.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
 
-        using var accepted = await _client.PostAsync(path, JsonContent(payload));
+        using var acceptedContent = JsonContent(payload);
+        using var accepted = await _client.PostAsync(path, acceptedContent);
         accepted.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 

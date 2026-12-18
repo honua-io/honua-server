@@ -140,6 +140,21 @@ public sealed class ProposalTenantOwnershipTests
         };
         var store = Substitute.For<IOperationProposalStore>();
         store.GetAsync(proposal.ProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
+        await using var provider = BuildViewerProposalServices(store);
+        var viewer = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "viewer-user"), new Claim(ClaimTypes.Role, "viewer")],
+            AuthenticationExtensions.ApiKeyScheme));
+        var context = new DefaultHttpContext { User = viewer, RequestServices = provider };
+        var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
+
+        await Assert.ThrowsAsync<GeoprocessingNotFoundException>(() => resource.ReadAsync(
+            context, "honua://proposals/proposal-other", CancellationToken.None));
+        await Assert.ThrowsAsync<GeoprocessingNotFoundException>(() => resource.ReadAsync(
+            context, "honua://proposals/proposal-missing", CancellationToken.None));
+    }
+
+    private static ServiceProvider BuildViewerProposalServices(IOperationProposalStore store)
+    {
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns("tenant-a");
         var configuration = new ConfigurationBuilder().Build();
@@ -152,19 +167,7 @@ public sealed class ProposalTenantOwnershipTests
         services.AddSingleton(tenant);
         services.AddSingleton(Options.Create(new TenantContextOptions()));
         services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
-        await using var provider = services.BuildServiceProvider();
-
-        var viewer = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, "viewer-user"), new Claim(ClaimTypes.Role, "viewer")],
-            AuthenticationExtensions.ApiKeyScheme));
-        var context = new DefaultHttpContext { User = viewer, RequestServices = provider };
-        var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
-
-        // Both an existing non-owned proposal and a nonexistent proposal must produce the same 404 outcome.
-        await Assert.ThrowsAsync<GeoprocessingNotFoundException>(() => resource.ReadAsync(
-            context, "honua://proposals/proposal-other", CancellationToken.None));
-        await Assert.ThrowsAsync<GeoprocessingNotFoundException>(() => resource.ReadAsync(
-            context, "honua://proposals/proposal-missing", CancellationToken.None));
+        return services.BuildServiceProvider();
     }
 
     internal static OperationProposalEvidence Evidence(string tenantId) => new()

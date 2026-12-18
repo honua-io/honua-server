@@ -40,19 +40,10 @@ internal sealed partial class RowLevelSecurityFilterSource
         }
 
         var principal = ResolvePrincipal();
-        var roles = principal is null
-            ? (IReadOnlyList<string>)[]
-            : RbacRoleClaims.Enumerate(
-                principal,
-                _rbacOptions,
-                _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
+        var roles = ResolveRoles(principal);
         var services = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         var policies = await ((ICombinedReadPolicyStore)_policyStore).GetEffectiveReadPoliciesAsync(
-            ((FieldMaskSource)fieldSource).PolicyStore,
-            roles,
-            services,
-            layer,
-            cancellationToken).ConfigureAwait(false);
+            ((FieldMaskSource)fieldSource).PolicyStore, roles, services, layer, cancellationToken).ConfigureAwait(false);
         var fallbackMode = principal is not null && IsExemptFromUnmatchedFallback(principal, roles)
             ? UnmatchedPolicyFallback.AdminBypass
             : UnmatchedPolicyFallback.FailClosed;

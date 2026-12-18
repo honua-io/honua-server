@@ -32,8 +32,10 @@ internal sealed class LayerPolicyQuery<TPolicy>
 internal sealed record LayerPolicyScope(
     string Table,
     IReadOnlyCollection<string> Services,
-    string Layer,
-    string RoleScopeFilter = "NOT (service = '*' AND layer = '*' AND role <> '*')");
+    string Layer)
+{
+    public string RoleScopeFilter { get; init; } = "NOT (service = '*' AND layer = '*' AND role <> '*')";
+}
 
 internal static class PostgresPolicyStoreHelpers
 {

@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Server.Features.Admin.Services;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -112,7 +113,7 @@ public sealed class InMemoryRoleStoreTests
             .WithMessage("*already exists*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task BuiltInViewerRole_MatchesPostgresQueryAndMetadataGrants()
     {
         var store = new InMemoryRoleStore();

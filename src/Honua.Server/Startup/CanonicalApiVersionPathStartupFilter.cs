@@ -43,11 +43,11 @@ internal sealed class CanonicalApiVersionPathStartupFilter : IStartupFilter
         var segmentStart = "/api/v".Length;
         var slashIndex = path.IndexOf('/', segmentStart);
         var segment = slashIndex < 0 ? path.AsSpan(segmentStart) : path.AsSpan(segmentStart, slashIndex - segmentStart);
-        if (segment.Length < 3 || !char.IsAsciiDigit(segment[0]))
+        if (segment.Length < 2 || !char.IsAsciiDigit(segment[0]))
         {
             return false;
         }
 
-        return segment.Contains('.');
+        return segment.Contains('.') || segment[0] == '0';
     }
 }
