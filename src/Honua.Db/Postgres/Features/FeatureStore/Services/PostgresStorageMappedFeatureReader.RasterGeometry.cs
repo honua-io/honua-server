@@ -267,18 +267,40 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
 
     private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
     {
+        var column = $"{_geometryColumn}::geometry";
+        var direct = IsOrdinaryRasterPoint(column);
         if (!CanReadNativeRasterPoints(query))
         {
-            return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+            if (!CanReadMercatorGridPoints(query))
+            {
+                return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+            }
+
+            // Keep the original transformed viewport predicate. Verify source ordinates
+            // independently before bypassing the clamp. CASE keeps ST_X/Y off non-points.
+            var latitude = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+            direct = $"CASE WHEN {direct} THEN ST_X({column}) BETWEEN -180 AND 180 " +
+                     $"AND ST_Y({column}) BETWEEN -{latitude} AND {latitude} END";
         }
 
         // Preserve the normal encoded geometry for mixed rows. Only XY points in the exact
         // viewport can bypass WKB serialization and be sent as a native pair of doubles.
-        var column = $"{_geometryColumn}::geometry";
-        var direct = IsOrdinaryRasterPoint(column);
         return $"CASE WHEN {direct} THEN NULL ELSE {geometrySelect} END AS geometry, " +
                $"CASE WHEN {direct} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point";
     }
+
+    private bool CanReadMercatorGridPoints(FeatureQuery query) =>
+        !query.ExcludeGeometry && _geometryColumn is not null && _storageSrid == 4326 &&
+        (query.OutputSrid ?? _advertisedSrid) == 3857 && query.OutputDatumTransformation is null &&
+        query.SpatialFilter is
+        {
+            EnvelopeMinX: >= -SpatialConstants.WebMercatorExtent,
+            EnvelopeMaxX: <= SpatialConstants.WebMercatorExtent,
+            EnvelopeMinY: >= -SpatialConstants.WebMercatorExtent,
+            EnvelopeMaxY: <= SpatialConstants.WebMercatorExtent
+        } filter &&
+        filter.EnvelopeMinX < filter.EnvelopeMaxX && filter.EnvelopeMinY < filter.EnvelopeMaxY &&
+        IsPointEnvelope(query, filter, 3857);
 
     private bool CanReadGeographicPoints(FeatureQuery query, double maxLatitude) =>
         query.OutputDatumTransformation is null &&
