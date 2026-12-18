@@ -163,6 +163,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         return TryAcquireCoreAsync((operation, 0), CurrentOptions, cancellationToken);
     }
 
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The returned decision owns the wait lease. The caller disposes it when the renderer wait ends.")]
     internal HeavyWorkAdmissionDecision TryReserveWait(string operation)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operation);

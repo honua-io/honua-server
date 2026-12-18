@@ -400,7 +400,7 @@ Each replica shares the following limits across rendering and raster decoding op
 | --- | --- | --- |
 | `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
 | `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
-| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows one waiter per active slot. This limit includes tiles waiting for a renderer. |
+| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows one waiter per active slot. Tiles with a zero heavy-work timeout count while waiting for a renderer. Tiles already holding a heavy-work slot count as active. |
 | `Limits__HeavyWork__AcquireTimeoutMs` | `250` for WMS GetMap, `0` elsewhere | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity, including WMS GetMap. |
 | `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
 | `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
