@@ -19,6 +19,9 @@ internal sealed class GeoServicesPathBaseStartupFilter : IStartupFilter
         new("/tokens"),
         new("/services"),
         new("/admin/services"),
+        new("/ogc"),
+        new("/wfs"),
+        new(WebAdaptorPrefix + "uris.xml"),
     ];
 
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
