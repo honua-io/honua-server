@@ -811,6 +811,26 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         return Math.Min(Math.Max(index, 0), maxIndex);
     }
 
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void BuildSpatialJoinQuery_DWithinWithNonFiniteDistance_ThrowsArgumentException(double distanceMeters)
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var joinQuery = new SpatialJoinQuery
+        {
+            JoinLayerId = 2,
+            Predicate = SpatialJoinPredicate.DWithin,
+            DistanceMeters = distanceMeters,
+            MaxInputFeatures = 10
+        };
+
+        var act = () => queryBuilder.BuildSpatialJoinQuery(targetLayerId: 1, new FeatureQuery(), joinQuery);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
     private static FeatureQueryBuilder CreateQueryBuilder()
     {
         var poolProvider = new DefaultObjectPoolProvider();
