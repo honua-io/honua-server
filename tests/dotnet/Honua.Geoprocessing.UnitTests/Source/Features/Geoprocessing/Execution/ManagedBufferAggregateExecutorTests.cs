@@ -366,4 +366,79 @@ public sealed class ManagedBufferAggregateExecutorTests : ManagedExecutorTestBas
 
         status.Should().Be(ExecutionJobStatus.Failed);
     }
+
+    [UnitTest]
+    public async Task Dissolve_GroupByFieldsContainingCount_DoesNotThrowAndPreservesCount()
+    {
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("COUNT", 10)),
+            Feature(PointIn(WebMercator, 0.5, 0), ("COUNT", 10)),
+            Feature(PointIn(WebMercator, 100, 100), ("COUNT", 20)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", input),
+            ("distance", "1"),
+            ("unit", "meters"),
+            ("dissolve", "true"),
+            ("groupByFields", "COUNT"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().HaveCount(2);
+        features.Select(f => Convert.ToInt64(f.Attributes.GetOptionalValue(ManagedBufferAggregateExecutor.CountAttribute), CultureInfo.InvariantCulture))
+            .Should().BeEquivalentTo(new[] { 2L, 1L });
+    }
+
+    [UnitTest]
+    public async Task Dissolve_DuplicateGroupByFields_DoesNotThrow()
+    {
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("kind", "A")),
+            Feature(PointIn(WebMercator, 0.5, 0), ("kind", "A")));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", input),
+            ("distance", "1"),
+            ("unit", "meters"),
+            ("dissolve", "true"),
+            ("groupByFields", "kind,kind"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Subject;
+        feature.Attributes.GetOptionalValue("kind").Should().Be("A");
+        Convert.ToInt64(feature.Attributes.GetOptionalValue(ManagedBufferAggregateExecutor.CountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(2L);
+    }
+
+    [UnitTest]
+    public async Task Dissolve_GroupByFieldsWithSeparatorAndNullSentinel_KeepsDistinctGroupsSeparate()
+    {
+        var executor = new ManagedBufferAggregateExecutor(Options());
+        var input = InCrs(
+            WebMercator,
+            Feature(PointIn(WebMercator, 0, 0), ("a", "x\u001fy"), ("b", "z")),
+            Feature(PointIn(WebMercator, 50, 50), ("a", "x"), ("b", "y\u001fz")),
+            Feature(PointIn(WebMercator, 100, 100), ("a", "\u0000"), ("b", "n")),
+            Feature(PointIn(WebMercator, 150, 150), ("a", null!), ("b", "n")));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedBufferAggregateExecutor.HandledProcessId,
+            ("input", input),
+            ("distance", "1"),
+            ("unit", "meters"),
+            ("dissolve", "true"),
+            ("groupByFields", "a,b"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().HaveCount(4, "neither the field separator nor a literal null sentinel may collapse distinct groups");
+    }
 }

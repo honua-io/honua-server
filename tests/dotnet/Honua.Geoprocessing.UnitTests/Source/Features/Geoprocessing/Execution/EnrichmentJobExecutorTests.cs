@@ -249,6 +249,32 @@ public sealed class EnrichmentJobExecutorTests
     }
 
     [UnitTest]
+    public async Task Enrich_WithinDistanceWithUnknownSridInlineSource_EvaluatesThresholdInMetres()
+    {
+        // A staged collection carrying state="unknown" has geometry SRID 0 after parsing.
+        // The dataset layer is pinned to EPSG:4326, so a 400 m within-distance threshold must
+        // evaluate in geodesic metres rather than falling back to 400 planar degrees.
+        var services = DefaultServices(
+            dataset: Dataset(),
+            datasetFeatures: [PointFeature(500.0 / MetersPerDegreeAtEquator, 0, ("name", "500 m east"))]);
+
+        var unknownSridJson =
+            """{"type":"FeatureCollection","honua:spatialReference":{"schemaVersion":"honua.feature-crs/v1","state":"unknown"},"features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"id":1}}]}""";
+        var inline = DataUriPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(unknownSridJson));
+
+        var (status, uri) = await RunAsync(
+            services,
+            ("datasetId", DatasetId),
+            ("input", inline),
+            ("method", "within-distance"),
+            ("distance", "400"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        Convert.ToInt64(ReadFeatures(uri!).Single().Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute), CultureInfo.InvariantCulture)
+            .Should().Be(0L, "a 500 m neighbour is outside a 400 m threshold");
+    }
+
+    [UnitTest]
     public async Task Enrich_NormalizesBothLayersToOneCrs()
     {
         // Without a common output CRS a 4326 source joined to a 3857 dataset
