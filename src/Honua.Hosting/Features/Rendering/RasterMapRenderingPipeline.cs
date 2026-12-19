@@ -703,58 +703,6 @@ internal static partial class RasterMapRenderingPipeline
         };
     }
 
-    private static bool TryCreateRasterPointFastPathQuery(
-        MetadataV2GeometryType geometryType,
-        RasterStylePlan stylePlan,
-        FeatureQuery featureQuery,
-        SkiaMapRenderer.RenderExtent renderExtent,
-        int imageWidth,
-        int imageHeight,
-        out FeatureQuery pointQuery,
-        out ResolvedCircleStyle circleStyle)
-    {
-        pointQuery = default;
-        circleStyle = default!;
-
-        if (geometryType != MetadataV2GeometryType.Point ||
-            stylePlan.SimpleCircleStyle is null ||
-            !featureQuery.ExcludeAttributes ||
-            imageWidth <= 0 ||
-            imageHeight <= 0 ||
-            CoordinateTransformer.GetEffectiveWidth(renderExtent) <= 0 ||
-            renderExtent.Height <= 0)
-        {
-            return false;
-        }
-
-        circleStyle = stylePlan.SimpleCircleStyle;
-        var generalizationPixels = Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, circleStyle.Radius);
-        var cellWidth = CoordinateTransformer.GetEffectiveWidth(renderExtent) / imageWidth * generalizationPixels;
-        var cellHeight = renderExtent.Height / imageHeight * generalizationPixels;
-        if (cellWidth <= 0 || cellHeight <= 0)
-        {
-            return false;
-        }
-
-        var spatialFilter = featureQuery.SpatialFilter is { SpatialRelationship: SpatialRelationship.Intersects } currentSpatialFilter
-            ? currentSpatialFilter with { SpatialRelationship = SpatialRelationship.EnvelopeIntersects }
-            : featureQuery.SpatialFilter;
-
-        pointQuery = featureQuery with
-        {
-            SpatialFilter = spatialFilter,
-            RasterPointGrid = new RasterPointGrid
-            {
-                OriginX = renderExtent.MinX,
-                OriginY = renderExtent.MaxY,
-                CellWidth = cellWidth,
-                CellHeight = cellHeight
-            }
-        };
-
-        return true;
-    }
-
     internal static async IAsyncEnumerable<ImmutableArray<Feature>> QueryAllRasterFeaturePagesAsync(
         IFeatureReader featureReader,
         int layerId,
@@ -825,63 +773,6 @@ internal static partial class RasterMapRenderingPipeline
         {
             Attributes = feature.Attributes.RemoveRange(feature.Attributes.Keys.Where(masks.Contains))
         }).ToImmutableArray();
-    }
-
-    private static void RenderProjectedCirclePoints(
-        SKCanvas canvas,
-        ImmutableArray<ProjectedPoint> points,
-        Func<double, double, SKPoint> transform,
-        ResolvedCircleStyle circleStyle)
-    {
-        if (points.IsDefaultOrEmpty || circleStyle.Radius <= 0)
-        {
-            return;
-        }
-
-        var projectedPoints = new SKPoint[points.Length];
-
-        for (var i = 0; i < points.Length; i++)
-        {
-            projectedPoints[i] = transform(points[i].X, points[i].Y);
-        }
-
-        if (points.Length >= SkiaFeatureDrawing.PointGeneralizationThreshold)
-        {
-            if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-            {
-                using var strokePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                    circleStyle.StrokeColor.Value,
-                    Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
-                SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, strokePaint);
-            }
-
-            using var circlePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                circleStyle.FillColor,
-                Math.Max(1f, circleStyle.Radius * 2f));
-            SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, circlePaint);
-
-            return;
-        }
-
-        using var fillPaint = new SKPaint
-        {
-            Style = SKPaintStyle.Fill,
-            Color = circleStyle.FillColor,
-            IsAntialias = true
-        };
-        SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, points.Length, circleStyle.Radius, fillPaint);
-
-        if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-        {
-            using var strokePaint = new SKPaint
-            {
-                Style = SKPaintStyle.Stroke,
-                Color = circleStyle.StrokeColor.Value,
-                StrokeWidth = circleStyle.StrokeWidth,
-                IsAntialias = true
-            };
-            SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, points.Length, circleStyle.Radius, strokePaint);
-        }
     }
 
     internal static async Task<RenderZoom> DeriveRenderZoomAsync(

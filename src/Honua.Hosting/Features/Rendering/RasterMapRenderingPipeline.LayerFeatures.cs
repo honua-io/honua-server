@@ -61,13 +61,9 @@ internal static partial class RasterMapRenderingPipeline
     internal static async Task<int> DrawAllLayerFeaturesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
     {
         var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
-        if (draw.DrawsInDevicePixels && visible)
+        if (draw.DrawsInDevicePixels && visible && ResolvePointPages(draw) is { } pages)
         {
-            var pointCount = await TryRenderPointPagesAsync(draw, cancellationToken).ConfigureAwait(false);
-            if (pointCount >= 0)
-            {
-                return pointCount;
-            }
+            return await DrawPointPagesAsync(draw, pages, cancellationToken).ConfigureAwait(false);
         }
 
         var source = new LayerFeatureSource { Reader = draw.Reader, LayerId = draw.LayerId, Query = draw.Query };
@@ -98,75 +94,6 @@ internal static partial class RasterMapRenderingPipeline
 
         draw.Trace.Record(RasterRenderTrace.Read, started);
         return featureCount;
-    }
-
-    private static async Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
-    {
-        if (draw.Reader is not IRasterPointReader reader ||
-            !TryCreateRasterPointFastPathQuery(
-                draw.GeometryType, draw.StylePlan, draw.Query, draw.Extent, draw.ImageWidth, draw.ImageHeight,
-                out var query, out var style))
-        {
-            return -1;
-        }
-
-        var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
-        var offset = query.Offset ?? 0;
-        Task<ImmutableArray<ProjectedPoint>> ReadAsync(CancellationToken token) =>
-            reader.QueryProjectedPointsAsync(draw.LayerId, query with { Limit = pageSize, Offset = offset }, token);
-
-        var started = draw.Trace.Start();
-        var points = await ReadAsync(cancellationToken).ConfigureAwait(false);
-        draw.Trace.Record(RasterRenderTrace.Read, started);
-        if (points.IsDefaultOrEmpty)
-        {
-            return 0;
-        }
-
-        // Only independent, explicitly ordered pages can overlap. A streaming batch owns a
-        // reusable buffer, and stays on its separate serial path.
-        using var buffer = points.Length == pageSize && query.OrderBy is { IsDefaultOrEmpty: false }
-            ? draw.RenderLease?.TryReservePointPage(pageSize) : null;
-        using var abort = buffer is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var total = 0;
-        while (!points.IsDefaultOrEmpty)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var full = points.Length == pageSize;
-            total += points.Length;
-            if (full)
-            {
-                offset = checked(offset + points.Length);
-            }
-
-            var next = full && abort is not null ? ReadAsync(abort.Token) : null;
-            try
-            {
-                started = draw.Trace.Start();
-                RenderProjectedCirclePoints(draw.Canvas, points, draw.Transform, style);
-                draw.Trace.Record(RasterRenderTrace.Draw, started);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            catch when (next is not null)
-            {
-                // Let the provider finish returning its connection, even if cancellation also faults.
-                await abort!.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                throw;
-            }
-
-            if (!full)
-            {
-                break;
-            }
-
-            points = default;
-            started = draw.Trace.Start();
-            points = await (next ?? ReadAsync(cancellationToken)).ConfigureAwait(false);
-            draw.Trace.Record(RasterRenderTrace.Read, started);
-        }
-
-        return total;
     }
 
     // Only default and constant symbols can forgo the synthesized object ID attributes.

@@ -1,0 +1,172 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using SkiaSharp;
+
+namespace Honua.Infrastructure.Rendering;
+
+internal static partial class RasterMapRenderingPipeline
+{
+    private readonly record struct PointPageSource(IRasterPointReader Reader, RasterPointGrid Grid, ResolvedCircleStyle Style);
+
+    private static PointPageSource? ResolvePointPages(RasterLayerDraw draw)
+    {
+        if (draw.Reader is not IRasterPointReader reader ||
+            draw.GeometryType != MetadataV2GeometryType.Point ||
+            draw.StylePlan.SimpleCircleStyle is not { } style ||
+            !draw.Query.ExcludeAttributes ||
+            draw.ImageWidth <= 0 || draw.ImageHeight <= 0)
+        {
+            return null;
+        }
+
+        var width = CoordinateTransformer.GetEffectiveWidth(draw.Extent);
+        var pixels = Math.Max(SkiaFeatureDrawing.PointGeneralizationPixels, style.Radius);
+        var grid = new RasterPointGrid
+        {
+            OriginX = draw.Extent.MinX,
+            OriginY = draw.Extent.MaxY,
+            CellWidth = width / draw.ImageWidth * pixels,
+            CellHeight = draw.Extent.Height / draw.ImageHeight * pixels
+        };
+        return width <= 0 || draw.Extent.Height <= 0 || grid.CellWidth <= 0 || grid.CellHeight <= 0
+            ? null : new PointPageSource(reader, grid, style);
+    }
+
+    private static async Task<int> DrawPointPagesAsync(
+        RasterLayerDraw draw,
+        PointPageSource source,
+        CancellationToken cancellationToken)
+    {
+        var query = draw.Query with
+        {
+            RasterPointGrid = source.Grid,
+            SpatialFilter = draw.Query.SpatialFilter is { SpatialRelationship: SpatialRelationship.Intersects } filter
+                ? filter with { SpatialRelationship = SpatialRelationship.EnvelopeIntersects }
+                : draw.Query.SpatialFilter
+        };
+        var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
+        var offset = query.Offset ?? 0;
+        Task<ImmutableArray<ProjectedPoint>> ReadAsync(CancellationToken token) =>
+            source.Reader.QueryProjectedPointsAsync(draw.LayerId, query with { Limit = pageSize, Offset = offset }, token);
+
+        var started = draw.Trace.Start();
+        var points = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        draw.Trace.Record(RasterRenderTrace.Read, started);
+        if (points.IsDefaultOrEmpty)
+        {
+            return 0;
+        }
+
+        // Only independent, explicitly ordered pages can overlap. A streaming batch owns a
+        // reusable buffer, and stays on its separate serial path.
+        using var buffer = points.Length == pageSize && query.OrderBy is { IsDefaultOrEmpty: false }
+            ? draw.RenderLease?.TryReservePointPage(pageSize) : null;
+        using var abort = buffer is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var total = 0;
+        while (!points.IsDefaultOrEmpty)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var full = points.Length == pageSize;
+            total += points.Length;
+            if (full)
+            {
+                offset = checked(offset + points.Length);
+            }
+
+            var next = full && abort is not null ? ReadAsync(abort.Token) : null;
+            try
+            {
+                RenderProjectedCirclePoints(draw, points, source.Style);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch when (next is not null)
+            {
+                // Let the provider finish returning its connection, even if cancellation also faults.
+                await abort!.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw;
+            }
+
+            if (!full)
+            {
+                break;
+            }
+
+            points = default;
+            started = draw.Trace.Start();
+            points = await (next ?? ReadAsync(cancellationToken)).ConfigureAwait(false);
+            draw.Trace.Record(RasterRenderTrace.Read, started);
+        }
+
+        return total;
+    }
+
+    private static void RenderProjectedCirclePoints(
+        RasterLayerDraw draw,
+        ImmutableArray<ProjectedPoint> points,
+        ResolvedCircleStyle circleStyle)
+    {
+        if (points.IsDefaultOrEmpty || circleStyle.Radius <= 0)
+        {
+            return;
+        }
+
+        var started = draw.Trace.Start();
+        var projectedPoints = new SKPoint[points.Length];
+
+        for (var i = 0; i < points.Length; i++)
+        {
+            projectedPoints[i] = draw.Transform(points[i].X, points[i].Y);
+        }
+
+        started = draw.Trace.Record(RasterRenderTrace.Prepare, started);
+        DrawProjectedCircles(draw.Canvas, projectedPoints, circleStyle);
+        draw.Trace.Record(RasterRenderTrace.Draw, started);
+    }
+
+    private static void DrawProjectedCircles(SKCanvas canvas, SKPoint[] projectedPoints, ResolvedCircleStyle circleStyle)
+    {
+        if (projectedPoints.Length >= SkiaFeatureDrawing.PointGeneralizationThreshold)
+        {
+            if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
+            {
+                using var strokePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
+                    circleStyle.StrokeColor.Value,
+                    Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
+                SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, projectedPoints.Length, strokePaint);
+            }
+
+            using var circlePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
+                circleStyle.FillColor,
+                Math.Max(1f, circleStyle.Radius * 2f));
+            SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, projectedPoints.Length, circlePaint);
+
+            return;
+        }
+
+        using var fillPaint = new SKPaint
+        {
+            Style = SKPaintStyle.Fill,
+            Color = circleStyle.FillColor,
+            IsAntialias = true
+        };
+        SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, projectedPoints.Length, circleStyle.Radius, fillPaint);
+
+        if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
+        {
+            using var strokePaint = new SKPaint
+            {
+                Style = SKPaintStyle.Stroke,
+                Color = circleStyle.StrokeColor.Value,
+                StrokeWidth = circleStyle.StrokeWidth,
+                IsAntialias = true
+            };
+            SkiaFeatureDrawing.DrawCircleLoop(canvas, projectedPoints, projectedPoints.Length, circleStyle.Radius, strokePaint);
+        }
+    }
+}

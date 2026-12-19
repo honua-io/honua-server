@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -21,6 +22,37 @@ public sealed class RasterPointReadAheadTests
     private const int SpareBytes = 128 * 1024;
     private static readonly ImmutableArray<ProjectedPoint> Full = Enumerable.Range(0, PageSize)
         .Select(i => new ProjectedPoint(2 + i % 90, 5 + i / 90)).ToImmutableArray();
+
+    [UnitTest]
+    public async Task DrawAllLayerFeaturesAsync_RecordedPointPage_SeparatesProjectionFromDrawing()
+    {
+        using var span = new Activity("map")
+        {
+            ActivityTraceFlags = ActivityTraceFlags.Recorded,
+            IsAllDataRequested = true
+        };
+        using var bitmap = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var reader = Reader((_, _) => Task.FromResult(ImmutableArray.Create(new ProjectedPoint(20, 80))));
+        var draw = CreateDraw(reader, canvas, null) with
+        {
+            Trace = new RasterRenderTrace(span),
+            Transform = (x, y) =>
+            {
+                span.GetTagItem(RasterRenderTrace.Read).Should().BeOfType<double>();
+                span.GetTagItem("honua.render.prepare_ms").Should().BeNull();
+                span.GetTagItem(RasterRenderTrace.Draw).Should().BeNull();
+                return new SKPoint((float)x, 100 - (float)y);
+            }
+        };
+
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+
+        count.Should().Be(1);
+        span.GetTagItem("honua.render.prepare_ms").Should().BeOfType<double>();
+        span.GetTagItem(RasterRenderTrace.Draw).Should().BeOfType<double>();
+        span.TagObjects.Should().HaveCount(3);
+    }
 
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_FullPages_StartsOneReadAheadAndDrawsInOrder()

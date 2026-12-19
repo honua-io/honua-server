@@ -13,6 +13,7 @@ internal readonly struct RasterRenderTrace(Activity? activity)
     internal const string RendererWait = "honua.render.renderer_wait_ms";
     internal const string Style = "honua.render.style_ms";
     internal const string Read = "honua.render.read_ms";
+    internal const string Prepare = "honua.render.prepare_ms";
     internal const string Draw = "honua.render.draw_ms";
     internal const string Encode = "honua.render.encode_ms";
 
