@@ -222,12 +222,7 @@ public sealed class AuditFixGeoServicesBatch2Tests
     [UnitTest]
     public async Task VersionManagementServer_HandleResolveConflicts_CatchesVersionLockedAs409_GADV03()
     {
-        var svc = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "edit-svc" },
-            Protocols = [ServiceProtocols.FeatureServer],
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true }
-        };
+        var (svc, graphProvider) = CreateEditableServiceAndGraph("edit-svc");
         var resourceValidator = Substitute.For<IResourceValidator>();
         resourceValidator.ValidateServiceV2Async("edit-svc", ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(svc));
@@ -254,6 +249,7 @@ public sealed class AuditFixGeoServicesBatch2Tests
 
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
         services.AddSingleton(resourceValidator);
         services.AddSingleton(CreateAllEntitledLicenseService());
         services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
@@ -670,5 +666,36 @@ public sealed class AuditFixGeoServicesBatch2Tests
         }
 
         throw new ArgumentException("Unsupported test geometry");
+    }
+
+    private static (MetadataV2Service Service, TestMetadataV2GraphProvider GraphProvider) CreateEditableServiceAndGraph(
+        string serviceName)
+    {
+        var res = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "edit-layer" },
+            AccessPolicy = new AccessPolicy { AllowAnonymous = true }
+        };
+        var svc = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = serviceName },
+            Protocols = [ServiceProtocols.FeatureServer],
+            PublicationIds = ["pub-1"],
+            AccessPolicy = new AccessPolicy { AllowAnonymous = true }
+        };
+        var graphProvider = new TestMetadataV2GraphProvider(new MetadataV2Graph
+        {
+            Resources = [res],
+            StorageBindings =
+            [
+                new MetadataV2StorageBinding { Metadata = new MetadataV2ObjectMetadata { Id = "b1", Name = "b1" }, ResourceId = "res-1", StorageLayerId = 1 }
+            ],
+            Services = [svc],
+            Publications =
+            [
+                new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-1", Name = "edit_layer" }, ServiceId = "svc-1", ResourceId = "res-1", LayerIndex = 0, StorageBindingId = "b1" }
+            ]
+        });
+        return (svc, graphProvider);
     }
 }

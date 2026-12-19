@@ -183,36 +183,12 @@ internal static partial class WmtsRequestHandlers
             // Resolve all WMTS layers on the service up-front: walk publications, dedupe by
             // resource (prefer IsPrimary), drop those without a usable storage layer id, and
             // sort by storage layer id so capabilities/themes order is stable.
-            var layers = ResolveWmtsLayers(snapshot, svcDef, context);
-
-            // Gate the request the same way the v1 path did: 401/403 when nothing on the
-            // service is readable for this caller, including zero-layer secured services.
-            var accessError = layers.Length == 0
-                ? await AccessPolicyHelpers.RequireServiceAccessAsync(
-                    context, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
-                : await AccessPolicyHelpers.RequireAnyResourceAccessAsync(
-                    context,
-                    layers.Select(l => l.Resource),
-                    svcDef,
-                    AuthorizationOperation.Query,
-                    cancellationToken).ConfigureAwait(false);
+            var (accessibleLayers, accessError) = await ResolveAccessibleWmtsLayersAsync(
+                context, snapshot, svcDef, cancellationToken).ConfigureAwait(false);
             if (accessError != null)
             {
                 return accessError;
             }
-
-            var accessibleLayerList = new List<WmtsLayer>(layers.Length);
-            foreach (var layer in layers)
-            {
-                if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                        context, layer.Resource, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
-                    && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
-                        context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
-                {
-                    accessibleLayerList.Add(layer with { Resource = callerResource });
-                }
-            }
-            var accessibleLayers = accessibleLayerList.ToArray();
 
             var wmtsMaxZoom = ResolveWmtsMaxZoom(context);
             if (context.Request.Path.Value?.Contains("/MapServer/WMTS", StringComparison.OrdinalIgnoreCase) == true &&
@@ -429,6 +405,45 @@ internal static partial class WmtsRequestHandlers
                 "WMTS request failed.",
                 StatusCodes.Status500InternalServerError);
         }
+    }
+
+    private static async Task<(WmtsLayer[] Layers, IResult? Error)> ResolveAccessibleWmtsLayersAsync(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service svcDef,
+        CancellationToken cancellationToken)
+    {
+        var layers = ResolveWmtsLayers(snapshot, svcDef, context);
+
+        // Gate the request the same way the v1 path did: 401/403 when nothing on the
+        // service is readable for this caller, including zero-layer secured services.
+        var accessError = layers.Length == 0
+            ? await AccessPolicyHelpers.RequireServiceAccessAsync(
+                context, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+            : await AccessPolicyHelpers.RequireAnyResourceAccessAsync(
+                context,
+                layers.Select(l => l.Resource),
+                svcDef,
+                AuthorizationOperation.Query,
+                cancellationToken).ConfigureAwait(false);
+        if (accessError != null)
+        {
+            return ([], accessError);
+        }
+
+        var accessibleLayerList = new List<WmtsLayer>(layers.Length);
+        foreach (var layer in layers)
+        {
+            if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                    context, layer.Resource, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+            {
+                accessibleLayerList.Add(layer with { Resource = callerResource });
+            }
+        }
+
+        return (accessibleLayerList.ToArray(), null);
     }
 
     internal static async Task<IResult> HandleWmtsRestful(HttpContext context)

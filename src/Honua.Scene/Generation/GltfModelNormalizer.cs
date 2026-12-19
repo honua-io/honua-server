@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Serialization;
 using Honua.Scene.Assets;
 
 namespace Honua.Core.Features.Scene.Generation;
@@ -207,7 +208,12 @@ internal static class GltfModelNormalizer
         try
         {
             using var document = JsonDocument.Parse(sourceBytes);
-            EnsureNoDuplicatePropertyNames(document.RootElement);
+            if (!JsonElementHelpers.HasUniquePropertyNames(document.RootElement))
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF JSON objects must not contain duplicate property names.");
+            }
+
             var rootNode = JsonNode.Parse(sourceBytes);
             if (rootNode is not JsonObject rootObj)
             {
@@ -222,31 +228,6 @@ internal static class GltfModelNormalizer
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF payload is not valid JSON.",
                 ex);
-        }
-    }
-
-    private static void EnsureNoDuplicatePropertyNames(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in element.EnumerateObject())
-            {
-                if (!seen.Add(property.Name))
-                {
-                    throw new ValidationException(
-                        $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF JSON objects must not contain duplicate property names.");
-                }
-
-                EnsureNoDuplicatePropertyNames(property.Value);
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in element.EnumerateArray())
-            {
-                EnsureNoDuplicatePropertyNames(item);
-            }
         }
     }
 

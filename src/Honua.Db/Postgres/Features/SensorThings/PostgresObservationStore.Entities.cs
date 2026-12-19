@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Features.SensorThings.Abstractions;
 using Honua.Core.Features.SensorThings.Domain;
+using Honua.Core.Serialization;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
@@ -438,32 +439,12 @@ internal sealed partial class PostgresObservationStore
             throw new SensorThingsValidationException("An entity must be a JSON object.");
         }
 
-        EnsureNoDuplicatePropertyNames(body);
+        if (!JsonElementHelpers.HasUniquePropertyNames(body))
+        {
+            throw new SensorThingsValidationException("JSON objects must not contain duplicate property names.");
+        }
+
         return JsonNode.Parse(body.GetRawText())!.AsObject();
-    }
-
-    private static void EnsureNoDuplicatePropertyNames(JsonElement element)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var property in element.EnumerateObject())
-            {
-                if (!seen.Add(property.Name))
-                {
-                    throw new SensorThingsValidationException("JSON objects must not contain duplicate property names.");
-                }
-
-                EnsureNoDuplicatePropertyNames(property.Value);
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in element.EnumerateArray())
-            {
-                EnsureNoDuplicatePropertyNames(item);
-            }
-        }
     }
 
     internal static long RequirePositiveEntityId(JsonNode key)
