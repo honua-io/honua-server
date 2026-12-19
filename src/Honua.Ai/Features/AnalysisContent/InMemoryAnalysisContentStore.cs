@@ -246,8 +246,10 @@ internal sealed class InMemoryAnalysisContentStore : IAnalysisContentStore
         string jobId,
         CancellationToken cancellationToken = default)
     {
+        var now = _timeProvider.GetUtcNow();
         var artifacts = _artifacts.Values
-            .Where(artifact => string.Equals(artifact.JobId, jobId, StringComparison.Ordinal))
+            .Where(artifact => string.Equals(artifact.JobId, jobId, StringComparison.Ordinal)
+                && (!artifact.ExpiresAt.HasValue || artifact.ExpiresAt.Value > now))
             .OrderBy(artifact => artifact.CreatedAt)
             .ToArray();
         return Task.FromResult<IReadOnlyList<ResultArtifactRecord>>(artifacts);

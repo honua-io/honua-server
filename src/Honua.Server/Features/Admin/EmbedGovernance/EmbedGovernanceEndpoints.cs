@@ -434,7 +434,7 @@ internal static partial class EmbedGovernanceEndpoints
             CorrelationId = context.TraceIdentifier,
         };
 
-        return auditLog.RecordAsync(auditEvent, context.RequestAborted);
+        return auditLog.RecordAsync(auditEvent, CancellationToken.None);
     }
 
     [LoggerMessage(EventId = 4600, Level = LogLevel.Information,

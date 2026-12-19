@@ -63,14 +63,22 @@ internal static class StatisticsSupport
             ? ParseGeoServicesStatistics(trimmed)
             : ParseStatistics(raw);
 
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var spec in specs.Where(spec => !names.Add(spec.OutputName)))
-        {
-            throw new TransformInputException(
-                $"'outStatistics' requests output name '{spec.OutputName}' more than once; give each aggregate a distinct outStatisticFieldName.");
-        }
+        EnsureNoDuplicateOutputNames(specs, "outStatistics", "outStatisticFieldName");
 
         return specs;
+    }
+
+    public static void EnsureNoDuplicateOutputNames(
+        IReadOnlyList<StatSpec> stats,
+        string parameterName,
+        string distinctLabel)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var spec in stats.Where(spec => !names.Add(spec.OutputName)))
+        {
+            throw new TransformInputException(
+                $"'{parameterName}' requests output name '{spec.OutputName}' more than once; give each aggregate a distinct {distinctLabel}.");
+        }
     }
 
     public static void EnsureNoOutputCollisions(IReadOnlyList<StatSpec> stats, IReadOnlyCollection<string> reservedNames)

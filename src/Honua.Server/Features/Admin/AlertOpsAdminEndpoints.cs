@@ -60,8 +60,7 @@ internal static class AlertOpsAdminEndpoints
             resourceType: "alert-dispatch",
             resourceId: "dead-letters",
             details: new AlertOpsAuditDetails { Redriven = redriven },
-            now,
-            cancellationToken).ConfigureAwait(false);
+            now).ConfigureAwait(false);
 
         var response = new AlertDispatchRedriveResponse { Redriven = redriven };
         return Results.Json(
@@ -126,8 +125,7 @@ internal static class AlertOpsAdminEndpoints
             resourceType: "alert-channel",
             resourceId: channelType.ToExternalName(),
             details: new AlertOpsAuditDetails { Channel = channelType.ToExternalName(), Paused = paused },
-            now,
-            cancellationToken).ConfigureAwait(false);
+            now).ConfigureAwait(false);
 
         var response = new AlertChannelStateResponse { Channel = channelType.ToExternalName(), Paused = paused };
         return Results.Json(
@@ -142,8 +140,7 @@ internal static class AlertOpsAdminEndpoints
         string resourceType,
         string resourceId,
         AlertOpsAuditDetails details,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
+        DateTimeOffset now)
     {
         var actor = context.User?.Identity?.Name ?? AuditEvent.AnonymousActor;
         var auditEvent = new AuditEvent
@@ -162,7 +159,7 @@ internal static class AlertOpsAdminEndpoints
             Details = JsonSerializer.Serialize(details, AlertOpsAdminJsonContext.Default.AlertOpsAuditDetails),
         };
 
-        return auditLog.RecordAsync(auditEvent, cancellationToken);
+        return auditLog.RecordAsync(auditEvent, CancellationToken.None);
     }
 
     private static IResult BadRequest(string message)

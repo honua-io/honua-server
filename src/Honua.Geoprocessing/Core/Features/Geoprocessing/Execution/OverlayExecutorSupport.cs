@@ -44,7 +44,7 @@ internal static class OverlayExecutorSupport
     // WGS 84) is moved into the input's SRID before any geometry is compared or combined.
     public static void AlignToInputSrid(FeatureCollection layer, FeatureCollection input)
     {
-        var inputSrid = input.Select(feature => feature.Geometry?.SRID ?? 0).FirstOrDefault(srid => srid > 0);
+        var inputSrid = ResolveInputSrid(input);
         if (inputSrid == 0)
         {
             return;
@@ -66,6 +66,25 @@ internal static class OverlayExecutorSupport
 
             feature.Geometry = ManagedGeometryReprojection.Reproject(geometry, geometry.SRID, inputSrid);
         }
+    }
+
+    private static int ResolveInputSrid(FeatureCollection input)
+    {
+        var inputSrids = input
+            .Select(feature => feature.Geometry)
+            .Where(geometry => geometry is { IsEmpty: false, SRID: > 0 })
+            .Select(geometry => geometry!.SRID)
+            .Distinct()
+            .ToList();
+
+        if (inputSrids.Count > 1)
+        {
+            throw new TransformInputException(
+                "the input mixes coordinate systems (SRIDs " + string.Join(", ", inputSrids.Order()) + "); "
+                + "reproject it to one CRS first");
+        }
+
+        return inputSrids.Count == 1 ? inputSrids[0] : 0;
     }
 
     public static NtsGeometry? UnionGeometry(FeatureCollection features)

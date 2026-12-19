@@ -51,6 +51,11 @@ internal sealed class ManagedBufferAggregateExecutor(
         var effectiveDistance = useGeodesicBuffer || frame.SourceUnits is not { IsGeographic: false } projectedUnits
             ? distanceMeters
             : distanceMeters / projectedUnits.MetersPerUnit;
+        if (useGeodesicBuffer)
+        {
+            EnsureGeodesicDistanceInRange(effectiveDistance);
+        }
+
         var mode = useGeodesicBuffer ? BufferMode.Geodesic : BufferMode.Planar;
         var buffer = SelectBuffer(new BufferPlan(mode, frame.SourceSrid, effectiveDistance), cancellationToken);
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
@@ -156,6 +161,16 @@ internal sealed class ManagedBufferAggregateExecutor(
         }
 
         return geometry => GeodesicGeometryOperations.BufferGeodesic(geometry, plan.Distance, cancellationToken);
+    }
+
+    private static void EnsureGeodesicDistanceInRange(double distanceMeters)
+    {
+        var limit = GeodesicGeometryOperations.MaxGeodesicBufferMeters;
+        if (!double.IsFinite(distanceMeters) || distanceMeters <= 0d || distanceMeters > limit)
+        {
+            throw new TransformInputException(
+                $"invalid input 'distance'; geodesic buffer distance exceeds maximum supported physical limit ({limit.ToString("0", CultureInfo.InvariantCulture)} meters)");
+        }
     }
 
     private static bool IsWebMercator(int srid)

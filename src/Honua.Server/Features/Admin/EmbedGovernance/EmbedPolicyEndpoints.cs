@@ -404,7 +404,7 @@ internal static partial class EmbedPolicyEndpoints
             Details = decision.Reason.ToString(),
         };
 
-        return auditLog.RecordAsync(auditEvent, context.RequestAborted);
+        return auditLog.RecordAsync(auditEvent, CancellationToken.None);
     }
 
     private static EmbedPolicyResponse ToResponse(EmbedPolicy policy) => new()

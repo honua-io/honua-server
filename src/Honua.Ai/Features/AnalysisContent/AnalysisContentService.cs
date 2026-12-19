@@ -945,21 +945,26 @@ internal sealed partial class AnalysisContentService(
         IReadOnlyDictionary<string, string> overrides)
     {
         var builder = new StringBuilder();
-        builder.Append(itemId).Append('\n')
-            .Append(sourceVersionId).Append('\n')
-            .Append(idempotencyKey.Trim()).Append('\n');
+        AppendLengthPrefixed(builder, itemId);
+        AppendLengthPrefixed(builder, sourceVersionId);
+        AppendLengthPrefixed(builder, idempotencyKey.Trim());
         foreach (var pair in overrides.OrderBy(pair => pair.Key.Trim(), StringComparer.Ordinal))
         {
-            if (string.IsNullOrWhiteSpace(pair.Key))
+            var key = pair.Key.Trim();
+            if (string.IsNullOrWhiteSpace(key))
             {
                 continue;
             }
 
-            builder.Append(pair.Key.Trim()).Append('=').Append(pair.Value).Append('\n');
+            AppendLengthPrefixed(builder, key);
+            AppendLengthPrefixed(builder, pair.Value);
         }
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
+
+    private static void AppendLengthPrefixed(StringBuilder builder, string value)
+        => builder.Append(value.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(value).Append(';');
 
     private static AnalysisContentVersion? FindReusableRerunVersion(
         IReadOnlyList<AnalysisContentVersion> versions,
