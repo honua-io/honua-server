@@ -51,7 +51,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         var statements = await PreparedStatementsAsync();
         statements.Should().Contain(sql => sql.Contains("/* honua:custom-ordered-viewport */ COUNT(*)", StringComparison.Ordinal));
-        statements.Should().Contain(sql => sql.Contains("/* honua:serial-ordered-viewport-count */ COUNT(*)", StringComparison.Ordinal));
+        statements.Should().Contain(sql => sql.Contains("/* honua:serial-ordered-viewport-count */", StringComparison.Ordinal) &&
+                                           sql.Contains("COUNT(*)", StringComparison.Ordinal));
         statements.Should().Contain(sql => sql.Contains("/* honua:serial-ordered-viewport-page */", StringComparison.Ordinal));
     }
 
@@ -188,6 +189,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         (await reader.CountAsync(1, OrderedViewport(49, 2))).Should().Be(150);
         (await ReadCountProbeAsync()).Should().Be("force_custom_plan 2 on");
+        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains("postgis_typmod_type(", StringComparison.Ordinal));
     }
 
     private void SetAdmissionPressure(int queuedWaiters, int inFlight = 6, int limit = 6)

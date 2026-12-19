@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
 using Npgsql;
 
@@ -9,6 +10,72 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTest]
+    public async Task CountAsync_FixedSridColumn_RechecksBoundsAndDetectsRelaxedTypmod()
+    {
+        SetAdmissionPressure(1);
+        _geometryType = MetadataV2GeometryType.LineString;
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.lines (id bigint, name text, geom geometry(LineString, 4326));
+            INSERT INTO {_schema}.lines VALUES
+                (1, 'inside', ST_GeomFromText('LINESTRING(0 0,1 1)', 4326)),
+                (2, 'touch', ST_GeomFromText('LINESTRING(2.5 2.5,3 3)', 4326)),
+                (3, 'box only', ST_GeomFromText('LINESTRING(2.4 3,3 2.4)', 4326)),
+                (4, 'rounded', ST_GeomFromText('LINESTRING(2.500000001 1,2.500000001 2)', 4326)),
+                (5, 'empty', ST_GeomFromText('LINESTRING EMPTY', 4326)),
+                (6, 'missing', NULL);
+            """);
+        var reader = CreateReader("lines", Reads.OnePass);
+        var query = OrderedViewport(2, 2);
+        (await reader.CountAsync(1, query)).Should().Be(2);
+        (await PreparedStatementsAsync()).Should().Contain(sql =>
+            sql.Contains("COUNT(*)", StringComparison.Ordinal) &&
+            sql.Contains("postgis_typmod_type(", StringComparison.Ordinal) &&
+            sql.Contains(" && ST_MakeEnvelope(", StringComparison.Ordinal));
+
+        // A prepared statement must stop prefiltering disjoint rows as soon as
+        // the database no longer enforces the SRID. Exercise a sequential scan.
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.lines ALTER COLUMN geom TYPE geometry;
+            INSERT INTO {_schema}.lines VALUES (7, 'other', ST_GeomFromText('LINESTRING(4 4,5 5)', 3857));
+            """);
+        await AssertMixedSridErrorAsync(reader);
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_FixedPolygonColumn_HandlesHolesAndNonFiniteComponents()
+    {
+        SetAdmissionPressure(1);
+        _geometryType = MetadataV2GeometryType.Polygon;
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.areas (id bigint, name text, geom geometry(Polygon, 4326));
+            INSERT INTO {_schema}.areas VALUES
+                (1, 'inside', ST_MakeEnvelope(0, 0, 1, 1, 4326)),
+                (2, 'hole', ST_GeomFromText('POLYGON((-2 -2,4 -2,4 4,-2 4,-2 -2),(-1 -1,-1 3,3 3,3 -1,-1 -1))', 4326)),
+                (3, 'empty', ST_GeomFromText('POLYGON EMPTY', 4326)),
+                (4, 'missing', NULL);
+            """);
+        var reader = CreateReader("areas", Reads.OnePass);
+        (await reader.CountAsync(1, OrderedViewport(2, 2))).Should().Be(1);
+        await fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.areas VALUES (5, 'bad hole', ST_GeomFromText(
+                'POLYGON((0 0,2 0,2 2,0 2,0 0),(0.5 0.5,0.5 1.5,NaN NaN,1.5 0.5,0.5 0.5))', 4326));
+            """);
+        await AssertNonFiniteCountAsync("areas", "WHEN 'POLYGON' THEN ST_Perimeter(");
+    }
+
+    [IntegrationTest]
+    public async Task CountAsync_FixedButDifferentSrid_RetainsPostgisError()
+    {
+        SetAdmissionPressure(1);
+        _geometryType = MetadataV2GeometryType.LineString;
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.lines (id bigint, name text, geom geometry(LineString, 3857));
+            INSERT INTO {_schema}.lines VALUES (1, 'other', ST_GeomFromText('LINESTRING(4 4,5 5)', 3857));
+            """);
+        await AssertMixedSridErrorAsync(CreateReader("lines", Reads.OnePass));
+    }
+
     [IntegrationTest]
     public async Task CountAsync_RectangleInterior_RechecksEdgesHolesAndRoundedBoxes()
     {
@@ -49,7 +116,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             CREATE TABLE {_schema}.lines AS
             SELECT 1 AS id, 'other' AS name, ST_GeomFromText('LINESTRING(0 0,1 1)', 3857) AS geom;
             """);
-        await AssertMixedSridErrorAsync();
+        await AssertMixedSridErrorAsync(CreateReader("lines", Reads.OnePass));
     }
 
     [IntegrationTest]
@@ -60,7 +127,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             CREATE TABLE {_schema}.lines AS
             SELECT 1 AS id, 'other' AS name, ST_GeomFromText('LINESTRING(4 4,5 5)', 3857) AS geom;
             """);
-        await AssertMixedSridErrorAsync();
+        await AssertMixedSridErrorAsync(CreateReader("lines", Reads.OnePass));
     }
 
     [IntegrationTest]
@@ -93,12 +160,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             sql.Contains("OR ST_Intersects(", StringComparison.Ordinal));
 
         await fixture.ExecuteAsync($"UPDATE {_schema}.lines SET geom = ST_Translate(geom, -4, -4) WHERE id = 2");
-        await AssertMixedSridErrorAsync();
+        await AssertMixedSridErrorAsync(reader);
     }
 
-    private async Task AssertMixedSridErrorAsync()
+    private static async Task AssertMixedSridErrorAsync(PostgresStorageMappedFeatureReader reader)
     {
-        var reader = CreateReader("lines", Reads.OnePass);
         var query = OrderedViewport(2, 2);
         Func<Task> original = () => reader.CountAsync(1, query with { Offset = 1 });
         var expected = (await original.Should().ThrowAsync<PostgresException>()).Which;
