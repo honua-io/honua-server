@@ -157,18 +157,12 @@ internal sealed partial class PortalOAuthTokenService
             return failure;
         }
 
-        // Re-check revocation after async IdP/membership calls so a concurrent principal
-        // revocation cannot be bypassed by minting a fresh token with IssuedAt > RevokedAt.
-        if (await IsRefreshedTokenRevokedAsync(consumed, plan!.RestoreRecord, cancellationToken).ConfigureAwait(false))
-        {
-            return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
-        }
-
-        return await IssueRotatedOrRestoreAsync(plan, cancellationToken).ConfigureAwait(false);
+        return await IssueRotatedOrRestoreAsync(plan!, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record RotatedIssuePlan(
         string RawRefreshToken,
+        PortalOAuthRefreshToken Consumed,
         PortalOAuthIssueContext IssueContext,
         PortalOAuthRefreshToken RestoreRecord);
 
@@ -195,6 +189,15 @@ internal sealed partial class PortalOAuthTokenService
     {
         try
         {
+            // Re-check revocation after async IdP/membership calls so a concurrent principal
+            // revocation cannot be bypassed by minting a fresh token with IssuedAt > RevokedAt.
+            // Keep the lookup inside the restore guard so a transient store-read failure does
+            // not permanently consume the already-removed refresh token.
+            if (await IsRefreshedTokenRevokedAsync(plan.Consumed, plan.RestoreRecord, cancellationToken).ConfigureAwait(false))
+            {
+                return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
+            }
+
             return await IssueAsync(plan.IssueContext, cancellationToken).ConfigureAwait(false);
         }
         catch
@@ -213,7 +216,7 @@ internal sealed partial class PortalOAuthTokenService
         if (!HasIdpRefreshToken(consumed))
         {
             var plainIssue = BuildRotatedIssueContext(state, state.PreValidatedPrincipal!, consumed.IdpRefreshToken);
-            return (new RotatedIssuePlan(state.RawRefreshToken, plainIssue, consumed), null);
+            return (new RotatedIssuePlan(state.RawRefreshToken, consumed, plainIssue, consumed), null);
         }
 
         var (refreshedPrincipal, rotatedIdpToken, idpFailure) = await ResolveRefreshedPrincipalAsync(
@@ -232,7 +235,7 @@ internal sealed partial class PortalOAuthTokenService
 
         var restoreRecord = CloneRefreshWithPrincipal(consumed, principal, rotatedIdpToken);
         var issue = BuildRotatedIssueContext(state, principal, rotatedIdpToken);
-        return (new RotatedIssuePlan(state.RawRefreshToken, issue, restoreRecord), null);
+        return (new RotatedIssuePlan(state.RawRefreshToken, consumed, issue, restoreRecord), null);
     }
 
     private Task RemoveRejectedIdpRefreshAsync(
