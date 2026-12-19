@@ -109,7 +109,23 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
         }
 
         var invocation = (InvocationExpressionSyntax)context.Node;
-        var invokedName = invocation.Expression switch
+        var invokedName = GetInvokedMethodName(invocation);
+        if (invokedName is null || !GuardedMethodNames.Contains(invokedName))
+        {
+            return;
+        }
+
+        if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method
+            || !IsReflectionJsonSerializerMethod(method))
+        {
+            return;
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation(), method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
+    }
+
+    private static string? GetInvokedMethodName(InvocationExpressionSyntax invocation)
+        => invocation.Expression switch
         {
             MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.Text,
             MemberBindingExpressionSyntax memberBinding => memberBinding.Name.Identifier.Text,
@@ -117,36 +133,13 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
             _ => null,
         };
 
-        if (invokedName is null || !GuardedMethodNames.Contains(invokedName))
-        {
-            return;
-        }
-
-        if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method)
-        {
-            return;
-        }
-
-        if (!method.IsGenericMethod)
-        {
-            return;
-        }
-
-        if (!string.Equals(
+    private static bool IsReflectionJsonSerializerMethod(IMethodSymbol method)
+        => method.IsGenericMethod
+            && string.Equals(
                 method.ContainingType?.ToDisplayString(),
                 "System.Text.Json.JsonSerializer",
-                StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (HasAotMetadataParameter(method))
-        {
-            return;
-        }
-
-        context.ReportDiagnostic(Diagnostic.Create(Rule, invocation.GetLocation(), method.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)));
-    }
+                StringComparison.Ordinal)
+            && !HasAotMetadataParameter(method);
 
     private static bool HasAotMetadataParameter(IMethodSymbol method)
     {

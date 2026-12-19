@@ -50,6 +50,8 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
+            var lookup = new TokenReuseLookup(commitToken, context.SemanticModel, context.CancellationToken);
+
             // Inspect only subsequent sibling statements in the same block so mutually exclusive
             // branches and catch/finally handlers do not produce false positives.
             for (var j = i + 1; j < statements.Count; j++)
@@ -61,7 +63,7 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
                         continue;
                     }
 
-                    if (!UsesTokenArgument(invocation, commitToken, context.SemanticModel, context.CancellationToken))
+                    if (!UsesTokenArgument(invocation, in lookup))
                     {
                         continue;
                     }
@@ -85,47 +87,51 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
             and not AnonymousFunctionExpressionSyntax
             and not LocalFunctionStatementSyntax))
         {
-            if (node is not InvocationExpressionSyntax invocation)
+            if (node is InvocationExpressionSyntax invocation
+                && TryGetCommitLiveToken(invocation, semanticModel, cancellationToken) is { } token)
             {
-                continue;
+                return token;
             }
-
-            var methodName = GetInvokedMethodName(invocation);
-            if (!string.Equals(methodName, "CommitSafelyAsync", StringComparison.Ordinal)
-                && !string.Equals(methodName, "CommitAsync", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (invocation.ArgumentList.Arguments.Count == 0)
-            {
-                continue;
-            }
-
-            // CommitSafelyAsync(this DbTransaction, CancellationToken) resolves as a single-arg call
-            // in instance form or two-arg in static form; take the last argument that is a CancellationToken.
-            if (semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol method
-                || !IsDbTransactionCommitMethod(method))
-            {
-                continue;
-            }
-
-            var tokenArg = invocation.ArgumentList.Arguments[invocation.ArgumentList.Arguments.Count - 1].Expression;
-            var symbol = semanticModel.GetSymbolInfo(tokenArg, cancellationToken).Symbol;
-            if (symbol is not (IParameterSymbol or ILocalSymbol))
-            {
-                continue;
-            }
-
-            if (!IsCancellationTokenType(semanticModel.GetTypeInfo(tokenArg, cancellationToken).Type))
-            {
-                continue;
-            }
-
-            return symbol;
         }
 
         return null;
+    }
+
+    private static ISymbol? TryGetCommitLiveToken(
+        InvocationExpressionSyntax invocation,
+        SemanticModel semanticModel,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        var methodName = GetInvokedMethodName(invocation);
+        if (!string.Equals(methodName, "CommitSafelyAsync", StringComparison.Ordinal)
+            && !string.Equals(methodName, "CommitAsync", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        if (invocation.ArgumentList.Arguments.Count == 0)
+        {
+            return null;
+        }
+
+        // CommitSafelyAsync(this DbTransaction, CancellationToken) resolves as a single-arg call
+        // in instance form or two-arg in static form; take the last argument that is a CancellationToken.
+        if (semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol method
+            || !IsDbTransactionCommitMethod(method))
+        {
+            return null;
+        }
+
+        var tokenArg = invocation.ArgumentList.Arguments[invocation.ArgumentList.Arguments.Count - 1].Expression;
+        var symbol = semanticModel.GetSymbolInfo(tokenArg, cancellationToken).Symbol;
+        if (symbol is not (IParameterSymbol or ILocalSymbol))
+        {
+            return null;
+        }
+
+        return IsCancellationTokenType(semanticModel.GetTypeInfo(tokenArg, cancellationToken).Type)
+            ? symbol
+            : null;
     }
 
     private static bool IsDbTransactionCommitMethod(IMethodSymbol method)
@@ -169,20 +175,35 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
 
     private static bool UsesTokenArgument(
         InvocationExpressionSyntax invocation,
-        ISymbol commitToken,
-        SemanticModel semanticModel,
-        System.Threading.CancellationToken cancellationToken)
+        in TokenReuseLookup lookup)
     {
         foreach (var argument in invocation.ArgumentList.Arguments)
         {
-            var argSymbol = semanticModel.GetSymbolInfo(argument.Expression, cancellationToken).Symbol;
-            if (SymbolEqualityComparer.Default.Equals(argSymbol, commitToken))
+            var argSymbol = lookup.SemanticModel.GetSymbolInfo(argument.Expression, lookup.CancellationToken).Symbol;
+            if (SymbolEqualityComparer.Default.Equals(argSymbol, lookup.CommitToken))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private readonly struct TokenReuseLookup
+    {
+        public TokenReuseLookup(
+            ISymbol commitToken,
+            SemanticModel semanticModel,
+            System.Threading.CancellationToken cancellationToken)
+        {
+            CommitToken = commitToken;
+            SemanticModel = semanticModel;
+            CancellationToken = cancellationToken;
+        }
+
+        public ISymbol CommitToken { get; }
+        public SemanticModel SemanticModel { get; }
+        public System.Threading.CancellationToken CancellationToken { get; }
     }
 
     private static bool IsCancellationTokenType(ITypeSymbol? type)

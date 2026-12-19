@@ -20,73 +20,182 @@ public sealed class P0P1ClassLockAnalyzersTests
 {
     private static readonly MetadataReference[] CommonReferences = BuildCommonReferences();
 
+    private const string Hn0002SampleSource = """
+        using System.Data;
+        using System.Data.Common;
+
+        public static class SqlIdentifier
+        {
+            public static string QuoteIdentifier(string name) => $"\"{name}\"";
+        }
+
+        public static class JobStoreDatabase
+        {
+            public static string Table(string name) => $"\"honua\".\"{name}\"";
+        }
+
+        public static class RasterBlockSql
+        {
+            public static string All(string alias) => $"{alias}.rast";
+        }
+
+        public sealed record TargetTable(string QualifiedTable);
+
+        public sealed class FakeCommand : DbCommand
+        {
+            public FakeCommand() { }
+            public FakeCommand(string commandText) { CommandText = commandText; }
+            public override string CommandText { get; set; } = string.Empty;
+            public override int CommandTimeout { get; set; }
+            public override CommandType CommandType { get; set; }
+            public override bool DesignTimeVisible { get; set; }
+            public override UpdateRowSource UpdatedRowSource { get; set; }
+            protected override DbConnection? DbConnection { get; set; }
+            protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
+            protected override DbTransaction? DbTransaction { get; set; }
+            public override void Cancel() { }
+            public override int ExecuteNonQuery() => 0;
+            public override object? ExecuteScalar() => null;
+            public override void Prepare() { }
+            protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
+        }
+
+        public sealed class QueryRunner
+        {
+            private const string FixedTable = "items";
+            private readonly string _qualifiedTable = SqlIdentifier.QuoteIdentifier("items");
+
+            public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
+            {
+                // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor.
+                cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
+                cmd.CommandText += $" WHERE {rawWhere}";
+                cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
+                _ = new FakeCommand($"SELECT * FROM {tableName}");
+
+                // Safe: const, readonly field, QuoteIdentifier, Table(const), RasterBlockSql, QualifiedTable.
+                cmd.CommandText = $"SELECT {RasterBlockSql.All("r")} FROM {FixedTable}";
+                cmd.CommandText = $"SELECT * FROM {_qualifiedTable} JOIN {target.QualifiedTable} ON true";
+                cmd.CommandText = $"SELECT * FROM {SqlIdentifier.QuoteIdentifier(tableName)}";
+                cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
+            }
+        }
+        """;
+
+    private const string Hn0003SampleSource = """
+        #nullable enable
+        using System;
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using System.Text.Json.Serialization;
+
+        public sealed record Dto
+        {
+            // Flagged (5)
+            public string[] Items { get; init; } = [];
+            public List<string> Names { get; init; } = new();
+            public IReadOnlyList<int> Ids { get; init; } = Array.Empty<int>();
+            public Dictionary<string, string> Map { get; init; } = new(StringComparer.Ordinal);
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public HashSet<string> Tags { get; init; } = [];
+
+            // Safe (not flagged)
+            public string[] SafeItems { get; init => field = value ?? []; } = [];
+            public string[]? NullableItems { get; init; } = [];
+            public ImmutableArray<string> ValueCollection { get; init; } = [];
+            [JsonIgnore]
+            public string[] IgnoredAlwaysImplicit { get; init; } = [];
+            [JsonIgnore(Condition = JsonIgnoreCondition.Always)]
+            public string[] IgnoredAlwaysExplicit { get; init; } = [];
+            internal string[] InternalItems { get; init; } = [];
+            public string[] MutableItems { get; set; } = [];
+        }
+        """;
+
+    private const string Hn0004SampleSource = """
+        using System.Data.Common;
+        using System.Threading;
+        using System.Threading.Tasks;
+
+        public static class DbTransactionExtensions
+        {
+            public static Task CommitSafelyAsync(this DbTransaction tx, CancellationToken ct) => Task.CompletedTask;
+        }
+
+        public sealed class Repository
+        {
+            private static Task NotifyAsync(CancellationToken ct) => Task.CompletedTask;
+            private static Task ReadBackAsync(CancellationToken ct) => Task.CompletedTask;
+
+            public async Task UnsafeAfterCommitSafely(DbTransaction tx, CancellationToken ct)
+            {
+                await tx.CommitSafelyAsync(ct);
+                await NotifyAsync(ct);
+            }
+
+            public async Task UnsafeAfterCommitAsync(DbTransaction tx, CancellationToken ct)
+            {
+                await tx.CommitAsync(ct);
+                await ReadBackAsync(ct);
+            }
+
+            public async Task SafeWithNone(DbTransaction tx, CancellationToken ct)
+            {
+                await tx.CommitSafelyAsync(ct);
+                await NotifyAsync(CancellationToken.None);
+            }
+
+            public async Task SafeEarlyReturn(DbTransaction tx, CancellationToken ct, bool early)
+            {
+                if (early)
+                {
+                    await tx.CommitSafelyAsync(ct);
+                    return;
+                }
+
+                await ReadBackAsync(ct);
+            }
+
+            public async Task SafeRollbackInCatch(DbTransaction tx, CancellationToken ct)
+            {
+                try
+                {
+                    await tx.CommitSafelyAsync(ct);
+                }
+                catch
+                {
+                    await tx.RollbackAsync(ct);
+                }
+            }
+        }
+        """;
+
+    private const string Hn0005SampleSource = """
+        using System.Text.Json;
+        using System.Text.Json.Serialization.Metadata;
+
+        public sealed record Payload(string Name);
+
+        public sealed class SerializerUser
+        {
+            public void Run(string json, Payload value, JsonSerializerOptions options, JsonTypeInfo<Payload> typeInfo)
+            {
+                // Unsafe reflection generic overloads (2)
+                _ = JsonSerializer.Deserialize<Payload>(json, options);
+                _ = JsonSerializer.Serialize<Payload>(value, options);
+
+                // Safe source-generated JsonTypeInfo<T> overloads (0)
+                _ = JsonSerializer.Deserialize<Payload>(json, typeInfo);
+                _ = JsonSerializer.Serialize<Payload>(value, typeInfo);
+            }
+        }
+        """;
+
     [Fact]
     public async Task HN0002_UnsafeCommandTextInterpolationAnalyzer_FlagsUnsafeHolesAndAllowsSafeOnes()
     {
-        const string source = """
-            using System.Data;
-            using System.Data.Common;
-
-            public static class SqlIdentifier
-            {
-                public static string QuoteIdentifier(string name) => $"\"{name}\"";
-            }
-
-            public static class JobStoreDatabase
-            {
-                public static string Table(string name) => $"\"honua\".\"{name}\"";
-            }
-
-            public static class RasterBlockSql
-            {
-                public static string All(string alias) => $"{alias}.rast";
-            }
-
-            public sealed record TargetTable(string QualifiedTable);
-
-            public sealed class FakeCommand : DbCommand
-            {
-                public FakeCommand() { }
-                public FakeCommand(string commandText) { CommandText = commandText; }
-                public override string CommandText { get; set; } = string.Empty;
-                public override int CommandTimeout { get; set; }
-                public override CommandType CommandType { get; set; }
-                public override bool DesignTimeVisible { get; set; }
-                public override UpdateRowSource UpdatedRowSource { get; set; }
-                protected override DbConnection? DbConnection { get; set; }
-                protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
-                protected override DbTransaction? DbTransaction { get; set; }
-                public override void Cancel() { }
-                public override int ExecuteNonQuery() => 0;
-                public override object? ExecuteScalar() => null;
-                public override void Prepare() { }
-                protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
-                protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
-            }
-
-            public sealed class QueryRunner
-            {
-                private const string FixedTable = "items";
-                private readonly string _qualifiedTable = SqlIdentifier.QuoteIdentifier("items");
-
-                public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
-                {
-                    // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor.
-                    cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
-                    cmd.CommandText += $" WHERE {rawWhere}";
-                    cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
-                    _ = new FakeCommand($"SELECT * FROM {tableName}");
-
-                    // Safe: const, readonly field, QuoteIdentifier, Table(const), RasterBlockSql, QualifiedTable.
-                    cmd.CommandText = $"SELECT {RasterBlockSql.All("r")} FROM {FixedTable}";
-                    cmd.CommandText = $"SELECT * FROM {_qualifiedTable} JOIN {target.QualifiedTable} ON true";
-                    cmd.CommandText = $"SELECT * FROM {SqlIdentifier.QuoteIdentifier(tableName)}";
-                    cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
-                }
-            }
-            """;
-
-        var diagnostics = await RunAnalyzerAsync(source, new UnsafeCommandTextInterpolationAnalyzer());
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest(Hn0002SampleSource, new UnsafeCommandTextInterpolationAnalyzer()));
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(5, hn0002.Length);
@@ -100,37 +209,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0003_InitOnlyCollectionDefaultAnalyzer_FlagsUnsafeAutoInitCollectionsAndAllowsSafeOnes()
     {
-        const string source = """
-            #nullable enable
-            using System;
-            using System.Collections.Generic;
-            using System.Collections.Immutable;
-            using System.Text.Json.Serialization;
-
-            public sealed record Dto
-            {
-                // Flagged (5)
-                public string[] Items { get; init; } = [];
-                public List<string> Names { get; init; } = new();
-                public IReadOnlyList<int> Ids { get; init; } = Array.Empty<int>();
-                public Dictionary<string, string> Map { get; init; } = new(StringComparer.Ordinal);
-                [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-                public HashSet<string> Tags { get; init; } = [];
-
-                // Safe (not flagged)
-                public string[] SafeItems { get; init => field = value ?? []; } = [];
-                public string[]? NullableItems { get; init; } = [];
-                public ImmutableArray<string> ValueCollection { get; init; } = [];
-                [JsonIgnore]
-                public string[] IgnoredAlwaysImplicit { get; init; } = [];
-                [JsonIgnore(Condition = JsonIgnoreCondition.Always)]
-                public string[] IgnoredAlwaysExplicit { get; init; } = [];
-                internal string[] InternalItems { get; init; } = [];
-                public string[] MutableItems { get; set; } = [];
-            }
-            """;
-
-        var diagnostics = await RunAnalyzerAsync(source, new InitOnlyCollectionDefaultAnalyzer());
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest(Hn0003SampleSource, new InitOnlyCollectionDefaultAnalyzer()));
         var hn0003 = diagnostics.Where(d => d.Id == InitOnlyCollectionDefaultAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(5, hn0003.Length);
@@ -146,65 +225,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0004_PostCommitLiveTokenReuseAnalyzer_FlagsSequentialReuseAndIgnoresBranches()
     {
-        const string source = """
-            using System.Data.Common;
-            using System.Threading;
-            using System.Threading.Tasks;
-
-            public static class DbTransactionExtensions
-            {
-                public static Task CommitSafelyAsync(this DbTransaction tx, CancellationToken ct) => Task.CompletedTask;
-            }
-
-            public sealed class Repository
-            {
-                private static Task NotifyAsync(CancellationToken ct) => Task.CompletedTask;
-                private static Task ReadBackAsync(CancellationToken ct) => Task.CompletedTask;
-
-                public async Task UnsafeAfterCommitSafely(DbTransaction tx, CancellationToken ct)
-                {
-                    await tx.CommitSafelyAsync(ct);
-                    await NotifyAsync(ct);
-                }
-
-                public async Task UnsafeAfterCommitAsync(DbTransaction tx, CancellationToken ct)
-                {
-                    await tx.CommitAsync(ct);
-                    await ReadBackAsync(ct);
-                }
-
-                public async Task SafeWithNone(DbTransaction tx, CancellationToken ct)
-                {
-                    await tx.CommitSafelyAsync(ct);
-                    await NotifyAsync(CancellationToken.None);
-                }
-
-                public async Task SafeEarlyReturn(DbTransaction tx, CancellationToken ct, bool early)
-                {
-                    if (early)
-                    {
-                        await tx.CommitSafelyAsync(ct);
-                        return;
-                    }
-
-                    await ReadBackAsync(ct);
-                }
-
-                public async Task SafeRollbackInCatch(DbTransaction tx, CancellationToken ct)
-                {
-                    try
-                    {
-                        await tx.CommitSafelyAsync(ct);
-                    }
-                    catch
-                    {
-                        await tx.RollbackAsync(ct);
-                    }
-                }
-            }
-            """;
-
-        var diagnostics = await RunAnalyzerAsync(source, new PostCommitLiveTokenReuseAnalyzer());
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest(Hn0004SampleSource, new PostCommitLiveTokenReuseAnalyzer()));
         var hn0004 = diagnostics.Where(d => d.Id == PostCommitLiveTokenReuseAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(2, hn0004.Length);
@@ -217,71 +238,47 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0005_ReflectionJsonSerializerAnalyzer_ErrorsOnReflectionGenericOverloadsAndAllowsTypeInfo()
     {
-        const string source = """
-            using System.Text.Json;
-            using System.Text.Json.Serialization.Metadata;
-
-            public sealed record Payload(string Name);
-
-            public sealed class SerializerUser
-            {
-                public void Run(string json, Payload value, JsonSerializerOptions options, JsonTypeInfo<Payload> typeInfo)
-                {
-                    // Unsafe reflection generic overloads (2)
-                    _ = JsonSerializer.Deserialize<Payload>(json, options);
-                    _ = JsonSerializer.Serialize<Payload>(value, options);
-
-                    // Safe source-generated JsonTypeInfo<T> overloads (0)
-                    _ = JsonSerializer.Deserialize<Payload>(json, typeInfo);
-                    _ = JsonSerializer.Serialize<Payload>(value, typeInfo);
-                }
-            }
-            """;
-
         var prodDiagnostics = await RunAnalyzerAsync(
-            source,
-            new ReflectionJsonSerializerAnalyzer(),
-            assemblyName: "Honua.Server");
+            new AnalyzerRunRequest(Hn0005SampleSource, new ReflectionJsonSerializerAnalyzer(), AssemblyName: "Honua.Server"));
         var hn0005 = prodDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId).ToArray();
         Assert.Equal(2, hn0005.Length);
         Assert.All(hn0005, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
 
         // Excluded test/CLI assemblies and /tests/ file paths must not fire.
         var testAsmDiagnostics = await RunAnalyzerAsync(
-            source,
-            new ReflectionJsonSerializerAnalyzer(),
-            assemblyName: "Honua.Server.Tests");
+            new AnalyzerRunRequest(Hn0005SampleSource, new ReflectionJsonSerializerAnalyzer(), AssemblyName: "Honua.Server.Tests"));
         Assert.Empty(testAsmDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId));
 
         var cliAsmDiagnostics = await RunAnalyzerAsync(
-            source,
-            new ReflectionJsonSerializerAnalyzer(),
-            assemblyName: "honua-gp");
+            new AnalyzerRunRequest(Hn0005SampleSource, new ReflectionJsonSerializerAnalyzer(), AssemblyName: "honua-gp"));
         Assert.Empty(cliAsmDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId));
 
         var testPathDiagnostics = await RunAnalyzerAsync(
-            source,
-            new ReflectionJsonSerializerAnalyzer(),
-            assemblyName: "Honua.CustomHelper",
-            filePath: "/repo/tests/dotnet/Sample.cs");
+            new AnalyzerRunRequest(
+                Hn0005SampleSource,
+                new ReflectionJsonSerializerAnalyzer(),
+                AssemblyName: "Honua.CustomHelper",
+                FilePath: "/repo/tests/dotnet/Sample.cs"));
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
-        string source,
-        DiagnosticAnalyzer analyzer,
-        string assemblyName = "Honua.AnalyzerUnitTest",
-        string filePath = "/repo/src/Sample.cs")
+    private sealed record AnalyzerRunRequest(
+        string Source,
+        DiagnosticAnalyzer Analyzer,
+        string AssemblyName = "Honua.AnalyzerUnitTest",
+        string FilePath = "/repo/src/Sample.cs");
+
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(AnalyzerRunRequest request)
     {
-        var tree = CSharpSyntaxTree.ParseText(source, path: filePath);
+        var tree = CSharpSyntaxTree.ParseText(request.Source, path: request.FilePath);
         var compilation = CSharpCompilation.Create(
-            assemblyName,
+            request.AssemblyName,
             [tree],
             CommonReferences,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
         var diagnostics = await compilation
-            .WithAnalyzers([analyzer])
+            .WithAnalyzers([request.Analyzer])
             .GetAnalyzerDiagnosticsAsync();
 
         return diagnostics;

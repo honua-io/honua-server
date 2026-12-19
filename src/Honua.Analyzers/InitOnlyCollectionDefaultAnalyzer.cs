@@ -60,9 +60,26 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeProperty(SyntaxNodeAnalysisContext context)
     {
         var declaration = (PropertyDeclarationSyntax)context.Node;
-        if (declaration.Initializer is null || declaration.AccessorList is null)
+        if (!HasAutoInitWithEmptyCollectionInitializer(declaration))
         {
             return;
+        }
+
+        var property = context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken);
+        if (!IsFlaggedCollectionProperty(property))
+        {
+            return;
+        }
+
+        context.ReportDiagnostic(
+            Diagnostic.Create(Rule, declaration.Identifier.GetLocation(), property!.Name));
+    }
+
+    private static bool HasAutoInitWithEmptyCollectionInitializer(PropertyDeclarationSyntax declaration)
+    {
+        if (declaration.Initializer is null || declaration.AccessorList is null)
+        {
+            return false;
         }
 
         // Must be an auto-implemented init accessor with no body or expression body.
@@ -70,41 +87,25 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
             .FirstOrDefault(accessor => accessor.IsKind(SyntaxKind.InitAccessorDeclaration));
         if (initAccessor is null || initAccessor.Body is not null || initAccessor.ExpressionBody is not null)
         {
-            return;
+            return false;
         }
 
-        if (!IsEmptyCollectionInitializer(declaration.Initializer.Value))
-        {
-            return;
-        }
+        return IsEmptyCollectionInitializer(declaration.Initializer.Value);
+    }
 
-        var property = context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken);
+    private static bool IsFlaggedCollectionProperty(IPropertySymbol? property)
+    {
         if (property is null
             || property.IsStatic
             || property.IsAbstract
             || property.IsOverride
-            || property.DeclaredAccessibility != Accessibility.Public)
+            || property.DeclaredAccessibility != Accessibility.Public
+            || property.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            return;
+            return false;
         }
 
-        if (property.NullableAnnotation == NullableAnnotation.Annotated)
-        {
-            return;
-        }
-
-        if (!IsNonNullableReferenceCollection(property.Type))
-        {
-            return;
-        }
-
-        if (HasAlwaysJsonIgnore(property))
-        {
-            return;
-        }
-
-        context.ReportDiagnostic(
-            Diagnostic.Create(Rule, declaration.Identifier.GetLocation(), property.Name));
+        return IsNonNullableReferenceCollection(property.Type) && !HasAlwaysJsonIgnore(property);
     }
 
     private static bool IsEmptyCollectionInitializer(ExpressionSyntax initializer)

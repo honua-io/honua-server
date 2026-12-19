@@ -249,15 +249,25 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        var symbol = semanticModel.GetSymbolInfo(expression, cancellationToken).Symbol;
-        if (symbol is IFieldSymbol field && (field.IsConst || field.IsReadOnly))
+        if (IsSafeSymbolHole(semanticModel.GetSymbolInfo(expression, cancellationToken).Symbol))
         {
             return true;
         }
 
-        if (symbol is ILocalSymbol local && local.IsConst)
+        return expression is InvocationExpressionSyntax invocation
+            && IsSafeInvocationHole(invocation, semanticModel, cancellationToken);
+    }
+
+    private static bool IsSafeSymbolHole(ISymbol? symbol)
+    {
+        if (symbol is IFieldSymbol field)
         {
-            return true;
+            return field.IsConst || field.IsReadOnly;
+        }
+
+        if (symbol is ILocalSymbol local)
+        {
+            return local.IsConst;
         }
 
         if (symbol is IPropertySymbol property)
@@ -267,35 +277,32 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 return true;
             }
 
-            if ((property.IsReadOnly || property.SetMethod?.IsInitOnly == true)
-                && string.Equals(property.Name, "QualifiedTable", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        if (expression is InvocationExpressionSyntax invocation
-            && semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is IMethodSymbol method)
-        {
-            if (SafeHoleHelperNames.Contains(method.Name))
-            {
-                return true;
-            }
-
-            if (SafeSqlBuilderTypeNames.Contains(method.ContainingType?.Name ?? string.Empty))
-            {
-                return true;
-            }
-
-            // Allow JobStoreDatabase.Table("constant_name") / Database.Table("constant_name") when args are constant.
-            if (string.Equals(method.Name, "Table", StringComparison.Ordinal)
-                && AllArgumentsAreConstant(invocation, semanticModel, cancellationToken))
-            {
-                return true;
-            }
+            return (property.IsReadOnly || property.SetMethod?.IsInitOnly == true)
+                && string.Equals(property.Name, "QualifiedTable", StringComparison.Ordinal);
         }
 
         return false;
+    }
+
+    private static bool IsSafeInvocationHole(
+        InvocationExpressionSyntax invocation,
+        SemanticModel semanticModel,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        if (semanticModel.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol method)
+        {
+            return false;
+        }
+
+        if (SafeHoleHelperNames.Contains(method.Name)
+            || SafeSqlBuilderTypeNames.Contains(method.ContainingType?.Name ?? string.Empty))
+        {
+            return true;
+        }
+
+        // Allow JobStoreDatabase.Table("constant_name") / Database.Table("constant_name") when args are constant.
+        return string.Equals(method.Name, "Table", StringComparison.Ordinal)
+            && AllArgumentsAreConstant(invocation, semanticModel, cancellationToken);
     }
 
     private static bool AllArgumentsAreConstant(
