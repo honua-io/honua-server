@@ -278,12 +278,15 @@ internal static partial class MapServerEndpoints
                 BackgroundColor = backgroundColorValue
             };
 
+            var trace = new RasterRenderTrace(activity);
+            var started = trace.Start();
             var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
                 .TryAcquireCombinedRenderLeaseAsync(
                     context,
                     ("mapserver.export", imageWidth, imageHeight),
                     (null, cancellationToken))
                 .ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Admission, started);
             if (renderError is not null)
             {
                 return renderError;
@@ -460,8 +463,10 @@ internal static partial class MapServerEndpoints
                 {
                     var sources = new RasterStyleSources(styleCatalog, geoServicesStyleConverter,
                         context.RequestServices.GetService<FeatureProviderQueryRouter>());
+                    started = trace.Start();
                     (stylePlan, prepared) = await PrepareRasterStyleAsync(sources, boundLayer, cancellationToken)
                         .ConfigureAwait(false);
+                    trace.Record(RasterRenderTrace.Style, started);
                 }
                 var stableOrderField = resource.FindPrimaryIdField();
                 var featureQuery = CreateRasterFeatureQuery(
@@ -481,6 +486,7 @@ internal static partial class MapServerEndpoints
                     {
                         Canvas = canvas,
                         Reader = layerReader,
+                        Trace = trace,
                         RenderLease = renderScope?.RenderLease,
                         LayerId = layer.StorageLayerId,
                         GeometryType = resource.ReadGeometryType(),
@@ -502,9 +508,11 @@ internal static partial class MapServerEndpoints
             activity?.SetTag("honua.mapserver.layer_count", renderLayers.Length);
 
             // Keep full compression for dense exports, including large images sent as base64.
+            started = trace.Start();
             var imageBytes = parameters.Transparent
                 ? SkiaMapRenderer.EncodeInteractiveSurface(surface, parameters.Format, pngFilter: null)
                 : SkiaMapRenderer.EncodeSurface(surface, parameters.Format);
+            trace.Record(RasterRenderTrace.Encode, started);
             return await ReturnImageResultAsync(
                 imageBytes,
                 parameters,

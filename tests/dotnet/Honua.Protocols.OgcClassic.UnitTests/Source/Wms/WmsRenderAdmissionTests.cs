@@ -1,12 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Rendering;
+using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
@@ -160,6 +162,41 @@ public sealed class WmsRenderAdmissionTests
         _reads.Should().Be(0);
         await _catalog.DidNotReceive().GetLayerStyleAsync(Arg.Any<int>(), Arg.Any<CancellationToken>());
         services.GetRequiredService<HeavyWorkAdmissionGate>().ActiveOperations.Should().Be(0);
+    }
+
+    [UnitTest]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task GetMap_SampledTrace_RecordsVectorRenderPhases()
+    {
+        await using var services = CreateServices();
+        using var parent = new Activity("wms-test");
+        parent.Start();
+        Activity? render = null;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source == HonuaTelemetry.ActivitySource,
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+                options.Parent.TraceId == parent.TraceId ? ActivitySamplingResult.AllDataAndRecorded : ActivitySamplingResult.None,
+            ActivityStopped = span =>
+            {
+                if (span.TraceId == parent.TraceId && span.OperationName == HonuaTelemetry.Activities.MapRender)
+                {
+                    render = span;
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var result = await ExecuteWmsAsync(services, Map);
+
+        result.Status.Should().Be(200);
+        render.Should().NotBeNull();
+        foreach (var phase in new[] { "admission", "renderer_wait", "style", "read", "draw", "encode" })
+        {
+            render!.GetTagItem($"honua.render.{phase}_ms").Should().BeOfType<double>()
+                .Which.Should().BeGreaterThanOrEqualTo(0);
+        }
     }
 
     private ServiceProvider CreateServices()

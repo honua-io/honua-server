@@ -35,6 +35,8 @@ internal sealed record RasterLayerDraw
 
     public required RenderZoom Zoom { get; init; }
 
+    public RasterRenderTrace Trace { get; init; }
+
     public RasterRenderCapacityLimiter.Lease? RenderLease { get; init; }
 
     public bool IsTile { get; init; }
@@ -85,12 +87,16 @@ internal static partial class RasterMapRenderingPipeline
             ? StreamPointBatchesAsync(draw, (IStreamingFeatureStore)draw.Reader, cancellationToken)
             : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
         var featureCount = 0;
+        var started = draw.Trace.Start();
         await foreach (var features in batches.ConfigureAwait(false))
         {
+            started = draw.Trace.Record(RasterRenderTrace.Read, started);
             featureCount += features.Length;
             RenderLayerToCanvas(draw.Canvas, features, draw.StylePlan.StyleLayers, draw.Transform, draw.GeometryType, draw.Zoom);
+            started = draw.Trace.Record(RasterRenderTrace.Draw, started);
         }
 
+        draw.Trace.Record(RasterRenderTrace.Read, started);
         return featureCount;
     }
 
@@ -109,7 +115,9 @@ internal static partial class RasterMapRenderingPipeline
         Task<ImmutableArray<ProjectedPoint>> ReadAsync(CancellationToken token) =>
             reader.QueryProjectedPointsAsync(draw.LayerId, query with { Limit = pageSize, Offset = offset }, token);
 
+        var started = draw.Trace.Start();
         var points = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        draw.Trace.Record(RasterRenderTrace.Read, started);
         if (points.IsDefaultOrEmpty)
         {
             return 0;
@@ -134,7 +142,9 @@ internal static partial class RasterMapRenderingPipeline
             var next = full && abort is not null ? ReadAsync(abort.Token) : null;
             try
             {
+                started = draw.Trace.Start();
                 RenderProjectedCirclePoints(draw.Canvas, points, draw.Transform, style);
+                draw.Trace.Record(RasterRenderTrace.Draw, started);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch when (next is not null)
@@ -151,7 +161,9 @@ internal static partial class RasterMapRenderingPipeline
             }
 
             points = default;
+            started = draw.Trace.Start();
             points = await (next ?? ReadAsync(cancellationToken)).ConfigureAwait(false);
+            draw.Trace.Record(RasterRenderTrace.Read, started);
         }
 
         return total;
@@ -178,8 +190,10 @@ internal static partial class RasterMapRenderingPipeline
         using var points = new PointDrawBatch(pageSize, draw.Transform);
         var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint);
         var featureCount = 0;
+        var started = draw.Trace.Start();
         await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch, cancellationToken).ConfigureAwait(false))
         {
+            started = draw.Trace.Record(RasterRenderTrace.Read, started);
             featureCount += count;
             if (draw.StylePlan.SimpleCircleStyle is { } circle)
             {
@@ -192,8 +206,10 @@ internal static partial class RasterMapRenderingPipeline
                 using var strokeDisposable = stroke;
                 points.DrawDefaults(draw.Canvas, count, fill);
             }
+            started = draw.Trace.Record(RasterRenderTrace.Draw, started);
         }
 
+        draw.Trace.Record(RasterRenderTrace.Read, started);
         return featureCount;
     }
 

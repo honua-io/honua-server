@@ -181,8 +181,11 @@ internal static partial class WmsRequestHandlers
 
         var effectiveTransparent = transparent && !string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase);
         var rasterLayerCount = renderLayers.Count(static layer => OgcClassicRasterSupport.IsRasterResource(layer.Resource));
+        var trace = new RasterRenderTrace(activity);
+        var started = trace.Start();
         var (admission, admissionError) = await TryAdmitWmsAsync(
             context, (imageWidth, imageHeight, rasterLayerCount), cancellationToken).ConfigureAwait(false);
+        trace.Record(RasterRenderTrace.Admission, started);
         if (admissionError is not null)
         {
             return admissionError;
@@ -197,12 +200,18 @@ internal static partial class WmsRequestHandlers
             rasterLayerCount == 0 && OgcClassicRasterSupport.ResourceHasGeometry(renderLayers[0].Resource) &&
             requestSrid == ResolveServiceSrid(service, renderLayers[0].Resource))
         {
+            started = trace.Start();
             singleStyle = await PrepareRasterStyleAsync(
                 GetStyleSources(context.RequestServices), GetRenderLayer(renderLayers[0], service), cancellationToken)
                 .ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Style, started);
         }
 
-        if (!await renderScope.TryReserveRendererAsync(limiter, (imageWidth, imageHeight), cancellationToken).ConfigureAwait(false))
+        started = trace.Start();
+        var reserved = await renderScope.TryReserveRendererAsync(limiter, (imageWidth, imageHeight), cancellationToken)
+            .ConfigureAwait(false);
+        trace.Record(RasterRenderTrace.RendererWait, started);
+        if (!reserved)
         {
             return CreateWmsServiceException(context, "NoApplicableCode",
                 RasterRenderCapacityLimiter.CapacityExceededMessage, StatusCodes.Status503ServiceUnavailable);
@@ -334,8 +343,15 @@ internal static partial class WmsRequestHandlers
             var geometryType = layer.Resource.ReadGeometryType();
 
             var boundLayer = GetRenderLayer(layer, service);
-            var (stylePlan, prepared) = singleStyle ?? await PrepareRasterStyleAsync(
-                styleSources ??= GetStyleSources(context.RequestServices), boundLayer, cancellationToken).ConfigureAwait(false);
+            if (singleStyle is not { } layerStyle)
+            {
+                started = trace.Start();
+                layerStyle = await PrepareRasterStyleAsync(
+                    styleSources ??= GetStyleSources(context.RequestServices), boundLayer, cancellationToken).ConfigureAwait(false);
+                trace.Record(RasterRenderTrace.Style, started);
+            }
+
+            var (stylePlan, prepared) = layerStyle;
             if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom))
             {
                 continue;
@@ -361,6 +377,7 @@ internal static partial class WmsRequestHandlers
                 {
                     Canvas = canvas,
                     Reader = layerReader,
+                    Trace = trace,
                     RenderLease = renderScope.RenderLease,
                     LayerId = layer.StorageLayerId,
                     GeometryType = geometryType,
@@ -383,7 +400,9 @@ internal static partial class WmsRequestHandlers
             }
         }
 
+        started = trace.Start();
         var imageBytes = SkiaMapRenderer.EncodeInteractiveSurface(surface, imageFormat, pngFilter);
+        trace.Record(RasterRenderTrace.Encode, started);
 
         stopwatch.Stop();
         HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
