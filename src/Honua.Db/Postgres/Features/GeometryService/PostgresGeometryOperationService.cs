@@ -115,9 +115,22 @@ internal sealed class PostgresGeometryOperationService(
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
         cmd.Parameters.Add(new NpgsqlParameter { Value = distance });
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        object? result;
+        try
+        {
+            result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (IsProjectionDomainError(ex))
+        {
+            throw new ArgumentException("Buffer distance places the geometry outside the projection domain.", nameof(distance), ex);
+        }
+
         return result as byte[] ?? throw new InvalidOperationException("PostGIS buffer returned null.");
     }
+
+    private static bool IsProjectionDomainError(PostgresException exception)
+        => exception.SqlState == PostgresErrorCodes.InternalError &&
+           exception.MessageText.Contains("projection domain", StringComparison.OrdinalIgnoreCase);
 
     public async Task<byte[]> SimplifyAsync(byte[] wkb, double tolerance, bool preserveTopology, CancellationToken ct = default)
     {
