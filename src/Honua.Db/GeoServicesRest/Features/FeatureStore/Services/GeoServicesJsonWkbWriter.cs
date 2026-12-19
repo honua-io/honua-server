@@ -457,7 +457,12 @@ internal static class GeoServicesJsonWkbWriter
             return double.IsFinite(value);
         }
 
-        value = prop.GetDouble();
+        if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetDouble(out value))
+        {
+            throw new InvalidOperationException(
+                "ArcGIS point coordinate must be a finite JSON number.");
+        }
+
         return double.IsFinite(value);
     }
 
@@ -475,7 +480,7 @@ internal static class GeoServicesJsonWkbWriter
 
     private static double ReadCoordinate(JsonElement value, string axis)
     {
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var result))
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var result) || !double.IsFinite(result))
         {
             throw new InvalidOperationException(
                 $"ArcGIS coordinate '{axis}' must be a finite JSON number.");
