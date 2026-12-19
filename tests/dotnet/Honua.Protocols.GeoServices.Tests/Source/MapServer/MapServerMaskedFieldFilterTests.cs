@@ -211,14 +211,6 @@ public sealed class MapServerMaskedFieldFilterTests
             .Should().Contain(MaskedField, $"masked={maskedBody} unknown={unknownBody}");
     }
 
-    private sealed class FixedFieldMaskSource(string fieldName) : IFieldMaskSource
-    {
-        public Task<ImmutableArray<string>> ResolveAsync(
-            MetadataV2Object resource,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(ImmutableArray.Create(fieldName));
-    }
-
     private sealed class RefusingFieldMaskSource : IFieldMaskSource
     {
         public Task<ImmutableArray<string>> ResolveAsync(
