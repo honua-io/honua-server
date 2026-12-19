@@ -121,6 +121,8 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         return null;
     }
 
+    internal RasterRenderCapacityLimiter.Lease? RenderLease => _renderLease;
+
     internal bool HasHeavyWorkLease => _heavyWorkLease is not null;
 
     // The caller owns this scope throughout preparation and the wait for a renderer.

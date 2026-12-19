@@ -116,7 +116,7 @@ public sealed class MapServerRasterPagingTests
     }
 
     [UnitTest]
-    public async Task TryRenderAllRasterPointPagesAsync_FullFirstPage_ReadsAndRendersFollowingPage()
+    public async Task DrawAllLayerFeaturesAsync_FullPointPage_ReadsAndRendersFollowingPage()
     {
         var reader = Substitute.For<IFeatureReader, IRasterPointReader>();
         var pointReader = (IRasterPointReader)reader;
@@ -138,17 +138,21 @@ public sealed class MapServerRasterPagingTests
         };
         using var surface = SKSurface.Create(new SKImageInfo(16, 16));
 
-        var total = await RasterMapRenderingPipeline.TryRenderAllRasterPointPagesAsync(
-            surface.Canvas,
-            reader,
-            layerId: 17,
-            MetadataV2GeometryType.Point,
-            stylePlan,
-            query,
-            new SkiaMapRenderer.RenderExtent(0, 0, 16, 16),
-            imageWidth: 16,
-            imageHeight: 16,
-            static (x, y) => new SKPoint((float)x, (float)y),
+        var total = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(
+            new RasterLayerDraw
+            {
+                Canvas = surface.Canvas,
+                Reader = reader,
+                LayerId = 17,
+                GeometryType = MetadataV2GeometryType.Point,
+                StylePlan = stylePlan,
+                Query = query,
+                Extent = new SkiaMapRenderer.RenderExtent(0, 0, 16, 16),
+                ImageWidth = 16,
+                ImageHeight = 16,
+                Transform = static (x, y) => new SKPoint((float)x, (float)y),
+                Zoom = RenderZoom.At(10)
+            },
             CancellationToken.None);
 
         total.Should().Be(3);

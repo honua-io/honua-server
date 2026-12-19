@@ -361,6 +361,7 @@ internal static partial class WmsRequestHandlers
                 {
                     Canvas = canvas,
                     Reader = layerReader,
+                    RenderLease = renderScope.RenderLease,
                     LayerId = layer.StorageLayerId,
                     GeometryType = geometryType,
                     StylePlan = stylePlan,

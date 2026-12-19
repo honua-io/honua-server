@@ -35,6 +35,8 @@ internal sealed record RasterLayerDraw
 
     public required RenderZoom Zoom { get; init; }
 
+    public RasterRenderCapacityLimiter.Lease? RenderLease { get; init; }
+
     public bool IsTile { get; init; }
 
     // The point fast path addresses device pixels, so a canvas drawn in scaled units must skip it.
@@ -92,19 +94,68 @@ internal static partial class RasterMapRenderingPipeline
         return featureCount;
     }
 
-    private static Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken) =>
-        TryRenderAllRasterPointPagesAsync(
-            draw.Canvas,
-            draw.Reader,
-            draw.LayerId,
-            draw.GeometryType,
-            draw.StylePlan,
-            draw.Query,
-            draw.Extent,
-            draw.ImageWidth,
-            draw.ImageHeight,
-            draw.Transform,
-            cancellationToken);
+    private static async Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
+    {
+        if (draw.Reader is not IRasterPointReader reader ||
+            !TryCreateRasterPointFastPathQuery(
+                draw.GeometryType, draw.StylePlan, draw.Query, draw.Extent, draw.ImageWidth, draw.ImageHeight,
+                out var query, out var style))
+        {
+            return -1;
+        }
+
+        var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
+        var offset = query.Offset ?? 0;
+        Task<ImmutableArray<ProjectedPoint>> ReadAsync(CancellationToken token) =>
+            reader.QueryProjectedPointsAsync(draw.LayerId, query with { Limit = pageSize, Offset = offset }, token);
+
+        var points = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (points.IsDefaultOrEmpty)
+        {
+            return 0;
+        }
+
+        // Only independent, explicitly ordered pages can overlap. A streaming batch owns a
+        // reusable buffer, and stays on its separate serial path.
+        using var buffer = points.Length == pageSize && query.OrderBy is { IsDefaultOrEmpty: false }
+            ? draw.RenderLease?.TryReservePointPage(pageSize) : null;
+        using var abort = buffer is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var total = 0;
+        while (!points.IsDefaultOrEmpty)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var full = points.Length == pageSize;
+            total += points.Length;
+            if (full)
+            {
+                offset = checked(offset + points.Length);
+            }
+
+            var next = full && abort is not null ? ReadAsync(abort.Token) : null;
+            try
+            {
+                RenderProjectedCirclePoints(draw.Canvas, points, draw.Transform, style);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            catch when (next is not null)
+            {
+                // Let the provider finish returning its connection, even if cancellation also faults.
+                await abort!.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw;
+            }
+
+            if (!full)
+            {
+                break;
+            }
+
+            points = default;
+            points = await (next ?? ReadAsync(cancellationToken)).ConfigureAwait(false);
+        }
+
+        return total;
+    }
 
     // Only default and constant symbols can forgo the synthesized object ID attributes.
     private static bool CanReadGeometryOnly(RasterLayerDraw draw) =>

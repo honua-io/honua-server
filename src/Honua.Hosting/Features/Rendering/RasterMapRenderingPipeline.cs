@@ -703,60 +703,6 @@ internal static partial class RasterMapRenderingPipeline
         };
     }
 
-    internal static async Task<int> TryRenderAllRasterPointPagesAsync(
-        SKCanvas canvas,
-        IFeatureReader featureReader,
-        int layerId,
-        MetadataV2GeometryType geometryType,
-        RasterStylePlan stylePlan,
-        FeatureQuery featureQuery,
-        SkiaMapRenderer.RenderExtent renderExtent,
-        int imageWidth,
-        int imageHeight,
-        Func<double, double, SKPoint> transform,
-        CancellationToken cancellationToken)
-    {
-        if (featureReader is not IRasterPointReader rasterPointReader ||
-            !TryCreateRasterPointFastPathQuery(
-                geometryType,
-                stylePlan,
-                featureQuery,
-                renderExtent,
-                imageWidth,
-                imageHeight,
-                out var pointQuery,
-                out var circleStyle))
-        {
-            return -1;
-        }
-
-        var pageSize = Math.Max(1, pointQuery.Limit ?? MaxFeaturesPerLayer);
-        var offset = pointQuery.Offset ?? 0;
-        var total = 0;
-        while (true)
-        {
-            var points = await rasterPointReader.QueryProjectedPointsAsync(
-                layerId,
-                pointQuery with { Limit = pageSize, Offset = offset },
-                cancellationToken).ConfigureAwait(false);
-            if (points.Length == 0)
-            {
-                break;
-            }
-
-            RenderProjectedCirclePoints(canvas, points, transform, circleStyle);
-            total += points.Length;
-            if (points.Length < pageSize)
-            {
-                break;
-            }
-
-            offset = checked(offset + points.Length);
-        }
-
-        return total;
-    }
-
     private static bool TryCreateRasterPointFastPathQuery(
         MetadataV2GeometryType geometryType,
         RasterStylePlan stylePlan,

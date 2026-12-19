@@ -481,6 +481,7 @@ internal static partial class MapServerEndpoints
                     {
                         Canvas = canvas,
                         Reader = layerReader,
+                        RenderLease = renderScope?.RenderLease,
                         LayerId = layer.StorageLayerId,
                         GeometryType = resource.ReadGeometryType(),
                         StylePlan = stylePlan,

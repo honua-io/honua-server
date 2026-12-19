@@ -118,6 +118,13 @@ internal class RasterRenderCapacityLimiter : IDisposable
         _concurrencyGate.Dispose();
     }
 
+    private sealed class BufferLease(RasterRenderCapacityLimiter owner, long bytes) : IDisposable
+    {
+        private long _bytes = bytes;
+
+        public void Dispose() => Interlocked.Add(ref owner._reservedBytes, -Interlocked.Exchange(ref _bytes, 0));
+    }
+
     internal sealed class Lease : IDisposable, IAsyncDisposable
     {
         private readonly RasterRenderCapacityLimiter _owner;
@@ -128,6 +135,18 @@ internal class RasterRenderCapacityLimiter : IDisposable
         {
             _owner = owner;
             _estimatedBytes = estimatedBytes;
+        }
+
+        internal IDisposable? TryReservePointPage(int pageSize)
+        {
+            if (pageSize is < 1024 or > 65536 || Volatile.Read(ref _disposed) != 0)
+            {
+                return null;
+            }
+
+            // Two doubles per point, including slack for builder growth and the immutable copy.
+            var bytes = pageSize * 64L + 1024;
+            return _owner.TryReserve(bytes) ? new BufferLease(_owner, bytes) : null;
         }
 
         public void Dispose()
