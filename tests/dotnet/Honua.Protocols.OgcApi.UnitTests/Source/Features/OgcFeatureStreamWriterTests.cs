@@ -91,6 +91,27 @@ public sealed class OgcFeatureStreamWriterTests
     }
 
     [UnitTest]
+    public async Task ExecuteAsync_RequestAbortedDuringPeriodicFlush_ReleasesSourceWithoutReadingAhead()
+    {
+        const int limit = 256;
+        using var services = CreateServices();
+        using var abort = new CancellationTokenSource();
+        using var body = new TrackingBody { OnFlush = abort.Cancel };
+        var context = CreateContext(body, services);
+        context.RequestAborted = abort.Token;
+        var result = CreateResult(Rows(body, limit: limit), "application/geo+json", FeatureLinks.Omit, limit);
+
+        Func<Task> execute = () => result.ExecuteAsync(context);
+        await execute.Should().ThrowAsync<OperationCanceledException>();
+
+        body.ReleasedAtFlush.Should().Equal(false);
+        body.Released.Should().BeTrue();
+        body.LastYieldedId.Should().Be(128);
+        body.Length.Should().BePositive();
+        System.Text.Encoding.UTF8.GetString(body.ToArray()).Should().NotContain("\"numberReturned\"");
+    }
+
+    [UnitTest]
     public async Task ExecuteAsync_CanceledBeforeFirstRow_DisposesWithoutWritingCollectionPrefix()
     {
         using var body = new TrackingBody();
@@ -174,6 +195,7 @@ public sealed class OgcFeatureStreamWriterTests
             yield return Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("code", 1.5));
             for (var id = 3; id <= limit + 1; id++)
             {
+                body.LastYieldedId = id;
                 yield return Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty);
             }
 
@@ -187,6 +209,8 @@ public sealed class OgcFeatureStreamWriterTests
 
     private sealed class TrackingBody : MemoryStream
     {
+        public Action? OnFlush { get; init; }
+        public int LastYieldedId { get; set; }
         public bool Released { get; set; }
         public bool? ReleasedAtFirstWrite { get; private set; }
 
@@ -195,6 +219,7 @@ public sealed class OgcFeatureStreamWriterTests
         public override Task FlushAsync(CancellationToken cancellationToken)
         {
             ReleasedAtFlush.Add(Released);
+            OnFlush?.Invoke();
             return base.FlushAsync(cancellationToken);
         }
 

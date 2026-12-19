@@ -260,12 +260,16 @@ public sealed partial class OgcFeaturesGeometryServicesTests(ITestOutputHelper o
     }
 
     [UnitTheory]
-    [InlineData(AxisOrder.EastNorth, ByteOrder.BigEndian)]
-    [InlineData(AxisOrder.NorthEast, ByteOrder.LittleEndian)]
-    public void TryWriteWkbPoint_MatchesMaterializedRoundingAndAxisOrder(AxisOrder axisOrder, ByteOrder byteOrder)
+    [InlineData(AxisOrder.EastNorth, ByteOrder.BigEndian, "POINT (-1.125 3.375)")]
+    [InlineData(AxisOrder.NorthEast, ByteOrder.LittleEndian, "POINT (-1.125 3.375)")]
+    [InlineData(AxisOrder.NorthEast, ByteOrder.BigEndian, "POINT (20 10)")]
+    [InlineData(AxisOrder.EastNorth, ByteOrder.LittleEndian, "POINT (-0 10)")]
+    [InlineData(AxisOrder.NorthEast, ByteOrder.LittleEndian, "POINT (-0.001 9.999)")]
+    public void TryWriteWkbPoint_MatchesMaterializedRoundingAndAxisOrder(
+        AxisOrder axisOrder, ByteOrder byteOrder, string wkt)
     {
         var sut = CreateSut(new LimitsOptions { Geometry = new GeometryLimits { MaxCoordinatePrecision = 2 } });
-        var wkb = new WKBWriter(byteOrder).Write(new WKTReader().Read("POINT (-1.125 3.375)"));
+        var wkb = new WKBWriter(byteOrder).Write(new WKTReader().Read(wkt));
         using var bytes = new MemoryStream();
         using var writer = new Utf8JsonWriter(bytes);
 

@@ -7,10 +7,12 @@ using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Ogc.Api.Features;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -23,8 +25,11 @@ public sealed class OgcFeaturesWithheldFieldSchemaTestsFixture : IAsyncLifetime
     public OgcFeaturesWithheldFieldSchemaTestsFixture()
     {
         App = new WebAppFixture()
+            .UseKestrel()
             .WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService<IFieldMaskSource>(_masks);
+            .ReplaceService<IFieldMaskSource>(_masks)
+            .ConfigureServices(services => services.Configure<OgcFeaturesOptions>(options =>
+                options.IncludeFeatureLinks = false));
     }
 
     public WebAppFixture App { get; }
@@ -83,6 +88,30 @@ public sealed class OgcFeaturesWithheldFieldSchemaTests(OgcFeaturesWithheldField
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(1, fixture.OriginMaskResolutions - before);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_UnlinkedStream_OmitsMaskedFieldAcrossFlushes()
+    {
+        using var response = await fixture.App.Client.GetAsync(
+            "/ogc/features/collections/0/items?limit=400&sortby=objectid&f=geojson");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.TransferEncodingChunked ?? false);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("withheld-", body, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(body);
+        var features = document.RootElement.GetProperty("features");
+        Assert.Equal(400, features.GetArrayLength());
+        for (var i = 0; i < features.GetArrayLength(); i++)
+        {
+            var feature = features[i];
+            Assert.False(feature.TryGetProperty("links", out _));
+            var properties = feature.GetProperty("properties");
+            Assert.Equal($"n-{i + 1}", properties.GetProperty("name").GetString());
+            Assert.DoesNotContain(MaskedField, properties.EnumerateObject().Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     [IntegrationTheory]
