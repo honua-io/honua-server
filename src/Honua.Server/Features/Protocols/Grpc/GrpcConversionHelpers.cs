@@ -584,6 +584,10 @@ internal static partial class GrpcConversionHelpers
         }
 
         var proto = new Proto.Geometry();
+        if (geometry.IsEmpty)
+        {
+            return proto;
+        }
 
         switch (geometry)
         {
@@ -599,6 +603,11 @@ internal static partial class GrpcConversionHelpers
                 var mp = new Proto.MultiPointGeometry();
                 foreach (var p in multiPoint.Geometries.Cast<Point>())
                 {
+                    if (p.IsEmpty)
+                    {
+                        continue;
+                    }
+
                     var pp = new Proto.PointGeometry { X = p.X, Y = p.Y };
                     if (!double.IsNaN(p.Z))
                         pp.Z = p.Z;

@@ -6,6 +6,7 @@ using System.Globalization;
 using Grpc.Core;
 using Honua.Infrastructure.Validation;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -1059,6 +1060,15 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         try
         {
             FeatureQuerySecurity.ValidateFilterExpression(expression, maskedFields, "where");
+        }
+        catch (MaskedFieldReferenceException ex)
+        {
+            var refusal = filterService.Translate(
+                expression,
+                resource.WithSchemaFieldsHidden(maskedFields).WithoutHiddenSchemaFields());
+            throw new RpcException(new Status(
+                StatusCode.InvalidArgument,
+                !refusal.IsSuccess ? refusal.ErrorMessage ?? ex.Message : ex.Message));
         }
         catch (ArgumentException ex)
         {
