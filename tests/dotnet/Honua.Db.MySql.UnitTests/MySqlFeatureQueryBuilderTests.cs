@@ -1144,12 +1144,25 @@ public class MySqlFeatureQueryBuilderTests
     [InlineData("cloud-cover")]
     public void BuildSelectQuery_WithExtendedOrderByField_QuotesSingleIdentifier(string field)
     {
+        var builder = new MySqlFeatureQueryBuilder(new MySqlLayerMappingRegistry([
+            new MySqlLayerMapping
+            {
+                LayerId = LayerId,
+                TableName = "parcels",
+                SchemaName = "honua",
+                GeometryColumn = "geom",
+                PrimaryKeyColumn = "id",
+                Srid = 4326,
+                AttributeColumns = [field],
+                GeometryType = GeometryType.Polygon
+            }
+        ]));
         var query = new FeatureQuery
         {
             OrderBy = ImmutableArray.Create(OrderByClause.Asc(field))
         };
 
-        var result = _builder.BuildSelectQuery(LayerId, query);
+        var result = builder.BuildSelectQuery(LayerId, query);
 
         Assert.Contains($"ORDER BY `{field}` ASC", result.Sql, StringComparison.Ordinal);
     }

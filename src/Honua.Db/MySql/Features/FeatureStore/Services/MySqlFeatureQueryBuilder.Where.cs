@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql.Features.Infrastructure;
@@ -13,9 +12,6 @@ namespace Honua.Db.MySql.Features.FeatureStore.Services;
 
 internal sealed partial class MySqlFeatureQueryBuilder
 {
-    [GeneratedRegex(@"@p(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex NamedParameterRegex();
-
     private static void AppendWhereClause(
         StringBuilder sb,
         MySqlLayerMapping mapping,
@@ -99,6 +95,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
             foreach (var clause in orderBy)
             {
                 MySqlIdentifier.ValidateAttributeName(clause.Field);
+                EnsureFieldIsConfigured(mapping, clause.Field);
                 var direction = clause.Ascending ? "ASC" : "DESC";
                 clauses.Add($"{MySqlIdentifier.Quote(clause.Field)} {direction}");
             }
@@ -200,19 +197,123 @@ internal sealed partial class MySqlFeatureQueryBuilder
 
     private static string ConvertNamedParameters(string sql, ref int paramIndex)
     {
-        var current = paramIndex;
-        var max = -1;
-        var result = NamedParameterRegex().Replace(sql, m =>
+        var sortedIndices = CollectNamedParameterIndices(sql);
+        if (sortedIndices.Count == 0)
         {
-            var idx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            if (idx > max)
+            return sql;
+        }
+
+        var current = paramIndex;
+        var indexMap = new Dictionary<int, int>(sortedIndices.Count);
+        var rank = 0;
+        foreach (var paramN in sortedIndices)
+        {
+            indexMap[paramN] = current + rank++;
+        }
+
+        paramIndex = current + sortedIndices.Count;
+        return RewriteNamedParametersOutsideQuotes(sql, indexMap);
+    }
+
+    private readonly record struct NamedParameterToken(int Number, int EndIndex);
+
+    private static SortedSet<int> CollectNamedParameterIndices(string sql)
+    {
+        var indices = new SortedSet<int>();
+        for (var i = 0; i < sql.Length; i++)
+        {
+            var skippedEnd = SkipQuotedToken(sql, i);
+            if (skippedEnd >= 0)
             {
-                max = idx;
+                i = skippedEnd;
+                continue;
             }
-            return $"@p{current + idx}";
-        });
-        paramIndex = current + max + 1;
-        return result;
+
+            if (ParseNamedParameter(sql, i) is { } token)
+            {
+                indices.Add(token.Number);
+                i = token.EndIndex - 1;
+            }
+        }
+
+        return indices;
+    }
+
+    private static string RewriteNamedParametersOutsideQuotes(string sql, Dictionary<int, int> indexMap)
+    {
+        var sb = new StringBuilder(sql.Length + 16);
+        for (var i = 0; i < sql.Length; i++)
+        {
+            var skippedEnd = SkipQuotedToken(sql, i);
+            if (skippedEnd >= 0)
+            {
+                sb.Append(sql, i, skippedEnd - i + 1);
+                i = skippedEnd;
+                continue;
+            }
+
+            if (ParseNamedParameter(sql, i) is { } token && indexMap.TryGetValue(token.Number, out var mapped))
+            {
+                sb.Append("@p").Append(mapped.ToString(CultureInfo.InvariantCulture));
+                i = token.EndIndex - 1;
+                continue;
+            }
+
+            sb.Append(sql[i]);
+        }
+
+        return sb.ToString();
+    }
+
+    private static int SkipQuotedToken(string sql, int start)
+    {
+        var quote = sql[start];
+        if (quote is not ('`' or '\''))
+        {
+            return -1;
+        }
+
+        var index = start + 1;
+        for (; index < sql.Length; index++)
+        {
+            if (sql[index] != quote)
+            {
+                continue;
+            }
+
+            if (index + 1 < sql.Length && sql[index + 1] == quote)
+            {
+                index++;
+                continue;
+            }
+
+            return index;
+        }
+
+        return sql.Length - 1;
+    }
+
+    private static NamedParameterToken? ParseNamedParameter(string sql, int start)
+    {
+        if (sql[start] != '@' || start + 2 >= sql.Length || sql[start + 1] != 'p' || !char.IsAsciiDigit(sql[start + 2]))
+        {
+            return null;
+        }
+
+        var cursor = start + 2;
+        while (cursor < sql.Length && char.IsAsciiDigit(sql[cursor]))
+        {
+            cursor++;
+        }
+
+        if (cursor < sql.Length && (char.IsLetterOrDigit(sql[cursor]) || sql[cursor] == '_'))
+        {
+            return null;
+        }
+
+        return int.TryParse(sql.AsSpan(start + 2, cursor - start - 2), NumberStyles.None, CultureInfo.InvariantCulture, out var paramNumber)
+            ? new NamedParameterToken(paramNumber, cursor)
+            : null;
     }
 
     private static string ParseAndParameterizeWhereClause(
@@ -264,7 +365,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         return string.Join(" AND ", translated);
     }
 
-    // Reject WHERE field references that are not declared in the layer mapping. Without
+    // Reject field references that are not declared in the layer mapping. Without
     // this guard, a typo like `missing_field = 1` would reach MySQL as `\`missing_field\`
     // = 1`, surface as a DbException, and be wrapped to InvalidOperationException by the
     // data-access layer — which protocol adapters (FeatureServer / OGC API Features)
