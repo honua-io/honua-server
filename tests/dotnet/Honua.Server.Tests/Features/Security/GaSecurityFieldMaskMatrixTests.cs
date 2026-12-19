@@ -66,6 +66,8 @@ public sealed partial class GaSecurityFieldMaskMatrixTests(GaSecurityFieldMaskMa
     [Endpoint("GET /odata/Features({layerId})")]
     [Endpoint("GET /stac/collections/{collectionId}/items")]
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
+    [InterfaceOperation(TestProtocols.Wms13, "GetFeatureInfo")]
     [InlineData("FeatureServer/temporalExtent", $"{Service}/FeatureServer/0/temporalExtent?f=json", HttpStatusCode.NotFound)]
     [InlineData("OGC-Features/items", "/ogc/features/collections/0/items?f=json", HttpStatusCode.OK)]
     [InlineData("OGC-Tiles/collection", "/ogc/tiles/collections/0?f=json", HttpStatusCode.OK)]

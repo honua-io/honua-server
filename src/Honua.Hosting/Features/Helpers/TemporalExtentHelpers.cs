@@ -48,19 +48,23 @@ internal static class TemporalExtentHelpers
             return false;
         }
 
-        if (!TryFindSchemaTemporalField(resource, fields.StartTimeField, out var startName))
+        var startName = FindVisibleSchemaTemporalField(resource, fields.StartTimeField);
+        if (startName is null)
         {
             return false;
         }
 
         string? endName = null;
-        if (!string.IsNullOrWhiteSpace(fields.EndTimeField) &&
-            !TryFindSchemaTemporalField(resource, fields.EndTimeField, out endName))
+        if (!string.IsNullOrWhiteSpace(fields.EndTimeField))
         {
-            return false;
+            endName = FindVisibleSchemaTemporalField(resource, fields.EndTimeField);
+            if (endName is null)
+            {
+                return false;
+            }
         }
 
-        selection = new MetadataV2TemporalFieldSelection(startName!, endName);
+        selection = new MetadataV2TemporalFieldSelection(startName, endName);
         return true;
     }
 
@@ -95,11 +99,8 @@ internal static class TemporalExtentHelpers
         return new MetadataV2TemporalFieldSelection(startName, endName);
     }
 
-    private static bool TryFindSchemaTemporalField(MetadataV2Object resource, string fieldName, out string? resolvedName)
-    {
-        resolvedName = FindMatchingTemporalField(resource.SchemaFields.Where(static field => !field.Hidden), fieldName);
-        return resolvedName is not null;
-    }
+    private static string? FindVisibleSchemaTemporalField(MetadataV2Object resource, string fieldName)
+        => FindMatchingTemporalField(resource.SchemaFields.Where(static field => !field.Hidden), fieldName);
 
     private static string? FindMatchingTemporalField(IEnumerable<MetadataV2Field> fields, string fieldName)
         => fields.FirstOrDefault(field =>
@@ -177,7 +178,7 @@ internal static class TemporalExtentHelpers
     }
 
     private static string ResolveSchemaFieldName(MetadataV2Object resource, string fieldName)
-        => TryFindSchemaTemporalField(resource, fieldName, out var resolvedName) ? resolvedName! : fieldName;
+        => FindVisibleSchemaTemporalField(resource, fieldName) ?? fieldName;
 
     private static TemporalPropertyType ResolveSchemaPropertyType(MetadataV2Object resource, string fieldName)
     {
