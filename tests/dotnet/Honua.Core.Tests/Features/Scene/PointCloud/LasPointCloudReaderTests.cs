@@ -164,6 +164,67 @@ public sealed class LasPointCloudReaderTests
             .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(131)] // ScaleX
+    [InlineData(139)] // ScaleY
+    [InlineData(147)] // ScaleZ
+    [InlineData(155)] // OffsetX
+    [InlineData(163)] // OffsetY
+    [InlineData(171)] // OffsetZ
+    [InlineData(179)] // MaxX
+    [InlineData(187)] // MinX
+    [InlineData(195)] // MaxY
+    [InlineData(203)] // MinY
+    [InlineData(211)] // MaxZ
+    [InlineData(219)] // MinZ
+    public void ReadHeader_NonFiniteScaleOffsetOrBounds_ThrowsLasFormatException(int fieldOffset)
+    {
+        var las = LasFixtureBuilder.BuildFormat3(SamplePoints());
+        BinaryPrimitives.WriteDoubleLittleEndian(las.AsSpan(fieldOffset, 8), double.NaN);
+
+        var act = () => LasPointCloudReader.ReadHeader(las);
+
+        act.Should().Throw<LasFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
+    [UnitTest]
+    public void ReadHeader_InfiniteScale_ThrowsLasFormatException()
+    {
+        var las = LasFixtureBuilder.BuildFormat3(SamplePoints());
+        BinaryPrimitives.WriteDoubleLittleEndian(las.AsSpan(131, 8), double.PositiveInfinity);
+
+        var act = () => LasPointCloudReader.ReadHeader(las);
+
+        act.Should().Throw<LasFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
+    [UnitTest]
+    public void ReadHeader_OffsetToPointDataOverlapsHeader_ThrowsLasFormatException()
+    {
+        var las = LasFixtureBuilder.BuildFormat3(SamplePoints());
+        BinaryPrimitives.WriteUInt32LittleEndian(las.AsSpan(96, 4), 16u);
+
+        var act = () => LasPointCloudReader.ReadHeader(las);
+
+        act.Should().Throw<LasFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
+    [UnitTest]
+    public void ReadHeader_HeaderSizeBelowMinimum_ThrowsLasFormatException()
+    {
+        var las = LasFixtureBuilder.BuildFormat3(SamplePoints());
+        BinaryPrimitives.WriteUInt16LittleEndian(las.AsSpan(94, 2), 64);
+
+        var act = () => LasPointCloudReader.ReadHeader(las);
+
+        act.Should().Throw<LasFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
     private static List<LasFixtureBuilder.Point> SamplePoints() =>
     [
         new(100.5, 200.5, 5.5, 1200, 2, 60000, 30000, 10000),

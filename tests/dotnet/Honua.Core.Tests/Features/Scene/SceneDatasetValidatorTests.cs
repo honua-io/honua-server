@@ -212,6 +212,35 @@ public class SceneDatasetValidatorTests
         Assert.False(string.IsNullOrEmpty(error));
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(-50d, 250d)]
+    [InlineData(10d, 10d)]
+    [InlineData(0d, null)]
+    [InlineData(null, 100d)]
+    public void TryValidateExtent_AcceptsValidVerticalBounds(double? zmin, double? zmax)
+    {
+        var ok = SceneDatasetValidator.TryValidateExtent(new SceneExtent(-10, -10, 10, 10, zmin, zmax), out var error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(double.NaN, 10d)]
+    [InlineData(0d, double.NaN)]
+    [InlineData(double.NegativeInfinity, 10d)]
+    [InlineData(0d, double.PositiveInfinity)]
+    [InlineData(50d, 10d)]
+    public void TryValidateExtent_RejectsInvalidVerticalBounds(double? zmin, double? zmax)
+    {
+        var ok = SceneDatasetValidator.TryValidateExtent(new SceneExtent(-10, -10, 10, 10, zmin, zmax), out var error);
+
+        Assert.False(ok);
+        Assert.False(string.IsNullOrEmpty(error));
+    }
+
     [UnitTest]
     public void TryValidateAccessFlags_RejectsConflict()
     {
