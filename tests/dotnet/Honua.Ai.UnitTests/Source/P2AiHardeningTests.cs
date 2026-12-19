@@ -123,14 +123,13 @@ public sealed class P2AiHardeningTests
     }
 
     [UnitTest]
-    public void TryMatchWithin_RegexTimeout_ReturnsFalseWithoutThrowing()
+    public void MatchWithin_RegexTimeout_ReturnsEmptyMatchWithoutThrowing()
     {
         var backtracking = new Regex("^(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(5));
         var hostileInput = new string('a', 40) + "!";
 
-        var matched = SpecGroundingService.TryMatchWithin(backtracking, hostileInput, out var match);
+        var match = SpecGroundingService.MatchWithin(backtracking, hostileInput);
 
-        Assert.False(matched);
         Assert.False(match.Success);
     }
 
