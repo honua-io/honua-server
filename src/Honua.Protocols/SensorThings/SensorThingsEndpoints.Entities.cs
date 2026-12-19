@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Features.SensorThings.Abstractions;
 using Honua.Core.Features.SensorThings.Domain;
+using Honua.Core.Serialization;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -333,39 +334,44 @@ internal static partial class SensorThingsEndpoints
 
     private static void RequirePositiveEntityIds(JsonElement body)
     {
-        Walk(body);
-
-        static void Walk(JsonElement node)
+        if (!JsonElementHelpers.HasUniquePropertyNames(body))
         {
-            switch (node.ValueKind)
-            {
-                case JsonValueKind.Object:
-                    foreach (var property in node.EnumerateObject())
+            throw new SensorThingsValidationException("JSON objects must not contain duplicate property names.");
+        }
+
+        ValidatePositiveEntityIds(body);
+    }
+
+    private static void ValidatePositiveEntityIds(JsonElement node)
+    {
+        switch (node.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in node.EnumerateObject())
+                {
+                    if (property.NameEquals("@iot.id"))
                     {
-                        if (property.NameEquals("@iot.id"))
+                        if (property.Value.ValueKind != JsonValueKind.Number
+                            || !property.Value.TryGetInt64(out var id)
+                            || id <= 0)
                         {
-                            if (property.Value.ValueKind != JsonValueKind.Number
-                                || !property.Value.TryGetInt64(out var id)
-                                || id <= 0)
-                            {
-                                throw new SensorThingsValidationException("@iot.id must be a positive integer.");
-                            }
-                        }
-                        else
-                        {
-                            Walk(property.Value);
+                            throw new SensorThingsValidationException("@iot.id must be a positive integer.");
                         }
                     }
-
-                    break;
-                case JsonValueKind.Array:
-                    foreach (var item in node.EnumerateArray())
+                    else
                     {
-                        Walk(item);
+                        ValidatePositiveEntityIds(property.Value);
                     }
+                }
 
-                    break;
-            }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in node.EnumerateArray())
+                {
+                    ValidatePositiveEntityIds(item);
+                }
+
+                break;
         }
     }
 
