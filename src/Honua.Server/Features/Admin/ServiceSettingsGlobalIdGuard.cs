@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 
 namespace Honua.Server.Features.Admin;
 
@@ -131,8 +132,8 @@ internal static partial class ServiceSettingsEndpoints
         }
 
         var qualified = mapping.SchemaName is { Length: > 0 } schema
-            ? $"{QuoteIdentifier(schema)}.{QuoteIdentifier(mapping.TableName)}"
-            : QuoteIdentifier(mapping.TableName);
+            ? $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(mapping.TableName)}"
+            : SqlIdentifier.QuoteIdentifier(mapping.TableName);
         return new ManagedGlobalIdTarget(qualified, layerId);
     }
 
@@ -148,6 +149,4 @@ internal static partial class ServiceSettingsEndpoints
         => value.Length is > 0 and <= 63
             && (value[0] is '_' or (>= 'A' and <= 'Z') or (>= 'a' and <= 'z'))
             && value.All(static character => character is '_' or (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9'));
-
-    private static string QuoteIdentifier(string value) => "\"" + value + "\"";
 }

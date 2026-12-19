@@ -346,6 +346,12 @@ internal static partial class AdminApiKeyEndpoints
             return false;
         }
 
+        if (request.Name.Any(char.IsControl))
+        {
+            validationMessage = "Validation failed: name must not contain control characters";
+            return false;
+        }
+
         if (request.Permissions is null)
         {
             validationMessage = "Validation failed: permissions are required";

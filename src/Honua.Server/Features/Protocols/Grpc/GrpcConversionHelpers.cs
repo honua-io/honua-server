@@ -493,7 +493,7 @@ internal static partial class GrpcConversionHelpers
             case ulong ul when ul > 0 && ul <= long.MaxValue:
                 objectId = (long)ul;
                 return true;
-            case string text when long.TryParse(text, out var parsed) && parsed > 0:
+            case string text when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0:
                 objectId = parsed;
                 return true;
             default:

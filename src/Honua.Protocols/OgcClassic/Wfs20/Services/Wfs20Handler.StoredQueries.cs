@@ -578,7 +578,7 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var filter = definition.FilterXml;
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var parameter in definition.Parameters)
         {
             var value = context.Request.Query[parameter.Name].FirstOrDefault();
@@ -590,11 +590,47 @@ internal sealed partial class Wfs20Handler
             }
             if (!string.IsNullOrWhiteSpace(value))
             {
-                filter = filter.Replace("${" + parameter.Name + "}", OutputText.EscapeXml(value), StringComparison.Ordinal);
+                values.TryAdd(parameter.Name, OutputText.EscapeXml(value));
             }
         }
 
-        return filter;
+        return values.Count == 0 ? definition.FilterXml : ReplacePlaceholdersSinglePass(definition.FilterXml, values);
+    }
+
+    private static string ReplacePlaceholdersSinglePass(string template, Dictionary<string, string> values)
+    {
+        var builder = new StringBuilder(template.Length);
+        var position = 0;
+        while (position < template.Length)
+        {
+            var start = template.IndexOf("${", position, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                builder.Append(template, position, template.Length - position);
+                break;
+            }
+
+            builder.Append(template, position, start - position);
+            var end = template.IndexOf('}', start + 2);
+            if (end < 0)
+            {
+                builder.Append(template, start, template.Length - start);
+                break;
+            }
+
+            var name = template.AsSpan(start + 2, end - (start + 2)).ToString();
+            if (values.TryGetValue(name, out var replacement))
+            {
+                builder.Append(replacement);
+                position = end + 1;
+                continue;
+            }
+
+            builder.Append(template, start, 2);
+            position = start + 2;
+        }
+
+        return builder.ToString();
     }
 
 
