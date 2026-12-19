@@ -119,12 +119,11 @@ internal static partial class SamlEndpoints
             return BadRequest(context, "SAMLResponse is not valid base64.");
         }
 
-        var result = validator.Validate(responseXml);
-        var rejection = result.Succeeded && result.Subject is not null
-            ? context.RequestServices.GetRequiredService<SamlRequestCorrelation>().Verify(context, result.InResponseTo)
-            : result.FailureReason ?? "The SAML assertion could not be validated.";
-        if (rejection is not null)
+        var correlation = context.RequestServices.GetRequiredService<SamlRequestCorrelation>();
+        var result = validator.Validate(responseXml, inResponseTo => correlation.Verify(context, inResponseTo));
+        if (!result.Succeeded || result.Subject is null)
         {
+            var rejection = result.FailureReason ?? "The SAML assertion could not be validated.";
             // Forged, unsigned, expired, uncorrelated, or otherwise invalid responses land here.
             SamlLog.AssertionRejected(logger, rejection);
             return Results.Problem(
@@ -227,17 +226,12 @@ internal static partial class SamlEndpoints
         var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
         var relayState = form["RelayState"].ToString();
 
-        // A SAMLResponse here is the IdP acknowledging an SP-initiated logout: clear any local
-        // session and finish. No signed request to validate in this direction.
+        // Unsigned SAMLResponse logout acknowledgements are rejected because this SP has no
+        // SP-initiated logout flow or LogoutResponse correlation/signature verification.
         if (string.IsNullOrWhiteSpace(form["SAMLRequest"]) && !string.IsNullOrWhiteSpace(form["SAMLResponse"]))
         {
-            var terminationError = await TerminateLocalSessionAsync(context, sessionStore).ConfigureAwait(false);
-            if (terminationError is not null)
-            {
-                return terminationError;
-            }
-            SamlLog.SingleLogoutProcessed(logger, "(sp-initiated)");
-            return TypedResults.NoContent();
+            SamlLog.SingleLogoutRejected(logger, "unsigned SAMLResponse");
+            return LogoutRejected(context, "Unsigned SAML logout responses are not accepted.");
         }
 
         var encodedRequest = form["SAMLRequest"].ToString();

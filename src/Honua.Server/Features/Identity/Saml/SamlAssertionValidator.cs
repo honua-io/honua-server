@@ -58,12 +58,13 @@ internal sealed class SamlAssertionValidator(
     private const string DsigNs = "http://www.w3.org/2000/09/xmldsig#";
     private const string SamlAssertionNs = "urn:oasis:names:tc:SAML:2.0:assertion";
     private const string SamlProtocolNs = "urn:oasis:names:tc:SAML:2.0:protocol";
+    private const string BearerConfirmationMethod = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 
     private readonly SamlAuthenticationOptions _options = options.Value;
     private readonly SamlAssertionReplayCache _replay = replayCache
         ?? new SamlAssertionReplayCache(new Honua.Infrastructure.Security.InMemoryTokenReplayStore());
 
-    public SamlValidationResult Validate(string responseXml)
+    public SamlValidationResult Validate(string responseXml, Func<string?, string?>? verifyCorrelation = null)
     {
         if (string.IsNullOrWhiteSpace(responseXml))
         {
@@ -212,10 +213,19 @@ internal sealed class SamlAssertionValidator(
             return SamlValidationResult.Failure("SAML assertion has no Subject NameID.");
         }
 
-        // ---- SubjectConfirmationData Recipient, InResponseTo, and NotOnOrAfter.
-        var confirmationData = subjectElement
-            .Element(XName.Get("SubjectConfirmation", SamlAssertionNs))?
-            .Element(XName.Get("SubjectConfirmationData", SamlAssertionNs));
+        // ---- SubjectConfirmation Method + Recipient, InResponseTo, and NotOnOrAfter.
+        var confirmation = subjectElement
+            .Elements(XName.Get("SubjectConfirmation", SamlAssertionNs))
+            .FirstOrDefault(element => string.Equals(
+                element.Attribute("Method")?.Value?.Trim(),
+                BearerConfirmationMethod,
+                StringComparison.Ordinal));
+        if (confirmation is null)
+        {
+            return SamlValidationResult.Failure("SAML SubjectConfirmation Method must be bearer.");
+        }
+
+        var confirmationData = confirmation.Element(XName.Get("SubjectConfirmationData", SamlAssertionNs));
         if (confirmationData is null)
         {
             return SamlValidationResult.Failure("SAML assertion has no SubjectConfirmationData.");
@@ -246,8 +256,15 @@ internal sealed class SamlAssertionValidator(
             return SamlValidationResult.Failure("SAML subject confirmation has expired.");
         }
 
+        // Check request correlation before recording replay IDs so an uncorrelated submission
+        // cannot burn a legitimate assertion ID.
+        if (verifyCorrelation?.Invoke(string.IsNullOrEmpty(responseInResponseTo) ? null : responseInResponseTo) is { } correlationRejection)
+        {
+            return SamlValidationResult.Failure(correlationRejection);
+        }
+
         var rememberUntil = (notOnOrAfter > subjectExpiry ? notOnOrAfter : subjectExpiry) + skew;
-        if (!_replay.TryRemember(assertionId, rememberUntil) || !_replay.TryRemember(responseId, rememberUntil))
+        if (!_replay.TryRemember(assertionId, rememberUntil) || !_replay.TryRememberResponse(responseId, rememberUntil))
         {
             return SamlValidationResult.Failure("SAML assertion replay was detected.");
         }

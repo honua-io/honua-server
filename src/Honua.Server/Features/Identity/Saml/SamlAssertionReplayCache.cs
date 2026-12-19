@@ -8,20 +8,18 @@ namespace Honua.Server.Features.Identity.Saml;
 // The assertion is accepted only after the shared replay store records it; a store failure rejects it.
 internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
 {
-    private const string KeyPrefix = "saml:replay:";
+    private const string AssertionKeyPrefix = "saml:replay:assertion:";
+    private const string ResponseKeyPrefix = "saml:replay:response:";
+    private const string ClaimKeyPrefix = "saml:replay:claim:";
     private const string RequestKeyPrefix = "saml:request:";
     private const string Marker = "saml";
     private const string FinalMarker = "saml:final";
 
     public bool TryRemember(string id, DateTimeOffset notOnOrAfter)
-    {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return false;
-        }
+        => !string.IsNullOrWhiteSpace(id) && TryRegister(AssertionKeyPrefix + id.Trim(), LifetimeUntil(notOnOrAfter));
 
-        return TryRegister(KeyPrefix + id.Trim(), LifetimeUntil(notOnOrAfter));
-    }
+    public bool TryRememberResponse(string id, DateTimeOffset notOnOrAfter)
+        => !string.IsNullOrWhiteSpace(id) && TryRegister(ResponseKeyPrefix + id.Trim(), LifetimeUntil(notOnOrAfter));
 
     // An issued sign-in request ID may complete one sign-in; a second response for it is refused.
     public bool TryConsumeRequest(string requestId, TimeSpan lifetime)
@@ -38,7 +36,7 @@ internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
         try
         {
             var registration = new TokenReplayRegistrationRequest(
-                KeyPrefix + claim.Id.Trim(), claim.OwnerMarker, LifetimeUntil(claim.NotOnOrAfter));
+                ClaimKeyPrefix + claim.Id.Trim(), claim.OwnerMarker, LifetimeUntil(claim.NotOnOrAfter));
             var outcome = await replays.TryRegisterAsync(registration, cancellationToken).ConfigureAwait(false);
             return outcome.Registered || string.Equals(outcome.ExistingMarker, claim.OwnerMarker, StringComparison.Ordinal);
         }
@@ -59,7 +57,7 @@ internal sealed class SamlAssertionReplayCache(ITokenReplayStore replays)
         try
         {
             return await replays.TryRebindAsync(
-                new TokenReplayRebinding(KeyPrefix + claim.Id.Trim(), claim.OwnerMarker, FinalMarker),
+                new TokenReplayRebinding(ClaimKeyPrefix + claim.Id.Trim(), claim.OwnerMarker, FinalMarker),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)

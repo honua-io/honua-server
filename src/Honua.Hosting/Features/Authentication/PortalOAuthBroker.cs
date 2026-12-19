@@ -233,10 +233,11 @@ internal sealed partial class PortalOAuthBroker(PortalOAuthBrokerDependencies de
             return null;
         }
 
-        if (!string.IsNullOrWhiteSpace(providerKey) &&
-            OidcProviderCatalog.TryResolveProvider(_oidcOptions, providerKey, out var resolved, _runtimeProviders))
+        if (!string.IsNullOrWhiteSpace(providerKey))
         {
-            return resolved;
+            return OidcProviderCatalog.TryResolveProvider(_oidcOptions, providerKey, out var resolved, _runtimeProviders)
+                ? resolved
+                : null;
         }
 
         // GSR clients do not send a provider hint; default to the single

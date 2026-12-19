@@ -98,10 +98,24 @@ internal sealed partial class AdminAuthSessionStore(
         AdminAuthAuthenticatedSession session, CancellationToken cancellationToken)
     {
         var sessionId = CreateSessionId();
+        var stamped = session.IssuedAt is null
+            ? new AdminAuthAuthenticatedSession
+            {
+                Origin = session.Origin,
+                ProviderKey = session.ProviderKey,
+                AccessToken = session.AccessToken,
+                IdToken = session.IdToken,
+                RefreshToken = session.RefreshToken,
+                CredentialExpiresAt = session.CredentialExpiresAt,
+                IssuedAt = _timeProvider.GetUtcNow(),
+                Claims = session.Claims,
+                ExpiresAt = session.ExpiresAt,
+            }
+            : session;
 
         await SetAsync(
             new SecurityTokenKey(SecurityTokenKind.AdminSession, sessionId),
-            StoredSession.Of(session, AdminAuthSessionStoreJsonContext.Default.AdminAuthAuthenticatedSession, session.ExpiresAt),
+            StoredSession.Of(stamped, AdminAuthSessionStoreJsonContext.Default.AdminAuthAuthenticatedSession, stamped.ExpiresAt),
             cancellationToken).ConfigureAwait(false);
 
         return sessionId;
@@ -186,6 +200,58 @@ internal sealed partial class AdminAuthSessionStore(
             throw new ServiceUnavailableException("The shared admin session could not be read.", storeFailure);
         }
     }
+
+    internal async Task<bool> IsPrincipalRevokedAsync(
+        PrincipalRevocationCheck check, CancellationToken cancellationToken)
+    {
+        var key = ResolveRevocationKey(check);
+        if (key is null)
+        {
+            return false;
+        }
+
+        StoredSecurityToken? stored;
+        try
+        {
+            stored = await tokens.FindAsync(
+                new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, key),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
+        {
+            throw new ServiceUnavailableException("The shared admin session could not be read.", storeFailure);
+        }
+
+        if (stored is null)
+        {
+            return false;
+        }
+
+        var marker = JsonSerializer.Deserialize(
+            stored.Payload, PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation);
+        return marker is not null
+            && marker.ExpiresAt > _timeProvider.GetUtcNow()
+            && check.IssuedAt <= marker.RevokedAt;
+    }
+
+    private static string? ResolveRevocationKey(PrincipalRevocationCheck check)
+    {
+        var subject = FindClaim(check.Claims, System.Security.Claims.ClaimTypes.NameIdentifier)
+            ?? FindClaim(check.Claims, "sub");
+        if (string.IsNullOrWhiteSpace(subject))
+        {
+            return null;
+        }
+
+        var issuer = !string.IsNullOrWhiteSpace(check.SubjectIssuer)
+            ? check.SubjectIssuer.Trim()
+            : FindClaim(check.Claims, OwnerIdentityScope.SubjectIssuerClaim)
+                ?? FindClaim(check.Claims, "iss");
+        return string.IsNullOrWhiteSpace(issuer) ? subject.Trim() : issuer.Trim() + "|" + subject.Trim();
+    }
+
+    private static string? FindClaim(IReadOnlyList<AdminAuthSessionClaim> claims, string type)
+        => claims.FirstOrDefault(claim => string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase))?.Value;
 
     internal static string DeriveBearerBinding(string sessionId)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("honua-operator-bearer-binding:" + sessionId)))
@@ -296,6 +362,8 @@ internal sealed class AdminAuthAuthenticatedSession : AdminAuthSessionState
     // When set, marks when the upstream IdP credential must be re-verified before continuing the session.
     public DateTimeOffset? CredentialExpiresAt { get; init; }
 
+    public DateTimeOffset? IssuedAt { get; init; }
+
     public required AdminAuthSessionClaim[] Claims { get; init; }
 
     [JsonIgnore]
@@ -305,6 +373,15 @@ internal sealed class AdminAuthAuthenticatedSession : AdminAuthSessionState
         => Origin == AdminAuthSessionOrigin.InteractiveOidc
             && CredentialExpiresAt is { } credentialExpiresAt
             && credentialExpiresAt <= now;
+}
+
+internal sealed record PrincipalRevocationCheck
+{
+    public required IReadOnlyList<AdminAuthSessionClaim> Claims { get; init; }
+
+    public string? SubjectIssuer { get; init; }
+
+    public required DateTimeOffset IssuedAt { get; init; }
 }
 
 internal sealed class AdminAuthSessionClaim
