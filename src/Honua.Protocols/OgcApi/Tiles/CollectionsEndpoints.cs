@@ -117,10 +117,18 @@ internal static class CollectionsEndpoints
 
                 if (decision.IsAllowed)
                 {
-                    if (!byResource.TryGetValue(resource!.Metadata.Id, out var existing) ||
-                        (publication.IsPrimary && !existing.Publication.IsPrimary))
+                    if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                            context, resource!, cancellationToken).ConfigureAwait(false) is { } callerResource)
                     {
-                        byResource[resource.Metadata.Id] = (publication, service, resource!);
+                        if (!byResource.TryGetValue(resource!.Metadata.Id, out var existing) ||
+                            (publication.IsPrimary && !existing.Publication.IsPrimary))
+                        {
+                            byResource[resource.Metadata.Id] = (publication, service, callerResource);
+                        }
+                    }
+                    else
+                    {
+                        hasDenied = true;
                     }
                     continue;
                 }
@@ -201,6 +209,10 @@ internal static class CollectionsEndpoints
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
@@ -252,7 +264,8 @@ internal static class CollectionsEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, validation.Resource!, cancellationToken).ConfigureAwait(false);
             var publication = validation.Publication!;
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
@@ -287,6 +300,10 @@ internal static class CollectionsEndpoints
             when (OgcTilesUtilities.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.

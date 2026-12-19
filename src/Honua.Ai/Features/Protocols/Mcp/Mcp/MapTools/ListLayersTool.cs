@@ -99,7 +99,9 @@ internal sealed class ListLayersTool : IMcpTool
 
                 var access = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
                     httpContext, resource!, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
-                if (!access.IsAllowed)
+                if (!access.IsAllowed
+                    || await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        httpContext, resource!, cancellationToken).ConfigureAwait(false) is null)
                 {
                     denied++;
                     continue;

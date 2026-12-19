@@ -67,6 +67,7 @@ internal static class TemporalExtentHelpers
     private static bool TryFindSchemaTemporalField(MetadataV2Object resource, string fieldName, out string? resolvedName)
     {
         foreach (var field in resource.SchemaFields.Where(field =>
+            !field.Hidden &&
             string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase) &&
             field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
                 or MetadataV2FieldType.TimestampOffset))

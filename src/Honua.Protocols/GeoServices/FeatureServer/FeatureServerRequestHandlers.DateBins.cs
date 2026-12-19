@@ -103,6 +103,8 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
+        resource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var storageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);

@@ -57,9 +57,18 @@ internal sealed partial class HonuaFeatureService
             {
                 continue;
             }
-            var relatedFields = (await VisibleMetadataFieldsAsync(
-                CreateLayerContext(layer.Service, publication, related, storageId, snapshot), context).ConfigureAwait(false))
-                .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> relatedFields;
+            try
+            {
+                relatedFields = (await VisibleMetadataFieldsAsync(
+                    CreateLayerContext(layer.Service, publication, related, storageId, snapshot), context).ConfigureAwait(false))
+                    .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Honua.Core.Exceptions.ResourceAccessDeniedException)
+            {
+                // The related layer is refused to this caller; omit the relationship rather than failing the origin layer.
+                continue;
+            }
             if (!visible.Contains(relationship.OriginField) ||
                 !relatedFields.Contains(relationship.DestinationField))
             {

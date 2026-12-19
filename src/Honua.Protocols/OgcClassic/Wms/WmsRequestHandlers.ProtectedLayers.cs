@@ -59,9 +59,11 @@ internal static partial class WmsRequestHandlers
         foreach (var layer in wmsLayers)
         {
             if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                    context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
             {
-                accessibleLayerList.Add(layer);
+                accessibleLayerList.Add(layer with { Resource = callerResource });
             }
         }
 
@@ -99,6 +101,12 @@ internal static partial class WmsRequestHandlers
 
             var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
                 context, layer.Resource, challenge.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+            if (decision.IsAllowed
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false) is null)
+            {
+                decision = AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage);
+            }
             if (!decision.IsAllowed && (denial is null || (decision.RequiresAuthentication && !denial.Value.RequiresAuthentication)))
             {
                 denial = decision;

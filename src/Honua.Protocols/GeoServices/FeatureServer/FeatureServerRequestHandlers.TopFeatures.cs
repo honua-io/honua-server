@@ -122,6 +122,8 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
+        resource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var storageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);
@@ -303,8 +305,7 @@ internal static partial class FeatureServerEndpoints
             Limit = featurePage && pageLimit < int.MaxValue ? pageLimit + 1 : pageLimit
         };
 
-        var schemaResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-        var hiddenFields = schemaResource.HiddenSchemaFieldNames();
+        var hiddenFields = resource.HiddenSchemaFieldNames();
 
         var outFieldsStr = GetValueString(values, "outFields");
         if (!string.IsNullOrWhiteSpace(outFieldsStr) && outFieldsStr != "*")
@@ -397,7 +398,7 @@ internal static partial class FeatureServerEndpoints
         {
             var pbfFormatter = context.RequestServices.GetRequiredService<PbfQueryFormatter>();
             var topSrid = outputSrid ?? resource.ReadSrid();
-            var (pbfPayload, _) = pbfFormatter.FormatAsPbfStream(result, schemaResource, new PbfStreamEncodingOptions
+            var (pbfPayload, _) = pbfFormatter.FormatAsPbfStream(result, resource, new PbfStreamEncodingOptions
             {
                 ReturnGeometry = returnGeometry,
                 OutputSrid = topSrid,
@@ -422,7 +423,7 @@ internal static partial class FeatureServerEndpoints
         return CreateTopFeaturesJsonResult(
             BuildTopFeaturesJsonResponse(
                 result,
-                schemaResource,
+                resource,
                 returnGeometry,
                 outputSrid,
                 effectiveGeometryLimits,

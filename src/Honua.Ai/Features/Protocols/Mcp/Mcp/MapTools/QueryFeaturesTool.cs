@@ -15,6 +15,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 
@@ -103,10 +104,14 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         // silently returning nothing.
         var bboxWarnings = BuildBboxCrsWarnings(argument.Bbox, argument.BboxSrid, layer);
 
-        // Publisher-hidden fields are not part of the public schema: default
+        // Publisher-hidden and caller-masked fields are not part of the public schema: default
         // projection lists only visible attributes, an explicit outFields name is
-        // refused, and where is translated against the public schema so a hidden
-        // column cannot be filtered.
+        // refused, and where is translated against the caller's visible schema so a hidden
+        // or masked column cannot be filtered or distinguished from a missing field.
+        var visibleResource = await CallerVisibleSchema
+            .HideMaskedFieldsAsync(httpContext, layer.Resource, cancellationToken)
+            .ConfigureAwait(false);
+        layer = layer with { Resource = visibleResource };
         var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
         var query = new FeatureQuery
         {

@@ -72,6 +72,8 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
+        resource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+
         // Discovery is opt-in (docs/gis/temporal-animation-api.md): a layer is
         // exposed via temporalExtent only when an explicit start-time field has
         // been configured on the V2 resource's temporal extension. The shared
