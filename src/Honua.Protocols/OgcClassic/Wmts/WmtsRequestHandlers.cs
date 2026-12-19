@@ -204,6 +204,7 @@ internal static partial class WmtsRequestHandlers
             var accessibleLayerList = new List<WmtsLayer>(layers.Length);
             foreach (var layer in layers)
             {
+                // honua-allow: HN0006b Non-GA WMTS tracked in #11246.
                 if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
                         context, layer.Resource, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
                 {
@@ -407,6 +408,7 @@ internal static partial class WmtsRequestHandlers
                 "WMTS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
         }
+        // honua-allow: HN0006a Non-GA WMTS tracked in #11246.
         catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             // Intentional catch-all: outermost WMTS request-dispatch boundary. Already

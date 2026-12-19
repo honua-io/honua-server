@@ -224,6 +224,7 @@ internal sealed partial class Wfs20Handler
             }
 
             var resource = snapshot.ResolveResource(publication);
+            // honua-allow: HN0006b Named WFS requests keep 403; stored-query callers wrap with WithoutRefusedTypesAsync.
             if (!snapshot.IsRoutable(publication) ||
                 !TenantScopeHelpers.IsTenantVisible(context, publication, resource, service) ||
                 (enforceAccess && !await AccessPolicyHelpers.IsResourceAccessibleAsync(

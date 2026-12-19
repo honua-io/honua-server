@@ -321,6 +321,16 @@ internal static class DataEnrichmentRequestHandlers
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(activity, ex);
+            if (logger is not null)
+            {
+                LogEnrichFailed(logger, dataset.Id, sourceLayerId, ex);
+            }
+
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all request-handling boundary: this is the enrichment

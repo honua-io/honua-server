@@ -1323,6 +1323,14 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             context.CancellationToken).ConfigureAwait(false);
 
         ThrowIfAccessDenied(decision);
+
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                httpContext,
+                resource,
+                context.CancellationToken).ConfigureAwait(false) is null)
+        {
+            ThrowIfAccessDenied(AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage));
+        }
     }
 
     private static void ThrowIfAccessDenied(AccessDecision decision)

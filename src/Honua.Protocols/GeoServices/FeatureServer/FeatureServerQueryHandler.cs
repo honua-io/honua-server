@@ -1297,6 +1297,18 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
+            HonuaTelemetry.RecordException(featureActivity, ex);
+
+            if (context.Response.HasStarted)
+            {
+                return _streamingResult;
+            }
+
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 (or the already-started
         // streaming result) rather than crash the request.

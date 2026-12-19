@@ -557,8 +557,11 @@ internal sealed partial class ODataSearchService
                 continue;
             }
 
-            if (context is not null && !await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+            if (context is not null
+                && (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                        context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                    || await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, resource, cancellationToken).ConfigureAwait(false) is null))
             {
                 continue;
             }
