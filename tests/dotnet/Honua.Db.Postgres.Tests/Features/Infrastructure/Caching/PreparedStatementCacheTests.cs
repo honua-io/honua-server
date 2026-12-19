@@ -240,13 +240,20 @@ public class PreparedStatementCacheTests : IDisposable
     }
 
     [Fact]
-    public void ClearConnectionCache_ExistingCache_ClearsSuccessfully()
+    public async Task ClearConnectionCache_ExistingCache_ClearsSuccessfully()
     {
-        // Arrange
-        using var connection = _dataSource.OpenConnection();
+        await using var connection = await _dataSource.OpenConnectionAsync();
+        const string sql = "SELECT $1::integer as clear_cache_test";
+        Action<NpgsqlCommand> configureParams = cmd => cmd.Parameters.AddWithValue(42);
 
-        // Act & Assert - Should not throw
-        _cache.ClearConnectionCache(connection);
+        await _cache.GetOrCreatePreparedCommandAsync((NpgsqlConnection)connection, sql, configureParams);
+        await using var prepared = await _cache.GetOrCreatePreparedCommandAsync((NpgsqlConnection)connection, sql, configureParams);
+        prepared.Should().NotBeNull();
+        _cache.GetStatistics().PreparedStatements.Should().Be(1);
+
+        _cache.ClearConnectionCache((NpgsqlConnection)connection);
+
+        _cache.GetStatistics().PreparedStatements.Should().Be(0);
     }
 
     public void Dispose()

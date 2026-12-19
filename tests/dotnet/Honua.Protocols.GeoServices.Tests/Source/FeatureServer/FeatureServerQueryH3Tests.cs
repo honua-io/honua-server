@@ -146,6 +146,17 @@ public sealed class FeatureServerQueryH3Tests : IClassFixture<WebAppFixture>
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400);
+        error.GetProperty("message").GetString().Should().Be("Bad Request");
+        var details = error.GetProperty("details").EnumerateArray()
+            .Select(item => item.GetString())
+            .ToArray();
+        details.Should().Contain("Invalid resolution");
+        details.Should().Contain(detail => detail != null && detail.Contains("resolution must be between", StringComparison.OrdinalIgnoreCase));
     }
 
     [IntegrationTest]
