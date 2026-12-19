@@ -229,7 +229,7 @@ internal static class ObservabilityEndpoints
         return tracingSection.Exists() || tracingSection.GetValue<bool>(nameof(TracingOptions.Enabled));
     }
 
-    // Local URL redactor kept separate from ConfigurationSecretRedactor to avoid conflicting with #11366.
+    // Strips userinfo, query strings, and fragments from absolute OTLP endpoint URIs.
     private static string? RedactOtlpEndpoint(string? endpoint)
     {
         if (string.IsNullOrWhiteSpace(endpoint) || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri))

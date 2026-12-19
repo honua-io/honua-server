@@ -206,6 +206,54 @@ public sealed class WorkflowPackagePublishClientTests
         Assert.Contains("size limit", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task StalledResponseBody_TimesOutWithinHttpClientTimeout()
+    {
+        var handler = new StalledResponseHandler();
+        using var http = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("http://localhost:8080"),
+            Timeout = TimeSpan.FromMilliseconds(150),
+        };
+        var client = new WorkflowPackagePublishClient(http, apiKey: "secret-key");
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            client.SaveVersionAndPublishAsync(
+                SampleRequest(), validate: false, dryRun: false, publish: false, publishRequest: null));
+
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
+    private sealed class StalledResponseHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StalledStream()),
+            });
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class OversizedResponseHandler(long maxAllowedBytes) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

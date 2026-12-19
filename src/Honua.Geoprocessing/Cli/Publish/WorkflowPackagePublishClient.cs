@@ -113,39 +113,36 @@ internal sealed class WorkflowPackagePublishClient
         CancellationToken cancellationToken)
     {
         using var content = JsonContent.Create(request, options: GpPublishJson.Options);
-        using var response = await PostBoundedAsync(BasePath, content, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPackage>(response, "save package", cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<WorkflowPackageVersion> CreateVersionAsync(string packageId, CancellationToken cancellationToken)
-    {
-        var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions";
-        using var response = await PostBoundedAsync(path, content: null, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPackageVersion>(response, "create version", cancellationToken)
+        return await PostAndReadDataAsync<WorkflowPackage>(BasePath, content, "save package", cancellationToken)
             .ConfigureAwait(false);
     }
 
-    private async Task<WorkflowPackageValidationResult> ValidateVersionAsync(
+    private Task<WorkflowPackageVersion> CreateVersionAsync(string packageId, CancellationToken cancellationToken)
+        => PostAndReadDataAsync<WorkflowPackageVersion>(
+            $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions",
+            content: null,
+            "create version",
+            cancellationToken);
+
+    private Task<WorkflowPackageValidationResult> ValidateVersionAsync(
         string packageId,
         int version,
         CancellationToken cancellationToken)
-    {
-        var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/validate";
-        using var response = await PostBoundedAsync(path, content: null, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPackageValidationResult>(response, "validate version", cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => PostAndReadDataAsync<WorkflowPackageValidationResult>(
+            $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/validate",
+            content: null,
+            "validate version",
+            cancellationToken);
 
-    private async Task<WorkflowDryRunResult> DryRunVersionAsync(
+    private Task<WorkflowDryRunResult> DryRunVersionAsync(
         string packageId,
         int version,
         CancellationToken cancellationToken)
-    {
-        var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/dry-run";
-        using var response = await PostBoundedAsync(path, content: null, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowDryRunResult>(response, "dry-run version", cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => PostAndReadDataAsync<WorkflowDryRunResult>(
+            $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/dry-run",
+            content: null,
+            "dry-run version",
+            cancellationToken);
 
     private async Task<WorkflowPublication> PublishVersionAsync(
         string packageId,
@@ -155,9 +152,46 @@ internal sealed class WorkflowPackagePublishClient
     {
         var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/publish";
         using var content = JsonContent.Create(request, options: GpPublishJson.Options);
-        using var response = await PostBoundedAsync(path, content, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPublication>(response, "publish version", cancellationToken)
+        return await PostAndReadDataAsync<WorkflowPublication>(path, content, "publish version", cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<T> PostAndReadDataAsync<T>(
+        string path,
+        HttpContent? content,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        // ResponseHeadersRead ends HttpClient.Timeout when headers arrive, so keep a
+        // linked deadline active through response-body consumption.
+        using var timeoutCts = CreateRequestTimeoutCts(cancellationToken);
+        var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+        try
+        {
+            using var response = await PostBoundedAsync(path, content, effectiveToken).ConfigureAwait(false);
+            return await ReadDataAsync<T>(response, operation, effectiveToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+            when (timeoutCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TaskCanceledException(
+                $"The request timed out while attempting to {operation}.",
+                new TimeoutException(ex.Message, ex),
+                ex.CancellationToken);
+        }
+    }
+
+    private CancellationTokenSource? CreateRequestTimeoutCts(CancellationToken cancellationToken)
+    {
+        var timeout = _http.Timeout;
+        if (timeout == Timeout.InfiniteTimeSpan)
+        {
+            return null;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(timeout);
+        return cts;
     }
 
     private async Task<HttpResponseMessage> PostBoundedAsync(
