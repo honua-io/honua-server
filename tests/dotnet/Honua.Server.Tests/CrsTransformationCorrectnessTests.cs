@@ -146,43 +146,58 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
     [InlineData(151.209295833, -33.868818056)] // Sydney Opera House precise coordinates
     public async Task Query_HighPrecisionCoordinates_MaintainsAccuracy(double lon, double lat)
     {
-        var geometry = $"{lon:F9},{lat:F9}";
-
-        // Transform WGS84 -> Web Mercator -> WGS84
-        var requestUri = $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query" +
-                         $"?geometry={Uri.EscapeDataString(geometry)}" +
-                         "&geometryType=esriGeometryPoint" +
-                         "&inSR=4326&outSR=4326&returnGeometry=true&f=json";
-
-        var response = await _fixture.Client.GetAsync(requestUri);
-
-        response.Be200Ok();
-        var content = await response.Content.ReadAsStringAsync();
-        var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
-
-        result.Should().NotBeNull();
-        result!.Features.Should().NotBeNull();
-
-        // If geometry is returned, verify precision is maintained within tolerance
-        if (result.Features.Length > 0)
+        var result = await ProjectPointAsync(new ProjectPointRequest
         {
-            var returnedGeom = result.Features[0].Geometry;
+            X = lon,
+            Y = lat,
+            InSr = 4326,
+            OutSr = 3857
+        });
+        var roundtrip = await ProjectPointAsync(new ProjectPointRequest
+        {
+            X = result.GetProperty("x").GetDouble(),
+            Y = result.GetProperty("y").GetDouble(),
+            InSr = 3857,
+            OutSr = 4326
+        });
 
-            if (returnedGeom is not null)
-            {
-                // Allow for some precision loss in transformation, but not excessive
-                if (returnedGeom.X != null)
-                {
-                    returnedGeom.X.Value.Should().BeApproximately(lon, 0.001, // ~100m tolerance for longitude
-                        "Longitude precision loss exceeds acceptable limits");
-                }
-                if (returnedGeom.Y != null)
-                {
-                    returnedGeom.Y.Value.Should().BeApproximately(lat, 0.001, // ~100m tolerance for latitude
-                        "Latitude precision loss exceeds acceptable limits");
-                }
-            }
-        }
+        roundtrip.GetProperty("x").GetDouble().Should().BeApproximately(lon, 1e-6);
+        roundtrip.GetProperty("y").GetDouble().Should().BeApproximately(lat, 1e-6);
+    }
+
+    private readonly record struct ProjectPointRequest
+    {
+        public required double X { get; init; }
+        public required double Y { get; init; }
+        public required int InSr { get; init; }
+        public required int OutSr { get; init; }
+        public double? Z { get; init; }
+        public double? M { get; init; }
+    }
+
+    private async Task<JsonElement> ProjectPointAsync(ProjectPointRequest request)
+    {
+        var point = new Dictionary<string, double> { ["x"] = request.X, ["y"] = request.Y };
+        if (request.Z.HasValue) point["z"] = request.Z.Value;
+        if (request.M.HasValue) point["m"] = request.M.Value;
+        var payload = JsonSerializer.Serialize(new
+        {
+            geometryType = "esriGeometryPoint",
+            geometries = new[] { point }
+        });
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["f"] = "json",
+            ["inSR"] = request.InSr.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["outSR"] = request.OutSr.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["geometries"] = payload
+        });
+        var response = await _fixture.Client.PostAsync(
+            "/rest/services/Utilities/Geometry/GeometryServer/project", form);
+        response.Be200Ok();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+        return doc.RootElement.GetProperty("geometries")[0].Clone();
     }
 
     [IntegrationTest]
@@ -239,37 +254,35 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
     [InlineData(135, -87)]        // Near South Pole
     public async Task Query_PolarRegions_HandlesProjectionLimits(double lon, double lat)
     {
-        var geometry = $"{lon},{lat}";
+        const double elevation = 123.45;
+        const double measure = 67.89;
+        var projected = await ProjectPointAsync(new ProjectPointRequest
+        {
+            X = lon,
+            Y = lat,
+            InSr = 4326,
+            OutSr = 3857,
+            Z = elevation,
+            M = measure
+        });
 
-        // Attempt WGS84 -> Web Mercator transformation in polar region
+        var x = projected.GetProperty("x").GetDouble();
+        var y = projected.GetProperty("y").GetDouble();
+        double.IsFinite(x).Should().BeTrue();
+        double.IsFinite(y).Should().BeTrue();
+        y.Should().BeApproximately(Math.CopySign(20037508.342789244, lat), 0.01);
+        projected.GetProperty("z").GetDouble().Should().BeApproximately(elevation, 1e-6);
+        projected.GetProperty("m").GetDouble().Should().BeApproximately(measure, 1e-6);
+
         var requestUri = $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query" +
-                         $"?geometry={Uri.EscapeDataString(geometry)}" +
+                         $"?geometry={Uri.EscapeDataString($"{lon},{lat}")}" +
                          "&geometryType=esriGeometryPoint" +
                          "&inSR=4326&outSR=3857&returnGeometry=true&f=json";
-
         var response = await _fixture.Client.GetAsync(requestUri);
-
-        // Server should handle gracefully - either successful transformation with clamping,
-        // or appropriate error response (not crash/hang)
-        if (response.IsSuccessStatusCode)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
-
-            result.Should().NotBeNull();
-            result!.Features.Should().NotBeNull();
-
-            // If transformed, should have Web Mercator SRID
-            if (result.Features.Length > 0)
-            {
-                result.SpatialReference?.Wkid.Should().Be(3857);
-            }
-        }
-        else
-        {
-            // If transformation fails, should be informative error, not server crash
-            await response.AssertGeoServicesErrorAsync(400, 422);
-        }
+        response.Be200Ok();
+        using var queryDoc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        queryDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse();
+        queryDoc.RootElement.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(3857);
     }
 
     [Theory]

@@ -593,8 +593,18 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task ExecutePost_WithEnvOutSR_HonorsControl()
     {
-        await _syncExecuteHost.StartCaseAsync();
-        using var client = _syncExecuteHost.Fixture.CreateAdminClient();
+        var inlinePoint = GeoJsonDataUriPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(
+            "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}}"));
+        await using var executeFixture = new WebAppFixture()
+            .ConfigureServices(services =>
+            {
+                services.RemoveAll<IGeoprocessingJobService>();
+                services.AddSingleton<IGeoprocessingJobService>(
+                    new SyncExecuteGeoprocessingJobService(artifactUri: inlinePoint));
+            });
+
+        await executeFixture.InitializeAsync();
+        using var client = executeFixture.CreateAdminClient();
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["f"] = "json",
@@ -607,8 +617,16 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         var response = await client.PostAsync(
             $"/rest/services/{ServiceId}/GPServer/geometry.buffer/execute", content);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "env:outSR is accepted on the synchronous execute route (and, as of #1228 follow-up, on submitJob too)");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse("env:outSR must be honored, not rejected");
+        var value = doc.RootElement.GetProperty("results")[0].GetProperty("value");
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(3857);
+        var geometry = value.GetProperty("features")[0].GetProperty("geometry");
+        const double radius = 6378137;
+        geometry.GetProperty("x").GetDouble().Should().BeApproximately(radius * Math.PI / 180, 1e-6);
+        geometry.GetProperty("y").GetDouble().Should().BeApproximately(
+            radius * Math.Log(Math.Tan(Math.PI / 4 + Math.PI / 180)), 1e-6);
     }
 
     [IntegrationTest]

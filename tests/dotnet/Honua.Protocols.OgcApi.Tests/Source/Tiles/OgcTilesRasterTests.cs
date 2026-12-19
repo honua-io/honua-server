@@ -31,14 +31,11 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             "/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections=0&f=png");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Png);
-            var content = await response.Content.ReadAsByteArrayAsync();
-            content.Length.Should().BeGreaterThan(0);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Png);
+        var content = await response.Content.ReadAsByteArrayAsync();
+        content.Should().NotBeEmpty();
+        content.Take(8).Should().Equal(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
     }
 
     [IntegrationTest]
@@ -49,14 +46,11 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             "/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?f=png");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Png);
-            var content = await response.Content.ReadAsByteArrayAsync();
-            content.Length.Should().BeGreaterThan(0);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Png);
+        var content = await response.Content.ReadAsByteArrayAsync();
+        content.Should().NotBeEmpty();
+        content.Take(8).Should().Equal(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
     }
 
     [IntegrationTest]
