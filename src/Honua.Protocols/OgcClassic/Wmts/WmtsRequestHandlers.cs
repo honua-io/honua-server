@@ -205,9 +205,11 @@ internal static partial class WmtsRequestHandlers
             foreach (var layer in layers)
             {
                 if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                        context, layer.Resource, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                        context, layer.Resource, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                    && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
                 {
-                    accessibleLayerList.Add(layer);
+                    accessibleLayerList.Add(layer with { Resource = callerResource });
                 }
             }
             var accessibleLayers = accessibleLayerList.ToArray();
@@ -406,6 +408,15 @@ internal static partial class WmtsRequestHandlers
                 "request",
                 "WMTS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            OgcClassicLog.WmtsFailed(logger, serviceId, ex.Message, ex);
+            return CreateWmtsExceptionReport(context,
+                "AccessDenied",
+                "request",
+                AccessPolicyHelpers.AccessForbiddenMessage,
+                StatusCodes.Status403Forbidden);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {
