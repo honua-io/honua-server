@@ -17,7 +17,7 @@ internal sealed class MemoryResponseCache : IResponseCache, IDisposable
 
     private readonly IMemoryCache _cache;
     private readonly ConcurrentDictionary<string, byte> _keys = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _keyLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, KeyLockEntry> _keyLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Regex> _compiledPatterns = new(StringComparer.Ordinal);
     private readonly int _maxEntries;
     private bool _disposed;
@@ -98,37 +98,21 @@ internal sealed class MemoryResponseCache : IResponseCache, IDisposable
             return existing;
         }
 
-        // Stampede protection: serialize concurrent misses on the same key so only
-        // one caller runs the (potentially expensive) factory; other callers wait
-        // and reuse the result instead of all invoking the factory independently.
-        var gate = _keyLocks.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken);
-        try
+        // Stampede protection: serialize concurrent misses on the same key with a
+        // reference-counted gate so an entry is only retired once no holder or waiter
+        // references it, preventing concurrent factory runs across replaced gates.
+        using var keyLock = await AcquireKeyLockAsync(key, cancellationToken).ConfigureAwait(false);
+        existing = await GetAsync<T>(key, cancellationToken).ConfigureAwait(false);
+        if (existing is not null)
         {
-            existing = await GetAsync<T>(key, cancellationToken);
-            if (existing is not null)
-            {
-                return existing;
-            }
-
-            var created = await factory();
-            ArgumentNullException.ThrowIfNull(created, nameof(factory));
-
-            await SetAsync(key, created, expiration, cancellationToken);
-            return created;
+            return existing;
         }
-        finally
-        {
-            gate.Release();
 
-            // Best-effort cleanup of idle locks. TryRemove only succeeds if the
-            // dictionary still holds this exact instance, so a concurrent
-            // GetOrAdd racing with this removal cannot corrupt another waiter's view.
-            if (gate.CurrentCount == 1)
-            {
-                _keyLocks.TryRemove(new KeyValuePair<string, SemaphoreSlim>(key, gate));
-            }
-        }
+        var created = await factory().ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(created, nameof(factory));
+
+        await SetAsync(key, created, expiration, cancellationToken).ConfigureAwait(false);
+        return created;
     }
 
     public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
@@ -196,12 +180,81 @@ internal sealed class MemoryResponseCache : IResponseCache, IDisposable
         }
 
         _keys.Clear();
-        foreach (var gate in _keyLocks.Values)
-        {
-            gate.Dispose();
-        }
         _keyLocks.Clear();
         _disposed = true;
+    }
+
+    private async ValueTask<KeyLock> AcquireKeyLockAsync(string key, CancellationToken cancellationToken)
+    {
+        var entry = RetainKeyLock(key);
+        try
+        {
+            await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            ReleaseKeyLockReference(key, entry);
+            throw;
+        }
+
+        return new KeyLock(this, key, entry);
+    }
+
+    private KeyLockEntry RetainKeyLock(string key)
+    {
+        while (true)
+        {
+            var entry = _keyLocks.GetOrAdd(key, static _ => new KeyLockEntry());
+            lock (entry)
+            {
+                if (!entry.Retired)
+                {
+                    entry.References++;
+                    return entry;
+                }
+            }
+        }
+    }
+
+    private void ReleaseKeyLockReference(string key, KeyLockEntry entry)
+    {
+        lock (entry)
+        {
+            if (--entry.References > 0)
+            {
+                return;
+            }
+
+            entry.Retired = true;
+            _keyLocks.TryRemove(new KeyValuePair<string, KeyLockEntry>(key, entry));
+        }
+    }
+
+    // Semaphores never allocate OS wait handles, so in-flight callers may still
+    // release theirs safely after Dispose().
+    private sealed class KeyLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+
+        public int References { get; set; }
+
+        public bool Retired { get; set; }
+    }
+
+    private sealed class KeyLock(MemoryResponseCache owner, string key, KeyLockEntry entry) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0)
+            {
+                return;
+            }
+
+            entry.Semaphore.Release();
+            owner.ReleaseKeyLockReference(key, entry);
+        }
     }
 
     private void TrimEntries()
