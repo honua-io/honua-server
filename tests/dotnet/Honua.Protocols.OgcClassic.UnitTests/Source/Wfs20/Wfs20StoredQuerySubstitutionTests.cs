@@ -167,51 +167,10 @@ public sealed class Wfs20StoredQuerySubstitutionTests
 
     private static MetadataV2GraphSnapshot CreateSnapshot()
     {
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "cities", Title = "Cities" },
-            Type = MetadataV2ObjectType.FeatureDataset,
-            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true },
-            Spatial = new MetadataV2ObjectSpatial
-            {
-                GeometryType = MetadataV2GeometryType.Point,
-                PrimaryGeometryField = "shape",
-                SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
-            },
-            SchemaFields =
-            [
-                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
-                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
-                new MetadataV2Field { Name = "region", Type = MetadataV2FieldType.String },
-                new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry }
-            ]
-        };
-        var service = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "default", Title = "Default" },
-            Protocols = [ServiceProtocols.Wfs20],
-            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true },
-            SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
-        };
-        var binding = new MetadataV2StorageBinding
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "binding-1", Name = "binding-1" },
-            ResourceId = resource.Metadata.Id,
-            StorageLayerId = 1,
-            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
-        };
-        var publication = new MetadataV2Layer
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "cities", Name = "cities" },
-            ServiceId = service.Metadata.Id,
-            ResourceId = resource.Metadata.Id,
-            StorageBindingId = binding.Metadata.Id,
-            LayerIndex = 1,
-            ServiceLocalId = "cities",
-            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
-        };
+        var resource = CreateResource();
+        var service = CreateService();
+        var binding = CreateBinding(resource.Metadata.Id);
+        var publication = CreatePublication(service.Metadata.Id, resource.Metadata.Id, binding.Metadata.Id);
         return new MetadataV2GraphSnapshot(
             new MetadataV2Graph
             {
@@ -223,6 +182,55 @@ public sealed class Wfs20StoredQuerySubstitutionTests
             "\"test\"",
             DateTimeOffset.UtcNow);
     }
+
+    private static MetadataV2Object CreateResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "cities", Title = "Cities" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+        AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            GeometryType = MetadataV2GeometryType.Point,
+            PrimaryGeometryField = "shape",
+            SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
+        },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "region", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry }
+        ]
+    };
+
+    private static MetadataV2Service CreateService() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "default", Title = "Default" },
+        Protocols = [ServiceProtocols.Wfs20],
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+        AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+        SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
+    };
+
+    private static MetadataV2StorageBinding CreateBinding(string resourceId) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "binding-1", Name = "binding-1" },
+        ResourceId = resourceId,
+        StorageLayerId = 1,
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
+    };
+
+    private static MetadataV2Layer CreatePublication(string serviceId, string resourceId, string bindingId) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "cities", Name = "cities" },
+        ServiceId = serviceId,
+        ResourceId = resourceId,
+        StorageBindingId = bindingId,
+        LayerIndex = 1,
+        ServiceLocalId = "cities",
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
+    };
 
     private sealed class StaticGraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
     {
