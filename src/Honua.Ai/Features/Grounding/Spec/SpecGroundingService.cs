@@ -1798,8 +1798,7 @@ internal sealed partial class SpecGroundingService
         string clause,
         out (string LeftPhrase, string Distance, string? Unit, string RightPhrase, string? Crs) result)
     {
-        var match = WithinPattern().Match(clause);
-        if (match.Success)
+        if (TryMatchWithin(WithinPattern(), clause, out var match))
         {
             result = (
                 match.Groups["left"].Value.Trim(),
@@ -1812,6 +1811,20 @@ internal sealed partial class SpecGroundingService
 
         result = default;
         return false;
+    }
+
+    internal static bool TryMatchWithin(Regex pattern, string clause, out Match match)
+    {
+        try
+        {
+            match = pattern.Match(clause);
+            return match.Success;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            match = Match.Empty;
+            return false;
+        }
     }
 
     private static bool TryParseShowMap(string clause, out List<string> result)

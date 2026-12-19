@@ -581,13 +581,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         IReadOnlyList<StatisticsSupport.StatSpec> stats,
         IReadOnlyCollection<string> carryFields)
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var spec in stats.Where(spec => !names.Add(spec.OutputName)))
-        {
-            throw new TransformInputException(
-                $"'aggregates' requests output name '{spec.OutputName}' more than once; give each aggregate a distinct output column.");
-        }
-
+        StatisticsSupport.EnsureNoDuplicateOutputNames(stats, "aggregates", "output column");
         StatisticsSupport.EnsureNoOutputCollisions(stats, [.. carryFields, SpatialJoinSupport.JoinCountAttribute]);
     }
 

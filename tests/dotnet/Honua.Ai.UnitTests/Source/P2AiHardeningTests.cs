@@ -122,6 +122,18 @@ public sealed class P2AiHardeningTests
         Assert.True(regex.MatchTimeout <= TimeSpan.FromSeconds(1));
     }
 
+    [UnitTest]
+    public void TryMatchWithin_RegexTimeout_ReturnsFalseWithoutThrowing()
+    {
+        var backtracking = new Regex("^(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(5));
+        var hostileInput = new string('a', 40) + "!";
+
+        var matched = SpecGroundingService.TryMatchWithin(backtracking, hostileInput, out var match);
+
+        Assert.False(matched);
+        Assert.False(match.Success);
+    }
+
     private static async Task SeedPackageAsync(InMemoryAnalysisContentStore store, string itemId)
     {
         var now = DateTimeOffset.UtcNow;
