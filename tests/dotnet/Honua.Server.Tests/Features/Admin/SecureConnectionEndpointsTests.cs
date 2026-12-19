@@ -425,7 +425,14 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
 
         var response = await _client.PostAsync("/api/v1/admin/connections/test", content);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payload = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(payload);
+        var data = document.RootElement.GetProperty("data");
+        data.GetProperty("connectionName").GetString().Should().Be(request.Name);
+        data.GetProperty("isHealthy").GetBoolean().Should().BeFalse(payload);
+        data.GetProperty("failureCode").GetString().Should().Be("connection-refused");
     }
 
     [IntegrationTest]
