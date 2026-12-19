@@ -17,7 +17,7 @@ internal sealed class MemoryResponseCache : IResponseCache, IDisposable
 
     private readonly IMemoryCache _cache;
     private readonly ConcurrentDictionary<string, byte> _keys = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, KeyLockEntry> _keyLocks = new(StringComparer.Ordinal);
+    private readonly KeyedAsyncLock _keyLocks = new();
     private readonly ConcurrentDictionary<string, Regex> _compiledPatterns = new(StringComparer.Ordinal);
     private readonly int _maxEntries;
     private bool _disposed;
@@ -184,78 +184,8 @@ internal sealed class MemoryResponseCache : IResponseCache, IDisposable
         _disposed = true;
     }
 
-    private async ValueTask<KeyLock> AcquireKeyLockAsync(string key, CancellationToken cancellationToken)
-    {
-        var entry = RetainKeyLock(key);
-        try
-        {
-            await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            ReleaseKeyLockReference(key, entry);
-            throw;
-        }
-
-        return new KeyLock(this, key, entry);
-    }
-
-    private KeyLockEntry RetainKeyLock(string key)
-    {
-        while (true)
-        {
-            var entry = _keyLocks.GetOrAdd(key, static _ => new KeyLockEntry());
-            lock (entry)
-            {
-                if (!entry.Retired)
-                {
-                    entry.References++;
-                    return entry;
-                }
-            }
-        }
-    }
-
-    private void ReleaseKeyLockReference(string key, KeyLockEntry entry)
-    {
-        lock (entry)
-        {
-            if (--entry.References > 0)
-            {
-                return;
-            }
-
-            entry.Retired = true;
-            _keyLocks.TryRemove(new KeyValuePair<string, KeyLockEntry>(key, entry));
-        }
-    }
-
-    // Semaphores never allocate OS wait handles, so in-flight callers may still
-    // release theirs safely after Dispose().
-    private sealed class KeyLockEntry
-    {
-        public SemaphoreSlim Semaphore { get; } = new(1, 1);
-
-        public int References { get; set; }
-
-        public bool Retired { get; set; }
-    }
-
-    private sealed class KeyLock(MemoryResponseCache owner, string key, KeyLockEntry entry) : IDisposable
-    {
-        private int _released;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _released, 1) != 0)
-            {
-                return;
-            }
-
-            entry.Semaphore.Release();
-            owner.ReleaseKeyLockReference(key, entry);
-        }
-    }
+    private ValueTask<IDisposable> AcquireKeyLockAsync(string key, CancellationToken cancellationToken)
+        => _keyLocks.AcquireAsync(key, cancellationToken);
 
     private void TrimEntries()
     {
