@@ -18,7 +18,7 @@ README = (
     'Run `python3 quickstart.py` with Docker Compose and OpenSSL installed. '
     'The default database image builds from docker/proj-grids, downloading canonical PROJ grids '
     'during the first build. PostgreSQL uses the baked grids with PROJ network access disabled. '
-    'The build needs access to the image registry, Alpine repositories and cdn.proj.org. '
+    'The build needs access to the image registry, Debian repositories and cdn.proj.org. '
     'Preserve the database volume when rebuilding this PostgreSQL 17 image.\n\n'
     'Configure managed keys before installing. For AWS KMS set Operations__SecretChannel__KeyRingProvider=AwsKms, '
     'Operations__SecretChannel__AwsKmsKeyArn and Operations__SecretChannel__AwsKmsConnectionKeyArn in .env. '
@@ -56,7 +56,7 @@ README = (
 
 # Serves the static Console bundle and terminates its local HTTPS origin (compose.console.yaml).
 CONSOLE_WEB_IMAGE = ('ghcr.io/honua-io/honua-server@sha256:'
-                     'd6b5d2dc829453a66031ee8e2cc59ee9d72dda1ac49ed6275877ed1ca73c3949')
+                     'ca7aba1aab592fd6f52e89a4f7338ed6babadd6d1a884a52d33ee9df31d01162')
 CONSOLE_ENTRYPOINTS = ('index.html', 'config.json')
 CONSOLE_MAX_FILES = 20000
 CONSOLE_MAX_BYTES = 1 << 30
