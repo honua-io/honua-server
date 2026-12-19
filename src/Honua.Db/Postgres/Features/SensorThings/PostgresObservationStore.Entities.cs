@@ -431,8 +431,40 @@ internal sealed partial class PostgresObservationStore
         await ExecuteCatalogNonQueryAsync(command, ct).ConfigureAwait(false);
     }
 
-    private static JsonObject ParseBody(JsonElement body) => body.ValueKind == JsonValueKind.Object
-        ? JsonNode.Parse(body.GetRawText())!.AsObject() : throw new SensorThingsValidationException("An entity must be a JSON object.");
+    internal static JsonObject ParseBody(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            throw new SensorThingsValidationException("An entity must be a JSON object.");
+        }
+
+        EnsureNoDuplicatePropertyNames(body);
+        return JsonNode.Parse(body.GetRawText())!.AsObject();
+    }
+
+    private static void EnsureNoDuplicatePropertyNames(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!seen.Add(property.Name))
+                {
+                    throw new SensorThingsValidationException("JSON objects must not contain duplicate property names.");
+                }
+
+                EnsureNoDuplicatePropertyNames(property.Value);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                EnsureNoDuplicatePropertyNames(item);
+            }
+        }
+    }
 
     internal static long RequirePositiveEntityId(JsonNode key)
     {

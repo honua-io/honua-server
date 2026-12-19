@@ -202,12 +202,20 @@ internal static class GltfModelNormalizer
         return new NormalizedModelResult(converted.GlbBytes, "obj", converted.Bounds);
     }
 
-    private static NormalizedModelResult NormalizeEmbeddedGltf(byte[] sourceBytes, CancellationToken cancellationToken)
+    private static JsonObject ParseGltfRootObject(byte[] sourceBytes)
     {
-        JsonNode? rootNode;
         try
         {
-            rootNode = JsonNode.Parse(sourceBytes);
+            using var document = JsonDocument.Parse(sourceBytes);
+            EnsureNoDuplicatePropertyNames(document.RootElement);
+            var rootNode = JsonNode.Parse(sourceBytes);
+            if (rootNode is not JsonObject rootObj)
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF root must be a JSON object.");
+            }
+
+            return rootObj;
         }
         catch (JsonException ex)
         {
@@ -215,12 +223,36 @@ internal static class GltfModelNormalizer
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF payload is not valid JSON.",
                 ex);
         }
+    }
 
-        if (rootNode is not JsonObject rootObj)
+    private static void EnsureNoDuplicatePropertyNames(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
         {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF root must be a JSON object.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!seen.Add(property.Name))
+                {
+                    throw new ValidationException(
+                        $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF JSON objects must not contain duplicate property names.");
+                }
+
+                EnsureNoDuplicatePropertyNames(property.Value);
+            }
         }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                EnsureNoDuplicatePropertyNames(item);
+            }
+        }
+    }
+
+    private static NormalizedModelResult NormalizeEmbeddedGltf(byte[] sourceBytes, CancellationToken cancellationToken)
+    {
+        var rootObj = ParseGltfRootObject(sourceBytes);
 
         if (rootObj["buffers"] is not JsonArray buffers || buffers.Count == 0)
         {

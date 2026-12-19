@@ -333,38 +333,41 @@ internal static partial class SensorThingsEndpoints
 
     private static void RequirePositiveEntityIds(JsonElement body)
     {
-        Walk(body);
-
-        static void Walk(JsonElement node)
+        if (body.ValueKind == JsonValueKind.Object)
         {
-            switch (node.ValueKind)
+            ValidateObjectNode(body);
+        }
+        else if (body.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in body.EnumerateArray())
             {
-                case JsonValueKind.Object:
-                    foreach (var property in node.EnumerateObject())
-                    {
-                        if (property.NameEquals("@iot.id"))
-                        {
-                            if (property.Value.ValueKind != JsonValueKind.Number
-                                || !property.Value.TryGetInt64(out var id)
-                                || id <= 0)
-                            {
-                                throw new SensorThingsValidationException("@iot.id must be a positive integer.");
-                            }
-                        }
-                        else
-                        {
-                            Walk(property.Value);
-                        }
-                    }
+                RequirePositiveEntityIds(item);
+            }
+        }
+    }
 
-                    break;
-                case JsonValueKind.Array:
-                    foreach (var item in node.EnumerateArray())
-                    {
-                        Walk(item);
-                    }
+    private static void ValidateObjectNode(JsonElement obj)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in obj.EnumerateObject())
+        {
+            if (!seen.Add(property.Name))
+            {
+                throw new SensorThingsValidationException("JSON objects must not contain duplicate property names.");
+            }
 
-                    break;
+            if (property.NameEquals("@iot.id"))
+            {
+                if (property.Value.ValueKind != JsonValueKind.Number
+                    || !property.Value.TryGetInt64(out var id)
+                    || id <= 0)
+                {
+                    throw new SensorThingsValidationException("@iot.id must be a positive integer.");
+                }
+            }
+            else
+            {
+                RequirePositiveEntityIds(property.Value);
             }
         }
     }
