@@ -220,8 +220,8 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
     public async Task ODataFilter_InvalidDateFormat_ReturnsBadRequest()
     {
         // Arrange
-        // Note: PostgreSQL's permissive ::timestamptz cast currently accepts non-ISO strings
-        // such as '2024/01/01' (returns 200 OK); tracked separately under the test-audit follow-up.
+        // PostgreSQL's permissive ::timestamptz cast accepts slash-separated non-ISO date strings,
+        // so this test covers inputs that are rejected with 400 BadRequest.
         var invalidDateFormats = new[]
         {
             "event_date eq 'not-a-date'",

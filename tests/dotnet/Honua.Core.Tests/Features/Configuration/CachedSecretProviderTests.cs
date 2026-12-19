@@ -166,7 +166,7 @@ public class CachedSecretProviderTests
     [Fact]
     public async Task ClearCacheAsync_WithSpecificSecretRef_RemovesOnlyTargetedEntry()
     {
-        var cache = new InMemoryCacheService();
+        var cache = CreateInMemoryCache();
         var resolver = new Mock<IConnectionSecretResolver>();
         resolver.SetupSequence(x => x.ResolveConnectionStringAsync("env:TARGET", It.IsAny<CancellationToken>()))
             .ReturnsAsync("target-v1")
@@ -190,7 +190,7 @@ public class CachedSecretProviderTests
     [Fact]
     public async Task ClearCacheAsync_WithoutSecretRef_RemovesAllCachedSecrets()
     {
-        var cache = new InMemoryCacheService();
+        var cache = CreateInMemoryCache();
         var resolver = new Mock<IConnectionSecretResolver>();
         resolver.SetupSequence(x => x.ResolveConnectionStringAsync("env:FIRST", It.IsAny<CancellationToken>()))
             .ReturnsAsync("first-v1")
@@ -209,47 +209,37 @@ public class CachedSecretProviderTests
         Assert.Equal("second-v2", await provider.GetSecretAsync("env:SECOND"));
     }
 
-    private sealed class InMemoryCacheService : ICacheService
+    private static ICacheService CreateInMemoryCache()
     {
-        private readonly Dictionary<string, object?> _entries = new(StringComparer.Ordinal);
-
-        public Task<T?> GetAsync<T>(string key, CancellationToken cancellationToken = default) where T : class
-            => Task.FromResult(_entries.TryGetValue(key, out var value) ? value as T : null);
-
-        public Task SetAsync<T>(string key, T value, CancellationToken cancellationToken = default) where T : class
-        {
-            _entries[key] = value;
-            return Task.CompletedTask;
-        }
-
-        public Task SetAsync<T>(string key, T value, TimeSpan ttl, CancellationToken cancellationToken = default) where T : class
-            => SetAsync(key, value, cancellationToken);
-
-        public Task RemoveAsync(string key, CancellationToken cancellationToken = default)
-        {
-            _entries.Remove(key);
-            return Task.CompletedTask;
-        }
-
-        public Task RemoveByPatternAsync(string pattern, CancellationToken cancellationToken = default)
-        {
-            var prefix = pattern.TrimEnd('*');
-            foreach (var key in _entries.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        var entries = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var cache = new Mock<ICacheService>();
+        cache.Setup(x => x.GetAsync<string>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, CancellationToken _) =>
+                entries.TryGetValue(key, out var value) ? value as string : null);
+        cache.Setup(x => x.SetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Returns((string key, string value, TimeSpan _, CancellationToken _) =>
             {
-                _entries.Remove(key);
-            }
+                entries[key] = value;
+                return Task.CompletedTask;
+            });
+        cache.Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string key, CancellationToken _) =>
+            {
+                entries.Remove(key);
+                return Task.CompletedTask;
+            });
+        cache.Setup(x => x.RemoveByPatternAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string pattern, CancellationToken _) =>
+            {
+                var prefix = pattern.TrimEnd('*');
+                foreach (var key in entries.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                {
+                    entries.Remove(key);
+                }
 
-            return Task.CompletedTask;
-        }
-
-        public Task<T?> GetOrSetAsync<T>(string key, Func<CancellationToken, Task<T?>> factory, CancellationToken cancellationToken = default) where T : class
-            => throw new NotSupportedException();
-
-        public Task<T?> GetOrSetAsync<T>(string key, Func<CancellationToken, Task<T?>> factory, TimeSpan ttl, CancellationToken cancellationToken = default) where T : class
-            => throw new NotSupportedException();
-
-        public Task<CacheEntryMetadata<T>> GetWithMetadataAsync<T>(string key, CancellationToken cancellationToken = default) where T : class
-            => Task.FromResult(new CacheEntryMetadata<T>(_entries.TryGetValue(key, out var value) ? value as T : null, TimeSpan.Zero));
+                return Task.CompletedTask;
+            });
+        return cache.Object;
     }
 
     [Trait("Tier", "Fast")]
