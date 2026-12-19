@@ -173,7 +173,7 @@ public sealed record SavedQueryContent
 
     public FilterPlan? FilterPlan { get; init; }
 
-    public IReadOnlyList<string> OutFields { get; init; } = [];
+    public IReadOnlyList<string> OutFields { get; init => field = value ?? []; } = [];
 
     public int? OutputSrid { get; init; }
 
@@ -192,7 +192,7 @@ public sealed record AnalysisPackageContent
 
     public required AnalysisPlan Plan { get; init; }
 
-    public IReadOnlyDictionary<string, string> Parameters { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Parameters { get; init => field = value ?? new Dictionary<string, string>(); } = new Dictionary<string, string>();
 
     public IReadOnlyList<ArtifactKind> RequestedArtifacts { get; init; } = [];
 
@@ -202,7 +202,7 @@ public sealed record AnalysisPackageContent
 
     public string? Units { get; init; }
 
-    public IReadOnlyDictionary<string, string> Metadata { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Metadata { get; init => field = value ?? new Dictionary<string, string>(); } = new Dictionary<string, string>();
 }
 
 public sealed record ArtifactBindingRef

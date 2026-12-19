@@ -370,7 +370,7 @@ public sealed record MetadataReleasePackage
     public IReadOnlyList<string> TargetEnvironments { get; init; } = Array.Empty<string>();
 
     [JsonPropertyName("entries")]
-    public IReadOnlyList<MetadataReleaseEntry> Entries { get; init; } = Array.Empty<MetadataReleaseEntry>();
+    public IReadOnlyList<MetadataReleaseEntry> Entries { get; init => field = value ?? Array.Empty<MetadataReleaseEntry>(); } = Array.Empty<MetadataReleaseEntry>();
 
     [JsonPropertyName("status")]
     public MetadataReleasePackageStatus Status { get; init; } = MetadataReleasePackageStatus.Draft;
@@ -500,7 +500,7 @@ public sealed record MetadataReleaseEntry : MetadataReleaseEntryTarget
 
     [JsonPropertyName("dependentSemanticIds")]
     [JsonPropertyOrder(1)]
-    public IReadOnlyList<string> DependentSemanticIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> DependentSemanticIds { get; init => field = value ?? Array.Empty<string>(); } = Array.Empty<string>();
 
     [JsonPropertyName("status")]
     [JsonPropertyOrder(1)]
