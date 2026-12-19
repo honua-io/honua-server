@@ -38,19 +38,6 @@ internal static class TemporalExtentHelpers
     public static bool TryResolveOptInTemporalFieldsV2(
         MetadataV2Object resource,
         out MetadataV2TemporalFieldSelection selection)
-        => TryResolveTemporalFieldsCore(resource, static field => !field.Hidden, out selection);
-
-    // Resolves configured temporal fields including publisher-hidden schema fields, for
-    // server-built predicates where caller filters are validated separately against visible fields.
-    public static bool TryResolveConfiguredTemporalFieldsV2(
-        MetadataV2Object resource,
-        out MetadataV2TemporalFieldSelection selection)
-        => TryResolveTemporalFieldsCore(resource, static _ => true, out selection);
-
-    private static bool TryResolveTemporalFieldsCore(
-        MetadataV2Object resource,
-        Func<MetadataV2Field, bool> allowField,
-        out MetadataV2TemporalFieldSelection selection)
     {
         ArgumentNullException.ThrowIfNull(resource);
         selection = default;
@@ -61,14 +48,14 @@ internal static class TemporalExtentHelpers
             return false;
         }
 
-        if (!TryFindSchemaTemporalField(resource, fields.StartTimeField, allowField, out var startName))
+        if (!TryFindSchemaTemporalField(resource, fields.StartTimeField, out var startName))
         {
             return false;
         }
 
         string? endName = null;
         if (!string.IsNullOrWhiteSpace(fields.EndTimeField) &&
-            !TryFindSchemaTemporalField(resource, fields.EndTimeField, allowField, out endName))
+            !TryFindSchemaTemporalField(resource, fields.EndTimeField, out endName))
         {
             return false;
         }
@@ -77,25 +64,48 @@ internal static class TemporalExtentHelpers
         return true;
     }
 
-    private static bool TryFindSchemaTemporalField(
-        MetadataV2Object resource,
-        string fieldName,
-        Func<MetadataV2Field, bool> allowField,
-        out string? resolvedName)
+    // Resolves configured temporal fields including publisher-hidden schema fields, for
+    // server-built predicates where caller filters are validated separately against visible fields.
+    public static MetadataV2TemporalFieldSelection? ResolveConfiguredTemporalFieldsV2(MetadataV2Object resource)
     {
-        foreach (var field in resource.SchemaFields.Where(field =>
-            allowField(field) &&
-            string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase) &&
-            field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
-                or MetadataV2FieldType.TimestampOffset))
+        ArgumentNullException.ThrowIfNull(resource);
+
+        var fields = resource.ReadTemporalFields();
+        if (string.IsNullOrWhiteSpace(fields.StartTimeField))
         {
-            resolvedName = field.Name;
-            return true;
+            return null;
         }
 
-        resolvedName = null;
-        return false;
+        var startName = FindMatchingTemporalField(resource.SchemaFields, fields.StartTimeField);
+        if (startName is null)
+        {
+            return null;
+        }
+
+        string? endName = null;
+        if (!string.IsNullOrWhiteSpace(fields.EndTimeField))
+        {
+            endName = FindMatchingTemporalField(resource.SchemaFields, fields.EndTimeField);
+            if (endName is null)
+            {
+                return null;
+            }
+        }
+
+        return new MetadataV2TemporalFieldSelection(startName, endName);
     }
+
+    private static bool TryFindSchemaTemporalField(MetadataV2Object resource, string fieldName, out string? resolvedName)
+    {
+        resolvedName = FindMatchingTemporalField(resource.SchemaFields.Where(static field => !field.Hidden), fieldName);
+        return resolvedName is not null;
+    }
+
+    private static string? FindMatchingTemporalField(IEnumerable<MetadataV2Field> fields, string fieldName)
+        => fields.FirstOrDefault(field =>
+            string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase) &&
+            field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
+                or MetadataV2FieldType.TimestampOffset)?.Name;
 
     public static async Task<MetadataV2TemporalRange?> TryResolveTemporalRangeV2Async(
         MetadataV2Object resource,
@@ -167,7 +177,7 @@ internal static class TemporalExtentHelpers
     }
 
     private static string ResolveSchemaFieldName(MetadataV2Object resource, string fieldName)
-        => TryFindSchemaTemporalField(resource, fieldName, static field => !field.Hidden, out var resolvedName) ? resolvedName! : fieldName;
+        => TryFindSchemaTemporalField(resource, fieldName, out var resolvedName) ? resolvedName! : fieldName;
 
     private static TemporalPropertyType ResolveSchemaPropertyType(MetadataV2Object resource, string fieldName)
     {

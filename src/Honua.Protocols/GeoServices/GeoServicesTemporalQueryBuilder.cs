@@ -44,9 +44,13 @@ internal static class GeoServicesTemporalQueryBuilder
         BeforeEndTime
     }
 
-    private delegate bool TemporalFieldResolver(
-        MetadataV2Object resource,
-        out TemporalExtentHelpers.MetadataV2TemporalFieldSelection selection);
+    private readonly record struct TemporalQueryRequest
+    {
+        public required string Time { get; init; }
+        public string? TimeRelation { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required Func<MetadataV2Object, TemporalExtentHelpers.MetadataV2TemporalFieldSelection?> ResolveTemporalFields { get; init; }
+    }
 
     // A non-empty time filter on a resource that is not time-enabled is rejected, which diverges from GSR ignoring that filter, and time=null,null stays a no-op.
     internal static FilterExpression? BuildTemporalExpression(
@@ -60,8 +64,14 @@ internal static class GeoServicesTemporalQueryBuilder
             return null;
         }
 
-        return BuildTemporalExpressionCoreV2(
-            time, timeRelation, resource, TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2);
+        return BuildTemporalExpressionCoreV2(new TemporalQueryRequest
+        {
+            Time = time,
+            TimeRelation = timeRelation,
+            Resource = resource,
+            ResolveTemporalFields = static target =>
+                TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(target, out var selection) ? selection : null,
+        });
     }
 
     // For server-built temporal predicates where caller filters are validated separately against visible fields.
@@ -76,16 +86,18 @@ internal static class GeoServicesTemporalQueryBuilder
             return null;
         }
 
-        return BuildTemporalExpressionCoreV2(
-            time, timeRelation, resource, TemporalExtentHelpers.TryResolveConfiguredTemporalFieldsV2);
+        return BuildTemporalExpressionCoreV2(new TemporalQueryRequest
+        {
+            Time = time,
+            TimeRelation = timeRelation,
+            Resource = resource,
+            ResolveTemporalFields = TemporalExtentHelpers.ResolveConfiguredTemporalFieldsV2,
+        });
     }
 
-    private static FilterExpression? BuildTemporalExpressionCoreV2(
-        string time,
-        string? timeRelation,
-        MetadataV2Object resource,
-        TemporalFieldResolver resolveTemporalFields)
+    private static FilterExpression? BuildTemporalExpressionCoreV2(TemporalQueryRequest request)
     {
+        var (time, timeRelation, resource) = (request.Time, request.TimeRelation, request.Resource);
         if (!TryParseTimeParameter(time, out var startTime, out var endTime))
         {
             throw new ArgumentException($"Invalid time parameter format: {time}");
@@ -96,7 +108,7 @@ internal static class GeoServicesTemporalQueryBuilder
             return null;
         }
 
-        if (!resolveTemporalFields(resource, out var selection))
+        if (request.ResolveTemporalFields(resource) is not { } selection)
         {
             // Honua's temporal-animation contract (docs/gis/temporal-animation-api.md,
             // "Empty-range and non-time-aware behavior") deliberately REJECTS a non-empty

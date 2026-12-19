@@ -111,6 +111,8 @@ public sealed partial class GaSecurityFieldMaskMatrixTests(GaSecurityFieldMaskMa
     [IntegrationTest]
     [Protocol(TestProtocols.Grpc)]
     [Operation(Operations.Query)]
+    [Endpoint("POST /geospatial.v1.FeatureService/DescribeLayer")]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DescribeLayer")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
     public async Task MaskedField_GrpcDescribeAndQuery_OmitsMaskedFields()
@@ -258,6 +260,7 @@ public sealed partial class GaSecurityFieldMaskMatrixTests(GaSecurityFieldMaskMa
     [IntegrationTheory]
     [Protocol(TestProtocols.Grpc)]
     [Operation(Operations.Query)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
     [InlineData("where")]
     [InlineData("orderBy")]

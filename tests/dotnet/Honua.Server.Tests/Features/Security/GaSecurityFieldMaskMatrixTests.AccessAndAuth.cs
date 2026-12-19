@@ -145,6 +145,8 @@ public sealed partial class GaSecurityFieldMaskMatrixTests
     [IntegrationTest]
     [Protocol(TestProtocols.Grpc)]
     [Operation(Operations.GetMetadata)]
+    [Endpoint("POST /geospatial.v1.FeatureService/DescribeService")]
+    [Endpoint("POST /geospatial.v1.FeatureService/DescribeLayer")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DescribeService")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DescribeLayer")]
     public async Task RefusedLayer_GrpcDescribeServiceOmitsLayer_AndOriginOmitsRelationship()
