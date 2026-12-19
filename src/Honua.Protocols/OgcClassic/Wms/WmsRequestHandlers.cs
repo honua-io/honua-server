@@ -260,10 +260,17 @@ internal static partial class WmsRequestHandlers
         }
     }
 
-    // A FILTER naming a field the caller's read policy withholds is a request error, a layer source refusal keeps
-    // its mapped status and message, and any other failure at the dispatch boundary is a server fault.
+    // A layer/read refusal keeps its 403 XML report, a FILTER naming a field the caller's read policy withholds
+    // is a request error, a layer source refusal keeps its mapped status and message, and any other failure at
+    // the dispatch boundary is a server fault.
     private static IResult CreateWmsFailure(HttpContext context, Exception exception)
     {
+        if (exception is ResourceAccessDeniedException)
+        {
+            return CreateWmsAccessDeniedReport(
+                context, AccessPolicyHelpers.AccessForbiddenMessage, StatusCodes.Status403Forbidden);
+        }
+
         if (exception is MaskedFieldReferenceException)
         {
             return CreateWmsServiceException(context, "InvalidParameterValue", "WMS request includes an invalid FILTER.", StatusCodes.Status400BadRequest);
