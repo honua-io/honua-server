@@ -335,7 +335,7 @@ public sealed class ExternalServiceDiscoveryServiceTests
 
         var act = () => service.DiscoverAsync(new ExternalServiceDiscoveryRequest
         {
-            Url = "https://services.example.test/arcgis/rest/services/Planning/FeatureServer",
+            Url = "https://services.example.test/geoservices/rest/services/Planning/FeatureServer",
             TimeoutSeconds = 5,
             Credentials = new ExternalServiceCredentials
             {
@@ -358,7 +358,7 @@ public sealed class ExternalServiceDiscoveryServiceTests
     {
         var responses = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["https://services.example.test/arcgis/rest/services?f=json"] =
+            ["https://services.example.test/geoservices/rest/services?f=json"] =
                 $$"""{"folders":["{{folder}}"],"services":[]}"""
         };
         using var factory = new StubHttpClientFactory(responses);
@@ -369,12 +369,12 @@ public sealed class ExternalServiceDiscoveryServiceTests
 
         var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
         {
-            Url = "https://services.example.test/arcgis/rest/services",
+            Url = "https://services.example.test/geoservices/rest/services",
             TimeoutSeconds = 5
         });
 
         response.Warnings.Should().ContainSingle(w => w.Contains(folder, StringComparison.Ordinal));
-        factory.RequestedUrls.Should().Equal("https://services.example.test/arcgis/rest/services?f=json");
+        factory.RequestedUrls.Should().Equal("https://services.example.test/geoservices/rest/services?f=json");
     }
 
     internal sealed class StubHttpClientFactory : IHttpClientFactory, IDisposable
