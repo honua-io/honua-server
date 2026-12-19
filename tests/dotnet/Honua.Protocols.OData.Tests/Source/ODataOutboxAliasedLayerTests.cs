@@ -40,55 +40,11 @@ public sealed class ODataOutboxAliasedLayerTests : IAsyncLifetime
         var targetService = ConfigureAliasedLayer(fixture);
         var since = DateTimeOffset.UtcNow;
 
-        var createPayload = new ODataFeatureRequest
-        {
-            Attributes = new Dictionary<string, object?>
-            {
-                ["name"] = $"Aliased CRUD {Guid.NewGuid():N}",
-                ["population"] = 100L
-            }
-        };
-        using var createContent = new StringContent(
-            JsonSerializer.Serialize(createPayload, ODataJsonContext.Default.ODataFeatureRequest),
-            Encoding.UTF8,
-            "application/json");
-        using var createResponse = await fixture.Client.PostAsync(
-            $"/odata/Layers({AliasedPublicLayerId})/Features",
-            createContent);
-        var createBody = await createResponse.Content.ReadAsStringAsync();
-        createResponse.StatusCode.Should().Be(HttpStatusCode.Created, createBody);
+        var objectId = await CreateFeatureAsync(fixture);
+        await UpdateFeatureAsync(fixture, objectId);
+        await DeleteFeatureAsync(fixture, objectId);
 
-        long objectId;
-        using (var createdJson = JsonDocument.Parse(createBody))
-        {
-            objectId = createdJson.RootElement.GetProperty("ObjectId").GetInt64();
-        }
-
-        var updatePayload = new ODataFeatureRequest
-        {
-            Attributes = new Dictionary<string, object?>
-            {
-                ["name"] = $"Aliased CRUD Updated {Guid.NewGuid():N}",
-                ["population"] = 250L
-            }
-        };
-        using var updateRequest = new HttpRequestMessage(
-            HttpMethod.Patch,
-            $"/odata/Layers({AliasedPublicLayerId})/Features({objectId})")
-        {
-            Content = new StringContent(
-                JsonSerializer.Serialize(updatePayload, ODataJsonContext.Default.ODataFeatureRequest),
-                Encoding.UTF8,
-                "application/json")
-        };
-        using var updateResponse = await fixture.Client.SendAsync(updateRequest);
-        updateResponse.StatusCode.Should().Be(HttpStatusCode.OK, await updateResponse.Content.ReadAsStringAsync());
-
-        using var deleteResponse = await fixture.Client.DeleteAsync(
-            $"/odata/Layers({AliasedPublicLayerId})/Features({objectId})");
-        deleteResponse.StatusCode.Should().Be(HttpStatusCode.NoContent, await deleteResponse.Content.ReadAsStringAsync());
-
-        var rows = await ReadOutboxRowsAsync(fixture, targetService, objectId, since);
+        var rows = await ReadOutboxRowsAsync(fixture, new OutboxQuery(targetService, objectId, since));
         rows.Should().Equal(
             (targetService, StorageLayerId, "create", "OData"),
             (targetService, StorageLayerId, "update", "OData"),
@@ -104,27 +60,8 @@ public sealed class ODataOutboxAliasedLayerTests : IAsyncLifetime
         var targetService = ConfigureAliasedLayer(fixture);
         var since = DateTimeOffset.UtcNow;
 
-        var batchRequest = new ODataBatchRequest
-        {
-            Requests = ImmutableArray.Create(new ODataBatchRequestItem
-            {
-                Id = "aliased-atomic-create",
-                AtomicityGroup = "g1",
-                Method = "POST",
-                Url = $"Layers({AliasedPublicLayerId})/Features",
-                Body = new Dictionary<string, object?>
-                {
-                    ["Attributes"] = new Dictionary<string, object?>
-                    {
-                        ["name"] = $"Aliased Atomic {Guid.NewGuid():N}",
-                        ["population"] = 42L
-                    }
-                }
-            })
-        };
-
         using var content = new StringContent(
-            JsonSerializer.Serialize(batchRequest, ODataJsonContext.Default.ODataBatchRequest),
+            JsonSerializer.Serialize(CreateAtomicBatchRequest(), ODataJsonContext.Default.ODataBatchRequest),
             Encoding.UTF8,
             "application/json");
         using var response = await fixture.Client.PostAsync("/odata/$batch", content);
@@ -139,9 +76,74 @@ public sealed class ODataOutboxAliasedLayerTests : IAsyncLifetime
             objectId = item.GetProperty("body").GetProperty("ObjectId").GetInt64();
         }
 
-        var rows = await ReadOutboxRowsAsync(fixture, targetService, objectId, since);
+        var rows = await ReadOutboxRowsAsync(fixture, new OutboxQuery(targetService, objectId, since));
         rows.Should().Equal((targetService, StorageLayerId, "create", "OData"));
     }
+
+    private static StringContent SerializeFeatureRequest(string namePrefix, long population)
+    {
+        var payload = new ODataFeatureRequest
+        {
+            Attributes = new Dictionary<string, object?>
+            {
+                ["name"] = $"{namePrefix} {Guid.NewGuid():N}",
+                ["population"] = population
+            }
+        };
+        return new StringContent(
+            JsonSerializer.Serialize(payload, ODataJsonContext.Default.ODataFeatureRequest),
+            Encoding.UTF8,
+            "application/json");
+    }
+
+    private static async Task<long> CreateFeatureAsync(WebAppFixture fixture)
+    {
+        using var content = SerializeFeatureRequest("Aliased CRUD", 100L);
+        using var response = await fixture.Client.PostAsync($"/odata/Layers({AliasedPublicLayerId})/Features", content);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Created, body);
+
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement.GetProperty("ObjectId").GetInt64();
+    }
+
+    private static async Task UpdateFeatureAsync(WebAppFixture fixture, long objectId)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Patch,
+            $"/odata/Layers({AliasedPublicLayerId})/Features({objectId})")
+        {
+            Content = SerializeFeatureRequest("Aliased CRUD Updated", 250L)
+        };
+        using var response = await fixture.Client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    private static async Task DeleteFeatureAsync(WebAppFixture fixture, long objectId)
+    {
+        using var response = await fixture.Client.DeleteAsync(
+            $"/odata/Layers({AliasedPublicLayerId})/Features({objectId})");
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+    }
+
+    private static ODataBatchRequest CreateAtomicBatchRequest() => new()
+    {
+        Requests = ImmutableArray.Create(new ODataBatchRequestItem
+        {
+            Id = "aliased-atomic-create",
+            AtomicityGroup = "g1",
+            Method = "POST",
+            Url = $"Layers({AliasedPublicLayerId})/Features",
+            Body = new Dictionary<string, object?>
+            {
+                ["Attributes"] = new Dictionary<string, object?>
+                {
+                    ["name"] = $"Aliased Atomic {Guid.NewGuid():N}",
+                    ["population"] = 42L
+                }
+            }
+        })
+    };
 
     private static string ConfigureAliasedLayer(WebAppFixture fixture)
     {
@@ -176,12 +178,10 @@ public sealed class ODataOutboxAliasedLayerTests : IAsyncLifetime
         return targetServiceName;
     }
 
+    private readonly record struct OutboxQuery(string TargetService, long ObjectId, DateTimeOffset Since);
+
     private static async Task<IReadOnlyList<(string ServiceId, int LayerId, string Operation, string Protocol)>>
-        ReadOutboxRowsAsync(
-            WebAppFixture fixture,
-            string targetService,
-            long objectId,
-            DateTimeOffset since)
+        ReadOutboxRowsAsync(WebAppFixture fixture, OutboxQuery query)
     {
         await using var connection = await fixture.Postgres.GetConnectionAsync();
         await using var command = connection.CreateCommand();
@@ -193,9 +193,9 @@ public sealed class ODataOutboxAliasedLayerTests : IAsyncLifetime
               AND created_at >= @since
             ORDER BY created_at, outbox_id
             """;
-        command.Parameters.AddWithValue("targetService", targetService);
-        command.Parameters.AddWithValue("objectId", objectId);
-        command.Parameters.AddWithValue("since", since);
+        command.Parameters.AddWithValue("targetService", query.TargetService);
+        command.Parameters.AddWithValue("objectId", query.ObjectId);
+        command.Parameters.AddWithValue("since", query.Since);
 
         var rows = new List<(string ServiceId, int LayerId, string Operation, string Protocol)>();
         await using var reader = await command.ExecuteReaderAsync();
