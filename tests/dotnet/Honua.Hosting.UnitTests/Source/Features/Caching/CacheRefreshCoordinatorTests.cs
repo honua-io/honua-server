@@ -169,13 +169,7 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
         await refreshed.Should().CompleteWithinAsync(TimeSpan.FromSeconds(5), "the refresh callback should have been invoked");
 
         // Poll for the success bookkeeping to settle instead of a fixed wait.
-        // The refresh callback signals before the background task records metrics,
-        // and that gap can exceed 100ms under CI load.
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (DateTime.UtcNow < deadline && coordinator.SuccessCount == 0)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(50));
-        }
+        await WaitUntilAsync(() => coordinator.SuccessCount > 0, "success metric to be recorded");
 
         coordinator.SuccessCount.Should().Be(1);
         coordinator.FailureCount.Should().Be(0);
@@ -224,14 +218,7 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
         refreshCanProceed.SetResult(true);
 
         // Poll for the skipped bookkeeping to settle instead of a fixed 500ms wait.
-        // Under CI load, the async invalidation → skipped-counter path can take more
-        // than 500ms to propagate, which caused intermittent failures showing
-        // SkippedCount=0 when the refresh hadn't yet finalized its skip accounting.
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (DateTime.UtcNow < deadline && coordinator.SkippedCount == 0)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(50));
-        }
+        await WaitUntilAsync(() => coordinator.SkippedCount > 0, "skipped metric to be recorded");
 
         coordinator.SkippedCount.Should().Be(1);
         coordinator.SuccessCount.Should().Be(0);
@@ -272,13 +259,7 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
         await refreshed.Should().CompleteWithinAsync(TimeSpan.FromSeconds(5));
 
         // Poll for the failure bookkeeping to settle instead of a fixed wait.
-        // The refresh callback signals before the background task reaches its
-        // exception handler, and that gap can exceed 100ms under CI load.
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (DateTime.UtcNow < deadline && coordinator.FailureCount == 0)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(50));
-        }
+        await WaitUntilAsync(() => coordinator.FailureCount > 0, "failure metric to be recorded");
 
         coordinator.FailureCount.Should().Be(1);
         coordinator.SuccessCount.Should().Be(0);
@@ -320,15 +301,7 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
         await refreshStarted.Task;
 
         // Poll for the failure bookkeeping to settle instead of a fixed wait.
-        // The configured RefreshTimeoutSeconds is 1, but propagating the
-        // timeout cancellation into the FailureCount counter takes additional
-        // async hops that occasionally exceed the prior 2-second fixed wait
-        // under CI load. Bound the wait at 10s with a 50ms tick.
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (DateTime.UtcNow < deadline && coordinator.FailureCount == 0)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(50));
-        }
+        await WaitUntilAsync(() => coordinator.FailureCount > 0, "timeout failure metric to be recorded", TimeSpan.FromSeconds(10));
 
         coordinator.FailureCount.Should().Be(1);
 
@@ -351,10 +324,7 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
 
         await refreshAttempted.Should().CompleteWithinAsync(TimeSpan.FromSeconds(5), "the initial refresh should have run");
 
-        for (int i = 0; i < 100 && (_coordinator.FailureCount < 1 || _coordinator.QueueDepth > 0); i++)
-        {
-            await Task.Delay(10);
-        }
+        await WaitUntilAsync(() => _coordinator.FailureCount >= 1 && _coordinator.QueueDepth == 0, "failed refresh cleanup");
 
         _coordinator.FailureCount.Should().Be(1);
         _coordinator.QueueDepth.Should().Be(0);
@@ -394,10 +364,7 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
 
         await firstRefreshDone.Should().CompleteWithinAsync(TimeSpan.FromSeconds(5), "the first refresh should have completed");
 
-        for (int i = 0; i < 100 && _coordinator.QueueDepth > 0; i++)
-        {
-            await Task.Delay(10);
-        }
+        await WaitUntilAsync(() => _coordinator.QueueDepth == 0, "completed refresh cleanup");
 
         var result = _coordinator.TryEnqueueRefresh("layer:1", _ =>
         {
@@ -456,6 +423,20 @@ public sealed class CacheRefreshCoordinatorTests : IDisposable
         var result = await ((ICacheRefreshCoordinator)_coordinator).TryClaimWriteBackAsync("layer:1");
 
         result.Should().BeFalse();
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, string description, TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(5));
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                throw new TimeoutException($"Timed out waiting for {description}.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10));
+        }
     }
 
     private sealed class ManualTimeProvider : TimeProvider
