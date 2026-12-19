@@ -206,7 +206,7 @@ public sealed partial class ImportTypedColumnTests
         }
     }
 
-    private StreamingFileImportService CreateSinglePassImportService(string schema)
+    private StreamingFileImportService CreateSinglePassImportService(string schema, ImportLimits? limits = null)
     {
         var provider = new TestConnectionProvider(fixture.DataSource, schema);
         return new StreamingFileImportService(
@@ -215,6 +215,7 @@ public sealed partial class ImportTypedColumnTests
             new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
             new NoopPerformanceMonitor(),
             NullLogger<StreamingFileImportService>.Instance,
+            limits: limits,
             schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
     }
 
