@@ -1016,11 +1016,26 @@ internal sealed partial class Wfs20Handler
         return builder.Count > 0 ? builder.ToImmutable() : null;
     }
 
+    private static GeoJsonFeatureBuildOptions PrepareGeoJsonOptions(WfsFeatureTypeDescriptor descriptor, FeatureQuery query)
+    {
+        var idPrefix = descriptor.FeatureIdPrefix;
+        return GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
+            new GeoJsonFeatureBuildOptions(
+                ProjectedProperties: GetProjectedProperties(query),
+                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
+                IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
+    }
+
     private async Task<(IResult Result, int ReturnedCount)> BuildJsonResultAsync(
         LayerQueryPlanSet planSet,
         JsonResultFormat format,
         CancellationToken cancellationToken)
     {
+        var contentType = string.Equals(format.NormalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
+            ? MediaTypes.Json
+            : MediaTypes.GeoJson;
+        var links = BuildGeoJsonPagingLinks(format.PagingLinks, contentType);
+        var crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query));
         var features = new List<GeoJsonFeature>();
 
         foreach (var plan in planSet.Plans)
@@ -1028,12 +1043,7 @@ internal sealed partial class Wfs20Handler
             // GeoJSON positions are always longitude,latitude (RFC 7946 §3.1.1);
             // OutputAxisOrder applies only to GML serialization.
             const AxisOrder axisOrder = AxisOrder.EastNorth;
-            var projectedProperties = GetProjectedProperties(plan.Query);
-            var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(plan.Descriptor.Resource,
-                new GeoJsonFeatureBuildOptions(
-                    ProjectedProperties: projectedProperties,
-                    IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(plan.Descriptor.Resource),
-                    IdFactory: featureId => BuildFeatureId(plan.Descriptor, featureId)));
+            var buildOptions = PrepareGeoJsonOptions(plan.Descriptor, plan.Query);
             var reader = ReaderFor(plan);
 
             if (reader is IGeoJsonFeatureStore geoJsonFeatureStore)
@@ -1041,11 +1051,7 @@ internal sealed partial class Wfs20Handler
                 var result = await geoJsonFeatureStore.QueryGeoJsonAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
                 foreach (var feature in result.Items)
                 {
-                    features.Add(CreateGeoJsonFeature(
-                        feature,
-                        plan.Descriptor.Resource,
-                        axisOrder,
-                        buildOptions));
+                    features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
                 }
 
                 continue;
@@ -1054,27 +1060,29 @@ internal sealed partial class Wfs20Handler
             var rows = plan.FirstPage.IsDefault
                 ? await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false)
                 : plan.FirstPage;
+            if (planSet.Plans.Length == 1 && reader is IPagedFeatureReader &&
+                plan.Descriptor.Resource.ReadGeometryType() == MetadataV2GeometryType.Point)
+            {
+                var page = new GeoJsonPageFormat(contentType, plan.Descriptor.FeatureIdPrefix, crs)
+                {
+                    Options = buildOptions,
+                    NumberMatched = planSet.TotalMatched,
+                    Links = links
+                };
+                if (TryBufferGeoJsonPage(rows, page, cancellationToken) is { } body)
+                {
+                    return (body, rows.Length);
+                }
+            }
+
             foreach (var feature in rows)
             {
-                features.Add(CreateGeoJsonFeature(
-                    feature,
-                    plan.Descriptor.Resource,
-                    axisOrder,
-                    buildOptions));
+                cancellationToken.ThrowIfCancellationRequested();
+                features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
             }
         }
 
-        var contentType = string.Equals(format.NormalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
-            ? MediaTypes.Json
-            : MediaTypes.GeoJson;
-        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
-            features,
-            planSet.TotalMatched,
-            BuildGeoJsonPagingLinks(format.PagingLinks, contentType)) with
-        {
-            Crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query)),
-        };
-
+        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(features, planSet.TotalMatched, links) with { Crs = crs };
         return (Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType), features.Count);
     }
 
@@ -1129,12 +1137,7 @@ internal sealed partial class Wfs20Handler
         var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
             ? MediaTypes.Json
             : MediaTypes.GeoJson;
-        var idPrefix = descriptor.FeatureIdPrefix;
-        var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
-            new GeoJsonFeatureBuildOptions(
-                ProjectedProperties: GetProjectedProperties(query),
-                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
-                IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
+        var buildOptions = PrepareGeoJsonOptions(descriptor, query);
 
         GeoJsonFeature[] features;
         long? totalCount;
@@ -1154,11 +1157,11 @@ internal sealed partial class Wfs20Handler
             totalCount = result.TotalCount;
             if (!totalCount.HasValue)
             {
-                var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
+                var format = new GeoJsonPageFormat(contentType, descriptor.FeatureIdPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
                 {
                     Options = buildOptions
                 };
-                if (TryBufferUnknownCountJsonPage(result.Items, format, cancellationToken) is { } body)
+                if (TryBufferGeoJsonPage(result.Items, format, cancellationToken) is { } body)
                 {
                     return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null));
                 }

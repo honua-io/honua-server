@@ -20,10 +20,11 @@ internal sealed partial class Wfs20Handler
     private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs)
     {
         public required GeoJsonFeatureBuildOptions Options { get; init; }
+        public long? NumberMatched { get; init; }
+        public ImmutableArray<Link>? Links { get; init; }
     }
 
-    // Unknown totals carry neither numberMatched nor paging links.
-    private PooledUtf8ContentResult? TryBufferUnknownCountJsonPage(
+    private PooledUtf8ContentResult? TryBufferGeoJsonPage(
         ImmutableArray<Feature> features,
         GeoJsonPageFormat format,
         CancellationToken cancellationToken)
@@ -77,7 +78,8 @@ internal sealed partial class Wfs20Handler
         foreach (var feature in features)
         {
             page.ThrowIfCancellationRequested();
-            if (feature.Geometry?.Length > MaxBufferedPageBytes)
+            if (feature.Geometry?.Length > MaxBufferedPageBytes ||
+                (format.NumberMatched.HasValue && HasNonFiniteAttribute(feature)))
             {
                 return false;
             }
@@ -89,8 +91,23 @@ internal sealed partial class Wfs20Handler
             writer.WriteEndObject();
         }
 
-        WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
+        WriteGeoJsonPageFooter(writer, features.Length, format);
         return true;
+    }
+
+    // The member writer normalizes non-finite values to null. Keep the exact
+    // response's original serializer policy for providers that return them.
+    private static bool HasNonFiniteAttribute(Feature feature)
+    {
+        foreach (var pair in feature.Attributes)
+        {
+            if (pair.Value is double d && !double.IsFinite(d) || pair.Value is float f && !float.IsFinite(f))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private sealed class PageBufferFullException : Exception;
@@ -118,12 +135,21 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-    private static void WriteGeoJsonPageFooter(Utf8JsonWriter writer, int count, GeoJsonNamedCrs? crs)
+    private static void WriteGeoJsonPageFooter(Utf8JsonWriter writer, int count, GeoJsonPageFormat format)
     {
         writer.WriteEndArray();
+        if (format.NumberMatched is long matched)
+        {
+            writer.WriteNumber("numberMatched", matched);
+        }
         writer.WriteNumber("numberReturned", count);
+        if (format.Links is { } links)
+        {
+            writer.WritePropertyName("links");
+            JsonSerializer.Serialize(writer, links, OgcClassicJsonContext.Default.ImmutableArrayLink);
+        }
         writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
-        if (crs is not null)
+        if (format.Crs is { } crs)
         {
             writer.WritePropertyName("crs");
             JsonSerializer.Serialize(writer, crs, OgcClassicJsonContext.Default.GeoJsonNamedCrs);
