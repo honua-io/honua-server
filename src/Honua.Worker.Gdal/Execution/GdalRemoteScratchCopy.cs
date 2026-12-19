@@ -17,6 +17,8 @@ internal sealed class RemoteScratchCopyRequest
     public required string Workspace { get; init; }
 
     public long MaxBytes { get; init; }
+
+    public CancellationToken JobCancellation { get; init; }
 }
 
 internal static class GdalRemoteScratchCopy
@@ -27,6 +29,11 @@ internal static class GdalRemoteScratchCopy
         RemoteScratchCopyRequest request,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(request.SourcePath) || request.SourcePath.StartsWith('-'))
+        {
+            return FailedResult("remote source path failed safety validation.");
+        }
+
         var (objectSizeBytes, sizeFailure) = await ProbeSizeAsync(request, cancellationToken).ConfigureAwait(false);
         if (sizeFailure is not null || objectSizeBytes is null)
         {
@@ -47,6 +54,7 @@ internal static class GdalRemoteScratchCopy
         RemoteScratchCopyRequest request,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var scriptPath = Path.Join(request.Workspace, StatScript);
         File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", StatScript), scriptPath, overwrite: true);
         var args = new List<string> { scriptPath, request.SourcePath };
@@ -67,6 +75,10 @@ internal static class GdalRemoteScratchCopy
 
             return (sizeBytes, null);
         }
+        catch (OperationCanceledException) when (request.JobCancellation.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (OperationCanceledException)
         {
             return (null, "remote object size probe timed out before scratch copy.");
@@ -85,9 +97,13 @@ internal static class GdalRemoteScratchCopy
             var result = await request.Runner.RunAsync("gdalmanage", args, request.Workspace, cancellationToken).ConfigureAwait(false);
             return result.Succeeded ? (destination, result) : (null, result);
         }
+        catch (OperationCanceledException) when (request.JobCancellation.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (OperationCanceledException)
         {
-            return (null, null);
+            return FailedResult("remote scratch copy timed out before local inspection.");
         }
     }
 

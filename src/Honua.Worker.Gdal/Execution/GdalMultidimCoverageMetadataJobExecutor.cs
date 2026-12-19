@@ -155,7 +155,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             // gdalmdimtranslate preserves storage order. Read only the Y coordinate
             // endpoints to bind the metadata to the actual multidimensional rows.
             var yAxisAscending = await ReadYAxisAscendingAsync(
-                runner, vsiPath, result.StandardOutput, workspace, linked.Token).ConfigureAwait(false);
+                new YAxisReadRequest(runner, vsiPath, result.StandardOutput, workspace, cancellationToken),
+                linked.Token).ConfigureAwait(false);
 
             // Best-effort convert so pixel slices resolve through the existing Zarr
             // reader (ADR-0039 Path B). This is a multidimensional dataset, so use
@@ -166,7 +167,9 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             string? zarrRootPath = DeriveZarrRootPath(objectKey);
             var vsiOut = GdalVsiPath.Build(provider, bucket, zarrRootPath, localStorageRoot);
             using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
-            var convertResult = await RunConvertAsync(runner, context, vsiPath, vsiOut, workspace, linked.Token).ConfigureAwait(false);
+            var convertResult = await RunConvertAsync(
+                new ConvertRequest(runner, context, vsiPath, vsiOut, workspace, cancellationToken),
+                linked.Token).ConfigureAwait(false);
             if (convertResult is not { Succeeded: true })
             {
                 zarrRootPath = null;
@@ -233,16 +236,28 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         }
     }
 
+    private readonly record struct YAxisReadRequest(
+        IGdalCommandRunner Runner,
+        string VsiPath,
+        string MdimJson,
+        string Workspace,
+        CancellationToken JobCancellation);
+
+    private readonly record struct ConvertRequest(
+        IGdalCommandRunner Runner,
+        IJobExecutionContext Context,
+        string VsiIn,
+        string VsiOut,
+        string Workspace,
+        CancellationToken JobCancellation);
+
     private static async Task<bool?> ReadYAxisAscendingAsync(
-        IGdalCommandRunner runner,
-        string vsiPath,
-        string mdimJson,
-        string workspace,
+        YAxisReadRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            using var structure = JsonDocument.Parse(mdimJson);
+            using var structure = JsonDocument.Parse(request.MdimJson);
             if (structure.RootElement.ValueKind != JsonValueKind.Object ||
                 !structure.RootElement.TryGetProperty("dimensions", out var dimensions) ||
                 dimensions.ValueKind != JsonValueKind.Array)
@@ -296,9 +311,9 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                 return null;
             }
 
-            var result = await runner.RunAsync("gdalmdiminfo",
-                new List<string> { "-array", coordinate, "-detailed", "-limit", "2", vsiPath },
-                workspace, cancellationToken).ConfigureAwait(false);
+            var result = await request.Runner.RunAsync("gdalmdiminfo",
+                new List<string> { "-array", coordinate, "-detailed", "-limit", "2", request.VsiPath },
+                request.Workspace, cancellationToken).ConfigureAwait(false);
             if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
             {
                 return null;
@@ -313,13 +328,19 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             var endpoints = values.EnumerateArray()
                 .Where(value => value.ValueKind == JsonValueKind.Number)
                 .Select(value => value.GetDouble()).ToArray();
-            return endpoints.Length == 2 && double.IsFinite(endpoints[0]) && double.IsFinite(endpoints[1]) &&
+            return endpoints.Length == 2 && double.IsFinite(endpoints[0]) && double.IsFinite(endpoints[1])
                 // codeql[cs/equality-on-floats]: equal parsed endpoints mean the axis direction is unknown; a tolerance would hide a real span
-                endpoints[0] != endpoints[1] ? endpoints[1] > endpoints[0] : null;
+                && endpoints[1].CompareTo(endpoints[0]) is var comparison and not 0
+                ? comparison > 0
+                : null;
         }
         catch (JsonException)
         {
             return null;
+        }
+        catch (OperationCanceledException) when (request.JobCancellation.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {
@@ -393,7 +414,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         if (IsRemoteVsi(request.SourcePath))
         {
             var copied = await GdalRemoteScratchCopy.CopyIfWithinCapAsync(
-                BuildCopyRequest(request), toolCancellation).ConfigureAwait(false);
+                BuildCopyRequest(request, jobCancellation), toolCancellation).ConfigureAwait(false);
             if (copied.Path is null)
             {
                 last = copied.Result ?? last;
@@ -421,14 +442,17 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         return (null, DescribeEnrichmentFailure(last, request.Workspace));
     }
 
-    private static RemoteScratchCopyRequest BuildCopyRequest(CoordinateReadRequest request) => new()
-    {
-        Runner = request.Runner,
-        Context = request.Context,
-        SourcePath = request.SourcePath,
-        Workspace = request.Workspace,
-        MaxBytes = request.MaxRemoteScratchCopyBytes,
-    };
+    private static RemoteScratchCopyRequest BuildCopyRequest(
+        CoordinateReadRequest request,
+        CancellationToken jobCancellation) => new()
+        {
+            Runner = request.Runner,
+            Context = request.Context,
+            SourcePath = request.SourcePath,
+            Workspace = request.Workspace,
+            MaxBytes = request.MaxRemoteScratchCopyBytes,
+            JobCancellation = jobCancellation,
+        };
 
     private static bool IsRemoteVsi(string path)
         => path.StartsWith("/vsi", StringComparison.Ordinal);
@@ -785,18 +809,18 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
     }
 
     private static async Task<GdalCommandResult?> RunConvertAsync(
-        IGdalCommandRunner runner,
-        IJobExecutionContext context,
-        string vsiIn,
-        string vsiOut,
-        string workspace,
+        ConvertRequest request,
         CancellationToken cancellationToken)
     {
-        var args = new List<string> { "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", vsiIn, vsiOut };
+        var args = new List<string> { "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
         try
         {
-            await GdalCommandLog.LogCommandAsync(context, "gdalmdimtranslate", args, workspace, cancellationToken).ConfigureAwait(false);
-            return await runner.RunAsync("gdalmdimtranslate", args, workspace, cancellationToken).ConfigureAwait(false);
+            await GdalCommandLog.LogCommandAsync(request.Context, "gdalmdimtranslate", args, request.Workspace, cancellationToken).ConfigureAwait(false);
+            return await request.Runner.RunAsync("gdalmdimtranslate", args, request.Workspace, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (request.JobCancellation.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {
