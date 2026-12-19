@@ -56,7 +56,7 @@ README = (
 
 # Serves the static Console bundle and terminates its local HTTPS origin (compose.console.yaml).
 CONSOLE_WEB_IMAGE = ('ghcr.io/honua-io/honua-server@sha256:'
-                     'd6b5d2dc829453a66031ee8e2cc59ee9d72dda1ac49ed6275877ed1ca73c3949')
+                     'ca7aba1aab592fd6f52e89a4f7338ed6babadd6d1a884a52d33ee9df31d01162')
 CONSOLE_ENTRYPOINTS = ('index.html', 'config.json')
 CONSOLE_MAX_FILES = 20000
 CONSOLE_MAX_BYTES = 1 << 30
