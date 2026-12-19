@@ -96,7 +96,14 @@ internal static class AssetTestData
                 Sections = [new FormSectionDefinition { SectionId = "main", Label = "Main", FieldIds = fields.Select(static field => field.FieldId).OfType<string>().ToArray() }],
             },
             "test-admin");
-        var published = await store.PublishAsync(draft.FormId, draft.Version, new FormPackageValidationResult { IsValid = true }, "test-admin")
+        var published = await store.PublishAsync(new FormPackagePublishRequest
+        {
+            FormId = draft.FormId,
+            Version = draft.Version,
+            Validation = new FormPackageValidationResult { IsValid = true },
+            Actor = "test-admin",
+            ExpectedETag = draft.ETag,
+        })
             ?? throw new InvalidOperationException("The test form did not publish.");
         return new WorkTaskFormReference { FormId = published.FormId, Version = published.Version };
     }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -430,6 +431,14 @@ internal sealed class McpPlatformOpsReader(
             Roles = principal.FindAll(ClaimTypes.Role).Select(claim => claim.Value)
                 .Append("agent").Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             IdempotencyKey = idempotencyKey,
+            IdempotencyRequestHash = ComputeProposalRequestHash(new ProposalHashInput
+            {
+                Actor = actor,
+                Kind = kind,
+                Payload = payload,
+                Reason = reason,
+                ActionDiscriminator = actionDiscriminator,
+            }),
             AuthorizationOutcome = authorizationOutcome,
             ScopeGoverned = scopeGoverned,
             RecognizedScopes = scopes,
@@ -463,6 +472,32 @@ internal sealed class McpPlatformOpsReader(
             SupportedKinds = ResolveSupportedKinds(),
             Message = result.Message
         };
+    }
+
+    private sealed record ProposalHashInput
+    {
+        public string? Actor { get; init; }
+        public required OperationClass Kind { get; init; }
+        public string? Payload { get; init; }
+        public string? Reason { get; init; }
+        public string? ActionDiscriminator { get; init; }
+    }
+
+    private static string ComputeProposalRequestHash(ProposalHashInput input)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("actor", input.Actor);
+            writer.WriteString("kind", input.Kind.ToString());
+            writer.WriteString("payload", input.Payload);
+            writer.WriteString("reason", input.Reason);
+            writer.WriteString("actionDiscriminator", input.ActionDiscriminator);
+            writer.WriteEndObject();
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
     }
 
     private async Task<RollbackRevisionSelection> ResolveRollbackRevisionAsync(
