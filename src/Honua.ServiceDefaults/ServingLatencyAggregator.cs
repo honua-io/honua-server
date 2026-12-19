@@ -37,7 +37,7 @@ public sealed class ServingLatencyAggregator
 
     public void Record(string protocol, double durationMs, int statusCode)
     {
-        if (string.IsNullOrWhiteSpace(protocol) || durationMs < 0 || double.IsNaN(durationMs))
+        if (string.IsNullOrWhiteSpace(protocol) || durationMs < 0 || !double.IsFinite(durationMs))
         {
             return;
         }

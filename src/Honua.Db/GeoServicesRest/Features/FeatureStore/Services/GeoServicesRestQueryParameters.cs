@@ -173,6 +173,11 @@ internal static class GeoServicesRestQueryParameters
             return;
         }
 
+        if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY))
+        {
+            throw new ArgumentException("Envelope coordinates must be finite numbers.", nameof(spatial));
+        }
+
         var geometry = string.Create(CultureInfo.InvariantCulture, $"{minX},{minY},{maxX},{maxY}");
         AppendEncoded(builder, "geometry", geometry);
         AppendEncoded(builder, "geometryType", "esriGeometryEnvelope");

@@ -204,6 +204,11 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
                 break;
             }
 
+            if (pageOffset > int.MaxValue - pageLength)
+            {
+                break;
+            }
+
             pageOffset += pageLength;
         }
 
@@ -218,7 +223,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         long totalCount;
         if (!exceededTransferLimit && !(built.Length == 0 && baseOffset > 0))
         {
-            totalCount = baseOffset + built.Length;
+            totalCount = (long)baseOffset + built.Length;
         }
         else
         {
@@ -324,6 +329,11 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
                     ids.Add(response.ObjectIds![i]);
                 }
 
+                break;
+            }
+
+            if (pageOffset > int.MaxValue - pageLength)
+            {
                 break;
             }
 
