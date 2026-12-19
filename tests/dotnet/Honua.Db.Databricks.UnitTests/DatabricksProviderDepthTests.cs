@@ -38,8 +38,12 @@ public sealed class DatabricksProviderDepthTests
     [UnitTest]
     public async Task ExecuteAsync_StatementResponseOverByteLimitWithoutContentLength_Throws()
     {
-        using var handler = new CustomResponseHandler(
-            () => BuildUnsizedJsonResponse(PaddedStatementJson(256)));
+        using var handler = new CustomResponseHandler(() =>
+        {
+            var response = BuildUnsizedJsonResponse(PaddedStatementJson(256));
+            Assert.Null(response.Content.Headers.ContentLength);
+            return response;
+        });
         using var httpClient = WorkspaceHttpClient(handler);
         var client = CreateClient(httpClient, maxResponseBytes: 128);
 
@@ -73,7 +77,12 @@ public sealed class DatabricksProviderDepthTests
         var second = PaddedChunkJson(512);
         using var handler = new CustomResponseHandler(
             () => BuildSizedJsonResponse(first),
-            () => BuildUnsizedJsonResponse(second));
+            () =>
+            {
+                var response = BuildUnsizedJsonResponse(second);
+                Assert.Null(response.Content.Headers.ContentLength);
+                return response;
+            });
         using var httpClient = WorkspaceHttpClient(handler);
         var client = CreateClient(httpClient, maxResponseBytes: 256);
 
@@ -215,9 +224,14 @@ public sealed class DatabricksProviderDepthTests
 
     private static HttpResponseMessage BuildUnsizedJsonResponse(string json)
     {
-        var content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(json)));
+        var content = new StreamContent(new NonSeekableMemoryStream(Encoding.UTF8.GetBytes(json)));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+    }
+
+    private sealed class NonSeekableMemoryStream(byte[] buffer) : MemoryStream(buffer, writable: false)
+    {
+        public override bool CanSeek => false;
     }
 
     private static HttpClient WorkspaceHttpClient(HttpMessageHandler handler)
