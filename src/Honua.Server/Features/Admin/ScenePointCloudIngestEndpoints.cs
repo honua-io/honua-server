@@ -334,30 +334,22 @@ internal static partial class ScenePointCloudIngestEndpoints
             RequiresAuth: requiresAuth,
             CreatedBy: context.User.Identity?.Name);
 
+        return await ExecuteDirectCopcIngestAsync(context, request, logger, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ExecuteDirectCopcIngestAsync(
+        HttpContext context,
+        CopcSceneIngestRequest request,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
         var executor = context.RequestServices.GetRequiredService<CopcScenePublishExecutor>();
         try
         {
             var outcome = await executor.IngestAsync(request, cancellationToken).ConfigureAwait(false);
             await InvalidateSceneCacheAsync(context, outcome.SceneId, logger, cancellationToken).ConfigureAwait(false);
-
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var copcUrl = SceneUrls.AbsoluteCopcUrl(baseUrl, outcome.SceneId);
-            var response = new PointCloudIngestResponse
-            {
-                SceneId = outcome.SceneId,
-                TilesetUrl = string.Empty,
-                CopcUrl = copcUrl,
-                ServingFormat = SceneServingProjection.CopcWireFormat,
-                ContentKind = SceneServingProjection.PointCloudWireContentKind,
-                PointCount = outcome.CopcInfo.PointCount > int.MaxValue ? int.MaxValue : (int)outcome.CopcInfo.PointCount,
-                TileCount = 1,
-                HasColor = outcome.CopcInfo.HasColor
-            };
-
-            return Results.Json(
-                response,
-                ScenePointCloudIngestJsonContext.Default.PointCloudIngestResponse,
-                statusCode: StatusCodes.Status201Created);
+            return BuildCopcIngestResponse(context, outcome);
         }
         catch (LasFormatException fex)
         {
@@ -381,6 +373,28 @@ internal static partial class ScenePointCloudIngestEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
                 "Failed to ingest COPC point cloud.");
         }
+    }
+
+    private static IResult BuildCopcIngestResponse(HttpContext context, CopcSceneIngestOutcome outcome)
+    {
+        var baseUrl = BaseUrlResolver.GetBaseUrl(context);
+        var copcUrl = SceneUrls.AbsoluteCopcUrl(baseUrl, outcome.SceneId);
+        var response = new PointCloudIngestResponse
+        {
+            SceneId = outcome.SceneId,
+            TilesetUrl = string.Empty,
+            CopcUrl = copcUrl,
+            ServingFormat = SceneServingProjection.CopcWireFormat,
+            ContentKind = SceneServingProjection.PointCloudWireContentKind,
+            PointCount = outcome.CopcInfo.PointCount > int.MaxValue ? int.MaxValue : (int)outcome.CopcInfo.PointCount,
+            TileCount = 1,
+            HasColor = outcome.CopcInfo.HasColor
+        };
+
+        return Results.Json(
+            response,
+            ScenePointCloudIngestJsonContext.Default.PointCloudIngestResponse,
+            statusCode: StatusCodes.Status201Created);
     }
 
     private static (int Status, string Detail) ClassifyValidationError(string message)

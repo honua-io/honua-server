@@ -148,45 +148,11 @@ public static partial class LasPointCloudReader
         [NotNullWhen(false)] out string? error)
     {
         info = null;
-
-        var centerX = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(0, 8));
-        var centerY = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(8, 8));
-        var centerZ = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(16, 8));
-        var halfSize = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(24, 8));
-        var spacing = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(32, 8));
-        var rootHierOffset = BinaryPrimitives.ReadUInt64LittleEndian(payload.Slice(40, 8));
-        var rootHierSize = BinaryPrimitives.ReadUInt64LittleEndian(payload.Slice(48, 8));
-        var gpsTimeMin = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(56, 8));
-        var gpsTimeMax = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(64, 8));
-
-        if (!double.IsFinite(centerX) || !double.IsFinite(centerY) || !double.IsFinite(centerZ)
-            || !double.IsFinite(halfSize) || halfSize <= 0
-            || !double.IsFinite(spacing) || spacing <= 0
-            || rootHierSize == 0)
-        {
-            error = "COPC info VLR contains invalid spatial octree bounds or root hierarchy metadata.";
-            return false;
-        }
-
-        var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
         var copcVlrEnd = (long)publicHeader.HeaderSize + VlrHeaderLength + payload.Length;
-        if (offsetToPointData < copcVlrEnd)
+        if (!TryReadCopcOctreeMetadata(payload, out var octree, out error)
+            || !TryValidateCopcPointDataOffset(source, copcVlrEnd, out var offsetToPointData, out error)
+            || !TryReadCopcHeaderBounds(source, out var bounds, out error))
         {
-            error = "COPC point data offset overlaps the copc_info VLR payload.";
-            return false;
-        }
-
-        var maxX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(179, 8));
-        var minX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(187, 8));
-        var maxY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(195, 8));
-        var minY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(203, 8));
-        var maxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8));
-        var minZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8));
-        if (!double.IsFinite(minX) || !double.IsFinite(maxX) || minX > maxX
-            || !double.IsFinite(minY) || !double.IsFinite(maxY) || minY > maxY
-            || !double.IsFinite(minZ) || !double.IsFinite(maxZ) || minZ > maxZ)
-        {
-            error = "COPC header contains invalid or non-finite spatial bounds.";
             return false;
         }
 
@@ -205,22 +171,114 @@ public static partial class LasPointCloudReader
             PointCount = pointCount,
             HeaderSize = publicHeader.HeaderSize,
             OffsetToPointData = offsetToPointData,
-            MaxX = maxX,
-            MinX = minX,
-            MaxY = maxY,
-            MinY = minY,
-            MaxZ = maxZ,
-            MinZ = minZ,
-            CenterX = centerX,
-            CenterY = centerY,
-            CenterZ = centerZ,
-            HalfSize = halfSize,
-            Spacing = spacing,
-            RootHierarchyOffset = rootHierOffset,
-            RootHierarchySize = rootHierSize,
-            GpsTimeMinimum = gpsTimeMin,
-            GpsTimeMaximum = gpsTimeMax
+            MaxX = bounds.MaxX,
+            MinX = bounds.MinX,
+            MaxY = bounds.MaxY,
+            MinY = bounds.MinY,
+            MaxZ = bounds.MaxZ,
+            MinZ = bounds.MinZ,
+            CenterX = octree.CenterX,
+            CenterY = octree.CenterY,
+            CenterZ = octree.CenterZ,
+            HalfSize = octree.HalfSize,
+            Spacing = octree.Spacing,
+            RootHierarchyOffset = octree.RootHierarchyOffset,
+            RootHierarchySize = octree.RootHierarchySize,
+            GpsTimeMinimum = octree.GpsTimeMinimum,
+            GpsTimeMaximum = octree.GpsTimeMaximum
         };
+        error = null;
+        return true;
+    }
+
+    private readonly record struct CopcOctreeMetadata(
+        double CenterX,
+        double CenterY,
+        double CenterZ,
+        double HalfSize,
+        double Spacing,
+        ulong RootHierarchyOffset,
+        ulong RootHierarchySize,
+        double GpsTimeMinimum,
+        double GpsTimeMaximum);
+
+    private static bool TryReadCopcOctreeMetadata(
+        ReadOnlySpan<byte> payload,
+        out CopcOctreeMetadata metadata,
+        [NotNullWhen(false)] out string? error)
+    {
+        var centerX = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(0, 8));
+        var centerY = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(8, 8));
+        var centerZ = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(16, 8));
+        var halfSize = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(24, 8));
+        var spacing = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(32, 8));
+        var rootHierOffset = BinaryPrimitives.ReadUInt64LittleEndian(payload.Slice(40, 8));
+        var rootHierSize = BinaryPrimitives.ReadUInt64LittleEndian(payload.Slice(48, 8));
+        var gpsTimeMin = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(56, 8));
+        var gpsTimeMax = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(64, 8));
+
+        if (!double.IsFinite(centerX) || !double.IsFinite(centerY) || !double.IsFinite(centerZ)
+            || !double.IsFinite(halfSize) || halfSize <= 0
+            || !double.IsFinite(spacing) || spacing <= 0
+            || rootHierSize == 0)
+        {
+            metadata = default;
+            error = "COPC info VLR contains invalid spatial octree bounds or root hierarchy metadata.";
+            return false;
+        }
+
+        metadata = new CopcOctreeMetadata(
+            centerX, centerY, centerZ, halfSize, spacing, rootHierOffset, rootHierSize, gpsTimeMin, gpsTimeMax);
+        error = null;
+        return true;
+    }
+
+    private static bool TryValidateCopcPointDataOffset(
+        ReadOnlySpan<byte> source,
+        long copcVlrEnd,
+        out uint offsetToPointData,
+        [NotNullWhen(false)] out string? error)
+    {
+        offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
+        if (offsetToPointData < copcVlrEnd)
+        {
+            error = "COPC point data offset overlaps the copc_info VLR payload.";
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    private readonly record struct CopcHeaderBounds(
+        double MinX,
+        double MaxX,
+        double MinY,
+        double MaxY,
+        double MinZ,
+        double MaxZ);
+
+    private static bool TryReadCopcHeaderBounds(
+        ReadOnlySpan<byte> source,
+        out CopcHeaderBounds bounds,
+        [NotNullWhen(false)] out string? error)
+    {
+        var maxX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(179, 8));
+        var minX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(187, 8));
+        var maxY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(195, 8));
+        var minY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(203, 8));
+        var maxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8));
+        var minZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8));
+        if (!double.IsFinite(minX) || !double.IsFinite(maxX) || minX > maxX
+            || !double.IsFinite(minY) || !double.IsFinite(maxY) || minY > maxY
+            || !double.IsFinite(minZ) || !double.IsFinite(maxZ) || minZ > maxZ)
+        {
+            bounds = default;
+            error = "COPC header contains invalid or non-finite spatial bounds.";
+            return false;
+        }
+
+        bounds = new CopcHeaderBounds(minX, maxX, minY, maxY, minZ, maxZ);
         error = null;
         return true;
     }
