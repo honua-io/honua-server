@@ -745,13 +745,23 @@ internal sealed class StacMappingService
                 new Dictionary<string, object?> { [fieldName] = element.GetString() },
                 fieldName),
             JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var milliseconds) =>
-                DateTimeOffset.FromUnixTimeMilliseconds(milliseconds),
-            long milliseconds => DateTimeOffset.FromUnixTimeMilliseconds(milliseconds),
-            double milliseconds => DateTimeOffset.FromUnixTimeMilliseconds(
-                Convert.ToInt64(milliseconds, CultureInfo.InvariantCulture)),
+                FromUnixTimeMillisecondsOrNull(milliseconds),
+            long milliseconds => FromUnixTimeMillisecondsOrNull(milliseconds),
+            double milliseconds => FromUnixTimeMillisecondsOrNull(milliseconds),
             _ => null
         };
     }
+
+    private static DateTimeOffset? FromUnixTimeMillisecondsOrNull(long milliseconds)
+        => milliseconds is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+            ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)
+            : null;
+
+    private static DateTimeOffset? FromUnixTimeMillisecondsOrNull(double milliseconds)
+        => double.IsFinite(milliseconds)
+            && milliseconds is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+            ? FromUnixTimeMillisecondsOrNull(Convert.ToInt64(milliseconds, CultureInfo.InvariantCulture))
+            : null;
 
     private static string FormatTemporalValue(DateTimeOffset value)
         => value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);

@@ -167,6 +167,8 @@ public sealed class FeatureStreamConformanceRunRegistryTests
     [InlineData("honua-conformance")]
     [InlineData("honua-conformance:not-a-guid:1900000000")]
     [InlineData("other-owner:0123456789abcdef0123456789abcdef:1900000000")]
+    [InlineData("honua-conformance:0123456789abcdef0123456789abcdef:999999999999999")]
+    [InlineData("honua-conformance:0123456789abcdef0123456789abcdef:-999999999999999")]
     public void Marker_RejectsValuesThisServerDidNotWrite(string? stored)
     {
         // Anything unparseable is a baseline record as far as the sweeper is concerned, which

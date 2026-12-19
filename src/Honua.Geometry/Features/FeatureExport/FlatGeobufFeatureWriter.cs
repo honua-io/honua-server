@@ -303,7 +303,9 @@ internal static class FlatGeobufFeatureWriter
                 DateTime date => FormatFlatGeobufInstant(date.Kind == DateTimeKind.Unspecified
                     ? new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc))
                     : new DateTimeOffset(date.ToUniversalTime())),
-                long milliseconds => FormatFlatGeobufInstant(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)),
+                long milliseconds => milliseconds is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+                    ? FormatFlatGeobufInstant(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds))
+                    : OutOfRangeText(value, field, outOfRange),
                 double milliseconds => FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds)),
                 _ => DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
                     ? FormatFlatGeobufInstant(instant)

@@ -118,6 +118,35 @@ public sealed class GeoServicesRestClientSecurityTests
             .And.OnlyContain(h => h.Auth == "Bearer minted-arcgis-token" && h.Referer == "https://console.example.com/");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task DiscoverServiceAsync_WithOutOfRangeGeneratedTokenExpiry_FallsBackWithoutThrowing()
+    {
+        using var handler = new DelegateHandler((request, _) =>
+        {
+            var body = request.RequestUri!.ToString().EndsWith("/arcgis/tokens/generateToken", StringComparison.Ordinal)
+                ? """{"token":"minted-arcgis-token","expires":99999999999999999}"""
+                : """{"serviceDescription":"Secured Service","layers":[]}""";
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        });
+        var client = CreateClient(handler, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        var credentials = new GeoservicesCredentialDescriptor
+        {
+            Mode = GeoservicesAuthenticationModes.GeneratedToken,
+            Username = "gis-editor",
+            Password = "secret-pass",
+            Referer = "https://console.example.com"
+        };
+
+        var result = await client.DiscoverServiceAsync(
+            "https://example.com/arcgis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
+
+        result.ServiceName.Should().Be("Secured Service");
+    }
+
     private static DelegateHandler CreateGeneratedTokenHandler(
         Action onTokenRequest,
         List<(string? Auth, string? Referer)> seenHeaders)
