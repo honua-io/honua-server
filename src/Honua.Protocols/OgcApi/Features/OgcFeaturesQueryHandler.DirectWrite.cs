@@ -38,7 +38,7 @@ internal sealed partial class OgcFeaturesQueryHandler
     {
         public FeatureIdFormat IdFormat { get; init; }
         public required GeoJsonFeatureBaseBuilder.PropertyWritePlan Properties { get; init; }
-        public required MetadataV2Object Resource { get; init; }
+        public required string ObjectIdFieldName { get; init; }
         public required OgcGeoJsonMemberWriter Members { get; init; }
     }
 
@@ -118,7 +118,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         {
             IdFormat = context.IdFormat,
             Properties = OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, context.ProjectedProperties),
-            Resource = context.Resource,
+            ObjectIdFieldName = OgcFeatureIdentifierResolver.ResolveObjectIdFieldName(context.Resource),
             Members = new OgcGeoJsonMemberWriter
             {
                 AxisOrder = context.AxisOrder,
@@ -136,7 +136,8 @@ internal sealed partial class OgcFeaturesQueryHandler
     {
         writer.WriteStartObject();
         writer.WriteString("type", "Feature");
-        WriteDirectFeatureId(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource), plan.IdFormat);
+        var id = OgcFeatureIdentifierResolver.GetPublicIdForField(feature.Id, feature.Attributes, plan.ObjectIdFieldName);
+        WriteDirectFeatureId(writer, id, plan.IdFormat);
         plan.Members.Write(writer, feature, plan.Properties);
         writer.WriteEndObject();
     }
