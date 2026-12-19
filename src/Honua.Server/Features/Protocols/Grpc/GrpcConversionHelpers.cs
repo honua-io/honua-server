@@ -584,7 +584,7 @@ internal static partial class GrpcConversionHelpers
         }
 
         var proto = new Proto.Geometry();
-        if (geometry.IsEmpty)
+        if (geometry is Point && geometry.IsEmpty)
         {
             return proto;
         }

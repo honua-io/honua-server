@@ -30,11 +30,18 @@ public sealed class ReadParityFidelityProbeTests(ProtocolParityFixture fixture)
         var findings = new List<string>();
         long[] expected = [1, 2, 3, 4, 6];
 
-        CheckIds(findings, "fs", await PageFeatureServerIdsAsync(layer), expected);
-        CheckIds(findings, "ogc", await PageOgcIdsAsync(layer), expected);
-        CheckIds(findings, "wfs", await PageWfsIdsAsync(layer), expected);
-        CheckIds(findings, "odata", await PageODataIdsAsync(layer), expected);
-        CheckIds(findings, "grpc", await PageGrpcIdsAsync(layer), expected);
+        (string Protocol, List<long> Ids)[] pagedIds =
+        [
+            ("fs", await PageFeatureServerIdsAsync(layer)),
+            ("ogc", await PageOgcIdsAsync(layer)),
+            ("wfs", await PageWfsIdsAsync(layer)),
+            ("odata", await PageODataIdsAsync(layer)),
+            ("grpc", await PageGrpcIdsAsync(layer)),
+        ];
+        findings.AddRange(
+            from item in pagedIds
+            where !item.Ids.SequenceEqual(expected)
+            select $"PAGING-{item.Protocol}: expected [{string.Join(',', expected)}] got [{string.Join(',', item.Ids)}]");
 
         await CheckCountsAsync(layer, findings, expected.Length);
         findings.Should().BeEmpty(string.Join(Environment.NewLine, findings));
@@ -59,12 +66,7 @@ public sealed class ReadParityFidelityProbeTests(ProtocolParityFixture fixture)
             await _client.GetWfsAsync(layer, "SORTBY=id&OUTPUTFORMAT=application/json"),
             await _client.GetODataAsync(layer, "$orderby=id&$top=10"),
         };
-
-        foreach (var resp in responses)
-        {
-            ValidateJsonScalarEdges(resp, findings);
-        }
-
+        foreach (var resp in responses) ValidateJsonScalarEdges(resp, findings);
         await ValidateGrpcScalarEdgesAsync(layer, findings);
         findings.Should().BeEmpty(string.Join(Environment.NewLine, findings));
     }
@@ -299,40 +301,34 @@ public sealed class ReadParityFidelityProbeTests(ProtocolParityFixture fixture)
             findings.Add($"SCALAR-STATUS {resp.Protocol}: HTTP {resp.Status} body={Short(resp.Body)}");
             return;
         }
-
         if (!IsValidJson(resp.Body))
         {
             findings.Add($"SCALAR-INVALID-JSON {resp.Protocol}: {Short(resp.Body)}");
             return;
         }
+        ValidateInt64Edges(resp, findings);
+        ValidateStringAndDateEdges(resp, findings);
+    }
 
+    private static void ValidateInt64Edges(ProbeHttpResponse resp, List<string> findings)
+    {
         if (!resp.Body.Contains("9007199254740993", StringComparison.Ordinal))
-        {
             findings.Add($"INT64-PRECISION {resp.Protocol}: missing exact 9007199254740993 in {Short(resp.Body)}");
-        }
-
         if (!resp.Body.Contains("9223372036854775807", StringComparison.Ordinal) ||
             !resp.Body.Contains("-9223372036854775808", StringComparison.Ordinal))
-        {
             findings.Add($"INT64-EXTREMES {resp.Protocol}: missing long min/max in {Short(resp.Body)}");
-        }
+    }
 
+    private static void ValidateStringAndDateEdges(ProbeHttpResponse resp, List<string> findings)
+    {
         if (!resp.Body.Contains("\"\"", StringComparison.Ordinal))
-        {
             findings.Add($"EMPTY-STRING {resp.Protocol}: empty string missing or collapsed to null");
-        }
-
         if (!resp.Body.Contains("0001-01-01", StringComparison.Ordinal) &&
             !resp.Body.Contains("-62135596800000", StringComparison.Ordinal))
-        {
             findings.Add($"DATE-MIN {resp.Protocol}: missing 0001-01-01 in {Short(resp.Body)}");
-        }
-
         if (!resp.Body.Contains("9999-12-31", StringComparison.Ordinal) &&
             !resp.Body.Contains("253402214400000", StringComparison.Ordinal))
-        {
             findings.Add($"DATE-MAX {resp.Protocol}: missing 9999-12-31 in {Short(resp.Body)}");
-        }
     }
 
     private async Task ValidateGrpcScalarEdgesAsync(ReadProbeLayer layer, List<string> findings)
@@ -366,14 +362,6 @@ public sealed class ReadParityFidelityProbeTests(ProtocolParityFixture fixture)
             {
                 findings.Add($"SPATIAL-BBOX {r.Protocol}: HTTP {r.Status} body={Short(r.Body)}");
             }
-        }
-    }
-
-    private static void CheckIds(List<string> findings, string protocol, List<long> actual, long[] expected)
-    {
-        if (!actual.SequenceEqual(expected))
-        {
-            findings.Add($"PAGING-{protocol}: expected [{string.Join(',', expected)}] got [{string.Join(',', actual)}]");
         }
     }
 

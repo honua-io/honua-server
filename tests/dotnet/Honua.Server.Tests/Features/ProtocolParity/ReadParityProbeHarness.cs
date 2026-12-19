@@ -67,30 +67,15 @@ internal sealed class ReadParityProbeHarness(ProtocolParityFixture fixture)
 
         var connectionId = await fixture.Host.GetTestSecureConnectionIdAsync()
             ?? throw new InvalidOperationException("No test secure connection.");
-        await PublishAsync(connectionId, new LayerSeedSpec(anchorTable, serviceName, "Point", ["id", "name"], 4326, false));
-        var summary = await PublishAsync(
-            connectionId,
-            new LayerSeedSpec(
-                mainTable,
-                serviceName,
-                "Point",
-                ["id", "name", "secret_code", "pub_flag", "big_val", "dbl_val", "raw_bytes", "survey_date", "observed_at"],
-                4326,
-                false));
+        await PublishAsync(connectionId, CreatePointSpec(anchorTable, serviceName, ["id", "name"]));
+        string[] mainFields = ["id", "name", "secret_code", "pub_flag", "big_val", "dbl_val", "raw_bytes", "survey_date", "observed_at"];
+        var summary = await PublishAsync(connectionId, CreatePointSpec(mainTable, serviceName, mainFields));
 
         var index = summary.ServiceLayerIndex ?? throw new InvalidOperationException("Missing service layer index.");
         index.Should().NotBe(0, "aliased probe layer must have ServiceLayerIndex != 0");
         index.Should().NotBe(summary.StorageLayerId, "aliased probe layer must have ServiceLayerIndex != StorageLayerId");
 
-        return new ReadProbeLayer
-        {
-            TableName = mainTable,
-            ServiceName = serviceName,
-            ServiceLayerIndex = index,
-            StorageLayerId = summary.StorageLayerId,
-            LayerName = $"Probe {mainTable}",
-            WfsTypeName = await fixture.FindWfsTypeNameAsync(summary.StorageLayerId),
-        };
+        return await BuildProbeLayerAsync(mainTable, serviceName, summary);
     }
 
     public async Task<ReadProbeLayer> PublishGeometryEdgeLayerAsync(string geometryType, string columnDef, string wktSql)
@@ -110,11 +95,27 @@ internal sealed class ReadParityProbeHarness(ProtocolParityFixture fixture)
 
         var connectionId = await fixture.Host.GetTestSecureConnectionIdAsync()
             ?? throw new InvalidOperationException("No test secure connection.");
-        var hasZ = columnDef.Contains('Z', StringComparison.OrdinalIgnoreCase);
+        var dimension = columnDef.Contains('Z', StringComparison.OrdinalIgnoreCase)
+            ? GeometryDimension.WithZ
+            : GeometryDimension.TwoD;
         var summary = await PublishAsync(
             connectionId,
-            new LayerSeedSpec(tableName, serviceName, geometryType, ["id", "name"], 4326, hasZ));
-        return new ReadProbeLayer
+            new LayerSeedSpec
+            {
+                Table = tableName,
+                ServiceName = serviceName,
+                GeometryType = geometryType,
+                Fields = ["id", "name"],
+                Srid = 4326,
+                Dimension = dimension,
+            });
+        return await BuildProbeLayerAsync(tableName, serviceName, summary);
+    }
+
+    private async Task<ReadProbeLayer> BuildProbeLayerAsync(
+        string tableName,
+        string serviceName,
+        PublishedLayerSummary summary) => new()
         {
             TableName = tableName,
             ServiceName = serviceName,
@@ -123,7 +124,6 @@ internal sealed class ReadParityProbeHarness(ProtocolParityFixture fixture)
             LayerName = $"Probe {tableName}",
             WfsTypeName = await fixture.FindWfsTypeNameAsync(summary.StorageLayerId),
         };
-    }
 
     public async Task<ReadProbePolicyScope> ApplyFieldMaskAsync(ReadProbeLayer layer, string fieldName)
     {
@@ -163,7 +163,7 @@ internal sealed class ReadParityProbeHarness(ProtocolParityFixture fixture)
             PermanentFilter = new LayerPermanentFilterConfiguration
             {
                 Expression = expression,
-                Language = "arcgis-sql",
+                Language = "cql2-text",
             },
         };
         using var content = JsonContent.Create(body, LayerFieldConfigurationJsonContext.Default.LayerFilterConfigurationUpdateRequest);
@@ -172,13 +172,31 @@ internal sealed class ReadParityProbeHarness(ProtocolParityFixture fixture)
         resp.StatusCode.Should().Be(HttpStatusCode.OK, payload);
     }
 
-    private sealed record LayerSeedSpec(
-        string Table,
-        string ServiceName,
-        string GeometryType,
-        string[] Fields,
-        int Srid,
-        bool HasZ);
+    private static LayerSeedSpec CreatePointSpec(string table, string serviceName, string[] fields) => new()
+    {
+        Table = table,
+        ServiceName = serviceName,
+        GeometryType = "Point",
+        Fields = fields,
+        Srid = 4326,
+        Dimension = GeometryDimension.TwoD,
+    };
+
+    private enum GeometryDimension
+    {
+        TwoD,
+        WithZ,
+    }
+
+    private sealed record LayerSeedSpec
+    {
+        public required string Table { get; init; }
+        public required string ServiceName { get; init; }
+        public required string GeometryType { get; init; }
+        public required string[] Fields { get; init; }
+        public required int Srid { get; init; }
+        public required GeometryDimension Dimension { get; init; }
+    }
 
     private async Task CreateAnchorTableAsync(string tableName)
     {
@@ -260,7 +278,7 @@ internal sealed class ReadParityProbeHarness(ProtocolParityFixture fixture)
             LayerName = $"Probe {spec.Table}",
             GeometryColumn = "geom",
             GeometryType = spec.GeometryType,
-            HasZ = spec.HasZ,
+            HasZ = spec.Dimension == GeometryDimension.WithZ,
             Srid = spec.Srid,
             PrimaryKey = "id",
             Fields = spec.Fields,
