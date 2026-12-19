@@ -41,16 +41,8 @@ public interface IFormPackageStore
         CancellationToken cancellationToken = default);
 
     Task<FormPackageVersion?> PublishAsync(
-        string formId,
-        int version,
-        FormPackageValidationResult validation,
-        string actor,
-        CancellationToken cancellationToken = default);
-
-    Task<FormPackageVersion?> PublishAsync(
         FormPackagePublishRequest request,
-        CancellationToken cancellationToken = default)
-        => PublishAsync(request.FormId, request.Version, request.Validation, request.Actor, cancellationToken);
+        CancellationToken cancellationToken = default);
 
     Task<FormPackageVersion?> ReopenAsync(
         string formId,
