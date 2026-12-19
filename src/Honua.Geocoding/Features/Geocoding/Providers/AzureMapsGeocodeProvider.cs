@@ -84,18 +84,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
         try
         {
             var url = BuildSearchUrl(request);
-            using var response = await SendGetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new GeocodeProviderException($"Azure Maps API returned {response.StatusCode}: {response.ReasonPhrase}")
-                {
-                    ProviderName = Name,
-                    ErrorCode = MapHttpStatus(response.StatusCode)
-                };
-            }
-
-            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var content = await SendAndReadStringAsync(url, cancellationToken).ConfigureAwait(false);
             var searchResponse = JsonSerializer.Deserialize(
                 content,
                 AzureMapsProviderJsonContext.Default.AzureMapsSearchResponse);
@@ -141,18 +130,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
         try
         {
             var url = BuildReverseUrl(request);
-            using var response = await SendGetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new GeocodeProviderException($"Azure Maps API returned {response.StatusCode}: {response.ReasonPhrase}")
-                {
-                    ProviderName = Name,
-                    ErrorCode = MapHttpStatus(response.StatusCode)
-                };
-            }
-
-            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var content = await SendAndReadStringAsync(url, cancellationToken).ConfigureAwait(false);
             var reverseResponse = JsonSerializer.Deserialize(
                 content,
                 AzureMapsProviderJsonContext.Default.AzureMapsReverseResponse);
@@ -195,18 +173,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
         try
         {
             var url = BuildSuggestUrl(request);
-            using var response = await SendGetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new GeocodeProviderException($"Azure Maps API returned {response.StatusCode}: {response.ReasonPhrase}")
-                {
-                    ProviderName = Name,
-                    ErrorCode = MapHttpStatus(response.StatusCode)
-                };
-            }
-
-            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var content = await SendAndReadStringAsync(url, cancellationToken).ConfigureAwait(false);
             var suggestionResponse = JsonSerializer.Deserialize(
                 content,
                 AzureMapsProviderJsonContext.Default.AzureMapsSuggestionResponse);
@@ -264,13 +231,49 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
                 ErrorCode = GeocodeErrorCodes.NetworkTimeout
             };
         }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new GeocodeProviderException($"Azure Maps health check timed out: {ex.Message}", ex)
+            {
+                ProviderName = Name,
+                ErrorCode = GeocodeErrorCodes.NetworkTimeout
+            };
+        }
+    }
+
+    private async Task<string> SendAndReadStringAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = CreateRequest(url);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(_configuration.TimeoutSeconds));
+
+        using var response = await _httpClient
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new GeocodeProviderException($"Azure Maps API returned {response.StatusCode}: {response.ReasonPhrase}")
+            {
+                ProviderName = Name,
+                ErrorCode = MapHttpStatus(response.StatusCode)
+            };
+        }
+
+        return await GeocodeHttpResponseReader
+            .ReadStringWithLimitAsync(response, Name, timeoutCts.Token)
+            .ConfigureAwait(false);
+    }
+
+    private HttpRequestMessage CreateRequest(string url)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("subscription-key", _configuration.SubscriptionKey);
+        return request;
     }
 
     private async Task<HttpResponseMessage> SendGetAsync(string url, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Add("subscription-key", _configuration.SubscriptionKey);
-
+        using var request = CreateRequest(url);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(_configuration.TimeoutSeconds));
 

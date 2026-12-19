@@ -272,7 +272,7 @@ internal sealed class AzureKeyVaultResolver : IConnectionSecretResolver, IDispos
             var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return ParseTokenResponse(content);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             _logManagedIdentityTokenFailed(_logger, ex);
             return null;
