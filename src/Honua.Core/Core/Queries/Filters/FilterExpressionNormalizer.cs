@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -9,7 +10,7 @@ using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Queries.Filters;
 
-public static class FilterExpressionNormalizer
+public static partial class FilterExpressionNormalizer
 {
     public const int MaxExpressionDepth = 50;
 
@@ -384,6 +385,7 @@ public static class FilterExpressionNormalizer
         }
 
         if (literal.Type == LiteralType.Text && literal.Value is string text &&
+            IsoDateTimePattern().IsMatch(text) &&
             DateTimeOffset.TryParse(
                 text,
                 CultureInfo.InvariantCulture,
@@ -409,13 +411,16 @@ public static class FilterExpressionNormalizer
         }
 
         if (literal.Type == LiteralType.Text && literal.Value is string text &&
-            DateOnly.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
         {
             return new Literal(parsed, LiteralType.Date);
         }
 
         throw new ArgumentException($"Field '{propertyName}' expects a date value.");
     }
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex IsoDateTimePattern();
 
     private static Literal CoerceBooleanLiteral(string propertyName, Literal literal)
     {

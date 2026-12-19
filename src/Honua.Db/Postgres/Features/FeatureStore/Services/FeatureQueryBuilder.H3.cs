@@ -470,6 +470,10 @@ internal sealed partial class FeatureQueryBuilder
         var fieldExpr = GetRequiredSummaryFieldExpression(summary);
         var numericExpr = $"({fieldExpr})::numeric";
         var width = (max.Value - min.Value) / bins;
+        if (!double.IsFinite(width) || width <= 0)
+        {
+            throw new ArgumentException("Histogram bounds produce a non-finite bucket width.", nameof(summary));
+        }
 
         sql.Append(", jsonb_build_object('kind', 'histogram', 'buckets', jsonb_build_array(");
         for (var i = 0; i < bins; i++)
@@ -531,12 +535,14 @@ internal sealed partial class FeatureQueryBuilder
 
             if (range.Min.HasValue)
             {
+                ValidateFiniteRangeBound(range.Min.Value, nameof(summary));
                 sql.Append(CultureInfo.InvariantCulture,
                     $", 'min', {range.Min.Value.ToString("R", CultureInfo.InvariantCulture)}");
             }
 
             if (range.Max.HasValue)
             {
+                ValidateFiniteRangeBound(range.Max.Value, nameof(summary));
                 sql.Append(CultureInfo.InvariantCulture,
                     $", 'max', {range.Max.Value.ToString("R", CultureInfo.InvariantCulture)}");
             }
@@ -573,6 +579,7 @@ internal sealed partial class FeatureQueryBuilder
         var parts = new List<string>(2);
         if (range.Min.HasValue)
         {
+            ValidateFiniteRangeBound(range.Min.Value, nameof(range));
             var op = range.IncludeMin.GetValueOrDefault(true) ? ">=" : ">";
             parts.Add(string.Create(CultureInfo.InvariantCulture,
                 $"{numericExpr} {op} {range.Min.Value.ToString("R", CultureInfo.InvariantCulture)}"));
@@ -580,12 +587,21 @@ internal sealed partial class FeatureQueryBuilder
 
         if (range.Max.HasValue)
         {
+            ValidateFiniteRangeBound(range.Max.Value, nameof(range));
             var op = range.IncludeMax.GetValueOrDefault(false) ? "<=" : "<";
             parts.Add(string.Create(CultureInfo.InvariantCulture,
                 $"{numericExpr} {op} {range.Max.Value.ToString("R", CultureInfo.InvariantCulture)}"));
         }
 
         return parts.Count == 0 ? "TRUE" : string.Join(" AND ", parts);
+    }
+
+    private static void ValidateFiniteRangeBound(double value, string paramName)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new ArgumentException("Range bucket bounds must be finite numbers.", paramName);
+        }
     }
 
     private static StatisticType ToStatisticType(SpatialAggregationSummaryKind kind) => kind switch
