@@ -7,6 +7,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Realtime;
@@ -500,6 +501,10 @@ internal static partial class FeatureStreamEndpoints
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (ResourceAccessDeniedException exception)
+            {
+                return StandardErrorHelpers.CreateFromException(context, exception);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {

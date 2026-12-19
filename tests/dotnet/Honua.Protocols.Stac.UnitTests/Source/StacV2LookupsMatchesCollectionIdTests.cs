@@ -3,6 +3,8 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security;
@@ -165,7 +167,29 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
         selection.Targets.Should().ContainSingle().Which.Publication.Metadata.Id.Should().Be("pub-b");
     }
 
-    private static DefaultHttpContext BuildTwoServiceLayerZeroContext()
+    [UnitTest]
+    public async Task ResolveVisibleStacPublicationsAsync_RefusedByFieldMask_OmitsCollection()
+    {
+        var context = BuildTwoServiceLayerZeroContext("res-a");
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+
+        visible.Should().ContainSingle().Which.Resource.Metadata.Id.Should().Be("res-b");
+    }
+
+    [UnitTest]
+    public async Task ResolveStacPublicationResultAsync_AmbiguousNumericIdWithOneRefused_ResolvesOnlyReadableCollection()
+    {
+        var context = BuildTwoServiceLayerZeroContext("res-a");
+
+        var resolution = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "0", CancellationToken.None);
+
+        resolution.AmbiguityError.Should().BeNull();
+        resolution.Publication.Should().NotBeNull();
+        resolution.Publication!.Value.Resource.Metadata.Id.Should().Be("res-b");
+    }
+
+    private static DefaultHttpContext BuildTwoServiceLayerZeroContext(string? refusedResourceId = null)
     {
         var anonymousAccess = new AccessPolicy { AllowAnonymous = true };
         var graph = new TestMetadataV2GraphBuilder()
@@ -181,7 +205,19 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
         var services = new ServiceCollection();
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
-        var context = new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
-        return context;
+        if (refusedResourceId is not null)
+        {
+            services.AddSingleton<IFieldMaskSource>(new RefusingFieldMaskSource(refusedResourceId));
+        }
+
+        return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    private sealed class RefusingFieldMaskSource(string refusedResourceId) : IFieldMaskSource
+    {
+        public Task<ImmutableArray<string>> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
+            => string.Equals(resource.Metadata.Id, refusedResourceId, StringComparison.Ordinal)
+                ? Task.FromException<ImmutableArray<string>>(new ResourceAccessDeniedException())
+                : Task.FromResult(ImmutableArray<string>.Empty);
     }
 }

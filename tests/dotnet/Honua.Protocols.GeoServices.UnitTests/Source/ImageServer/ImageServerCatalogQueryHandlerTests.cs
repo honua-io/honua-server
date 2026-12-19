@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -1134,6 +1135,44 @@ public class ImageServerCatalogQueryHandlerTests
         jsonResult.Value!.Features.Select(f => f.Attributes["OBJECTID"])
             .Should().BeEquivalentTo([200L, 300L]);
         jsonResult.Value.ExceededTransferLimit.Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task QueryCatalogAsync_FieldMaskRefusesLayer_ReturnsForbidden()
+    {
+        var handler = BuildHandlerWithRefusedLayer();
+        var context = CreateImageServerContext();
+
+        var result = await handler.QueryCatalogAsync(context, 1, EmptyValues(), CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status403Forbidden);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task GetCatalogItemAsync_FieldMaskRefusesLayer_ReturnsForbidden()
+    {
+        var handler = BuildHandlerWithRefusedLayer();
+        var context = CreateImageServerContext();
+
+        var result = await handler.GetCatalogItemAsync(context, 1, 100, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status403Forbidden);
+    }
+
+    private ImageServerCatalogQueryHandler BuildHandlerWithRefusedLayer()
+    {
+        var reader = Substitute.For<IImageServerCatalogReader>();
+        var fieldMaskSource = Substitute.For<IFieldMaskSource>();
+        fieldMaskSource
+            .ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<ImmutableArray<string>>(new ResourceAccessDeniedException()));
+        return new ImageServerCatalogQueryHandler(
+            _graphProvider,
+            reader,
+            fieldMaskSource,
+            NullLogger<ImageServerCatalogQueryHandler>.Instance);
     }
 
     private void SetupLayerWithRasters(RasterInfo[] rasters, ICoordinateTransformService? filterTransform = null)
