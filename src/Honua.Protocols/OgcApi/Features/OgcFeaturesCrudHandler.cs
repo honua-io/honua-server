@@ -203,6 +203,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure not already handled by the specific catches above must map
         // to a generic 500 rather than crash the request.
@@ -348,6 +353,11 @@ internal sealed partial class OgcFeaturesCrudHandler(
             return StandardErrorHelpers.CreateValidationError(context, ex);
         }
         catch (NotSupportedException ex)
+        {
+            HonuaTelemetry.RecordException(Activity.Current, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
+        catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);

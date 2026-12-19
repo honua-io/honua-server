@@ -296,9 +296,11 @@ public static partial class OgcMapsEndpoints
             .OrderBy(static entry => entry.LayerId))
         {
             if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, entry.Resource, entry.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                    context, entry.Resource, entry.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, entry.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
             {
-                accessibleResources.Add(entry.Resource);
+                accessibleResources.Add(callerResource);
             }
         }
 

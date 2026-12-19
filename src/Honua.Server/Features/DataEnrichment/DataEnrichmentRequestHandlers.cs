@@ -397,7 +397,9 @@ internal static class DataEnrichmentRequestHandlers
         }
 
         if (ExceptionMapper.IsRetryableServiceUnavailable(ex)
-            || ex is TimeoutException or Honua.Core.Exceptions.MaskedFieldReferenceException)
+            || ex is TimeoutException
+                or Honua.Core.Exceptions.MaskedFieldReferenceException
+                or Honua.Core.Exceptions.ResourceAccessDeniedException)
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
