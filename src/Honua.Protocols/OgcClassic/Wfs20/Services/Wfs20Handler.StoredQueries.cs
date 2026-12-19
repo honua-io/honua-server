@@ -80,7 +80,10 @@ internal sealed partial class Wfs20Handler
         // WFS ListStoredQueries is XML-only; don't 406 on `Accept: application/json`
         // default headers. The response is always application/xml.
 
-        var descriptors = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+        var descriptors = await WithoutRefusedTypesAsync(
+            context,
+            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
         var scopedQueries = await ListScopedStoredQueriesAsync(context, cancellationToken).ConfigureAwait(false);
         var xml = BuildListStoredQueriesXml(descriptors, scopedQueries);
         return Results.Content(xml, "application/xml", Encoding.UTF8);
@@ -112,7 +115,10 @@ internal sealed partial class Wfs20Handler
                 "storedquery_id");
         }
 
-        var descriptors = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
+        var descriptors = await WithoutRefusedTypesAsync(
+            context,
+            await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
         var requestedDefinitions = requestedIds.Length == 0
             ? scopedQueries.Values.OrderBy(query => query.Id, StringComparer.Ordinal).ToArray()
             : requestedIds

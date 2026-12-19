@@ -175,7 +175,11 @@ internal static partial class RealtimeNotificationEndpoints
                     resource,
                     service,
                     AuthorizationOperation.Query,
-                    cancellationToken).ConfigureAwait(false))
+                    cancellationToken).ConfigureAwait(false) &&
+                await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context,
+                    resource,
+                    cancellationToken).ConfigureAwait(false) is not null)
             {
                 readable.Add(layerId.Value);
             }
