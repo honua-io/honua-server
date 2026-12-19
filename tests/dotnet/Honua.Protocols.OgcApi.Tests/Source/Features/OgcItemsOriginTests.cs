@@ -19,7 +19,10 @@ public sealed class OgcItemsOriginTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
         .ConfigureWebHost(builder =>
-            builder.ConfigureAppConfiguration((_, config) => config.Add(new ReloadingBaseUrl())));
+        {
+            builder.UseSetting("OgcFeatures:IncludeFeatureLinks", "true");
+            builder.ConfigureAppConfiguration((_, config) => config.Add(new ReloadingBaseUrl()));
+        });
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
 
@@ -51,6 +54,18 @@ public sealed class OgcItemsOriginTests : IAsyncLifetime
         var baseUrl = self[..^path.Length];
         links[^1].GetProperty("rel").GetString().Should().Be("http://www.opengis.net/def/rel/ogc/1.0/queryables");
         links[^1].GetProperty("href").GetString().Should().Be(baseUrl + collection + "/queryables");
+        var features = body.RootElement.GetProperty("features");
+        features.GetArrayLength().Should().BePositive();
+        foreach (var feature in features.EnumerateArray())
+        {
+            var featureLinks = feature.GetProperty("links");
+            featureLinks.GetArrayLength().Should().BePositive();
+            foreach (var link in featureLinks.EnumerateArray())
+            {
+                link.GetProperty("href").GetString().Should().StartWith(baseUrl + collection);
+            }
+        }
+
         return (baseUrl, response.Headers.ETag!.Tag);
     }
 

@@ -78,6 +78,32 @@ public sealed class PooledResponseBufferTests
     }
 
     [UnitTest]
+    public async Task PooledUtf8ContentResult_RequestAbortedDuringWrite_CancelsAndReleasesBuffer()
+    {
+        using var request = new CancellationTokenSource();
+        using var body = new AbortOnWriteStream(request);
+        var context = new DefaultHttpContext { RequestAborted = request.Token };
+        context.Response.Body = body;
+        using var buffer = new PooledByteBuffer();
+        var result = CreatePooledResult(buffer, "<FeatureCollection/>");
+
+        var execute = () => result.ExecuteAsync(context);
+
+        await execute.Should().ThrowAsync<OperationCanceledException>();
+        body.Length.Should().Be(0);
+        buffer.CanWrite.Should().BeFalse();
+    }
+
+    private sealed class AbortOnWriteStream(CancellationTokenSource request) : MemoryStream
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            request.Cancel();
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+    }
+
+    [UnitTest]
     public async Task SharedResponseETag_PooledContent_GetsTheContentResultETag()
     {
         var text = CreateXmlText();
