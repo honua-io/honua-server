@@ -78,20 +78,7 @@ internal sealed class NominatimGeocodeProvider : BaseGeocodeProvider
         try
         {
             var url = BuildSearchUrl(request);
-            using var response = await SendGetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new GeocodeProviderException($"Nominatim API returned {response.StatusCode}: {response.ReasonPhrase}")
-                {
-                    ProviderName = Name,
-                    ErrorCode = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
-                        ? GeocodeErrorCodes.RateLimitExceeded
-                        : GeocodeErrorCodes.ServiceUnavailable
-                };
-            }
-
-            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var content = await SendAndReadStringAsync(url, cancellationToken).ConfigureAwait(false);
             var searchResults = JsonSerializer.Deserialize(
                 content,
                 NominatimProviderJsonContext.Default.NominatimSearchResultArray);
@@ -137,20 +124,7 @@ internal sealed class NominatimGeocodeProvider : BaseGeocodeProvider
         try
         {
             var url = BuildReverseUrl(request);
-            using var response = await SendGetAsync(url, cancellationToken).ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new GeocodeProviderException($"Nominatim API returned {response.StatusCode}: {response.ReasonPhrase}")
-                {
-                    ProviderName = Name,
-                    ErrorCode = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
-                        ? GeocodeErrorCodes.RateLimitExceeded
-                        : GeocodeErrorCodes.ServiceUnavailable
-                };
-            }
-
-            var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var content = await SendAndReadStringAsync(url, cancellationToken).ConfigureAwait(false);
             var reverseResult = JsonSerializer.Deserialize(
                 content,
                 NominatimProviderJsonContext.Default.NominatimReverseResult);
@@ -231,19 +205,57 @@ internal sealed class NominatimGeocodeProvider : BaseGeocodeProvider
                 ErrorCode = GeocodeErrorCodes.NetworkTimeout
             };
         }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new GeocodeProviderException($"Nominatim health check timed out: {ex.Message}", ex)
+            {
+                ProviderName = Name,
+                ErrorCode = GeocodeErrorCodes.NetworkTimeout
+            };
+        }
     }
 
-    private async Task<HttpResponseMessage> SendGetAsync(string url, CancellationToken cancellationToken)
+    private async Task<string> SendAndReadStringAsync(string url, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = CreateRequest(url);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(_configuration.TimeoutSeconds));
+
+        using var response = await _httpClient
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new GeocodeProviderException($"Nominatim API returned {response.StatusCode}: {response.ReasonPhrase}")
+            {
+                ProviderName = Name,
+                ErrorCode = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+                    ? GeocodeErrorCodes.RateLimitExceeded
+                    : GeocodeErrorCodes.ServiceUnavailable
+            };
+        }
+
+        return await GeocodeHttpResponseReader
+            .ReadStringWithLimitAsync(response, Name, timeoutCts.Token)
+            .ConfigureAwait(false);
+    }
+
+    private HttpRequestMessage CreateRequest(string url)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.Clear();
         request.Headers.UserAgent.ParseAdd(_configuration.UserAgent);
-
         if (!string.IsNullOrWhiteSpace(_configuration.Email))
         {
             request.Headers.Add("X-Contact-Email", _configuration.Email);
         }
 
+        return request;
+    }
+
+    private async Task<HttpResponseMessage> SendGetAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = CreateRequest(url);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(_configuration.TimeoutSeconds));
 

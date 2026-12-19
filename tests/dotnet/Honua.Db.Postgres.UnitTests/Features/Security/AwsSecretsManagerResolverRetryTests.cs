@@ -370,4 +370,41 @@ public sealed class AwsSecretsManagerResolverRetryTests
             }
         }
     }
+
+    [SecurityTest]
+    [Fact]
+    public async Task ResolveSecretAsync_WhenImdsRoleListTimesOut_ThrowsInvalidOperationInsteadOfTaskCanceled()
+    {
+        using var environment = new EnvironmentVariableScope(
+            ("AWS_ACCESS_KEY_ID", null),
+            ("AWS_SECRET_ACCESS_KEY", null),
+            ("AWS_SESSION_TOKEN", null),
+            ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", null),
+            ("AWS_CONTAINER_CREDENTIALS_FULL_URI", null),
+            ("AWS_WEB_IDENTITY_TOKEN_FILE", null),
+            ("AWS_ROLE_ARN", null),
+            ("AWS_REGION", "us-east-1"));
+        using var secrets = CreateClient(_ => throw new InvalidOperationException("secrets must not be called"));
+        using var metadata = new HttpClient(new ImdsRoleTimeoutHandler(), disposeHandler: true);
+        using var resolver = CreateResolver(secrets, metadata, (_, _) => Task.CompletedTask);
+
+        await FluentActions.Awaiting(() => resolver.ResolveSecretAsync(SecretReference))
+            .Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    private sealed class ImdsRoleTimeoutHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Put && request.RequestUri?.AbsolutePath == "/latest/api/token")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("imds-token", Encoding.UTF8, "text/plain")
+                });
+            }
+
+            return Task.FromException<HttpResponseMessage>(new TaskCanceledException("simulated IMDS timeout"));
+        }
+    }
 }
