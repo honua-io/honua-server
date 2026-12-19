@@ -108,6 +108,51 @@ public sealed class RasterPointReadAheadTests
     }
 
     [UnitTest]
+    public async Task DrawAllLayerFeaturesAsync_PendingPage_OverlapsPaintAndAdvancesFromRequestedOffset()
+    {
+        const int initial = 73;
+        using var limiter = new RasterRenderCapacityLimiter(1, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
+        using var bitmap = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var painted = 0;
+        var firstPainted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = new List<(int Offset, int Painted)>();
+        var reader = Reader(async (offset, token) =>
+        {
+            reads.Add((offset, painted));
+            if (offset == initial + PageSize)
+            {
+                await firstPainted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            }
+
+            return offset switch
+            {
+                initial or initial + PageSize => Full,
+                initial + 2 * PageSize => ImmutableArray<ProjectedPoint>.Empty,
+                _ => throw new InvalidOperationException("Unexpected read offset")
+            };
+        });
+        var draw = CreateDraw(reader, canvas, lease);
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw with
+        {
+            Query = draw.Query with { Offset = initial },
+            Transform = (x, y) =>
+            {
+                if (++painted == PageSize)
+                {
+                    firstPainted.SetResult();
+                }
+                return new SKPoint((float)x, (float)y);
+            }
+        }, CancellationToken.None);
+
+        reads.Should().Equal((initial, 0), (initial + PageSize, 0), (initial + 2 * PageSize, PageSize));
+        painted.Should().Be(2 * PageSize);
+        count.Should().Be(painted);
+    }
+
+    [UnitTest]
     public async Task TryReservePointPage_MaximumCanvas_PreservesCapacityForOtherRenderers()
     {
         // Dimensions alone reserve admission. No image buffers are allocated.

@@ -11,7 +11,20 @@ namespace Honua.Infrastructure.Rendering;
 
 internal static partial class RasterMapRenderingPipeline
 {
-    private readonly record struct PointPageSource(IRasterPointReader Reader, RasterPointGrid Grid, ResolvedCircleStyle Style);
+    private readonly record struct PointPageSource(IRasterPointReader Reader, FeatureQuery Query, ResolvedCircleStyle Style)
+    {
+        internal int PageSize => Math.Max(1, Query.Limit ?? MaxFeaturesPerLayer);
+
+        internal Task<ImmutableArray<ProjectedPoint>> ReadAsync(int layerId, int offset, CancellationToken token)
+            => Reader.QueryProjectedPointsAsync(layerId, Query with { Limit = PageSize, Offset = offset }, token);
+
+        internal IDisposable? TryReserveBuffer(RasterRenderCapacityLimiter.Lease? lease, ImmutableArray<ProjectedPoint> first)
+        {
+            // Only independent, explicitly ordered pages can overlap. Streaming readers reuse a buffer.
+            return !first.IsDefaultOrEmpty && first.Length == PageSize && Query.OrderBy is { IsDefaultOrEmpty: false }
+                ? lease?.TryReservePointPage(PageSize) : null;
+        }
+    }
 
     private static PointPageSource? ResolvePointPages(RasterLayerDraw draw)
     {
@@ -33,8 +46,19 @@ internal static partial class RasterMapRenderingPipeline
             CellWidth = width / draw.ImageWidth * pixels,
             CellHeight = draw.Extent.Height / draw.ImageHeight * pixels
         };
-        return width <= 0 || draw.Extent.Height <= 0 || grid.CellWidth <= 0 || grid.CellHeight <= 0
-            ? null : new PointPageSource(reader, grid, style);
+        if (width <= 0 || draw.Extent.Height <= 0 || grid.CellWidth <= 0 || grid.CellHeight <= 0)
+        {
+            return null;
+        }
+
+        var query = draw.Query with
+        {
+            RasterPointGrid = grid,
+            SpatialFilter = draw.Query.SpatialFilter is { SpatialRelationship: SpatialRelationship.Intersects } filter
+                ? filter with { SpatialRelationship = SpatialRelationship.EnvelopeIntersects }
+                : draw.Query.SpatialFilter
+        };
+        return new PointPageSource(reader, query, style);
     }
 
     private static async Task<int> DrawPointPagesAsync(
@@ -42,43 +66,25 @@ internal static partial class RasterMapRenderingPipeline
         PointPageSource source,
         CancellationToken cancellationToken)
     {
-        var query = draw.Query with
-        {
-            RasterPointGrid = source.Grid,
-            SpatialFilter = draw.Query.SpatialFilter is { SpatialRelationship: SpatialRelationship.Intersects } filter
-                ? filter with { SpatialRelationship = SpatialRelationship.EnvelopeIntersects }
-                : draw.Query.SpatialFilter
-        };
-        var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
-        var offset = query.Offset ?? 0;
-        Task<ImmutableArray<ProjectedPoint>> ReadAsync(CancellationToken token) =>
-            source.Reader.QueryProjectedPointsAsync(draw.LayerId, query with { Limit = pageSize, Offset = offset }, token);
-
+        var offset = source.Query.Offset ?? 0;
         var started = draw.Trace.Start();
-        var points = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        var points = await source.ReadAsync(draw.LayerId, offset, cancellationToken).ConfigureAwait(false);
         draw.Trace.Record(RasterRenderTrace.Read, started);
-        if (points.IsDefaultOrEmpty)
-        {
-            return 0;
-        }
-
-        // Only independent, explicitly ordered pages can overlap. A streaming batch owns a
-        // reusable buffer, and stays on its separate serial path.
-        using var buffer = points.Length == pageSize && query.OrderBy is { IsDefaultOrEmpty: false }
-            ? draw.RenderLease?.TryReservePointPage(pageSize) : null;
+        using var buffer = source.TryReserveBuffer(draw.RenderLease, points);
         using var abort = buffer is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var total = 0;
         while (!points.IsDefaultOrEmpty)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var full = points.Length == pageSize;
+            var full = points.Length == source.PageSize;
             total += points.Length;
             if (full)
             {
                 offset = checked(offset + points.Length);
             }
 
-            var next = full && abort is not null ? ReadAsync(abort.Token) : null;
+            var next = full && abort is not null
+                ? source.ReadAsync(draw.LayerId, offset, abort.Token) : null;
             try
             {
                 RenderProjectedCirclePoints(draw, points, source.Style);
@@ -99,7 +105,7 @@ internal static partial class RasterMapRenderingPipeline
 
             points = default;
             started = draw.Trace.Start();
-            points = await (next ?? ReadAsync(cancellationToken)).ConfigureAwait(false);
+            points = await (next ?? source.ReadAsync(draw.LayerId, offset, cancellationToken)).ConfigureAwait(false);
             draw.Trace.Record(RasterRenderTrace.Read, started);
         }
 
