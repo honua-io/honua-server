@@ -31,6 +31,8 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
 public sealed class ImageServerMensurationMathTests
 {
+    private const string AreaAndPerimeterOperation = "esriMensurationAreaAndPerimeter";
+
     [UnitTheory]
     [InlineData(0d, 0d, 0d)]
     [InlineData(1d, 0d, 111319.490793d)]
@@ -314,7 +316,7 @@ public sealed class ImageServerMensurationMathTests
         // Expected area = 9,600 m^2; expected perimeter = 480 m (no phantom jump edge between rings).
         var values = new Dictionary<string, StringValues>
         {
-            ["measureOperation"] = "esriMensurationAreaAndPerimeter",
+            ["measureOperation"] = AreaAndPerimeterOperation,
             ["geometryType"] = "esriGeometryPolygon",
             ["fromGeometry"] = """
             {
@@ -485,5 +487,49 @@ public sealed class ImageServerMensurationMathTests
             4326,
             datumSelection,
             Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task MeasureHandler_OverflowPolygonCoordinate_ReturnsBadRequestInsteadOf500()
+    {
+        var store = Substitute.For<IRasterStore>();
+        store.GetPrimaryRasterInfoAsync(1, Arg.Any<CancellationToken>()).Returns(new RasterInfo
+        {
+            Id = 1,
+            LayerId = 1,
+            Name = "dem",
+            Width = 256,
+            Height = 256,
+            BandCount = 3,
+            PixelType = "U8",
+            Srid = 4326,
+            Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 10, YMax = 10, Srid = 4326 },
+            CreatedAt = DateTime.UnixEpoch
+        });
+        var handler = new ImageServerMeasureHandler(store, NullLogger<ImageServerMeasureHandler>.Instance);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["measureOperation"] = AreaAndPerimeterOperation,
+            ["geometryType"] = "esriGeometryPolygon",
+            ["fromGeometry"] = """{"rings":[[[1e309,0],[1,0],[1,1],[1e309,0]]]}""",
+        };
+
+        var maskSource = Substitute.For<IFieldMaskSource>();
+        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray<string>.Empty);
+        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/measure", services =>
+        {
+            services.AddSingleton<IMetadataV2GraphProvider>(ImageServerTestFixtures.BuildGraphWithLayer(1));
+            services.AddSingleton(maskSource);
+        });
+
+        var result = await handler.MeasureAsync(context, 1, values, CancellationToken.None);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        using var payload = await JsonDocument.ParseAsync(context.Response.Body);
+        var error = payload.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
+        error.GetProperty("details").EnumerateArray().Select(static d => d.GetString())
+            .Should().Contain(static detail => detail != null && detail.Contains("finite", StringComparison.OrdinalIgnoreCase));
     }
 }

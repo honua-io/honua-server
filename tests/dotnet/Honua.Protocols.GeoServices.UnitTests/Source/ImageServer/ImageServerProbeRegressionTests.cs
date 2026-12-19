@@ -1,22 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Services;
-using Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 using Honua.TestKit.Attributes;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Primitives;
 using NSubstitute;
 
 namespace Honua.Protocols.GeoServices.UnitTests.Source.ImageServer;
@@ -53,12 +43,14 @@ public sealed class ImageServerProbeRegressionTests
     }
 
     [UnitTest]
-    public void EsriPolygonReader_OverflowCoordinate_ReturnsValidationErrorInsteadOfThrowing()
+    public void PolygonReader_OverflowCoordinate_ReturnsValidationErrorInsteadOfThrowing()
     {
-        using var document = JsonDocument.Parse("""{"rings":[[[1e309,0],[1,0],[1,1],[1e309,0]]]}""");
-
-        var parsed = ImageServerEsriPolygonReader.TryRead(
-            document.RootElement, "AOI", out _, out var error);
+        var parsed = ImageServerVolumeGeometries.TryParse(
+            """[{"rings":[[[1e309,0],[1,0],[1,1],[1e309,0]]]}]""",
+            "esriGeometryPolygon",
+            4326,
+            out _,
+            out var error);
 
         parsed.Should().BeFalse();
         error.Should().NotBeNullOrWhiteSpace();
@@ -86,38 +78,6 @@ public sealed class ImageServerProbeRegressionTests
 
         parsed.Should().BeFalse();
         error.Should().NotBeNullOrWhiteSpace();
-    }
-
-    [UnitTest]
-    public async Task MeasureHandler_OverflowPolygonCoordinate_ReturnsBadRequestInsteadOf500()
-    {
-        var store = Substitute.For<IRasterStore>();
-        store.GetPrimaryRasterInfoAsync(1, Arg.Any<CancellationToken>()).Returns(CreateRaster(1, "dem"));
-        var handler = new ImageServerMeasureHandler(store, NullLogger<ImageServerMeasureHandler>.Instance);
-        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["measureOperation"] = "esriMensurationAreaAndPerimeter",
-            ["geometryType"] = "esriGeometryPolygon",
-            ["fromGeometry"] = """{"rings":[[[1e309,0],[1,0],[1,1],[1e309,0]]]}""",
-        };
-
-        var maskSource = Substitute.For<IFieldMaskSource>();
-        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(ImmutableArray<string>.Empty);
-        var context = ImageServerTestFixtures.CreateContext("/rest/services/1/ImageServer/measure", services =>
-        {
-            services.AddSingleton<IMetadataV2GraphProvider>(ImageServerTestFixtures.BuildGraphWithLayer(1));
-            services.AddSingleton(maskSource);
-        });
-
-        var result = await handler.MeasureAsync(context, 1, values, CancellationToken.None);
-        await result.ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        using var payload = await JsonDocument.ParseAsync(context.Response.Body);
-        var error = payload.RootElement.GetProperty("error");
-        error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
-        error.GetProperty("details").EnumerateArray().Select(static d => d.GetString())
-            .Should().Contain(static detail => detail != null && detail.Contains("finite", StringComparison.OrdinalIgnoreCase));
     }
 
     private static IRasterStore CreateCatalogStore(RasterInfo[] rasters, long totalCount)
