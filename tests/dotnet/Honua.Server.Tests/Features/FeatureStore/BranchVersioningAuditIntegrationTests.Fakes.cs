@@ -5,6 +5,7 @@ using System.Data;
 using System.Data.Common;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.FeatureStore;
 
@@ -31,19 +32,15 @@ public sealed partial class BranchVersioningAuditIntegrationTests
             => inner.OpenTransactionAsync(isolationLevel, cancellationToken);
     }
 
-    private sealed class SimulatedLostLock : IVersionLock
+    private static (IVersionLock Lock, CancellationTokenSource Lost) CreateSimulatedLostLock()
     {
-        private readonly CancellationTokenSource _lost = new();
-        public Task LoseLockAsync() => _lost.CancelAsync();
+        var lost = new CancellationTokenSource();
+        var handle = Substitute.For<IVersionLockHandle>();
+        handle.LockLostToken.Returns(lost.Token);
 
-        public Task<IVersionLockHandle?> TryAcquireAsync(
-            string service, Guid versionId, TimeSpan leaseDuration, CancellationToken cancellationToken = default)
-            => Task.FromResult<IVersionLockHandle?>(new Handle(_lost.Token));
-
-        private sealed class Handle(CancellationToken token) : IVersionLockHandle
-        {
-            public CancellationToken LockLostToken => token;
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
+        var versionLock = Substitute.For<IVersionLock>();
+        versionLock.TryAcquireAsync(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(handle);
+        return (versionLock, lost);
     }
 }

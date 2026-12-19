@@ -81,22 +81,13 @@ internal static class FeatureServerVersioning
                 ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]), null);
         }
 
-        // A bare name prefers the caller's own branch. Qualified names, including ones whose
-        // branch name contains dots, are matched as the full owner.name identity.
-        var callerOwner = context.User?.Identity?.Name;
-        var resolved = await versionManager.ResolveAsync(gdbVersion, callerOwner, cancellationToken).ConfigureAwait(false);
-        if (resolved is not { } resolvedVersion)
-        {
-            return (null, StandardErrorHelpers.CreateNotFound(
-                context, $"Version '{gdbVersion}' was not found."), null);
-        }
-
-        // ResolveAsync returns only the branch context, not its access policy.
-        // Apply the same private-version visibility rule as VMS before the
-        // context can select overlay rows (or target edits). A 404 conceals
-        // private versions from callers who do not own them.
-        var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
-        var version = FindMatchingVisibleVersion(versions, context, (resolvedVersion.VersionId, gdbVersion!));
+        // Delegate identity matching and private-version visibility to the shared resolver so a
+        // hidden private version cannot shadow a visible one and adapter/store ordering cannot drift.
+        var lookup = new VersionIdentityLookup(
+            gdbVersion,
+            context.User?.Identity?.Name,
+            ServiceDataEditorAuthorization.IsAdminPrincipal(context));
+        var version = await versionManager.ResolveVisibleAsync(lookup, cancellationToken).ConfigureAwait(false);
         if (version is null)
         {
             return (null, StandardErrorHelpers.CreateNotFound(
@@ -104,36 +95,5 @@ internal static class FeatureServerVersioning
         }
 
         return (VersionContext.ForVersion(version.Value), null, version.Value);
-    }
-
-    private static GdbVersion? FindMatchingVisibleVersion(
-        IReadOnlyList<GdbVersion> versions,
-        HttpContext context,
-        (Guid? ResolvedId, string RawName) target)
-    {
-        var callerOwner = context.User?.Identity?.Name;
-        var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
-        var direct = target.ResolvedId is { } resolvedId
-            ? versions.FirstOrDefault(item => item.VersionId == resolvedId)
-            : default;
-        if (target.ResolvedId is { } id && direct.VersionId == id && VersionAccessPolicy.IsVersionVisible(direct, callerOwner, isAdmin))
-        {
-            return direct;
-        }
-
-        var trimmed = target.RawName.Trim();
-        if (Guid.TryParse(trimmed, out _) || trimmed.Contains('.'))
-        {
-            return null;
-        }
-
-        // An older private version must not shadow a visible version sharing the same bare name.
-        return versions
-            .Where(item => item.VersionName.Equals(trimmed, StringComparison.OrdinalIgnoreCase)
-                && VersionAccessPolicy.IsVersionVisible(item, callerOwner, isAdmin))
-            .OrderBy(item => callerOwner is not null && item.Owner.Equals(callerOwner, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(item => item.CreatedAt)
-            .Select(static item => (GdbVersion?)item)
-            .FirstOrDefault();
     }
 }

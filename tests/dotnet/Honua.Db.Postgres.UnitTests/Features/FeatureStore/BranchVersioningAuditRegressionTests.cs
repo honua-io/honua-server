@@ -5,12 +5,13 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.UnitTests.Features.FeatureStore;
 
 public sealed class BranchVersioningAuditRegressionTests
 {
-    [Fact]
+    [UnitTest]
     public void ClassifyOverlap_DuplicateInsertWithDisjointAttributes_ReportsDuplicateInsertWithoutAutoMerge()
     {
         var row = new PostgresVersionManager.OverlapRow
@@ -36,7 +37,7 @@ public sealed class BranchVersioningAuditRegressionTests
         conflict.FieldDiffs.Should().BeEmpty();
     }
 
-    [Fact]
+    [UnitTest]
     public void ClassifyOverlap_DuplicateInsertWithOverlappingAttributes_ReportsDuplicateInsert()
     {
         var row = new PostgresVersionManager.OverlapRow

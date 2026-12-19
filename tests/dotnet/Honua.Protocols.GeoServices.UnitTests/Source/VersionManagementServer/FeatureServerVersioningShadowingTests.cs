@@ -8,54 +8,47 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Protocols.GeoServices.FeatureServer;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Protocols.GeoServices.UnitTests.Source.VersionManagementServer;
 
 public sealed class FeatureServerVersioningShadowingTests
 {
-    [Fact]
-    public async Task ResolveQueryVersionAsync_BareNameShadowedByOlderPrivateVersion_ResolvesVisiblePublicVersion()
+    [UnitTest]
+    public async Task ResolveQueryVersionAsync_BareNameShadowedByOlderPrivateVersion_DelegatesVisibilityToSharedResolver()
     {
-        var privateVersion = new GdbVersion
-        {
-            VersionId = Guid.NewGuid(),
-            VersionName = "sprint1",
-            Owner = "alice",
-            Access = VersionAccess.Private,
-            State = VersionState.Active,
-            CommonAncestorGeneration = 0,
-            BranchGeneration = 0,
-            CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
-            ModifiedAt = DateTimeOffset.UtcNow.AddHours(-2),
-        };
-        var publicVersion = new GdbVersion
-        {
-            VersionId = Guid.NewGuid(),
-            VersionName = "sprint1",
-            Owner = "bob",
-            Access = VersionAccess.Public,
-            State = VersionState.Active,
-            CommonAncestorGeneration = 0,
-            BranchGeneration = 0,
-            CreatedAt = DateTimeOffset.UtcNow.AddHours(-1),
-            ModifiedAt = DateTimeOffset.UtcNow.AddHours(-1),
-        };
-
-        var context = CreateContext("charlie", new FakeVersionManager([privateVersion, publicVersion]));
+        var (_, publicVersion) = CreateShadowedVersions();
+        var manager = CreateVisibleResolverMock(lookup =>
+            lookup.GdbVersion == "sprint1" && lookup.CallerOwner == "charlie" && !lookup.IncludePrivate
+                ? publicVersion
+                : null);
 
         var (resolved, error) = await FeatureServerVersioning.ResolveQueryVersionAsync(
-            context, "sprint1", CancellationToken.None);
+            CreateContext("charlie", manager), "sprint1", CancellationToken.None);
 
         error.Should().BeNull("a hidden private version must not shadow a visible public version with the same bare name");
         resolved.Should().NotBeNull();
         resolved!.Value.VersionId.Should().Be(publicVersion.VersionId);
     }
 
-    [Fact]
-    public async Task ResolveQueryVersionAsync_QualifiedPrivateVersionOfAnotherOwner_StillReturnsNotFound()
+    [UnitTest]
+    public async Task ResolveQueryVersionAsync_QualifiedPrivateVersionOfAnotherOwner_ReturnsNotFound()
     {
+        var manager = CreateVisibleResolverMock(_ => null);
+
+        var (resolved, error) = await FeatureServerVersioning.ResolveQueryVersionAsync(
+            CreateContext("charlie", manager), "alice.sprint1", CancellationToken.None);
+
+        resolved.Should().BeNull();
+        error.Should().NotBeNull();
+    }
+
+    private static (GdbVersion Private, GdbVersion Public) CreateShadowedVersions()
+    {
+        var now = DateTimeOffset.UtcNow;
         var privateVersion = new GdbVersion
         {
             VersionId = Guid.NewGuid(),
@@ -65,29 +58,27 @@ public sealed class FeatureServerVersioningShadowingTests
             State = VersionState.Active,
             CommonAncestorGeneration = 0,
             BranchGeneration = 0,
-            CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
-            ModifiedAt = DateTimeOffset.UtcNow.AddHours(-2),
+            CreatedAt = now.AddHours(-2),
+            ModifiedAt = now.AddHours(-2),
         };
-        var publicVersion = new GdbVersion
+        var publicVersion = privateVersion with
         {
             VersionId = Guid.NewGuid(),
-            VersionName = "sprint1",
             Owner = "bob",
             Access = VersionAccess.Public,
-            State = VersionState.Active,
-            CommonAncestorGeneration = 0,
-            BranchGeneration = 0,
-            CreatedAt = DateTimeOffset.UtcNow.AddHours(-1),
-            ModifiedAt = DateTimeOffset.UtcNow.AddHours(-1),
+            CreatedAt = now.AddHours(-1),
+            ModifiedAt = now.AddHours(-1),
         };
+        return (privateVersion, publicVersion);
+    }
 
-        var context = CreateContext("charlie", new FakeVersionManager([privateVersion, publicVersion]));
-
-        var (resolved, error) = await FeatureServerVersioning.ResolveQueryVersionAsync(
-            context, "alice.sprint1", CancellationToken.None);
-
-        resolved.Should().BeNull();
-        error.Should().NotBeNull();
+    private static IVersionManager CreateVisibleResolverMock(Func<VersionIdentityLookup, GdbVersion?> resolver)
+    {
+        var manager = Substitute.For<IVersionManager>();
+        manager.SupportsVersioning.Returns(true);
+        manager.ResolveVisibleAsync(Arg.Any<VersionIdentityLookup>(), Arg.Any<CancellationToken>())
+            .Returns(call => resolver(call.Arg<VersionIdentityLookup>()));
+        return manager;
     }
 
     private static DefaultHttpContext CreateContext(string userName, IVersionManager versionManager)
@@ -109,40 +100,5 @@ public sealed class FeatureServerVersioningShadowingTests
 
         public LicenseEntitlementDecision CheckEntitlement(string entitlementKey)
             => new(entitlementKey, true, HonuaEdition.Enterprise, LicenseValidationState.Valid, HonuaEdition.Pro, string.Empty);
-    }
-
-    private sealed class FakeVersionManager(IReadOnlyList<GdbVersion> versions) : IVersionManager
-    {
-        public bool SupportsVersioning => true;
-        public Task<IReadOnlyList<GdbVersion>> ListAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(versions);
-        public Task<VersionContext?> ResolveAsync(string? gdbVersion, CancellationToken cancellationToken = default)
-            => ResolveAsync(gdbVersion, null, cancellationToken);
-
-        public Task<VersionContext?> ResolveAsync(
-            string? gdbVersion, string? callerOwner, CancellationToken cancellationToken = default)
-        {
-            if (string.IsNullOrWhiteSpace(gdbVersion))
-            {
-                return Task.FromResult<VersionContext?>(VersionContext.Default);
-            }
-
-            var match = versions
-                .Where(v => string.Equals($"{v.Owner}.{v.VersionName}", gdbVersion, StringComparison.OrdinalIgnoreCase)
-                    || (!gdbVersion.Contains('.') && string.Equals(v.VersionName, gdbVersion, StringComparison.OrdinalIgnoreCase)))
-                .OrderBy(v => string.Equals(v.Owner, callerOwner, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                .ThenBy(v => v.CreatedAt)
-                .Cast<GdbVersion?>()
-                .FirstOrDefault();
-            return Task.FromResult<VersionContext?>(match is { } found ? VersionContext.ForVersion(found) : null);
-        }
-
-        public Task<GdbVersion> CreateAsync(CreateVersionRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> DeleteAsync(Guid versionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<GdbVersion?> AlterAsync(AlterVersionRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<VersionReconcileResult> ReconcileAsync(Guid versionId, VersionReconcilePolicy policy = VersionReconcilePolicy.None, VersionConflictDetection detection = VersionConflictDetection.ByAttribute, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<VersionReconcileConflict>> GetPendingConflictsAsync(Guid versionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<VersionConflictResolutionResult> ResolveConflictsAsync(Guid versionId, IReadOnlyList<VersionConflictResolution> resolutions, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }
