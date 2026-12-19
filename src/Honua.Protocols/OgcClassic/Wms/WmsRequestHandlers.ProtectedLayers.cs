@@ -99,14 +99,8 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
-                context, layer.Resource, challenge.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
-            if (decision.IsAllowed
-                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
-                    context, layer.Resource, cancellationToken).ConfigureAwait(false) is null)
-            {
-                decision = AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage);
-            }
+            var decision = await EvaluateProtectedLayerAccessAsync(
+                context, new ProtectedLayerTarget(layer.Resource, challenge.Service), cancellationToken).ConfigureAwait(false);
             if (!decision.IsAllowed && (denial is null || (decision.RequiresAuthentication && !denial.Value.RequiresAuthentication)))
             {
                 denial = decision;
@@ -114,6 +108,25 @@ internal static partial class WmsRequestHandlers
         }
 
         return denial is { } refused ? CreateWmsAccessDenied(context, refused) : null;
+    }
+
+    private readonly record struct ProtectedLayerTarget(MetadataV2Object Resource, MetadataV2Service Service);
+
+    private static async Task<AccessDecision> EvaluateProtectedLayerAccessAsync(
+        HttpContext context,
+        ProtectedLayerTarget target,
+        CancellationToken cancellationToken)
+    {
+        var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
+            context, target.Resource, target.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+        if (decision.IsAllowed
+            && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, target.Resource, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage);
+        }
+
+        return decision;
     }
 
     // An access denial is always an XML ServiceExceptionReport with its real status: an INIMAGE or

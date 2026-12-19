@@ -57,19 +57,10 @@ internal sealed partial class HonuaFeatureService
             {
                 continue;
             }
-            HashSet<string> relatedFields;
-            try
-            {
-                relatedFields = (await VisibleMetadataFieldsAsync(
-                    CreateLayerContext(layer.Service, publication, related, storageId, snapshot), context).ConfigureAwait(false))
-                    .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            }
-            catch (Honua.Core.Exceptions.ResourceAccessDeniedException)
-            {
-                // The related layer is refused to this caller; omit the relationship rather than failing the origin layer.
-                continue;
-            }
-            if (!visible.Contains(relationship.OriginField) ||
+            var relatedFields = await TryGetRelatedVisibleFieldsAsync(
+                CreateLayerContext(layer.Service, publication, related, storageId, snapshot), context).ConfigureAwait(false);
+            if (relatedFields is null ||
+                !visible.Contains(relationship.OriginField) ||
                 !relatedFields.Contains(relationship.DestinationField))
             {
                 continue;
@@ -77,6 +68,21 @@ internal sealed partial class HonuaFeatureService
             return ProjectRelationship(relationship, publication.LayerIndex!.Value, id.Value);
         }
         return null;
+    }
+
+    private static async Task<HashSet<string>?> TryGetRelatedVisibleFieldsAsync(
+        GrpcLayerContext relatedLayer, ServerCallContext context)
+    {
+        try
+        {
+            return (await VisibleMetadataFieldsAsync(relatedLayer, context).ConfigureAwait(false))
+                .Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException)
+        {
+            // The related layer is refused to this caller; omit the relationship rather than failing the origin layer.
+            return null;
+        }
     }
 
     private static Proto.RelationshipDescriptor ProjectRelationship(MetadataV2Relationship relationship,

@@ -607,7 +607,7 @@ internal static partial class MapServerEndpoints
             {
                 try
                 {
-                    temporalExpression = GeoServicesTemporalQueryBuilder.BuildTemporalExpression(time, timeRelation, resource);
+                    temporalExpression = GeoServicesTemporalQueryBuilder.BuildServerTemporalExpression(time, timeRelation, resource);
                 }
                 catch (ArgumentException)
                 {

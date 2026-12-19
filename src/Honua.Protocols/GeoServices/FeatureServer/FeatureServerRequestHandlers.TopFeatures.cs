@@ -98,31 +98,15 @@ internal static partial class FeatureServerEndpoints
         var topFeaturesIsPbf = string.Equals(topFeaturesFormat, "pbf", StringComparison.OrdinalIgnoreCase);
         var topFeaturesIsPretty = string.Equals(requestedFormat?.Trim(), "pjson", StringComparison.OrdinalIgnoreCase);
 
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
+        var (layer, layerError) = await ResolveAuthorizedQueryLayerAsync(
+            context, new FeatureServerLayerTarget(serviceId, layerId), cancellationToken).ConfigureAwait(false);
+        if (layerError != null)
         {
-            return validationResult.ErrorResult!;
+            return layerError;
         }
 
-        var service = validationResult.Service!;
-        var publication = validationResult.Publication!;
-        var resource = validationResult.Resource!;
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, AuthorizationOperation.Query, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return accessError;
-        }
-
-        resource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        var (service, publication, resource) = layer!.Value;
 
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
