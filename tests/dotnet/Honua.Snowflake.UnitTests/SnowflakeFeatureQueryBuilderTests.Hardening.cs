@@ -85,4 +85,55 @@ public partial class SnowflakeFeatureQueryBuilderTests
         Assert.DoesNotContain("ORDER BY \"region\"", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("ORDER BY \"REGION\"", result.Sql, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BuildQueries_NegativeLimit_ClampsLimitToZero()
+    {
+        var query = new FeatureQuery { Limit = -5 };
+        string[] declared = ["NAME", "AREA"];
+
+        var select = SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, declared);
+        var ids = SnowflakeFeatureQueryBuilder.BuildObjectIdsQuery(BuildMapping(), query, declared);
+        var stats = SnowflakeFeatureQueryBuilder.BuildStatistics(
+            BuildMapping(),
+            new FeatureQuery
+            {
+                Limit = -5,
+                OutStatistics = [new StatisticDefinition { StatisticType = StatisticType.Count, OnStatisticField = "OBJECTID", OutStatisticFieldName = "CNT" }]
+            },
+            declared);
+
+        Assert.Contains("LIMIT 0", select.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("LIMIT -5", select.Sql, StringComparison.Ordinal);
+        Assert.Contains("LIMIT 0", ids.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("LIMIT -5", ids.Sql, StringComparison.Ordinal);
+        Assert.Contains("LIMIT 0", stats.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("LIMIT -5", stats.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildH3AggregationQuery_EwkbPolyfillGeometry_StripsEmbeddedSrid()
+    {
+        // Little-endian EWKB Point with SRID flag (0x20000001) and SRID 4326.
+        var ewkb = new byte[25];
+        ewkb[0] = 1;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ewkb.AsSpan(1), 0x20000001u);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ewkb.AsSpan(5), 4326u);
+        System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(ewkb.AsSpan(9), -157.85);
+        System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(ewkb.AsSpan(17), 21.31);
+
+        var result = SnowflakeFeatureQueryBuilder.BuildH3AggregationQuery(
+            BuildMapping(),
+            new FeatureQuery(),
+            new H3AggregationQuery
+            {
+                Resolution = 5,
+                PolyfillGeometry = ewkb,
+                PolyfillSrid = 4326,
+            });
+
+        var bound = Assert.IsType<byte[]>(result.WhereParameters[0]);
+        Assert.Equal(21, bound.Length);
+        Assert.Equal(1u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bound.AsSpan(1)));
+    }
 }

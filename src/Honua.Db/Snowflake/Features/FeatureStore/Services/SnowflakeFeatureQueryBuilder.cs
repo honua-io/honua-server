@@ -283,7 +283,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
         if (query.Limit.HasValue)
         {
-            sb.Append(" LIMIT ").Append(query.Limit.Value.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" LIMIT ").Append(Math.Max(0, query.Limit.Value).ToString(CultureInfo.InvariantCulture));
         }
 
         if (offset > 0)
@@ -605,7 +605,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         var offset = query.Offset.GetValueOrDefault(0);
         if (query.Limit.HasValue)
         {
-            sb.Append(" LIMIT ").Append(query.Limit.Value.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" LIMIT ").Append(Math.Max(0, query.Limit.Value).ToString(CultureInfo.InvariantCulture));
         }
         else if (offset > 0)
         {
