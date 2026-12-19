@@ -225,7 +225,10 @@ internal sealed class SearchStacCatalogTool : IMcpTool
                 {
                     if (props.TryGetProperty("datetime", out var dtProp) && dtProp.ValueKind == JsonValueKind.String)
                         dt = dtProp.GetString();
-                    if (props.TryGetProperty("eo:cloud_cover", out var ccProp) && ccProp.TryGetDouble(out var ccVal))
+                    if (props.TryGetProperty("eo:cloud_cover", out var ccProp)
+                        && ccProp.ValueKind == JsonValueKind.Number
+                        && ccProp.TryGetDouble(out var ccVal)
+                        && double.IsFinite(ccVal))
                         cloud = ccVal;
                 }
 
@@ -239,7 +242,9 @@ internal sealed class SearchStacCatalogTool : IMcpTool
                 {
                     foreach (var link in links.EnumerateArray())
                     {
-                        if (link.TryGetProperty("rel", out var rel) && rel.GetString() == "self"
+                        if (link.TryGetProperty("rel", out var rel)
+                            && rel.ValueKind == JsonValueKind.String
+                            && rel.GetString() == "self"
                             && link.TryGetProperty("href", out var href) && href.ValueKind == JsonValueKind.String)
                         {
                             var candidateHref = href.GetString();
@@ -264,7 +269,9 @@ internal sealed class SearchStacCatalogTool : IMcpTool
                     var idx = 0;
                     foreach (var coord in bboxProp.EnumerateArray())
                     {
-                        if (!coord.TryGetDouble(out var val) || !double.IsFinite(val))
+                        if (coord.ValueKind != JsonValueKind.Number
+                            || !coord.TryGetDouble(out var val)
+                            || !double.IsFinite(val))
                         {
                             allNums = false;
                             break;
@@ -287,8 +294,12 @@ internal sealed class SearchStacCatalogTool : IMcpTool
 
                 items.Add(new McpStacItemSummary
                 {
-                    Id = feature.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty,
-                    Collection = feature.TryGetProperty("collection", out var colProp) ? colProp.GetString() : null,
+                    Id = feature.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String
+                        ? idProp.GetString() ?? string.Empty
+                        : string.Empty,
+                    Collection = feature.TryGetProperty("collection", out var colProp) && colProp.ValueKind == JsonValueKind.String
+                        ? colProp.GetString()
+                        : null,
                     Datetime = dt,
                     CloudCover = cloud,
                     SelfHref = selfHref,
