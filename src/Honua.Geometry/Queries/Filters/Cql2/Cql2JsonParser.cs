@@ -490,12 +490,19 @@ public sealed class Cql2JsonParser
             JsonValueKind.String => ParseTextLiteral(element),
             JsonValueKind.Number => element.TryGetInt64(out var longValue)
                 ? new Literal(longValue, LiteralType.Number)
-                : new Literal(element.GetDouble(), LiteralType.Number),
+                : new Literal(ParseFiniteDouble(element), LiteralType.Number),
             JsonValueKind.True => new Literal(true, LiteralType.Boolean),
             JsonValueKind.False => new Literal(false, LiteralType.Boolean),
             JsonValueKind.Null => new Literal(null, LiteralType.Null),
             _ => throw new ArgumentException($"Unsupported literal type: {element.ValueKind}")
         };
+    }
+
+    private static double ParseFiniteDouble(JsonElement element)
+    {
+        var value = element.GetDouble();
+        FilterParserGuard.EnsureFiniteNumber(value, "CQL2-JSON numeric literal");
+        return value;
     }
 
     private static Literal ParseTextLiteral(JsonElement element)
