@@ -13,9 +13,9 @@ public sealed record AnalysisPlan
 
     public required IReadOnlyList<AnalysisPlanStep> Steps { get; init; }
 
-    public IReadOnlyList<ArtifactKind> Outputs { get; init; } = [];
+    public IReadOnlyList<ArtifactKind> Outputs { get; init => field = value ?? []; } = [];
 
-    public IReadOnlyList<string> Warnings { get; init; } = [];
+    public IReadOnlyList<string> Warnings { get; init => field = value ?? []; } = [];
 }
 
 public sealed record AnalysisPlanStep
@@ -26,7 +26,7 @@ public sealed record AnalysisPlanStep
 
     public string? ProcessId { get; init; }
 
-    public IReadOnlyDictionary<string, string> Inputs { get; init; } = new Dictionary<string, string>();
+    public IReadOnlyDictionary<string, string> Inputs { get; init => field = value ?? new Dictionary<string, string>(); } = new Dictionary<string, string>();
 
     // A setter preserves this default when .NET 10 source-generated JSON omits the
     // optional property. An init-only member is assigned null even when absent
@@ -34,5 +34,5 @@ public sealed record AnalysisPlanStep
     public IReadOnlyDictionary<string, RasterSourceDescriptor> RasterSources { get; set; } =
         new Dictionary<string, RasterSourceDescriptor>();
 
-    public IReadOnlyList<string> DependsOn { get; init; } = [];
+    public IReadOnlyList<string> DependsOn { get; init => field = value ?? []; } = [];
 }
