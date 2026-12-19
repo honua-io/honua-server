@@ -1198,8 +1198,7 @@ internal static class ShareAdminEndpoints
                 return false;
             }
 
-            if (!IsSecretReferenceKey(key) &&
-                (IsSecretMaterialKey(key) || ConfigurationSecretRedactor.LooksCredentialBearing(value)))
+            if (IsRawSecretEntry(key, value))
             {
                 error = $"destinationConfig.{key} appears to contain raw secret material; use a secretRef or credentialRef instead.";
                 return false;
@@ -1216,13 +1215,15 @@ internal static class ShareAdminEndpoints
         var sanitized = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in config)
         {
-            var redact = !IsSecretReferenceKey(pair.Key)
-                && (IsSecretMaterialKey(pair.Key) || ConfigurationSecretRedactor.LooksCredentialBearing(pair.Value));
-            sanitized[pair.Key] = redact ? "redacted" : pair.Value;
+            sanitized[pair.Key] = IsRawSecretEntry(pair.Key, pair.Value) ? "redacted" : pair.Value;
         }
 
         return sanitized;
     }
+
+    private static bool IsRawSecretEntry(string key, string value) =>
+        !IsSecretReferenceKey(key)
+        && (IsSecretMaterialKey(key) || ConfigurationSecretRedactor.LooksCredentialBearing(value));
 
     private static bool IsSecretReferenceKey(string key)
     {

@@ -73,30 +73,10 @@ internal static partial class SceneBimIngestEndpoints
             return gateError;
         }
 
-        if (!context.Request.HasFormContentType)
+        var (form, formError) = await TryReadMultipartFormAsync(context, cancellationToken).ConfigureAwait(false);
+        if (form is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "Request must be multipart/form-data with a 'file' field carrying the CityGML document.");
-        }
-
-        IFormCollection form;
-        try
-        {
-            form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (BadHttpRequestException ex)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, ex.StatusCode,
-                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits.");
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException)
-        {
-            var status = ex is InvalidDataException &&
-                ex.Message.Contains("length limit", StringComparison.OrdinalIgnoreCase)
-                ? StatusCodes.Status413PayloadTooLarge
-                : StatusCodes.Status400BadRequest;
-            return ProblemDetailsHelpers.CreateAdminProblem(context, status,
-                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits.");
+            return formError!;
         }
         var file = SceneIngestRequestHelpers.FindUpload(form);
         if (file is null || file.Length == 0)
@@ -267,6 +247,37 @@ internal static partial class SceneBimIngestEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             SceneBimIngestLog.CacheInvalidationFailed(logger, sceneId, ex);
+        }
+    }
+
+    private static async Task<(IFormCollection? Form, IResult? Error)> TryReadMultipartFormAsync(
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        if (!context.Request.HasFormContentType)
+        {
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
+                "Request must be multipart/form-data with a 'file' field carrying the CityGML document."));
+        }
+
+        try
+        {
+            var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+            return (form, null);
+        }
+        catch (BadHttpRequestException ex)
+        {
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, ex.StatusCode,
+                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits."));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            var status = ex is InvalidDataException &&
+                ex.Message.Contains("length limit", StringComparison.OrdinalIgnoreCase)
+                ? StatusCodes.Status413PayloadTooLarge
+                : StatusCodes.Status400BadRequest;
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, status,
+                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits."));
         }
     }
 

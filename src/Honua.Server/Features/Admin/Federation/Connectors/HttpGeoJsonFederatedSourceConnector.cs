@@ -68,8 +68,7 @@ internal abstract class HttpGeoJsonFederatedSourceConnector : IFederatedSourceCo
     {
         if (content.Headers.ContentLength is { } contentLength && contentLength > MaxResponseBytes)
         {
-            throw new InvalidOperationException(
-                $"Federated source response exceeded the maximum allowed size limit of {MaxResponseBytes} bytes.");
+            throw CreateResponseTooLargeException();
         }
 
         await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -77,25 +76,45 @@ internal abstract class HttpGeoJsonFederatedSourceConnector : IFederatedSourceCo
         var chunk = new byte[81920];
         long totalRead = 0;
 
-        while (true)
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
         {
-            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                break;
-            }
-
             totalRead += read;
             if (totalRead > MaxResponseBytes)
             {
-                throw new InvalidOperationException(
-                    $"Federated source response exceeded the maximum allowed size limit of {MaxResponseBytes} bytes.");
+                throw CreateResponseTooLargeException();
             }
 
             buffer.Write(chunk, 0, read);
         }
 
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+        buffer.Position = 0;
+        var encoding = ResolveResponseEncoding(content);
+        using var reader = new StreamReader(buffer, encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static InvalidOperationException CreateResponseTooLargeException() =>
+        new($"Federated source response exceeded the maximum allowed size limit of {MaxResponseBytes} bytes.");
+
+    private static Encoding ResolveResponseEncoding(HttpContent content)
+    {
+        var charSet = content.Headers.ContentType?.CharSet;
+        if (string.IsNullOrWhiteSpace(charSet))
+        {
+            return Encoding.UTF8;
+        }
+
+        try
+        {
+            return Encoding.GetEncoding(charSet.Trim('"'));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(
+                "The character set provided in ContentType is invalid. Cannot read content as string using an invalid character set.",
+                ex);
+        }
     }
 
     protected static bool TryGetPushedDownEnvelope(
