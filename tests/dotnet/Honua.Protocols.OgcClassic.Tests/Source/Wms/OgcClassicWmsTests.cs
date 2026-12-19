@@ -362,7 +362,7 @@ public sealed class OgcClassicWmsTests : IClassFixture<WebAppFixture>
 
         var response = await _fixture.Client.SendAsync(request);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotAcceptable);
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable);
     }
 
     [IntegrationTest]
@@ -377,7 +377,7 @@ public sealed class OgcClassicWmsTests : IClassFixture<WebAppFixture>
 
         var response = await _fixture.Client.SendAsync(request);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotAcceptable);
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable);
     }
 
     [IntegrationTest]

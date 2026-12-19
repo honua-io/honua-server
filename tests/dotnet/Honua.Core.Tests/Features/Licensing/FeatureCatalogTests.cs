@@ -27,6 +27,7 @@ public sealed class FeatureCatalogTests
     [Fact]
     public void All_EachFeatureHasRequiredProperties()
     {
+        FeatureCatalog.All.Should().NotBeEmpty();
         foreach (var feature in FeatureCatalog.All)
         {
             feature.Key.Should().NotBeNullOrWhiteSpace();

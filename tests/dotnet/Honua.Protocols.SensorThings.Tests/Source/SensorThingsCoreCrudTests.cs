@@ -393,7 +393,7 @@ public sealed class SensorThingsCoreCrudTests : IAsyncLifetime
         observation["phenomenonTime"]!.GetValue<string>().Should().Contain("/");
         using var anonymousClient = _fixture.CreateClient();
         using var anonymous = await anonymousClient.PostAsync("/sta/v1.1/Locations", Body(Location("Unauthorized")));
-        anonymous.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [IntegrationTest]
