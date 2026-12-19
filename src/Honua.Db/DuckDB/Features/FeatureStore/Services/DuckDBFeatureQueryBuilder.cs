@@ -271,8 +271,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         ValidateFieldName(fieldName);
+        var resolvedField = ResolveDeclaredField(fieldName, mapping, "temporal extent");
 
-        var fieldExpression = DuckDBExternalSourceSql.QuoteIdentifier(fieldName);
+        var fieldExpression = DuckDBExternalSourceSql.QuoteIdentifier(resolvedField);
 
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture,
@@ -305,7 +306,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             return new ParameterizedQuery($"SELECT 1 WHERE FALSE", []);
         }
 
-        var statisticColumnsExpr = BuildStatisticColumns(query.OutStatistics);
+        var statisticColumnsExpr = BuildStatisticColumns(mapping, query.OutStatistics);
 
         var groupByColumns = new List<string>();
         if (query.GroupByFields.HasValue && !query.GroupByFields.Value.IsDefaultOrEmpty)
@@ -313,7 +314,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             foreach (var field in query.GroupByFields.Value)
             {
                 ValidateFieldName(field);
-                groupByColumns.Add(DuckDBExternalSourceSql.QuoteIdentifier(field));
+                var resolved = ResolveDeclaredField(field, mapping, "GROUP BY");
+                groupByColumns.Add(DuckDBExternalSourceSql.QuoteIdentifier(resolved));
             }
         }
 
@@ -445,26 +447,25 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             return BuildSelectQuery(layerId, query, geometryStorageType);
         }
 
+        var groupByResolved = new List<string>(topFilter.GroupByFields.Length);
         foreach (var field in topFilter.GroupByFields)
         {
             ValidateFieldName(field);
+            groupByResolved.Add(ResolveDeclaredField(field, mapping, "GROUP BY"));
         }
 
+        var orderByExprs = new List<string>(topFilter.OrderByFields.Length);
         foreach (var orderBy in topFilter.OrderByFields)
         {
             ValidateFieldName(orderBy.Field);
+            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
+            var dir = orderBy.Ascending ? "ASC" : "DESC";
+            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {dir}");
         }
 
         var geometryExpr = BuildGeometryWkbExpression(mapping, query);
         var columnsExpr = BuildAttributeColumnsExpression(mapping, query);
-        var partitionFields = string.Join(", ", topFilter.GroupByFields.Select(DuckDBExternalSourceSql.QuoteIdentifier));
-
-        var orderByExprs = new List<string>();
-        foreach (var orderBy in topFilter.OrderByFields)
-        {
-            var dir = orderBy.Ascending ? "ASC" : "DESC";
-            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(orderBy.Field)} {dir}");
-        }
+        var partitionFields = string.Join(", ", groupByResolved.Select(DuckDBExternalSourceSql.QuoteIdentifier));
 
         var orderByStr = string.Join(", ", orderByExprs);
 
@@ -507,7 +508,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         var paramIndex = 1;
 
         ValidateFieldName(dateBin.BinField);
-        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(dateBin.BinField);
+        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(
+            ResolveDeclaredField(dateBin.BinField, mapping, "date bin"));
 
         string binExpr;
         if (dateBin.IsCalendarBin && dateBin.CalendarUnit != null)
@@ -533,7 +535,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             throw new ArgumentException("Date bin must specify either CalendarUnit or FixedInterval.");
         }
 
-        var statisticColumns = BuildStatisticColumns(dateBin.OutStatistics);
+        var statisticColumns = BuildStatisticColumns(mapping, dateBin.OutStatistics);
 
         sb.Append(CultureInfo.InvariantCulture,
             $"SELECT {binExpr} AS bin_start");
@@ -571,7 +573,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         var paramIndex = 1;
 
         ValidateFieldName(binDefinition.Field);
-        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(binDefinition.Field);
+        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(
+            ResolveDeclaredField(binDefinition.Field, mapping, "bin"));
 
         if (binDefinition.Type == BinType.Date && binDefinition.DateBin is { } dateBinDef)
         {
@@ -604,7 +607,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             binExpr = fieldExpr;
         }
 
-        var statisticColumns = BuildStatisticColumns(binDefinition.OutStatistics);
+        var statisticColumns = BuildStatisticColumns(mapping, binDefinition.OutStatistics);
 
         sb.Append(CultureInfo.InvariantCulture,
             $"SELECT {binExpr} AS bin_value");
@@ -1144,8 +1147,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                 throw new ArgumentException($"Invalid order-by field name: {orderBy.Field}");
             }
 
+            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
             var direction = orderBy.Ascending ? "ASC" : "DESC";
-            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(orderBy.Field)} {direction}");
+            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {direction}");
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
@@ -1171,6 +1175,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     }
 
     private static string BuildStatisticColumns(
+        DuckDBLayerMapping mapping,
         System.Collections.Immutable.ImmutableArray<StatisticDefinition>? statistics)
     {
         if (!statistics.HasValue || statistics.Value.IsDefaultOrEmpty)
@@ -1183,7 +1188,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         {
             ValidateFieldName(stat.OnStatisticField);
             ValidateOutputAlias(stat.OutStatisticFieldName);
-            var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(stat.OnStatisticField);
+            var resolved = ResolveDeclaredField(stat.OnStatisticField, mapping, "OutStatistics");
+            var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(resolved);
             var alias = DuckDBExternalSourceSql.QuoteIdentifier(stat.OutStatisticFieldName);
             var statExpr = FormatStatisticExpression(stat.StatisticType, fieldExpr);
             columns.Add($"{statExpr} AS {alias}");
@@ -1258,6 +1264,18 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             throw new ArgumentException($"Invalid output statistic field name: {alias}");
         }
     }
+
+    private static string ResolveDeclaredField(string fieldName, DuckDBLayerMapping mapping, string clause)
+        => RelationalFeatureStoreHelpers.ResolveDeclaredField(
+            new DeclaredFieldScope
+            {
+                LayerId = mapping.LayerId,
+                PrimaryKeyColumn = mapping.ObjectIdColumn,
+                GeometryColumn = mapping.GeometryColumn,
+                AttributeColumns = mapping.AttributeColumns,
+            },
+            fieldName,
+            clause);
 
     private static void EnsureFieldIsConfigured(string fieldName, DuckDBLayerMapping mapping)
     {
@@ -1516,7 +1534,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     {
         if (h3Query.OutStatistics is { IsDefaultOrEmpty: false } stats)
         {
-            var statsSql = BuildStatisticColumns(stats);
+            var statsSql = BuildStatisticColumns(mapping, stats);
             sb.Append(CultureInfo.InvariantCulture, $", {statsSql}");
             return;
         }
