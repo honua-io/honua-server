@@ -160,11 +160,16 @@ internal sealed partial class PortalOAuthTokenService
         return await IssueRotatedOrRestoreAsync(plan!, cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed record RotatedIssuePlan(
-        string RawRefreshToken,
-        PortalOAuthRefreshToken Consumed,
-        PortalOAuthIssueContext IssueContext,
-        PortalOAuthRefreshToken RestoreRecord);
+    private sealed class RotatedIssuePlan
+    {
+        public required string RawRefreshToken { get; init; }
+
+        public required PortalOAuthRefreshToken Consumed { get; init; }
+
+        public required PortalOAuthIssueContext IssueContext { get; init; }
+
+        public required PortalOAuthRefreshToken RestoreRecord { get; init; }
+    }
 
     private async Task<(PortalOAuthPrincipal? Principal, PortalOAuthTokenResult? Failure)> PreCheckRotatingRefreshAsync(
         PortalOAuthRefreshToken record,
@@ -215,8 +220,7 @@ internal sealed partial class PortalOAuthTokenService
         var consumed = state.Consumed;
         if (!HasIdpRefreshToken(consumed))
         {
-            var plainIssue = BuildRotatedIssueContext(state, state.PreValidatedPrincipal!, consumed.IdpRefreshToken);
-            return (new RotatedIssuePlan(state.RawRefreshToken, consumed, plainIssue, consumed), null);
+            return (BuildRotatedIssuePlan(state, state.PreValidatedPrincipal!, consumed), null);
         }
 
         var (refreshedPrincipal, rotatedIdpToken, idpFailure) = await ResolveRefreshedPrincipalAsync(
@@ -234,9 +238,20 @@ internal sealed partial class PortalOAuthTokenService
         }
 
         var restoreRecord = CloneRefreshWithPrincipal(consumed, principal, rotatedIdpToken);
-        var issue = BuildRotatedIssueContext(state, principal, rotatedIdpToken);
-        return (new RotatedIssuePlan(state.RawRefreshToken, consumed, issue, restoreRecord), null);
+        return (BuildRotatedIssuePlan(state, principal, restoreRecord), null);
     }
+
+    private static RotatedIssuePlan BuildRotatedIssuePlan(
+        RotatedRefreshState state,
+        PortalOAuthPrincipal principal,
+        PortalOAuthRefreshToken restoreRecord)
+        => new()
+        {
+            RawRefreshToken = state.RawRefreshToken,
+            Consumed = state.Consumed,
+            IssueContext = BuildRotatedIssueContext(state, principal, restoreRecord.IdpRefreshToken),
+            RestoreRecord = restoreRecord,
+        };
 
     private Task RemoveRejectedIdpRefreshAsync(
         RefreshExchangeInput input,

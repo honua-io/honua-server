@@ -10,6 +10,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Infrastructure.Authentication;
 
@@ -26,7 +27,7 @@ public sealed class PortalOAuthRevocationRaceTests
         var clock = new MutableClock(DateTimeOffset.UtcNow);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var harness = CreateHarness(clock, new HarnessOptions(RefreshMode.Rotating, IdpRefresher: new GatedIdpRefresher(entered, release)));
+        var harness = CreateHarness(clock, new HarnessOptions { Mode = RefreshMode.Rotating, IdpRefresher = new GatedIdpRefresher(entered, release) });
         var refresh = await SeedIdpRefreshAsync(harness.Store, clock.GetUtcNow());
 
         var exchangeTask = harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None);
@@ -51,7 +52,7 @@ public sealed class PortalOAuthRevocationRaceTests
         var clock = new MutableClock(DateTimeOffset.UtcNow);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var harness = CreateHarness(clock, new HarnessOptions(RefreshMode.NonRotating, IdpRefresher: new GatedIdpRefresher(entered, release)));
+        var harness = CreateHarness(clock, new HarnessOptions { Mode = RefreshMode.NonRotating, IdpRefresher = new GatedIdpRefresher(entered, release) });
         var refresh = await SeedIdpRefreshAsync(harness.Store, clock.GetUtcNow());
 
         var exchangeTask = harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None);
@@ -75,7 +76,7 @@ public sealed class PortalOAuthRevocationRaceTests
         var clock = new MutableClock(DateTimeOffset.UtcNow);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var harness = CreateHarness(clock, new HarnessOptions(RefreshMode.Rotating, Membership: new GatedMembership(entered, release)));
+        var harness = CreateHarness(clock, new HarnessOptions { Mode = RefreshMode.Rotating, Membership = new GatedMembership(entered, release) });
         var refresh = await SeedLocalRefreshAsync(harness.Store, clock.GetUtcNow());
 
         var exchangeTask = harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None);
@@ -100,7 +101,7 @@ public sealed class PortalOAuthRevocationRaceTests
         var clock = new MutableClock(DateTimeOffset.UtcNow);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var harness = CreateHarness(clock, new HarnessOptions(RefreshMode.NonRotating, Membership: new GatedMembership(entered, release)));
+        var harness = CreateHarness(clock, new HarnessOptions { Mode = RefreshMode.NonRotating, Membership = new GatedMembership(entered, release) });
         var refresh = await SeedLocalRefreshAsync(harness.Store, clock.GetUtcNow());
 
         var exchangeTask = harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None);
@@ -122,15 +123,15 @@ public sealed class PortalOAuthRevocationRaceTests
     public async Task RotatingRefresh_RevocationLookupThrowsAfterConsume_RestoresTokenForRetry()
     {
         var clock = new MutableClock(DateTimeOffset.UtcNow);
-        var faultingStore = new FaultingRevocationTokenStore(new InMemorySecurityTokenStore(clock));
-        var harness = CreateHarness(clock, new HarnessOptions(RefreshMode.Rotating, TokenStore: faultingStore));
+        var failRevocationAfterConsume = true;
+        var faultingStore = CreateFaultingRevocationStore(new InMemorySecurityTokenStore(clock), () => failRevocationAfterConsume);
+        var harness = CreateHarness(clock, new HarnessOptions { Mode = RefreshMode.Rotating, TokenStore = faultingStore });
         var refresh = await SeedLocalRefreshAsync(harness.Store, clock.GetUtcNow());
 
-        faultingStore.FailRevocationAfterConsume = true;
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None));
 
-        faultingStore.FailRevocationAfterConsume = false;
+        failRevocationAfterConsume = false;
         var retry = await harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None);
 
         Assert.True(retry.Succeeded);
@@ -144,7 +145,7 @@ public sealed class PortalOAuthRevocationRaceTests
         var clock = new MutableClock(DateTimeOffset.UtcNow);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var harness = CreateHarness(clock, new HarnessOptions(RefreshMode.Rotating, Membership: new GatedMembership(entered, release)));
+        var harness = CreateHarness(clock, new HarnessOptions { Mode = RefreshMode.Rotating, Membership = new GatedMembership(entered, release) });
         var refresh = await SeedLocalRefreshAsync(harness.Store, clock.GetUtcNow());
 
         var exchangeTask = harness.Service.ExchangeAsync(RefreshRequest(refresh), "binding", CancellationToken.None);
@@ -240,50 +241,57 @@ public sealed class PortalOAuthRevocationRaceTests
         Rotating,
     }
 
-    private sealed record HarnessOptions(
-        RefreshMode Mode,
-        IPortalOAuthIdpRefresher? IdpRefresher = null,
-        IPrincipalMembershipSource? Membership = null,
-        ISecurityTokenStore? TokenStore = null);
-
-    private sealed class FaultingRevocationTokenStore(ISecurityTokenStore inner) : ISecurityTokenStore
+    private sealed class HarnessOptions
     {
-        private bool _consumed;
+        public required RefreshMode Mode { get; init; }
 
-        public bool FailRevocationAfterConsume { get; set; }
+        public IPortalOAuthIdpRefresher? IdpRefresher { get; init; }
 
-        public Task StoreAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
-            => inner.StoreAsync(key, payload, lifetime, cancellationToken);
+        public IPrincipalMembershipSource? Membership { get; init; }
 
-        public Task<bool> TryUpdateAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
-            => inner.TryUpdateAsync(key, payload, lifetime, cancellationToken);
+        public ISecurityTokenStore? TokenStore { get; init; }
+    }
 
-        public Task<StoredSecurityToken?> FindAsync(SecurityTokenKey key, CancellationToken cancellationToken)
-        {
-            if (_consumed && FailRevocationAfterConsume && key.Kind == SecurityTokenKind.PortalPrincipalRevocation)
+    private static ISecurityTokenStore CreateFaultingRevocationStore(
+        InMemorySecurityTokenStore inner,
+        Func<bool> shouldFail)
+    {
+        var consumed = false;
+        var store = Substitute.For<ISecurityTokenStore>();
+        WireTokenStorePassThrough(store, inner);
+        store.FindAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
             {
-                throw new InvalidOperationException("Simulated transient revocation lookup failure.");
-            }
-
-            return inner.FindAsync(key, cancellationToken);
-        }
-
-        public async Task<StoredSecurityToken?> ConsumeAsync(SecurityTokenKey key, CancellationToken cancellationToken)
-        {
-            var result = await inner.ConsumeAsync(key, cancellationToken).ConfigureAwait(false);
-            if (result is not null && key.Kind == SecurityTokenKind.PortalRefreshToken)
+                var key = call.ArgAt<SecurityTokenKey>(0);
+                return consumed && shouldFail() && key.Kind == SecurityTokenKind.PortalPrincipalRevocation
+                    ? throw new InvalidOperationException("Simulated transient revocation lookup failure.")
+                    : inner.FindAsync(key, call.ArgAt<CancellationToken>(1));
+            });
+        store.ConsumeAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
             {
-                _consumed = true;
-            }
+                var key = call.ArgAt<SecurityTokenKey>(0);
+                var result = await inner.ConsumeAsync(key, call.ArgAt<CancellationToken>(1)).ConfigureAwait(false);
+                if (result is not null && key.Kind == SecurityTokenKind.PortalRefreshToken)
+                {
+                    consumed = true;
+                }
 
-            return result;
-        }
+                return result;
+            });
+        return store;
+    }
 
-        public Task RestoreAsync(SecurityTokenKey key, StoredSecurityToken token, CancellationToken cancellationToken)
-            => inner.RestoreAsync(key, token, cancellationToken);
-
-        public Task RevokeAsync(SecurityTokenKey key, CancellationToken cancellationToken)
-            => inner.RevokeAsync(key, cancellationToken);
+    private static void WireTokenStorePassThrough(ISecurityTokenStore store, InMemorySecurityTokenStore inner)
+    {
+        store.StoreAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.StoreAsync(call.ArgAt<SecurityTokenKey>(0), call.ArgAt<ReadOnlyMemory<byte>>(1), call.ArgAt<TimeSpan>(2), call.ArgAt<CancellationToken>(3)));
+        store.TryUpdateAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.TryUpdateAsync(call.ArgAt<SecurityTokenKey>(0), call.ArgAt<ReadOnlyMemory<byte>>(1), call.ArgAt<TimeSpan>(2), call.ArgAt<CancellationToken>(3)));
+        store.RestoreAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<StoredSecurityToken>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.RestoreAsync(call.ArgAt<SecurityTokenKey>(0), call.ArgAt<StoredSecurityToken>(1), call.ArgAt<CancellationToken>(2)));
+        store.RevokeAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.RevokeAsync(call.ArgAt<SecurityTokenKey>(0), call.ArgAt<CancellationToken>(1)));
     }
 
     private sealed record Harness(PortalOAuthTokenService Service, PortalOAuthStore Store);
