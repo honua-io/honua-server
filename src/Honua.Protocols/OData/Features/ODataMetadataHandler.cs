@@ -146,6 +146,7 @@ internal sealed class ODataMetadataHandler(
         AccessDecision? denial = null;
         foreach (var pub in publications)
         {
+            // honua-allow: HN0006b Sole caller HandleGetMetadataAsync filters results with CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync.
             var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
                 context,
                 pub.Resource,

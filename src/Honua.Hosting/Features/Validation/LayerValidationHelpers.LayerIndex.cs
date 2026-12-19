@@ -183,7 +183,9 @@ internal static partial class LayerValidationHelpers
         return resource is not null
             && TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service)
             && await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                context, resource, service, operation, cancellationToken).ConfigureAwait(false);
+                context, resource, service, operation, cancellationToken).ConfigureAwait(false)
+            && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, resource, cancellationToken).ConfigureAwait(false) is not null;
     }
 
     internal static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)
