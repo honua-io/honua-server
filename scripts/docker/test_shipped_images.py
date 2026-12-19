@@ -29,6 +29,10 @@ class ShippedImageTests(unittest.TestCase):
         self.assertFalse(
             any(image.startswith('alpine:') for _, image in found),
             found)
+        proj_grids = [image for location, image in found
+                      if location.startswith('docker/proj-grids/Dockerfile:')]
+        self.assertEqual(2, len(proj_grids), proj_grids)
+        self.assertEqual(1, len(set(proj_grids)), proj_grids)
 
     def test_lock_variables_and_locally_built_images_are_not_listed(self):
         text = (f'services:\n  server:\n    image: ${{HONUA_IMAGE:?Set}}\n'

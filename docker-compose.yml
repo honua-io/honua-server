@@ -1,11 +1,11 @@
 services:
-  # PostgreSQL with PostGIS for development
+  # PostgreSQL with PostGIS and pgRouting for development
   postgres:
-    image: honua-postgis-proj-grids:17-3.5-3.7.3
+    image: honua-postgis-proj-grids:17-honua-10d8f32e
     build:
       context: ./docker/proj-grids
       args:
-        BASE_IMAGE: pgrouting/pgrouting:17-3.5-3.7.3
+        BASE_IMAGE: ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822
     pull_policy: missing
     command: ["postgres", "-c", "log_connections=on", "-c", "log_disconnections=on"]
     environment:

@@ -5,7 +5,9 @@
 # The default base is Honua's Compose database image (docker/compose-postgres).
 # The standalone diagnostic composition (compose.yml) supplies its own PostGIS base.
 ARG BASE_IMAGE=ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822
-FROM ${BASE_IMAGE} AS grid-downloads
+# Download grids on Honua's maintained Debian 13 database image so callers overriding BASE_IMAGE
+# never run apt-get against an older or non-Debian image's package repositories.
+FROM ghcr.io/honua-io/honua-server@sha256:10d8f32e441cd6cc2304caafd1d0423d993ddcce5d0198cfd9d23f8ddcbc6822 AS grid-downloads
 
 COPY grids.txt fetch-grids.sh /tmp/proj-grids/
 RUN set -eux; \

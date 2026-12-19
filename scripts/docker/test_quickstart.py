@@ -388,6 +388,18 @@ class QuickstartTests(unittest.TestCase):
             text = (ROOT / rel).read_text()
             self.assertNotIn("POSTGRESQL_CONF_", text, f"{rel} still contains ignored POSTGRESQL_CONF_* settings")
 
+    def test_compose_postgres_uses_pinned_honua_database_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            initialize(env_file)
+            postgres = self.render(env_file)["postgres"]
+        dockerfile = (ROOT / "docker/proj-grids/Dockerfile").read_text()
+        match = re.search(r"^ARG BASE_IMAGE=(\S+)$", dockerfile, re.MULTILINE)
+        self.assertIsNotNone(match)
+        expected = match.group(1)
+        self.assertRegex(expected, r"^ghcr\.io/honua-io/honua-server@sha256:[a-f0-9]{64}$")
+        self.assertEqual(expected, postgres["build"]["args"]["BASE_IMAGE"])
+
 
 if __name__ == "__main__":
     unittest.main()
