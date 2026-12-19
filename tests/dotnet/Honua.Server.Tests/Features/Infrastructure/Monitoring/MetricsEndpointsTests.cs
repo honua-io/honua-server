@@ -103,27 +103,22 @@ public class MetricsEndpointsTests : IClassFixture<WebAppFixture>
             ? string.Join(", ", allowValues)
             : "none";
 
-        // Assert
-        // In development, endpoints may not require auth, so we check for either OK or Unauthorized
-        if (response.StatusCode != HttpStatusCode.OK && response.StatusCode != HttpStatusCode.Unauthorized)
-        {
-            Assert.Fail($"Expected OK or Unauthorized, got {response.StatusCode}. Allow: {allowHeader}. Body: {content}");
-        }
+        // Assert - the authenticated fixture client receives the metrics payload
+        Assert.True(
+            response.StatusCode == HttpStatusCode.OK,
+            $"Expected OK, got {response.StatusCode}. Allow: {allowHeader}. Body: {content}");
 
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var perfMetrics = JsonSerializer.Deserialize<PerformanceMetricsResponse>(content, _jsonOptions);
+        var perfMetrics = JsonSerializer.Deserialize<PerformanceMetricsResponse>(content, _jsonOptions);
 
-            Assert.NotNull(perfMetrics);
-            Assert.True(perfMetrics.Timestamp != default, "Timestamp should be set");
-            Assert.True(perfMetrics.Memory.AllocatedBytes > 0, "Memory should be allocated");
-            Assert.NotNull(perfMetrics.SystemInfo);
-            Assert.True(perfMetrics.SystemInfo.ProcessorCount > 0, "Should have processors");
-            Assert.NotNull(perfMetrics.Http);
-            Assert.True(perfMetrics.Http.TotalRequests >= 0, "Total requests should be non-negative");
-            Assert.True(perfMetrics.Http.ActiveRequests >= 0, "Active requests should be non-negative");
-            Assert.True(perfMetrics.Http.AvgDurationMs >= 0, "Avg duration should be non-negative");
-        }
+        Assert.NotNull(perfMetrics);
+        Assert.True(perfMetrics.Timestamp != default, "Timestamp should be set");
+        Assert.True(perfMetrics.Memory.AllocatedBytes > 0, "Memory should be allocated");
+        Assert.NotNull(perfMetrics.SystemInfo);
+        Assert.True(perfMetrics.SystemInfo.ProcessorCount > 0, "Should have processors");
+        Assert.NotNull(perfMetrics.Http);
+        Assert.True(perfMetrics.Http.TotalRequests >= 0, "Total requests should be non-negative");
+        Assert.True(perfMetrics.Http.ActiveRequests >= 0, "Active requests should be non-negative");
+        Assert.True(perfMetrics.Http.AvgDurationMs >= 0, "Avg duration should be non-negative");
     }
 
     [IntegrationTest]
@@ -133,20 +128,18 @@ public class MetricsEndpointsTests : IClassFixture<WebAppFixture>
     {
         // Act
         var response = await _fixture.Client.GetAsync("/api/v1/metrics/database");
+        var content = await response.Content.ReadAsStringAsync();
 
         // Assert
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            var dbMetrics = JsonSerializer.Deserialize<DatabaseMetrics>(content, _jsonOptions);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"Expected OK, got {response.StatusCode}. Body: {content}");
+        var dbMetrics = JsonSerializer.Deserialize<DatabaseMetrics>(content, _jsonOptions);
 
-            Assert.NotNull(dbMetrics);
-            Assert.True(dbMetrics.Timestamp != default, "Timestamp should be set");
-            Assert.True(dbMetrics.CacheHitRate >= 0.0 && dbMetrics.CacheHitRate <= 1.0, "Hit rate should be 0-1");
-            Assert.True(dbMetrics.CacheHits >= 0, "Cache hits should be non-negative");
-            Assert.True(dbMetrics.CacheMisses >= 0, "Cache misses should be non-negative");
-            Assert.NotNull(dbMetrics.Operations);
-        }
+        Assert.NotNull(dbMetrics);
+        Assert.True(dbMetrics.Timestamp != default, "Timestamp should be set");
+        Assert.True(dbMetrics.CacheHitRate >= 0.0 && dbMetrics.CacheHitRate <= 1.0, "Hit rate should be 0-1");
+        Assert.True(dbMetrics.CacheHits >= 0, "Cache hits should be non-negative");
+        Assert.True(dbMetrics.CacheMisses >= 0, "Cache misses should be non-negative");
+        Assert.NotNull(dbMetrics.Operations);
     }
 
     [IntegrationTest]
@@ -156,19 +149,17 @@ public class MetricsEndpointsTests : IClassFixture<WebAppFixture>
     {
         // Act
         var response = await _fixture.Client.GetAsync("/api/v1/metrics/cache");
+        var content = await response.Content.ReadAsStringAsync();
 
         // Assert
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            var cacheMetrics = JsonSerializer.Deserialize<CacheMetrics>(content, _jsonOptions);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"Expected OK, got {response.StatusCode}. Body: {content}");
+        var cacheMetrics = JsonSerializer.Deserialize<CacheMetrics>(content, _jsonOptions);
 
-            Assert.NotNull(cacheMetrics);
-            Assert.True(cacheMetrics.Timestamp != default, "Timestamp should be set");
-            Assert.True(cacheMetrics.TotalRequests >= 0, "Total requests should be non-negative");
-            Assert.True(cacheMetrics.HitRatio >= 0.0 && cacheMetrics.HitRatio <= 1.0, "Hit ratio should be 0-1");
-            Assert.NotNull(cacheMetrics.Types);
-        }
+        Assert.NotNull(cacheMetrics);
+        Assert.True(cacheMetrics.Timestamp != default, "Timestamp should be set");
+        Assert.True(cacheMetrics.TotalRequests >= 0, "Total requests should be non-negative");
+        Assert.True(cacheMetrics.HitRatio >= 0.0 && cacheMetrics.HitRatio <= 1.0, "Hit ratio should be 0-1");
+        Assert.NotNull(cacheMetrics.Types);
     }
 
     [IntegrationTest]
@@ -178,21 +169,19 @@ public class MetricsEndpointsTests : IClassFixture<WebAppFixture>
     {
         // Act
         var response = await _fixture.Client.GetAsync("/api/v1/metrics/memory");
+        var content = await response.Content.ReadAsStringAsync();
 
         // Assert
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"Expected OK, got {response.StatusCode}. Body: {content}");
 
-            // Parse as memory usage structure
-            var memoryUsage = JsonSerializer.Deserialize<JsonElement>(content);
+        // Parse as memory usage structure
+        var memoryUsage = JsonSerializer.Deserialize<JsonElement>(content);
 
-            Assert.True(memoryUsage.TryGetProperty("allocatedBytes", out var allocatedBytes));
-            Assert.True(allocatedBytes.GetInt64() > 0, "Allocated bytes should be positive");
+        Assert.True(memoryUsage.TryGetProperty("allocatedBytes", out var allocatedBytes));
+        Assert.True(allocatedBytes.GetInt64() > 0, "Allocated bytes should be positive");
 
-            Assert.True(memoryUsage.TryGetProperty("timestamp", out var timestamp));
-            Assert.True(timestamp.GetDateTime() != default, "Timestamp should be set");
-        }
+        Assert.True(memoryUsage.TryGetProperty("timestamp", out var timestamp));
+        Assert.True(timestamp.GetDateTime() != default, "Timestamp should be set");
     }
 
     [Fact]
@@ -283,23 +272,19 @@ public class MetricsEndpointsTests : IClassFixture<WebAppFixture>
             ? string.Join(", ", allowValues)
             : "none";
 
-        // Assert - admin endpoint may require auth in some environments
-        if (response.StatusCode != HttpStatusCode.OK && response.StatusCode != HttpStatusCode.Unauthorized)
-        {
-            Assert.Fail($"Expected OK or Unauthorized, got {response.StatusCode}. Allow: {allowHeader}. Body: {content}");
-        }
+        // Assert
+        Assert.True(
+            response.StatusCode == HttpStatusCode.OK,
+            $"Expected OK, got {response.StatusCode}. Allow: {allowHeader}. Body: {content}");
 
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var metrics = JsonSerializer.Deserialize<StreamingMetrics>(content, _jsonOptions);
+        var metrics = JsonSerializer.Deserialize<StreamingMetrics>(content, _jsonOptions);
 
-            Assert.NotNull(metrics);
-            Assert.True(metrics.Timestamp != default, "Timestamp should be set");
-            Assert.True(metrics.ActiveConnections >= 0, "Active connections should be non-negative");
-            Assert.True(metrics.WebSocketConnections >= 0, "WebSocket connections should be non-negative");
-            Assert.True(metrics.SseConnections >= 0, "SSE connections should be non-negative");
-            Assert.True(metrics.SlowConsumerDrops >= 0, "Slow consumer drops should be non-negative");
-            Assert.True(metrics.HeartbeatsSent >= 0, "Heartbeats sent should be non-negative");
-        }
+        Assert.NotNull(metrics);
+        Assert.True(metrics.Timestamp != default, "Timestamp should be set");
+        Assert.True(metrics.ActiveConnections >= 0, "Active connections should be non-negative");
+        Assert.True(metrics.WebSocketConnections >= 0, "WebSocket connections should be non-negative");
+        Assert.True(metrics.SseConnections >= 0, "SSE connections should be non-negative");
+        Assert.True(metrics.SlowConsumerDrops >= 0, "Slow consumer drops should be non-negative");
+        Assert.True(metrics.HeartbeatsSent >= 0, "Heartbeats sent should be non-negative");
     }
 }

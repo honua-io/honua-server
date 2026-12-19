@@ -297,6 +297,34 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.Security)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /odata/Features")]
+    public async Task CorsConfiguration_MaliciousOrigins_AreNotAllowedOrReflected()
+    {
+        using var client = _fixture.CreateClient(_schema);
+        var endpoints = new[]
+        {
+            "/ogc/features/collections/0/items",
+            "/rest/services/test/FeatureServer/0/query",
+            "/odata/Features"
+        };
+
+        foreach (var endpoint in endpoints)
+        {
+            var result = await SecurityTestScenarios.TestCorsConfiguration(client, endpoint);
+            foreach (var vulnerable in result.Attempts.Where(a => !a.IsSafe))
+            {
+                _output.WriteLine($"CORS vulnerability on {endpoint} for '{vulnerable.Payload}': {vulnerable.ResponseContent}");
+            }
+
+            result.AllSafe.Should().BeTrue($"malicious origins must not be reflected or wildcarded on {endpoint}");
+            _output.WriteLine($"CORS Test {endpoint}: {result.SafetyScore:P1} safety score");
+        }
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Pagination)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
