@@ -166,7 +166,10 @@ internal sealed class OgcCsvRowBuilder : IDisposable
         _geometryWriter.WriteString("type", type);
         if (coordinates is { } element)
         {
-            _geometryWriter.WritePropertyName("coordinates");
+            var propertyName = string.Equals(type, "GeometryCollection", StringComparison.Ordinal)
+                ? "geometries"
+                : "coordinates";
+            _geometryWriter.WritePropertyName(propertyName);
             element.WriteTo(_geometryWriter);
         }
 
@@ -181,6 +184,11 @@ internal sealed class OgcCsvRowBuilder : IDisposable
         {
             _row.Append("\"\"");
             return;
+        }
+
+        if (ContainsUnencodableTextChar(field))
+        {
+            field = OutputText.ForText(new string(field));
         }
 
         var quoted = field.IndexOfAny(QuotedFieldChars) >= 0;
@@ -215,6 +223,31 @@ internal sealed class OgcCsvRowBuilder : IDisposable
         }
 
         _row.Append(field);
+    }
+
+    private static bool ContainsUnencodableTextChar(ReadOnlySpan<char> field)
+    {
+        for (var i = 0; i < field.Length; i++)
+        {
+            var ch = field[i];
+            if (ch == '\0')
+            {
+                return true;
+            }
+
+            if (char.IsSurrogate(ch))
+            {
+                if (i + 1 < field.Length && char.IsSurrogatePair(ch, field[i + 1]))
+                {
+                    i++;
+                    continue;
+                }
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void GrowChars(int minimumLength)

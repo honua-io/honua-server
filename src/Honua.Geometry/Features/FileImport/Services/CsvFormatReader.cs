@@ -94,22 +94,29 @@ internal static partial class CsvFormatReader
             leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, MaxRecordSizeBytes);
 
-        List<string> sampleRecords;
+        List<string> sampleLines;
         try
         {
-            sampleRecords = await ReadSampleRecordsAsync(lineReader, cancellationToken).ConfigureAwait(false);
+            sampleLines = await ReadSamplePhysicalLinesAsync(lineReader, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
         {
             return null;
         }
 
+        if (sampleLines.Count < 2)
+        {
+            return null;
+        }
+
+        var delimiter = TakeDeclaredDelimiter(sampleLines) ?? DetectDelimiter(sampleLines);
+        var bufferedReader = new BufferedTextLineReader(lineReader, sampleLines);
+        var sampleRecords = await ReadBufferedRecordsAsync(bufferedReader, delimiter, cancellationToken).ConfigureAwait(false);
         if (sampleRecords.Count < 2)
         {
             return null;
         }
 
-        var delimiter = TakeDeclaredDelimiter(sampleRecords) ?? DetectDelimiter(sampleRecords);
         var headers = NormalizeHeaders(ParseCsvRecord(sampleRecords[0], delimiter));
         var mapping = BuildMapping(headers, options: null);
         if (!mapping.WktIndex.HasValue)
@@ -157,9 +164,10 @@ internal static partial class CsvFormatReader
         var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), WorldGeodeticSrid);
         var wktReader = new WKTReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
-        var sampleRecords = await ReadSampleRecordsAsync(lineReader, cancellationToken);
-        var declaredDelimiter = TakeDeclaredDelimiter(sampleRecords);
-        var delimiter = delimiterOverride ?? declaredDelimiter ?? DetectDelimiter(sampleRecords);
+        var sampleLines = await ReadSamplePhysicalLinesAsync(lineReader, cancellationToken);
+        var declaredDelimiter = TakeDeclaredDelimiter(sampleLines);
+        var delimiter = delimiterOverride ?? declaredDelimiter ?? DetectDelimiter(sampleLines);
+        var bufferedReader = new BufferedTextLineReader(lineReader, sampleLines);
         var dataRowNumber = 0;
         var geocodedRows = 0;
 
@@ -242,19 +250,10 @@ internal static partial class CsvFormatReader
             feature.Geometry = geocodedPointFactory.CreatePoint(new Coordinate(resolved.Longitude, resolved.Latitude));
         }
 
-        foreach (var sampleRecord in sampleRecords)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (await ReadRecordAsync(sampleRecord).ConfigureAwait(false) is { } feature)
-            {
-                yield return feature;
-            }
-        }
-
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var record = await ReadCsvRecordAsync(lineReader, delimiter, cancellationToken);
+            var record = await ReadCsvRecordAsync(bufferedReader, delimiter, cancellationToken);
             if (record == null)
             {
                 break;
@@ -615,47 +614,103 @@ internal static partial class CsvFormatReader
         return headers;
     }
 
-    private static async Task<List<string>> ReadSampleRecordsAsync(
+    private static async Task<List<string>> ReadSamplePhysicalLinesAsync(
         BoundedTextLineReader lineReader,
         CancellationToken cancellationToken)
     {
-        var sampleRecords = new List<string>(DelimiterProbeRecordCount);
+        var maxRecordSizeBytes = lineReader.MaxRecordBytes > 0 ? lineReader.MaxRecordBytes : MaxRecordSizeBytes;
+        var sampleLines = new List<string>(DelimiterProbeRecordCount + 1);
+        var targetCount = DelimiterProbeRecordCount;
 
-        while (sampleRecords.Count < DelimiterProbeRecordCount)
+        while (sampleLines.Count < targetCount)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var record = await ReadCsvRecordAsync(lineReader, delimiter: null, cancellationToken);
+            var (line, exceededLimit) = await lineReader.ReadLineAsync(maxRecordSizeBytes, cancellationToken)
+                .ConfigureAwait(false);
+            if (exceededLimit)
+            {
+                throw CreateRecordSizeLimitException(maxRecordSizeBytes);
+            }
+
+            if (line == null)
+            {
+                break;
+            }
+
+            if (sampleLines.Count == 0 && string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            if (sampleLines.Count == 0 && IsDeclaredDelimiterLine(line))
+            {
+                targetCount++;
+            }
+
+            sampleLines.Add(line);
+        }
+
+        return sampleLines;
+    }
+
+    private static async Task<List<string>> ReadBufferedRecordsAsync(
+        BufferedTextLineReader reader,
+        char delimiter,
+        CancellationToken cancellationToken)
+    {
+        var records = new List<string>(DelimiterProbeRecordCount);
+        while (records.Count < DelimiterProbeRecordCount)
+        {
+            var record = await ReadCsvRecordAsync(reader, delimiter, cancellationToken).ConfigureAwait(false);
             if (record == null)
             {
                 break;
             }
 
-            // Leading padding is not a header. After the header, whitespace can
-            // be a real value in an attribute-only row and must remain intact.
-            if (string.IsNullOrEmpty(record) ||
-                (sampleRecords.Count == 0 && string.IsNullOrWhiteSpace(record)))
+            if (!string.IsNullOrEmpty(record))
             {
-                continue;
+                records.Add(record);
             }
-
-            sampleRecords.Add(record);
         }
 
-        return sampleRecords;
+        return records;
     }
+
+    private static bool IsDeclaredDelimiterLine(string line)
+        => line.TrimStart('\uFEFF').TrimEnd('\r', '\n') is { Length: 5 } first
+            && first.StartsWith("sep=", StringComparison.OrdinalIgnoreCase);
 
     // Excel writes "sep=;" as the first line when the list separator is not a comma; it is not a header.
     private static char? TakeDeclaredDelimiter(List<string> sampleRecords)
     {
-        if (sampleRecords.Count == 0
-            || sampleRecords[0].TrimStart('\uFEFF').TrimEnd('\r', '\n') is not { Length: 5 } first
-            || !first.StartsWith("sep=", StringComparison.OrdinalIgnoreCase))
+        if (sampleRecords.Count == 0 || !IsDeclaredDelimiterLine(sampleRecords[0]))
         {
             return null;
         }
 
+        var first = sampleRecords[0].TrimStart('\uFEFF').TrimEnd('\r', '\n');
         sampleRecords.RemoveAt(0);
         return first[4];
+    }
+
+    private sealed class BufferedTextLineReader(BoundedTextLineReader inner, IReadOnlyList<string> prefetched)
+    {
+        private int _index;
+
+        public long MaxRecordBytes => inner.MaxRecordBytes;
+
+        public Task<(string? Line, bool ExceededLimit)> ReadLineAsync(long maxBytes, CancellationToken cancellationToken)
+        {
+            if (_index < prefetched.Count)
+            {
+                var next = prefetched[_index++];
+                return Encoding.UTF8.GetByteCount(next) > maxBytes
+                    ? Task.FromResult<(string?, bool)>((null, true))
+                    : Task.FromResult<(string?, bool)>((next, false));
+            }
+
+            return inner.ReadLineAsync(maxBytes, cancellationToken);
+        }
     }
 
     private static char DetectDelimiter(List<string> sampleRecords)
@@ -766,8 +821,8 @@ internal static partial class CsvFormatReader
     }
 
     private static async Task<string?> ReadCsvRecordAsync(
-        BoundedTextLineReader lineReader,
-        char? delimiter,
+        BufferedTextLineReader lineReader,
+        char delimiter,
         CancellationToken cancellationToken)
     {
         var maxRecordSizeBytes = lineReader.MaxRecordBytes > 0 ? lineReader.MaxRecordBytes : MaxRecordSizeBytes;

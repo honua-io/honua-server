@@ -264,13 +264,9 @@ internal static class GeoPackageExportWriter
 
             await foreach (var feature in features.WithCancellation(ct).ConfigureAwait(false))
             {
-                // Geometry as GeoPackage binary
-                geomParam.Value = feature.Geometry is { Length: > 0 }
-                    ? ToGpkgBinary(feature.Geometry, srid)
-                    : DBNull.Value;
-
+                var isEmptyGeometry = false;
                 if (feature.Geometry is { Length: > 0 } geometryWkb &&
-                    TryDetectGeometryDimensions(wkbReader, geometryWkb, out var hasZ, out var hasM))
+                    TryDetectGeometryDimensions(wkbReader, geometryWkb, out var hasZ, out var hasM, out isEmptyGeometry))
                 {
                     anyGeometry = true;
                     anyGeometryHasZ |= hasZ;
@@ -278,6 +274,11 @@ internal static class GeoPackageExportWriter
                     anyGeometryWithoutZ |= !hasZ;
                     anyGeometryWithoutM |= !hasM;
                 }
+
+                // Geometry as GeoPackage binary
+                geomParam.Value = feature.Geometry is { Length: > 0 }
+                    ? ToGpkgBinary(feature.Geometry, srid, isEmptyGeometry ? GpkgEmptyFlag : GpkgStandardFlag)
+                    : DBNull.Value;
 
                 for (var i = 0; i < fields.Length; i++)
                 {
@@ -330,8 +331,11 @@ internal static class GeoPackageExportWriter
         _ => SqliteType.Text
     };
 
+    private const byte GpkgStandardFlag = 0x01; // little-endian, no envelope
+    private const byte GpkgEmptyFlag = 0x11;    // little-endian, empty geometry, no envelope
+
     // GeoPackage geometry is a standard binary header plus WKB, per OGC 12-128r16 section 6.2.3.
-    private static byte[] ToGpkgBinary(byte[] wkb, int srid)
+    private static byte[] ToGpkgBinary(byte[] wkb, int srid, byte flags)
     {
         var standardWkb = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
         // GeoPackage binary header: GP (2 bytes) + version (1) + flags (1) + srs_id (4) + optional envelope + WKB
@@ -340,7 +344,7 @@ internal static class GeoPackageExportWriter
         result[0] = 0x47; // 'G'
         result[1] = 0x50; // 'P'
         result[2] = 0;    // version
-        result[3] = 0x01; // flags: little-endian, no envelope
+        result[3] = flags;
 
         // SRS ID as little-endian int32
         result[4] = (byte)(srid & 0xFF);
@@ -391,6 +395,9 @@ internal static class GeoPackageExportWriter
         return fieldType switch
         {
             ExportFieldType.Boolean when value is bool b => b ? 1 : 0,
+            // SQLite REAL columns cannot store IEEE NaN; match sqlite3_bind_double by writing NULL.
+            _ when value is double number && double.IsNaN(number) => DBNull.Value,
+            _ when value is float number && float.IsNaN(number) => DBNull.Value,
             // An exact decimal arrives as canonical text; REAL columns store the double.
             ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
             // A date outside the range a GeoPackage date can carry (infinity, year 10000, BC) keeps the database's text.
@@ -481,12 +488,13 @@ internal static class GeoPackageExportWriter
         }
     }
 
-    private static bool TryDetectGeometryDimensions(WkbReader reader, byte[] wkb, out bool hasZ, out bool hasM)
+    private static bool TryDetectGeometryDimensions(WkbReader reader, byte[] wkb, out bool hasZ, out bool hasM, out bool isEmpty)
     {
         try
         {
             var geometry = reader.Read(wkb);
             (hasZ, hasM) = InfrastructureGeometryService.DetectZMFromGeometry(geometry);
+            isEmpty = geometry.IsEmpty;
             return true;
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
@@ -498,6 +506,7 @@ internal static class GeoPackageExportWriter
             // per-feature here would be noisy for what is, at worst, an imprecise dimension flag.
             hasZ = false;
             hasM = false;
+            isEmpty = false;
             return false;
         }
     }
