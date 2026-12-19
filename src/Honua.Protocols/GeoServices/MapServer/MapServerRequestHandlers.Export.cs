@@ -427,6 +427,8 @@ internal static partial class MapServerEndpoints
                         filterError ?? "Invalid filter parameter.");
                 }
 
+                var boundLayer = layer.ToServiceLayer(service, snapshot);
+                FeatureProviderQueryRouter.StyledQuery? prepared = null;
                 RasterStylePlan stylePlan;
                 if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
                 {
@@ -456,11 +458,10 @@ internal static partial class MapServerEndpoints
                 }
                 else
                 {
-                    stylePlan = await GetRasterStylePlanAsync(
-                        new RasterStyleSources(styleCatalog, geoServicesStyleConverter),
-                        resource,
-                        layer.StorageLayerId,
-                        cancellationToken).ConfigureAwait(false);
+                    var sources = new RasterStyleSources(styleCatalog, geoServicesStyleConverter,
+                        context.RequestServices.GetService<FeatureProviderQueryRouter>());
+                    (stylePlan, prepared) = await PrepareRasterStyleAsync(sources, boundLayer, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 var stableOrderField = resource.FindPrimaryIdField();
                 var featureQuery = CreateRasterFeatureQuery(
@@ -472,12 +473,14 @@ internal static partial class MapServerEndpoints
                     sqlFilter,
                     stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                     stableOrderFieldType: stableOrderField?.Type);
+                var layerReader = prepared is null
+                    ? await LayerFeatureReaders.ResolveAsync(context.RequestServices, boundLayer, cancellationToken).ConfigureAwait(false)
+                    : await prepared.ResolveReaderAsync(cancellationToken).ConfigureAwait(false);
                 totalFeatureCount += await DrawAllLayerFeaturesAsync(
                     new RasterLayerDraw
                     {
                         Canvas = canvas,
-                        Reader = await LayerFeatureReaders.ResolveAsync(
-                            context.RequestServices, layer.ToServiceLayer(service, snapshot), cancellationToken).ConfigureAwait(false),
+                        Reader = layerReader,
                         LayerId = layer.StorageLayerId,
                         GeometryType = resource.ReadGeometryType(),
                         StylePlan = stylePlan,

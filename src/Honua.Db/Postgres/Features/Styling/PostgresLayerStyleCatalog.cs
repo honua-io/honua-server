@@ -1,15 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Db.Postgres.Features.Security;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Styling;
 
-internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog
+internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog, IRegisteredLayerStyleLookup
 {
     private const string SelectColumns = """
         layer_id,
@@ -35,9 +37,7 @@ internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog
         _refsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_style_refs", schemaName);
     }
 
-    public async Task<LayerStyleDefinition?> GetLayerStyleAsync(int layerId, CancellationToken cancellationToken = default)
-    {
-        string sql = $"""
+    private string LayerStyleSql() => $"""
             SELECT layers.layer_id,
                 CASE WHEN primary_style.style_id IS NULL THEN layers.maplibre_style ELSE primary_style.maplibre_style END,
                 CASE WHEN primary_style.style_id IS NULL THEN layers.geoservices_drawing_info ELSE primary_style.drawing_info END,
@@ -60,11 +60,38 @@ internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog
             WHERE layers.layer_id = @layerId
             """;
 
+    public async Task<LayerStyleDefinition?> GetLayerStyleAsync(int layerId, CancellationToken cancellationToken = default)
+    {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(LayerStyleSql(), connection);
         _ = command.Parameters.AddWithValue("@layerId", layerId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadLayerStyleAsync(reader, layerId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RegisteredLayerStyle?> TryGetRegisteredLayerStyleAsync(
+        LayerRegistration registration,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var lookup = PostgresRegisteredLayerLookup.TryCreate(_connectionProvider, registration);
+        if (lookup is null)
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var command = new NpgsqlBatchCommand(LayerStyleSql());
+        _ = command.Parameters.AddWithValue("@layerId", layerId);
+        var result = await lookup.TryReadAsync(command, (reader, token) => ReadLayerStyleAsync(reader, layerId, token),
+            cancellationToken).ConfigureAwait(false);
+        return result is { } row ? new RegisteredLayerStyle(row.Value, row.Connection) : null;
+    }
+
+    private static async Task<LayerStyleDefinition?> ReadLayerStyleAsync(
+        NpgsqlDataReader reader, int layerId, CancellationToken cancellationToken)
+    {
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;

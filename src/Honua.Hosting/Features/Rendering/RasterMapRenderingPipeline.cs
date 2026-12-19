@@ -615,6 +615,11 @@ internal static partial class RasterMapRenderingPipeline
         CancellationToken cancellationToken)
     {
         var style = await styleCatalog.GetLayerStyleAsync(layerId, cancellationToken).ConfigureAwait(false);
+        return GetRasterStylePlan(style, layerId);
+    }
+
+    private static RasterStylePlan GetRasterStylePlan(LayerStyleDefinition? style, int layerId)
+    {
         if (_rasterStylePlanCache.TryGetValue(layerId, out var cached) &&
             cached.Matches(style))
         {

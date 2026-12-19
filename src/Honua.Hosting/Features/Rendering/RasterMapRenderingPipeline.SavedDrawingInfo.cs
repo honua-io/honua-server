@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 
@@ -13,7 +14,8 @@ namespace Honua.Infrastructure.Rendering;
 // the default symbols.
 internal readonly record struct RasterStyleSources(
     ILayerStyleCatalog? Catalog,
-    IGeoServicesStyleConverter? Converter);
+    IGeoServicesStyleConverter? Converter,
+    FeatureProviderQueryRouter? Router = null);
 
 internal static partial class RasterMapRenderingPipeline
 {

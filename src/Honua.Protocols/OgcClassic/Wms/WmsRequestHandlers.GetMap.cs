@@ -4,9 +4,12 @@
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Rendering;
@@ -242,7 +245,10 @@ internal static partial class WmsRequestHandlers
 
         var styleSources = new RasterStyleSources(
             context.RequestServices.GetRequiredService<ILayerStyleCatalog>(),
-            context.RequestServices.GetService<IGeoServicesStyleConverter>());
+            context.RequestServices.GetService<IGeoServicesStyleConverter>(),
+            context.RequestServices.GetService<IMetadataV2GraphProvider>() is null
+                ? null
+                : context.RequestServices.GetService<FeatureProviderQueryRouter>());
         var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
         var totalFeatureCount = 0;
         var pngFilter = SKPngEncoderFilterFlags.Sub;
@@ -313,11 +319,9 @@ internal static partial class WmsRequestHandlers
             var spatialFilter = CreateBboxSpatialFilter(queryExtent, serviceSrid);
             var geometryType = layer.Resource.ReadGeometryType();
 
-            var stylePlan = await GetRasterStylePlanAsync(
-                styleSources,
-                layer.Resource,
-                layer.StorageLayerId,
-                cancellationToken).ConfigureAwait(false);
+            var boundLayer = GetRenderLayer(layer, service);
+            var (stylePlan, prepared) = await PrepareRasterStyleAsync(styleSources, boundLayer, cancellationToken)
+                .ConfigureAwait(false);
             if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom))
             {
                 continue;
@@ -335,11 +339,9 @@ internal static partial class WmsRequestHandlers
                 stableOrderField?.Name,
                 stableOrderField?.Type);
 
-            var layerReader = await ResolveLayerReaderAsync(
-                context,
-                layer,
-                featureReader,
-                cancellationToken).ConfigureAwait(false);
+            var layerReader = prepared is null
+                ? await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken).ConfigureAwait(false)
+                : await ResolvePreparedLayerReaderAsync(prepared, featureReader, cancellationToken).ConfigureAwait(false);
             totalFeatureCount += await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {
@@ -520,5 +522,24 @@ internal static partial class WmsRequestHandlers
             "NoApplicableCode",
             RasterRenderCapacityLimiter.CapacityExceededMessage,
             StatusCodes.Status503ServiceUnavailable));
+    }
+
+    private static MetadataV2ServiceLayerTriple GetRenderLayer(WmsLayer layer, MetadataV2Service fallback)
+    {
+        // Only prepare a reader when the same service used by ResolveLayerReaderAsync is available.
+        layer.Snapshot.Index.ServicesById.TryGetValue(layer.Publication.ServiceId, out var service);
+        return new MetadataV2ServiceLayerTriple(service ?? fallback, layer.Publication, layer.Resource)
+        {
+            StorageLayerId = layer.StorageLayerId,
+            Snapshot = service is null ? null : layer.Snapshot
+        };
+    }
+
+    private static async Task<IFeatureReader> ResolvePreparedLayerReaderAsync(
+        FeatureProviderQueryRouter.StyledQuery prepared, IFeatureReader fallback, CancellationToken cancellationToken)
+    {
+        var binding = await prepared.ResolveBindingAsync(cancellationToken).ConfigureAwait(false);
+        var read = StorageBoundFeatureReader.Create(binding);
+        return read.UseInjectedReader ? fallback : read.Reader;
     }
 }

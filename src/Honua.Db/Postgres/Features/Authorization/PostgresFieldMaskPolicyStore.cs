@@ -5,7 +5,6 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Security;
 using Npgsql;
 using NpgsqlTypes;
@@ -146,7 +145,9 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         RegisteredLayerQuery query,
         CancellationToken cancellationToken)
     {
-        if (!CanBatchRegistration(registry, query))
+        var lookup = PostgresRegisteredLayerLookup.TryCreate(
+            _connectionProvider, new LayerRegistration(registry, query.ConnectionId));
+        if (lookup is null)
         {
             return null;
         }
@@ -157,50 +158,9 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         var masks = new NpgsqlBatchCommand(PostgresPolicyStoreHelpers.LayerPolicySql(PolicyColumns, _table, services));
         PostgresPolicyStoreHelpers.BindLayerParameters(masks.Parameters, services, query.Layer);
 
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var batch = new NpgsqlBatch(connection.Connection) { EnableErrorBarriers = false };
-        batch.BatchCommands.Add(masks);
-        batch.BatchCommands.Add(PostgresSecureConnectionRegistry.CreateLookupBatchCommand(query.ConnectionId));
-        try
-        {
-            await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            var policies = await ReadPoliciesAsync(reader, cancellationToken).ConfigureAwait(false);
-            if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException("The connection result is missing from the registered layer batch.");
-            }
-
-            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-                ? TryReadRegistration(reader, policies)
-                : new RegisteredLayerPolicies(policies, null);
-        }
-        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable
-            or PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.InsufficientPrivilege)
-        {
-            // Legacy catalogs and restricted roles need the standalone reads in policy-first order.
-            return null;
-        }
-    }
-
-    private bool CanBatchRegistration(ISecureConnectionRegistry registry, RegisteredLayerQuery query)
-        => registry is PostgresSecureConnectionRegistry postgres
-            && postgres.SharesPrimaryProvider(_connectionProvider)
-            && !string.IsNullOrWhiteSpace(query.ConnectionId)
-            && System.Transactions.Transaction.Current is null
-            && !PostgresMutationTransaction.TryBorrow(_connectionProvider, out _);
-
-    private static RegisteredLayerPolicies? TryReadRegistration(
-        NpgsqlDataReader reader, IReadOnlyList<FieldMaskPolicy> policies)
-    {
-        try
-        {
-            return new RegisteredLayerPolicies(policies, PostgresSecureConnectionRegistry.ReadDataConnection(reader));
-        }
-        catch (Exception ex) when (ex is InvalidCastException or ArgumentException or InvalidOperationException or OverflowException)
-        {
-            // A malformed registration must not supersede a denial from the schema policy.
-            return null;
-        }
+        var result = await lookup.TryReadAsync<IReadOnlyList<FieldMaskPolicy>>(
+            masks, ReadPoliciesAsync, cancellationToken).ConfigureAwait(false);
+        return result is { } row ? new RegisteredLayerPolicies(row.Value, row.Connection) : null;
     }
 
     private static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(
