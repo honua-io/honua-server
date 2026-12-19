@@ -139,6 +139,10 @@ internal static partial class FeatureServerEndpoints
             FeatureServerLog.ServiceMetadataReturned(logger, service.Metadata.Name, cacheInput.Publications.Count);
             return result;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.
@@ -338,6 +342,10 @@ internal static partial class FeatureServerEndpoints
 
             FeatureServerLog.LayerMetadataReturned(logger, serviceId, resolvedLayerId, resource.Metadata.Name);
             return result;
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a

@@ -85,67 +85,20 @@ internal static class CollectionsEndpoints
             var cancellationToken = OgcTilesUtilities.GetTimeoutAwareCancellationToken(context);
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
-            // Walk OGC API Tiles publications: each (resource, service) pair gated on
-            // protocol enablement + access policy. Dedupe by resource (prefer IsPrimary).
-            var byResource = new Dictionary<string, (MetadataV2Layer Publication, MetadataV2Service Service, MetadataV2Object Resource)>(StringComparer.Ordinal);
-            var requiresAuth = false;
-            var hasDenied = false;
-            var totalPublications = snapshot.Graph.Publications.Count(snapshot.IsRoutable);
-
-            foreach (var publication in snapshot.Graph.Publications)
-            {
-                if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
-                {
-                    continue;
-                }
-                if (!ServiceProtocols.IsProtocolEnabled(service, OgcApiTilesProtocol))
-                {
-                    continue;
-                }
-                var resource = snapshot.ResolveResource(publication);
-                if (!snapshot.IsRoutable(publication))
-                {
-                    continue;
-                }
-                if (!TenantScopeHelpers.IsPublicationVisible(context, publication, resource!, service))
-                {
-                    continue;
-                }
-
-                var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
-                    context, resource!, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
-
-                if (decision.IsAllowed)
-                {
-                    if (!byResource.TryGetValue(resource!.Metadata.Id, out var existing) ||
-                        (publication.IsPrimary && !existing.Publication.IsPrimary))
-                    {
-                        byResource[resource.Metadata.Id] = (publication, service, resource!);
-                    }
-                    continue;
-                }
-
-                hasDenied = true;
-                if (decision.RequiresAuthentication)
-                {
-                    requiresAuth = true;
-                }
-            }
-
-            var visible = byResource.Values
-                .OrderBy(t => snapshot.ResolveStorageLayerId(t.Publication) ?? int.MaxValue)
-                .ToArray();
+            var visibility = await CollectVisibleCollectionsAsync(
+                context, snapshot, cancellationToken).ConfigureAwait(false);
+            var visible = visibility.Visible;
 
             if (visible.Length == 0)
             {
-                if (totalPublications == 0)
+                if (visibility.TotalPublications == 0)
                 {
                     return StandardErrorHelpers.CreateNotFound(context, "No collections are available.");
                 }
 
-                if (hasDenied)
+                if (visibility.HasDenied)
                 {
-                    return requiresAuth
+                    return visibility.RequiresAuth
                         ? StandardErrorHelpers.CreateUnauthorized(context, AccessPolicyHelpers.AuthRequiredMessage)
                         : StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
                 }
@@ -201,6 +154,10 @@ internal static class CollectionsEndpoints
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException && !ExceptionMapper.IsLayerSourceRefusal(ex))
@@ -211,6 +168,95 @@ internal static class CollectionsEndpoints
                 context,
                 "An error occurred while retrieving collections.");
         }
+    }
+
+    private readonly record struct CollectionVisibilityEntry(
+        MetadataV2Layer Publication,
+        MetadataV2Service Service,
+        MetadataV2Object Resource);
+
+    private readonly record struct CollectionVisibilityResult
+    {
+        public required CollectionVisibilityEntry[] Visible { get; init; }
+        public required bool HasDenied { get; init; }
+        public required bool RequiresAuth { get; init; }
+        public required int TotalPublications { get; init; }
+    }
+
+    private readonly record struct CollectionLookupContext(
+        HttpContext HttpContext,
+        MetadataV2GraphSnapshot Snapshot,
+        CancellationToken CancellationToken);
+
+    private static async Task<CollectionVisibilityResult> CollectVisibleCollectionsAsync(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        var byResource = new Dictionary<string, CollectionVisibilityEntry>(StringComparer.Ordinal);
+        var requiresAuth = false;
+        var hasDenied = false;
+        var totalPublications = snapshot.Graph.Publications.Count(snapshot.IsRoutable);
+        var lookup = new CollectionLookupContext(context, snapshot, cancellationToken);
+
+        foreach (var publication in snapshot.Graph.Publications)
+        {
+            var (entry, denied, authRequired) = await EvaluateCollectionPublicationAsync(
+                lookup, publication).ConfigureAwait(false);
+            hasDenied |= denied;
+            requiresAuth |= authRequired;
+            if (entry is { } visibleEntry &&
+                (!byResource.TryGetValue(visibleEntry.Resource.Metadata.Id, out var existing) ||
+                 (publication.IsPrimary && !existing.Publication.IsPrimary)))
+            {
+                byResource[visibleEntry.Resource.Metadata.Id] = visibleEntry;
+            }
+        }
+
+        var visible = byResource.Values
+            .OrderBy(t => snapshot.ResolveStorageLayerId(t.Publication) ?? int.MaxValue)
+            .ToArray();
+        return new CollectionVisibilityResult
+        {
+            Visible = visible,
+            HasDenied = hasDenied,
+            RequiresAuth = requiresAuth,
+            TotalPublications = totalPublications,
+        };
+    }
+
+    private static async Task<(CollectionVisibilityEntry? Entry, bool HasDenied, bool RequiresAuth)>
+        EvaluateCollectionPublicationAsync(
+            CollectionLookupContext lookup,
+            MetadataV2Layer publication)
+    {
+        if (!lookup.Snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
+            !ServiceProtocols.IsProtocolEnabled(service, OgcApiTilesProtocol) ||
+            !lookup.Snapshot.IsRoutable(publication))
+        {
+            return (null, false, false);
+        }
+
+        var resource = lookup.Snapshot.ResolveResource(publication)!;
+        if (!TenantScopeHelpers.IsPublicationVisible(lookup.HttpContext, publication, resource, service))
+        {
+            return (null, false, false);
+        }
+
+        var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
+            lookup.HttpContext, resource, service, AuthorizationOperation.Query, lookup.CancellationToken).ConfigureAwait(false);
+        if (!decision.IsAllowed)
+        {
+            return (null, true, decision.RequiresAuthentication);
+        }
+
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                lookup.HttpContext, resource, lookup.CancellationToken).ConfigureAwait(false) is not { } callerResource)
+        {
+            return (null, true, false);
+        }
+
+        return (new CollectionVisibilityEntry(publication, service, callerResource), false, false);
     }
 
     private static async Task<IResult> HandleGetCollection(
@@ -252,7 +298,8 @@ internal static class CollectionsEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, validation.Resource!, cancellationToken).ConfigureAwait(false);
             var publication = validation.Publication!;
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
@@ -287,6 +334,10 @@ internal static class CollectionsEndpoints
             when (OgcTilesUtilities.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.

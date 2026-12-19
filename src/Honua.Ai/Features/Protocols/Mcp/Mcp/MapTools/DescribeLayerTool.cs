@@ -129,6 +129,10 @@ internal sealed class DescribeLayerTool : IMcpTool
         var context = await MapToolLayerResolver.ResolveForReadAsync(
             httpContext, snapshot, argument.ServiceId, argument.ServiceLayerIndex, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
 
+        var visibleResource = await CallerVisibleSchema
+            .HideMaskedFieldsAsync(httpContext, context.Resource, cancellationToken)
+            .ConfigureAwait(false);
+
         long? rowCount = null;
         if (argument.IncludeRowCount ?? true)
         {
@@ -137,9 +141,6 @@ internal sealed class DescribeLayerTool : IMcpTool
             rowCount = await TryCountRowsAsync(httpContext, snapshot, context, cancellationToken).ConfigureAwait(false);
         }
 
-        var visibleResource = await CallerVisibleSchema
-            .HideMaskedFieldsAsync(httpContext, context.Resource, cancellationToken)
-            .ConfigureAwait(false);
         var output = BuildOutput(context with { Resource = visibleResource }, argument.ServiceLayerIndex!.Value, rowCount);
         return McpToolHelpers.SuccessUntrustedResult(output, MapToolJsonContext.Default.McpDescribeLayerOutput);
     }

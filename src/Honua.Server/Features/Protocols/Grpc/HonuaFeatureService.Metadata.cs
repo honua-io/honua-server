@@ -163,9 +163,11 @@ internal sealed partial class HonuaFeatureService
             }
             var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(context.GetHttpContext(), resource,
                 service, AuthorizationOperation.Query, context.CancellationToken).ConfigureAwait(false);
-            if (decision.IsAllowed)
+            if (decision.IsAllowed
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context.GetHttpContext(), resource, context.CancellationToken).ConfigureAwait(false) is { } callerResource)
             {
-                layers.Add(CreateLayerContext(service, publication, resource, storageId.Value, snapshot));
+                layers.Add(CreateLayerContext(service, publication, callerResource, storageId.Value, snapshot));
             }
         }
         return layers;
