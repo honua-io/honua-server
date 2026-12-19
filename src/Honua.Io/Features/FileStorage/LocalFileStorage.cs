@@ -505,14 +505,42 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         // The local index already holds the full CloudFile (including metadata and expiry), so
         // includeMetadata cannot save any work here and is intentionally ignored.
         _ = includeMetadata;
+        var prefix = NormalizeListPrefix(folder);
         var files = _fileIndex.Values
-            .Where(f => string.IsNullOrEmpty(folder) || f.StoragePath.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+            .Where(f => prefix is null || MatchesFolderPrefix(f.StoragePath, prefix))
             .OrderByDescending(f => f.UploadedAt)
             .Take(maxResults)
             .ToList();
 
         return Task.FromResult<IReadOnlyList<CloudFile>>(files);
     }
+
+    private static string? NormalizeListPrefix(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return null;
+        }
+
+        var trimmed = folder.Trim();
+        if (trimmed.StartsWith('/') || trimmed.StartsWith('\\'))
+        {
+            throw new ArgumentException("Folder must be a relative path.", nameof(folder));
+        }
+
+        var normalized = trimmed.Replace('\\', '/').Trim('/');
+        if (normalized.Length == 0)
+        {
+            return null;
+        }
+
+        ValidateFolderPath(normalized);
+        return normalized + "/";
+    }
+
+    private static bool MatchesFolderPrefix(string storagePath, string prefix)
+        => storagePath.Replace('\\', '/').TrimStart('/')
+            .StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
 
     public override Task<string?> GetPresignedUrlAsync(
         string fileId,
