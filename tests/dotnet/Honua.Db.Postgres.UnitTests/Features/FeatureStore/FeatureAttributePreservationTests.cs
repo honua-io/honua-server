@@ -158,6 +158,54 @@ public sealed class FeatureAttributePreservationTests
         Assert.Equal(7, ex.ObjectId);
         Assert.Null(ex.CurrentFeature);
     }
+
+    [UnitTest]
+    public void ApplyMaskedFieldsToEditBatch_UnionsWithExistingPreconditionMaskedFields()
+    {
+        var batch = FeatureEditBatch.Create(
+            preconditions:
+            [
+                new FeatureEditPrecondition
+                {
+                    ObjectId = 1,
+                    ExpectedStateToken = "tok",
+                    MaskedFields = ["omitted_note", "secret"]
+                }
+            ]);
+
+        var withEmptyMask = Honua.Db.Postgres.Features.FeatureStore.PostgresFeatureStoreRefactored
+            .ApplyMaskedFieldsToEditBatch(batch, []);
+        var withExtraMask = Honua.Db.Postgres.Features.FeatureStore.PostgresFeatureStoreRefactored
+            .ApplyMaskedFieldsToEditBatch(batch, ["ssn", "SECRET"]);
+
+        Assert.Equal(
+            ["omitted_note", "secret"],
+            withEmptyMask.Preconditions[0].MaskedFields.OrderBy(static n => n, StringComparer.OrdinalIgnoreCase));
+        Assert.Equal(
+            ["omitted_note", "secret", "ssn"],
+            withExtraMask.Preconditions[0].MaskedFields.OrderBy(static n => n, StringComparer.OrdinalIgnoreCase));
+    }
+
+    [UnitTest]
+    public void ApplyMaskedFieldsToEditBatch_StripsSuppliedMaskedAttributesAndRemovals()
+    {
+        var update = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty
+            .Add("name", "ok")
+            .Add("SECRET", "tampered")
+            .Add("secret", "also-tampered")) with
+        {
+            ExplicitAttributeRemovals = ["SECRET", "notes"]
+        };
+        var batch = FeatureEditBatch.Create(updates: [update]);
+
+        var prepared = Honua.Db.Postgres.Features.FeatureStore.PostgresFeatureStoreRefactored
+            .ApplyMaskedFieldsToEditBatch(batch, ["secret"]);
+
+        Assert.Equal("ok", prepared.Updates[0].Attributes["name"]);
+        Assert.DoesNotContain(prepared.Updates[0].Attributes.Keys, key => key.Equals("secret", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(["notes"], prepared.Updates[0].ExplicitAttributeRemovals.ToArray());
+        Assert.Equal(["secret"], prepared.Updates[0].PreservedAttributeNames.ToArray());
+    }
 }
 
 [JsonSerializable(typeof(Feature))]

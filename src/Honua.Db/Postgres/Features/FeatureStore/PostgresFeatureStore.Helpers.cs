@@ -33,19 +33,22 @@ internal sealed partial class PostgresFeatureStoreRefactored
         FeatureEditBatch editBatch,
         ImmutableArray<string> maskedFields)
     {
+        if (maskedFields.IsDefaultOrEmpty)
+        {
+            return editBatch;
+        }
+
         if (!editBatch.Preconditions.IsDefaultOrEmpty)
         {
             editBatch = editBatch with
             {
                 Preconditions = editBatch.Preconditions
-                    .Select(precondition => precondition with { MaskedFields = maskedFields })
+                    .Select(precondition => precondition with
+                    {
+                        MaskedFields = MergeUniqueNames(precondition.MaskedFields, maskedFields)
+                    })
                     .ToImmutableArray()
             };
-        }
-
-        if (maskedFields.IsDefaultOrEmpty)
-        {
-            return editBatch;
         }
 
         if (!editBatch.Updates.IsDefaultOrEmpty)
@@ -95,23 +98,42 @@ internal sealed partial class PostgresFeatureStoreRefactored
 
     private static Feature MergePreservedAttributeNames(Feature feature, ImmutableArray<string> maskedFields)
     {
-        if (feature.PreservedAttributeNames.IsDefaultOrEmpty)
+        var maskedSet = maskedFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var attributes = feature.Attributes.IsEmpty
+            ? feature.Attributes
+            : feature.Attributes.RemoveRange(feature.Attributes.Keys.Where(maskedSet.Contains));
+        var removals = feature.ExplicitAttributeRemovals.IsDefaultOrEmpty
+            ? feature.ExplicitAttributeRemovals
+            : [.. feature.ExplicitAttributeRemovals.Where(name => !maskedSet.Contains(name))];
+        return feature with
         {
-            return feature with { PreservedAttributeNames = maskedFields };
+            Attributes = attributes,
+            ExplicitAttributeRemovals = removals,
+            PreservedAttributeNames = MergeUniqueNames(feature.PreservedAttributeNames, maskedFields)
+        };
+    }
+
+    private static ImmutableArray<string> MergeUniqueNames(
+        ImmutableArray<string> existing,
+        ImmutableArray<string> additions)
+    {
+        if (existing.IsDefaultOrEmpty)
+        {
+            return additions;
         }
 
-        var seen = new HashSet<string>(feature.PreservedAttributeNames, StringComparer.OrdinalIgnoreCase);
-        var builder = ImmutableArray.CreateBuilder<string>(feature.PreservedAttributeNames.Length + maskedFields.Length);
-        builder.AddRange(feature.PreservedAttributeNames);
-        foreach (var maskedField in maskedFields)
+        var seen = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
+        var builder = ImmutableArray.CreateBuilder<string>(existing.Length + additions.Length);
+        builder.AddRange(existing);
+        foreach (var name in additions)
         {
-            if (seen.Add(maskedField))
+            if (seen.Add(name))
             {
-                builder.Add(maskedField);
+                builder.Add(name);
             }
         }
 
-        return feature with { PreservedAttributeNames = builder.ToImmutable() };
+        return builder.ToImmutable();
     }
 
     private async Task<QueryResult<Feature>> QueryWithReadStateTokensAsync(

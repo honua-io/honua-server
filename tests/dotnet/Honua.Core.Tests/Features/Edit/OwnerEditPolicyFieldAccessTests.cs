@@ -365,6 +365,47 @@ public sealed class OwnerEditPolicyFieldAccessTests
         hidden.DenialReason.Should().Be("Edit not permitted.");
     }
 
+    [UnitTest]
+    public async Task PrepareBatchAsync_CaseVariantOwnerKeys_DeniesReassignmentAndReplacesAllOnInsert()
+    {
+        var reader = new RecordingReader(RecordingReader.Mode.PolicyOwner);
+        var alice = new EditPrincipal("alice", IsAuthenticated: true, IsAdmin: false);
+        var updateAttributes = ImmutableDictionary.CreateRange(
+            StringComparer.Ordinal,
+            new Dictionary<string, object?>
+            {
+                ["name"] = "visible",
+                ["owner"] = "alice",
+                ["OWNER"] = "carol"
+            });
+        var update = Feature.Create(42, null, updateAttributes);
+
+        var reassignment = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
+            reader, 7, Policy, FeatureEditBatch.Create(updates: [update]), alice);
+
+        reassignment.IsAllowed.Should().BeFalse();
+        reassignment.DenialReason.Should().Be(OwnerEditPolicyFieldAccess.OwnerReassignmentDeniedReason);
+
+        var insertAttributes = ImmutableDictionary.CreateRange(
+            StringComparer.Ordinal,
+            new Dictionary<string, object?>
+            {
+                ["name"] = "visible",
+                ["OWNER"] = "carol",
+                ["owner"] = "mallory"
+            });
+        var insert = Feature.Create(0, null, insertAttributes);
+
+        var stamped = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
+            reader, 7, Policy, FeatureEditBatch.Create(creates: [insert]), alice);
+
+        stamped.IsAllowed.Should().BeTrue();
+        stamped.Batch.Creates[0].Attributes
+            .Where(static pair => pair.Key.Equals("owner", StringComparison.OrdinalIgnoreCase))
+            .Should().ContainSingle()
+            .Which.Value.Should().Be("alice");
+    }
+
     private static Feature Named(long id)
         => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", "visible"));
 
