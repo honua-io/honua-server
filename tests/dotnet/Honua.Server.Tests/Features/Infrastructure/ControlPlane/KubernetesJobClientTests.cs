@@ -435,7 +435,7 @@ public sealed class KubernetesJobClientTests
         return (rootCert, intermediateCert, leafCert);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GetJobAsync_WhenCallerCancelsErrorBodyRead_PropagatesOperationCanceled()
     {
         using var cts = new CancellationTokenSource();
@@ -451,7 +451,7 @@ public sealed class KubernetesJobClientTests
             .Should().ThrowAsync<OperationCanceledException>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GetJobAsync_WhenErrorBodyExceedsLimit_TruncatesInsteadOfBufferingEntirePayload()
     {
         var oversized = new string('x', 200 * 1024);
@@ -467,7 +467,7 @@ public sealed class KubernetesJobClientTests
         ex.Message.Length.Should().BeLessThan(80 * 1024);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GetJobAsync_WhenErrorBodyExceedsLimit_StopsReadingBeforeBufferingFullStream()
     {
         var trackingStream = new TrackingErrorStream(totalBytes: 1024 * 1024);
@@ -484,7 +484,7 @@ public sealed class KubernetesJobClientTests
         trackingStream.BytesRead.Should().BeLessThanOrEqualTo(KubernetesErrorBodyReader.MaxErrorBodyBytes + 1);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GetJobAsync_WhenErrorBodyStallsPastClientTimeout_ThrowsOperationCanceled()
     {
         var factory = new StubHttpClientFactory(new ErrorBodyHandler(new StallingErrorStream()), timeout: TimeSpan.FromMilliseconds(150));
@@ -500,7 +500,7 @@ public sealed class KubernetesJobClientTests
             .Should().ThrowAsync<OperationCanceledException>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ArgoRolloutsClient_GetRolloutAsync_WhenErrorBodyExceedsLimit_StopsReadingBeforeBufferingFullStream()
     {
         var trackingStream = new TrackingErrorStream(totalBytes: 1024 * 1024);

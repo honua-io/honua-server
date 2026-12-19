@@ -160,6 +160,13 @@ internal sealed partial class KubernetesJobClient(
         var requestToken = timeoutCts?.Token ?? cancellationToken;
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
+        return await ReadDeleteJobResultAsync(response, requestToken).ConfigureAwait(false);
+    }
+
+    private async Task<KubernetesJobDeleteResult> ReadDeleteJobResultAsync(
+        HttpResponseMessage response,
+        CancellationToken requestToken)
+    {
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return new KubernetesJobDeleteResult { StatusCode = response.StatusCode };
