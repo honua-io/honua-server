@@ -23,6 +23,8 @@ public sealed class Wave5PublishedCatalogMaskTests
     [UnitTest]
     public async Task PublishedMetadataCatalogProjection_RefusedLayerByFieldMask_OmitsServiceFromCatalog()
     {
+        var featureLayerType = Enum.GetValues<MetadataV2LayerType>()
+            .Single(value => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.FeatureServer, value));
         var graphProvider = new TestMetadataV2GraphBuilder()
             .AddResource("res-refused", "refused_layer", MetadataV2ObjectType.FeatureDataset)
             .AddStorageBinding("bind-refused", "res-refused", "public.refused_layer", storageLayerId: 1)
@@ -33,7 +35,7 @@ public sealed class Wave5PublishedCatalogMaskTests
                 "res-refused",
                 layerIndex: 0,
                 storageBindingId: "bind-refused",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer)
+                publicationType: featureLayerType)
             .BuildProvider();
         var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
 

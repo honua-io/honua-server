@@ -71,41 +71,17 @@ public sealed class Wave5Mask403SweepTests
     [UnitTest]
     public async Task OgcMapsRenderingHandler_DatasetMapWithRefusedLayerByFieldMask_Returns403Forbidden()
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
-            .AddResource(
-                "res-refused",
-                "refused_map",
-                MetadataV2ObjectType.FeatureDataset,
-                spatial: new MetadataV2ObjectSpatial
-                {
-                    SpatialReference = MetadataV2SpatialReference.Wgs84,
-                    Bbox = new MetadataV2Bbox { West = 0, South = 0, East = 1, North = 1 },
-                })
-            .AddStorageBinding("bind-refused", "res-refused", "public.refused_map", storageLayerId: 9)
-            .AddService("svc-maps", "maps", protocols: ["OGC-API-Maps"])
-            .AddPublication("pub-refused", "svc-maps", "res-refused", layerIndex: 9, storageBindingId: "bind-refused")
-            .BuildProvider();
-
-        var maskSource = Substitute.For<IFieldMaskSource>();
-        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns<Task<ImmutableArray<string>>>(_ => throw new ResourceAccessDeniedException());
-
+        var graphProvider = CreateRefusedMapsGraph("refused_map", layerIndex: 9, new MetadataV2Bbox { West = 0, South = 0, East = 1, North = 1 });
+        var maskSource = CreateRefusedMaskSource();
         var renderer = Substitute.For<IRasterMapRenderer>();
-        var styleProjection = Substitute.For<IOgcStyleProjection>();
         var handler = new OgcMapsRenderingHandler(
             graphProvider,
             renderer,
-            styleProjection,
+            Substitute.For<IOgcStyleProjection>(),
             NullLogger<OgcMapsRenderingHandler>.Instance);
-
-        var services = new ServiceCollection()
-            .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
-            .AddSingleton(AllowAllEvaluator())
-            .AddSingleton(maskSource)
-            .BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services };
-
+        var context = CreateContext(graphProvider, maskSource);
         var request = new OgcMapRequest { Width = 256, Height = 256, F = "png" };
+
         var result = await handler.RenderDatasetMapAsync([], request, context, CancellationToken.None);
 
         (result as IStatusCodeHttpResult)?.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
@@ -115,33 +91,9 @@ public sealed class Wave5Mask403SweepTests
     [UnitTest]
     public async Task OgcMapsEndpoints_BuildDatasetMetadataAsync_RefusedLayerByFieldMask_IsExcludedFromExtent()
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
-            .AddResource(
-                "res-refused",
-                "refused_extent",
-                MetadataV2ObjectType.FeatureDataset,
-                spatial: new MetadataV2ObjectSpatial
-                {
-                    SpatialReference = MetadataV2SpatialReference.Wgs84,
-                    Bbox = new MetadataV2Bbox { West = 10, South = 20, East = 30, North = 40 },
-                })
-            .AddStorageBinding("bind-refused", "res-refused", "public.refused_extent", storageLayerId: 3)
-            .AddService("svc-maps", "maps", protocols: ["OGC-API-Maps"])
-            .AddPublication("pub-refused", "svc-maps", "res-refused", layerIndex: 3, storageBindingId: "bind-refused")
-            .BuildProvider();
-
-        var maskSource = Substitute.For<IFieldMaskSource>();
-        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns<Task<ImmutableArray<string>>>(_ => throw new ResourceAccessDeniedException());
-
-        var services = new ServiceCollection()
-            .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
-            .AddSingleton(AllowAllEvaluator())
-            .AddSingleton(maskSource)
-            .AddLogging()
-            .BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services };
-
+        var graphProvider = CreateRefusedMapsGraph("refused_extent", layerIndex: 3, new MetadataV2Bbox { West = 10, South = 20, East = 30, North = 40 });
+        var maskSource = CreateRefusedMaskSource();
+        var context = CreateContext(graphProvider, maskSource);
         var method = typeof(OgcMapsEndpoints).GetMethod(
             "BuildDatasetMetadataAsync",
             BindingFlags.Static | BindingFlags.NonPublic);
@@ -156,6 +108,46 @@ public sealed class Wave5Mask403SweepTests
         await maskSource.Received().ResolveAsync(
             Arg.Is<MetadataV2Object>(resource => resource.Metadata.Id == "res-refused"),
             Arg.Any<CancellationToken>());
+    }
+
+    private static TestMetadataV2GraphProvider CreateRefusedMapsGraph(
+        string resourceName,
+        int layerIndex,
+        MetadataV2Bbox bbox)
+        => new TestMetadataV2GraphBuilder()
+            .AddResource(
+                "res-refused",
+                resourceName,
+                MetadataV2ObjectType.FeatureDataset,
+                spatial: new MetadataV2ObjectSpatial
+                {
+                    SpatialReference = MetadataV2SpatialReference.Wgs84,
+                    Bbox = bbox,
+                })
+            .AddStorageBinding("bind-refused", "res-refused", $"public.{resourceName}", storageLayerId: layerIndex)
+            .AddService("svc-maps", "maps", protocols: ["OGC-API-Maps"])
+            .AddPublication("pub-refused", "svc-maps", "res-refused", layerIndex: layerIndex, storageBindingId: "bind-refused")
+            .BuildProvider();
+
+    private static IFieldMaskSource CreateRefusedMaskSource()
+    {
+        var maskSource = Substitute.For<IFieldMaskSource>();
+        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns<Task<ImmutableArray<string>>>(_ => throw new ResourceAccessDeniedException());
+        return maskSource;
+    }
+
+    private static DefaultHttpContext CreateContext(
+        IMetadataV2GraphProvider graphProvider,
+        IFieldMaskSource maskSource)
+    {
+        var services = new ServiceCollection()
+            .AddSingleton(graphProvider)
+            .AddSingleton(AllowAllEvaluator())
+            .AddSingleton(maskSource)
+            .AddLogging()
+            .BuildServiceProvider();
+        return new DefaultHttpContext { RequestServices = services };
     }
 
     private static IAccessPolicyEvaluator AllowAllEvaluator()

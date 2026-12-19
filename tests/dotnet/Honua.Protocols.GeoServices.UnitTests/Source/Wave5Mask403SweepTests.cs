@@ -38,44 +38,15 @@ public sealed class Wave5Mask403SweepTests
     [UnitTest]
     public async Task GeoservicesCatalog_BuildServiceDirectoryProjection_RefusedLayerByFieldMask_OmitsService()
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
-            .AddResource("res-refused", "refused_parcels", MetadataV2ObjectType.FeatureDataset)
-            .AddStorageBinding("bind-refused", "res-refused", "public.refused_parcels", storageLayerId: 4)
-            .AddService("svc-refused", "refused", protocols: [ServiceProtocols.FeatureServer])
-            .AddPublication(
-                "pub-refused",
-                "svc-refused",
-                "res-refused",
-                layerIndex: 0,
-                storageBindingId: "bind-refused",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer)
-            .BuildProvider();
-
-        var maskSource = Substitute.For<IFieldMaskSource>();
-        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns<Task<ImmutableArray<string>>>(_ => throw new ResourceAccessDeniedException());
-
-        var rasterStore = Substitute.For<IRasterStore>();
-        var licenseProvider = Substitute.For<ILicenseStatusProvider>();
-        licenseProvider.GetCurrentStatus().Returns(
-            new LicenseStatus(HonuaEdition.Community, IsValid: true, ExpiresAt: null, LicensedTo: null));
-        var configuration = new ConfigurationBuilder().Build();
-
-        var services = new ServiceCollection()
-            .AddSingleton<IConfiguration>(configuration)
-            .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
-            .AddSingleton(AllowAllEvaluator())
-            .AddSingleton(maskSource)
-            .BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services };
-        context.Request.Scheme = "http";
-        context.Request.Host = new HostString("localhost");
+        var graphProvider = CreateRefusedFeatureServiceGraph();
+        var maskSource = CreateRefusedMaskSource();
+        var context = CreateCatalogContext(graphProvider, maskSource);
 
         var projection = await GeoservicesCatalogEndpoints.BuildServiceDirectoryProjectionAsync(
             context,
             graphProvider,
-            rasterStore,
-            licenseProvider,
+            Substitute.For<IRasterStore>(),
+            CreateCommunityLicenseProvider(),
             NullLogger.Instance);
 
         projection.Entries.Should().BeEmpty();
@@ -88,7 +59,29 @@ public sealed class Wave5Mask403SweepTests
     [UnitTest]
     public async Task MapServerHandleTile_RefusedLayerByFieldMask_Returns403Forbidden()
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
+        var graphProvider = CreateRefusedMapGraph();
+        var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
+        var context = CreateTileContext(graphProvider, snapshot, CreateRefusedMaskSource());
+        var method = typeof(MapServerEndpoints).GetMethod(
+            "HandleTile",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        method.Should().NotBeNull();
+
+        var result = await (Task<IResult>)method!.Invoke(null, [context])!;
+
+        (result as IStatusCodeHttpResult)?.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    private static TestMetadataV2GraphProvider CreateRefusedFeatureServiceGraph()
+        => new TestMetadataV2GraphBuilder()
+            .AddResource("res-refused", "refused_parcels", MetadataV2ObjectType.FeatureDataset)
+            .AddStorageBinding("bind-refused", "res-refused", "public.refused_parcels", storageLayerId: 4)
+            .AddService("svc-refused", "refused", protocols: [ServiceProtocols.FeatureServer])
+            .AddPublication("pub-refused", "svc-refused", "res-refused", layerIndex: 0, storageBindingId: "bind-refused")
+            .BuildProvider();
+
+    private static TestMetadataV2GraphProvider CreateRefusedMapGraph()
+        => new TestMetadataV2GraphBuilder()
             .AddResource(
                 "res-refused",
                 "refused_map",
@@ -104,20 +97,46 @@ public sealed class Wave5Mask403SweepTests
                 })
             .AddStorageBinding("bind-refused", "res-refused", "public.refused_map", storageLayerId: 8)
             .AddService("svc-map", "refusedmap", protocols: [ServiceProtocols.MapServer])
-            .AddPublication(
-                "pub-refused",
-                "svc-map",
-                "res-refused",
-                layerIndex: 0,
-                storageBindingId: "bind-refused",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-refused", "svc-map", "res-refused", layerIndex: 0, storageBindingId: "bind-refused")
             .BuildProvider();
 
+    private static IFieldMaskSource CreateRefusedMaskSource()
+    {
         var maskSource = Substitute.For<IFieldMaskSource>();
         maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns<Task<ImmutableArray<string>>>(_ => throw new ResourceAccessDeniedException());
+        return maskSource;
+    }
 
-        var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
+    private static ILicenseStatusProvider CreateCommunityLicenseProvider()
+    {
+        var licenseProvider = Substitute.For<ILicenseStatusProvider>();
+        licenseProvider.GetCurrentStatus().Returns(
+            new LicenseStatus(HonuaEdition.Community, IsValid: true, ExpiresAt: null, LicensedTo: null));
+        return licenseProvider;
+    }
+
+    private static DefaultHttpContext CreateCatalogContext(
+        IMetadataV2GraphProvider graphProvider,
+        IFieldMaskSource maskSource)
+    {
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton(graphProvider)
+            .AddSingleton(AllowAllEvaluator())
+            .AddSingleton(maskSource)
+            .BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Scheme = "http";
+        context.Request.Host = new HostString("localhost");
+        return context;
+    }
+
+    private static DefaultHttpContext CreateTileContext(
+        IMetadataV2GraphProvider graphProvider,
+        MetadataV2GraphSnapshot snapshot,
+        IFieldMaskSource maskSource)
+    {
         var routeValidator = Substitute.For<IRouteParameterValidator>();
         routeValidator.ValidateServiceId(Arg.Any<HttpContext>())
             .Returns(ValidationResult<string>.Success("refusedmap"));
@@ -129,7 +148,7 @@ public sealed class Wave5Mask403SweepTests
             .Returns(ResourceValidationResult.Success(snapshot.Graph.Services[0], snapshot));
 
         var services = new ServiceCollection()
-            .AddSingleton<IMetadataV2GraphProvider>(graphProvider)
+            .AddSingleton(graphProvider)
             .AddSingleton(routeValidator)
             .AddSingleton(resourceValidator)
             .AddSingleton(Options.Create(new LimitsOptions()))
@@ -142,16 +161,7 @@ public sealed class Wave5Mask403SweepTests
         context.Request.RouteValues["z"] = "1";
         context.Request.RouteValues["y"] = "0";
         context.Request.RouteValues["x"] = "0";
-
-        var method = typeof(MapServerEndpoints).GetMethod(
-            "HandleTile",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        method.Should().NotBeNull();
-
-        var task = (Task<IResult>)method!.Invoke(null, [context])!;
-        var result = await task;
-
-        (result as IStatusCodeHttpResult)?.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        return context;
     }
 
     private static IAccessPolicyEvaluator AllowAllEvaluator()
