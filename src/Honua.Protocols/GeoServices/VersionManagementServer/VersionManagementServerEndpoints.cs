@@ -29,7 +29,7 @@ using Microsoft.Extensions.Primitives;
 namespace Honua.Protocols.GeoServices.VersionManagementServer;
 
 // startReading and startEditing do not hold a server session: each returns the branch generation as the moment, and startEditing answers 409 while a reconcile or post holds the version; providers without branches return 501 for mutations and an empty set for reads.
-public static class VersionManagementServerEndpoints
+public static partial class VersionManagementServerEndpoints
 {
     private const string BasePath = "/rest/services/{serviceId}/VersionManagementServer";
     private const string Tag = "VersionManagementServer";
@@ -178,6 +178,24 @@ public static class VersionManagementServerEndpoints
             .WithTags(Tag)
             .AllowAnonymous();
 
+        group.MapPost("/versions/{versionGuid}/differences", HandleDifferences)
+            .WithName("GetVersionDifferences")
+            .WithSummary("List inserts, updates, and deletes in a branch version")
+            .WithTags(Tag)
+            .AllowAnonymous();
+
+        group.MapPost("/versions/{versionGuid}/restoreRows", HandleRestoreRows)
+            .WithName("RestoreVersionRows")
+            .WithSummary("Restore modified, deleted, or inserted rows in a branch version")
+            .WithTags(Tag)
+            .AllowAnonymous();
+
+        group.MapPost("/versions/{versionGuid}/purgeLock", HandlePurgeLock)
+            .WithName("PurgeVersionLock")
+            .WithSummary("Force-release active read/edit session locks for a branch version")
+            .WithTags(Tag)
+            .AllowAnonymous();
+
         return endpoints;
     }
 
@@ -212,7 +230,13 @@ public static class VersionManagementServerEndpoints
                 "Branch versioning is not supported by the service's accessible publications.");
         }
 
-        return Results.Json(new VersionManagementServiceInfo { DefaultVersionGuid = ToWireGuid(DefaultVersionId) },
+        var versionManager = context.RequestServices.GetService<IVersionManager>();
+        var info = new VersionManagementServiceInfo
+        {
+            DefaultVersionGuid = ToWireGuid(DefaultVersionId),
+            Capabilities = BuildCapabilities(versionManager?.SupportsVersioning == true),
+        };
+        return Results.Json(info,
             VersionManagementJsonContext.Default.VersionManagementServiceInfo,
             contentType: "application/json");
     }
@@ -297,7 +321,9 @@ public static class VersionManagementServerEndpoints
         // are visible to any query-access caller.
         var callerName = context.User?.Identity?.Name;
         var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
-        return (null, [.. versions.Where(v => VersionAccessPolicy.IsVersionVisible(v, callerName, isAdmin))]);
+        return (null, [.. versions.Where(v =>
+            IsVersionInService(v, serviceId)
+            && VersionAccessPolicy.IsVersionVisible(v, callerName, isAdmin))]);
     }
 
     private static async Task<IResult> HandleVersionInfo(
@@ -335,7 +361,7 @@ public static class VersionManagementServerEndpoints
 
         // A Private version is only visible to its owner and service admins.
         // Return 404 (not 403) so a non-owner cannot confirm the version's existence.
-        if (await FindVisibleVersionAsync(versionManager, versionId, context)
+        if (await FindVisibleVersionAsync(versionManager, versionId, context, serviceId)
                 .ConfigureAwait(false) is not { } match)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
@@ -369,8 +395,18 @@ public static class VersionManagementServerEndpoints
         // The owner is security metadata, not a client-controlled version attribute.
         // GSR clients may send an owner field, but accepting it lets any editor create
         // a version attributed to another principal.
-        var owner = ResolveOwner(context);
-        var access = ParseAccess(GeoServicesRequestValueHelpers.GetValueString(values!, "accessPermission"));
+        var (owner, ownerError) = TryResolveOwner(context);
+        if (ownerError is not null)
+        {
+            return ownerError;
+        }
+
+        var (access, accessError) = ParseAccess(context, GeoServicesRequestValueHelpers.GetValueString(values!, "accessPermission"));
+        if (accessError is not null)
+        {
+            return accessError;
+        }
+
         if (!VersionAccessPolicy.CanCreateVersion(
                 access,
                 context.User?.Identity?.Name,
@@ -381,7 +417,7 @@ public static class VersionManagementServerEndpoints
 
         var description = GeoServicesRequestValueHelpers.GetValueString(values!, "description");
 
-        var request = new CreateVersionRequest(versionName, owner, access, ParentVersion: null, Description: description);
+        var request = new CreateVersionRequest(versionName, owner!, access, ParentVersion: null, Description: description, ServiceId: serviceId);
 
         try
         {
@@ -450,7 +486,13 @@ public static class VersionManagementServerEndpoints
         // owner-qualified name may select another owner's branch.
         if (!versionName.Contains('.'))
         {
-            versionName = ResolveOwner(context) + "." + versionName;
+            var (owner, ownerError) = TryResolveOwner(context);
+            if (ownerError is not null)
+            {
+                return ownerError;
+            }
+
+            versionName = owner! + "." + versionName;
         }
 
         // Match the exact served identity rather than a bare name: different owners may use the
@@ -461,7 +503,8 @@ public static class VersionManagementServerEndpoints
         var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
         var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
         var matches = versions.Where(version =>
-            ToWireVersionName(version).Equals(versionName, StringComparison.OrdinalIgnoreCase)
+            IsVersionInService(version, serviceId)
+            && ToWireVersionName(version).Equals(versionName, StringComparison.OrdinalIgnoreCase)
             && VersionAccessPolicy.IsVersionVisible(version, callerName, isAdmin)).ToArray();
         if (matches.Length == 0)
         {
@@ -475,7 +518,7 @@ public static class VersionManagementServerEndpoints
 
         var versionId = matches[0].VersionId;
         var ownershipGate = await RequireVersionOwnerOrAdminAsync(
-            context, versionManager, versionId, versionName).ConfigureAwait(false);
+            context, versionManager, versionId, versionName, serviceId).ConfigureAwait(false);
         return ownershipGate ?? await DeleteResolvedVersionAsync(
             versionId, versionName, context, versionManager, cancellationToken).ConfigureAwait(false);
     }
@@ -530,7 +573,17 @@ public static class VersionManagementServerEndpoints
         var newName = GeoServicesRequestValueHelpers.GetValueString(values!, "versionName");
         var accessRaw = GeoServicesRequestValueHelpers.GetValueString(values!, "accessPermission");
         var description = GeoServicesRequestValueHelpers.GetValueString(values!, "description");
-        VersionAccess? access = string.IsNullOrWhiteSpace(accessRaw) ? null : ParseAccess(accessRaw);
+        VersionAccess? access = null;
+        if (!string.IsNullOrWhiteSpace(accessRaw))
+        {
+            var (parsedAccess, accessError) = ParseAccess(context, accessRaw);
+            if (accessError is not null)
+            {
+                return accessError;
+            }
+
+            access = parsedAccess;
+        }
 
         var request = new AlterVersionRequest(versionId, newName, access, description);
         var (altered, error) = await TryAlterVersionAsync(
@@ -584,7 +637,7 @@ public static class VersionManagementServerEndpoints
         [FromServices] IResourceValidator resourceValidator,
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
-        => AcknowledgeReadSessionAsync(serviceId, versionGuid, context, resourceValidator, versionManager, cancellationToken);
+        => HandleReadSessionAsync(serviceId, versionGuid, context, resourceValidator, versionManager, VersionSessionAction.Start, cancellationToken);
 
     private static Task<IResult> HandleStopReading(
         string serviceId,
@@ -593,7 +646,7 @@ public static class VersionManagementServerEndpoints
         [FromServices] IResourceValidator resourceValidator,
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
-        => AcknowledgeReadSessionAsync(serviceId, versionGuid, context, resourceValidator, versionManager, cancellationToken);
+        => HandleReadSessionAsync(serviceId, versionGuid, context, resourceValidator, versionManager, VersionSessionAction.Stop, cancellationToken);
 
     private static Task<IResult> HandleStartEditing(
         string serviceId,
@@ -601,7 +654,7 @@ public static class VersionManagementServerEndpoints
         HttpContext context,
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
-        => AcknowledgeSessionAsync(serviceId, versionGuid, context, versionManager, requireWritable: true, cancellationToken);
+        => HandleEditSessionAsync(serviceId, versionGuid, context, versionManager, VersionSessionAction.Start, cancellationToken);
 
     private static Task<IResult> HandleStopEditing(
         string serviceId,
@@ -609,7 +662,7 @@ public static class VersionManagementServerEndpoints
         HttpContext context,
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
-        => AcknowledgeSessionAsync(serviceId, versionGuid, context, versionManager, requireWritable: false, cancellationToken);
+        => HandleEditSessionAsync(serviceId, versionGuid, context, versionManager, VersionSessionAction.Stop, cancellationToken);
 
     private static async Task<IResult> HandleReconcile(
         string serviceId,
@@ -643,6 +696,13 @@ public static class VersionManagementServerEndpoints
             return detectionError;
         }
 
+        var editSessionBlock = await EnsureNoBlockingEditSessionAsync(
+            versionId, versionManager, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
+        if (editSessionBlock is not null)
+        {
+            return editSessionBlock;
+        }
+
         // Async fast path: start a durable, pollable job under the version lock and return 202 with a
         // job handle. The synchronous path stays the default for small/fast versions.
         if (ParseAsyncRequested(values!))
@@ -666,12 +726,17 @@ public static class VersionManagementServerEndpoints
             var posted = false;
             var appliedChanges = 0;
             long serverGeneration = 0;
+            var canPost = result.CanPost;
             if (withPost && result.CanPost && !hasConflicts)
             {
                 var post = await versionManager.PostAsync(versionId, cancellationToken).ConfigureAwait(false);
                 posted = post.Posted;
                 appliedChanges = post.AppliedChanges;
                 serverGeneration = post.ServerGeneration;
+                if (post.BlockedByConflicts || !post.Posted)
+                {
+                    canPost = false;
+                }
             }
 
             var visibleConflicts = result.Conflicts.IsDefaultOrEmpty
@@ -682,7 +747,7 @@ public static class VersionManagementServerEndpoints
             var response = new ReconcileResponse
             {
                 HasConflicts = hasConflicts,
-                CanPost = result.CanPost,
+                CanPost = canPost,
                 AutoResolvedCount = result.AutoResolvedCount,
                 Posted = posted,
                 AppliedChanges = appliedChanges,
@@ -749,7 +814,7 @@ public static class VersionManagementServerEndpoints
         // with authorization to view raw conflict diffs for Protected versions — BH6-001 corrects
         // the conditional so Protected versions are now gated on CanManageVersion, matching the
         // sibling HandleResolveConflicts which checks unconditionally via AuthorizeReadAndResolveVersionAsync.
-        if (await FindVisibleVersionAsync(versionManager, versionId, context)
+        if (await FindVisibleVersionAsync(versionManager, versionId, context, serviceId)
                 .ConfigureAwait(false) is not { } conflictVersion)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
@@ -853,6 +918,13 @@ public static class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateForbidden(context, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
         }
 
+        var editSessionBlock = await EnsureNoBlockingEditSessionAsync(
+            versionId, versionManager, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
+        if (editSessionBlock is not null)
+        {
+            return editSessionBlock;
+        }
+
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {
@@ -939,10 +1011,17 @@ public static class VersionManagementServerEndpoints
         // service's reconcile/post jobs by GUID, and jobs of a version the caller may not see.
         if (!string.Equals(job.Service, serviceId, StringComparison.OrdinalIgnoreCase) ||
             job.VersionId != versionId ||
-            await FindVisibleVersionAsync(versionManager, versionId, context)
-                .ConfigureAwait(false) is null)
+            await FindVisibleVersionAsync(versionManager, versionId, context, serviceId)
+                .ConfigureAwait(false) is not { } jobVersion)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version job '{jobId}' was not found.");
+        }
+
+        if (jobVersion.Access is VersionAccess.Private or VersionAccess.Protected &&
+            !VersionAccessPolicy.CanManageVersion(jobVersion, context.User?.Identity?.Name,
+                ServiceDataEditorAuthorization.IsAdminPrincipal(context)))
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
 
         return Results.Json(ToJobResponse(context, serviceId, versionGuid, job),
@@ -955,11 +1034,14 @@ public static class VersionManagementServerEndpoints
     private static async Task<GdbVersion?> FindVisibleVersionAsync(
         IVersionManager versionManager,
         Guid versionId,
-        HttpContext context)
+        HttpContext context,
+        string? serviceId = null)
     {
         var versions = await versionManager.ListAsync(context.RequestAborted).ConfigureAwait(false);
         var version = versions.FirstOrDefault(v => v.VersionId == versionId);
+        var inService = serviceId is null || IsVersionInService(version, serviceId);
         var visible = version.VersionId == versionId &&
+            inService &&
             VersionAccessPolicy.IsVersionVisible(version, context.User?.Identity?.Name,
                 ServiceDataEditorAuthorization.IsAdminPrincipal(context));
         return visible ? version : null;
@@ -967,51 +1049,60 @@ public static class VersionManagementServerEndpoints
 
     // ---- Shared adapter plumbing ---------------------------------------------------------------
 
-    private static async Task<IResult> AcknowledgeSessionAsync(
+    private enum VersionSessionAction
+    {
+        Start = 0,
+        Stop = 1,
+    }
+
+    private static async Task<IResult> HandleEditSessionAsync(
         string serviceId,
         string versionGuid,
         HttpContext context,
         IVersionManager versionManager,
-        bool requireWritable,
+        VersionSessionAction action,
         CancellationToken cancellationToken)
     {
-        var (gate, _, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, values) = await AuthorizeAndReadAsync(serviceId, context, versionManager, cancellationToken)
+            .ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
         }
 
-        var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
-        var version = versions.FirstOrDefault(v => v.VersionId == versionId);
-        if (version.VersionId != versionId)
+        if (!Guid.TryParse(versionGuid, out var versionId))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "versionGuid is not a valid GUID.");
+        }
+
+        if (await FindVisibleVersionAsync(versionManager, versionId, context, serviceId)
+                .ConfigureAwait(false) is not { } version)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
         }
 
-        // Opening an edit session against a version that is mid-reconcile/post would be a false
-        // acknowledgement: the version is held under the version lock for the duration of that job, so no
-        // edit can land. Refuse with a 409 in-progress, matching reconcile/post lock contention.
-        if (requireWritable && version.State is VersionState.Reconciling or VersionState.Posting)
+        var canEdit = VersionAccessPolicy.IsOpenToEveryEditor(version)
+            || VersionAccessPolicy.CanManageVersion(version, context.User?.Identity?.Name,
+                ServiceDataEditorAuthorization.IsAdminPrincipal(context));
+        if (!canEdit)
         {
-            return StandardErrorHelpers.CreateConflict(
-                context,
-                $"Version '{version.VersionName}' is {StatusToString(version.State)} and cannot be edited.",
-                ["A reconcile or post is in progress for this version. Open an edit session once it completes."]);
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
 
-        // The version's durable branch generation is the read/edit moment: a stable cursor the client
-        // can echo to pin a consistent snapshot, rather than a throwaway wall-clock value.
-        return Moment(version.BranchGeneration);
+        var call = new SessionCall(context, versionManager, values, cancellationToken);
+        return action == VersionSessionAction.Start
+            ? await StartDurableSessionAsync(versionId, VersionSessionMode.Edit, call).ConfigureAwait(false)
+            : await StopDurableSessionAsync(versionId, VersionSessionMode.Edit, call).ConfigureAwait(false);
     }
 
     // A read session follows the read rule rather than the lifecycle rule, and a version the caller cannot see is 404 so its existence is not leaked.
-    private static async Task<IResult> AcknowledgeReadSessionAsync(
+    private static async Task<IResult> HandleReadSessionAsync(
         string serviceId,
         string versionGuid,
         HttpContext context,
         IResourceValidator resourceValidator,
         IVersionManager versionManager,
+        VersionSessionAction action,
         CancellationToken cancellationToken)
     {
         var problem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
@@ -1046,14 +1137,18 @@ public static class VersionManagementServerEndpoints
             return Moment(true);
         }
 
-        if (await FindVisibleVersionAsync(versionManager, versionId, context)
-                .ConfigureAwait(false) is not { } version)
+        if (await FindVisibleVersionAsync(versionManager, versionId, context, serviceId)
+                .ConfigureAwait(false) is null)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
         }
 
-        // The version's durable branch generation is the read moment, as for an edit session.
-        return Moment(version.BranchGeneration);
+        var (values, _) = await GeoServicesRequestValueHelpers.TryReadRequestValuesAsync(context.Request, cancellationToken)
+            .ConfigureAwait(false);
+        var call = new SessionCall(context, versionManager, values, cancellationToken);
+        return action == VersionSessionAction.Start
+            ? await StartDurableSessionAsync(versionId, VersionSessionMode.Read, call).ConfigureAwait(false)
+            : await StopDurableSessionAsync(versionId, VersionSessionMode.Read, call).ConfigureAwait(false);
     }
 
     // Version GUIDs on the GeoServices wire are registry-format: braced and upper case. Native
@@ -1338,7 +1433,7 @@ public static class VersionManagementServerEndpoints
         {
             if (JsonNode.Parse(json) is not JsonObject obj)
             {
-                return json;
+                return null;
             }
 
             var toRemove = obj
@@ -1359,7 +1454,7 @@ public static class VersionManagementServerEndpoints
         }
         catch (JsonException)
         {
-            return json;
+            return null;
         }
     }
 
@@ -1432,7 +1527,7 @@ public static class VersionManagementServerEndpoints
         // regardless of the version's access level. Load the version and enforce ownership here
         // so every lifecycle handler gets the check for free via this shared entry point.
         var ownershipGate = await RequireVersionOwnerOrAdminAsync(
-            context, versionManager, versionId, versionGuid).ConfigureAwait(false);
+            context, versionManager, versionId, versionGuid, serviceId).ConfigureAwait(false);
         if (ownershipGate is not null)
         {
             return (ownershipGate, null, Guid.Empty);
@@ -1445,11 +1540,12 @@ public static class VersionManagementServerEndpoints
         HttpContext context,
         IVersionManager versionManager,
         Guid versionId,
-        string versionGuidString)
+        string versionGuidString,
+        string? serviceId = null)
     {
         // A private version the caller cannot see answers exactly like an unknown GUID, so a
         // refusal never confirms that someone else's private version exists.
-        if (await FindVisibleVersionAsync(versionManager, versionId, context)
+        if (await FindVisibleVersionAsync(versionManager, versionId, context, serviceId)
                 .ConfigureAwait(false) is not { } version)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuidString}' was not found.");
@@ -1463,20 +1559,6 @@ public static class VersionManagementServerEndpoints
 
         return null;
     }
-
-    private static string ResolveOwner(HttpContext context)
-    {
-        var name = context.User?.Identity?.Name;
-        return string.IsNullOrWhiteSpace(name) ? "admin" : name;
-    }
-
-    private static VersionAccess ParseAccess(string? raw) => raw?.Trim().ToLowerInvariant() switch
-    {
-        "public" => VersionAccess.Public,
-        "protected" => VersionAccess.Protected,
-        "private" => VersionAccess.Private,
-        _ => VersionAccess.Private,
-    };
 
     private static string AccessToString(VersionAccess access) => access switch
     {
