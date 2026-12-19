@@ -23,22 +23,21 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
         IFeatureWriter featureWriter,
         IChangeTracker changeTracker,
         ITemporalCorrectiveJobSink jobSink)
-        : this(historyStore, featureWriter, changeTracker, jobSink, scopeFactory: null)
-    {
-    }
-
-    public TemporalRollbackRunner(
-        ITemporalHistoryStore historyStore,
-        IFeatureWriter featureWriter,
-        IChangeTracker changeTracker,
-        ITemporalCorrectiveJobSink jobSink,
-        IServiceScopeFactory? scopeFactory)
     {
         _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
         _featureWriter = featureWriter ?? throw new ArgumentNullException(nameof(featureWriter));
         _changeTracker = changeTracker ?? throw new ArgumentNullException(nameof(changeTracker));
         _jobSink = jobSink ?? throw new ArgumentNullException(nameof(jobSink));
-        _scopeFactory = scopeFactory;
+    }
+
+    public TemporalRollbackRunner(TemporalRollbackDependencies dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _historyStore = dependencies.HistoryStore ?? throw new ArgumentException("HistoryStore is required.", nameof(dependencies));
+        _featureWriter = dependencies.FeatureWriter ?? throw new ArgumentException("FeatureWriter is required.", nameof(dependencies));
+        _changeTracker = dependencies.ChangeTracker ?? throw new ArgumentException("ChangeTracker is required.", nameof(dependencies));
+        _jobSink = dependencies.JobSink ?? throw new ArgumentException("JobSink is required.", nameof(dependencies));
+        _scopeFactory = dependencies.ScopeFactory;
     }
 
     public async Task<TemporalRollbackJobHandle> SubmitRollbackAsync(

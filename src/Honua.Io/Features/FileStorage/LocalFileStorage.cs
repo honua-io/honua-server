@@ -517,25 +517,14 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 
     private static string? NormalizeListPrefix(string? folder)
     {
-        if (string.IsNullOrWhiteSpace(folder))
+        var prefix = CloudStoragePath.BuildPrefix(folder, prefix: null);
+        if (prefix is null)
         {
             return null;
         }
 
-        var trimmed = folder.Trim();
-        if (trimmed.StartsWith('/') || trimmed.StartsWith('\\'))
-        {
-            throw new ArgumentException("Folder must be a relative path.", nameof(folder));
-        }
-
-        var normalized = trimmed.Replace('\\', '/').Trim('/');
-        if (normalized.Length == 0)
-        {
-            return null;
-        }
-
-        ValidateFolderPath(normalized);
-        return normalized + "/";
+        ValidateReservedFolder(prefix);
+        return prefix;
     }
 
     private static bool MatchesFolderPrefix(string storagePath, string prefix)
@@ -834,6 +823,13 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             throw new ArgumentException("Folder must not contain relative traversal segments.", nameof(folder));
         }
 
+        ValidateReservedFolder(folder);
+    }
+
+    private static void ValidateReservedFolder(string folder)
+    {
+        var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        var segments = folder.Split(separators, StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length > 0 && string.Equals(segments[0], ".metadata", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException("Folder must not target the reserved '.metadata' directory.", nameof(folder));

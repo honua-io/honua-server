@@ -31,12 +31,14 @@ public sealed class TemporalRollbackRunnerTests
         var services = new ServiceCollection();
         services.AddScoped<IFeatureWriter>(_ => backgroundWriter);
         await using var rootProvider = services.BuildServiceProvider();
-        var runner = new TemporalRollbackRunner(
-            historyStore,
-            requestWriter,
-            changeTracker,
-            jobSink,
-            rootProvider.GetRequiredService<IServiceScopeFactory>());
+        var runner = new TemporalRollbackRunner(new TemporalRollbackDependencies
+        {
+            HistoryStore = historyStore,
+            FeatureWriter = requestWriter,
+            ChangeTracker = changeTracker,
+            JobSink = jobSink,
+            ScopeFactory = rootProvider.GetRequiredService<IServiceScopeFactory>()
+        });
         var target = new ResolvedTemporalCheckpoint(TemporalCheckpoint.ForGeneration(5L), 5L);
 
         await runner.SubmitRollbackAsync("svc", 0, 7, target, "rollback");
