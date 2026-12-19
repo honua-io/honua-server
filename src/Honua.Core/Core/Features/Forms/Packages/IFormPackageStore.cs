@@ -94,23 +94,17 @@ public interface IFormPackageStore
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>
-/// Parameters for ETag-fenced publication of a validated draft form package version.
-/// </summary>
+// ETag-fenced publication parameters for a validated draft form package version.
 public sealed record FormPackagePublishRequest
 {
-    /// <summary>Form package identifier.</summary>
     public required string FormId { get; init; }
 
-    /// <summary>Package version number being published.</summary>
     public required int Version { get; init; }
 
-    /// <summary>Validation outcome produced for the draft revision identified by <see cref="ExpectedETag"/>.</summary>
     public required FormPackageValidationResult Validation { get; init; }
 
-    /// <summary>Actor performing the publication.</summary>
     public required string Actor { get; init; }
 
-    /// <summary>ETag observed when the draft was read and validated.</summary>
+    // ETag observed when the draft was read and validated.
     public required string ExpectedETag { get; init; }
 }

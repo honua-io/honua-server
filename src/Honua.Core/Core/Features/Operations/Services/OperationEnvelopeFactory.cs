@@ -255,6 +255,7 @@ public sealed class OperationEnvelopeFactory(
         {
             return await TouchBoundRetryAsync(existing, context, cancellationToken).ConfigureAwait(false);
         }
+
         if (existing is null || string.IsNullOrWhiteSpace(existing.AuditId) ||
             !string.Equals(existing.TenantId, context.TenantId, StringComparison.Ordinal))
         {
@@ -266,7 +267,20 @@ public sealed class OperationEnvelopeFactory(
             return rootConflict;
         }
 
-        var retryAuditId = await auditLog.RecordAsync(new AuditEvent
+        var retryAuditId = await RecordUnboundRetryAuditAsync(existing, context, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(retryAuditId))
+        {
+            return Failure(existing, "The idempotent retry touch could not be durably audited.");
+        }
+
+        return await PersistUnboundRetryTouchAsync(existing, retryAuditId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<string?> RecordUnboundRetryAuditAsync(
+        OperationHandle existing,
+        OperationPolicyContext context,
+        CancellationToken cancellationToken)
+        => auditLog.RecordAsync(new AuditEvent
         {
             Timestamp = clock.GetUtcNow(),
             EventType = AuditEventType.AdminAction,
@@ -279,12 +293,13 @@ public sealed class OperationEnvelopeFactory(
             Outcome = AuditOutcome.Success,
             CorrelationId = existing.CorrelationId,
             Details = $"operationId={existing.OperationId};idempotencyKey={context.IdempotencyKey}",
-        }, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(retryAuditId))
-        {
-            return Failure(existing, "The idempotent retry touch could not be durably audited.");
-        }
+        }, cancellationToken);
 
+    private async Task<OperationHandle> PersistUnboundRetryTouchAsync(
+        OperationHandle existing,
+        string retryAuditId,
+        CancellationToken cancellationToken)
+    {
         var touched = existing with
         {
             Status = existing.Status == OperationHandleStatus.Cancelled ||
@@ -295,8 +310,7 @@ public sealed class OperationEnvelopeFactory(
             Reason = existing.Status == OperationHandleStatus.Cancelled ? null : existing.Reason,
             EvidenceRefs = [.. existing.EvidenceRefs, $"retry-audit:{retryAuditId}"],
         };
-        var updated = await instanceStore.TrySetAsync(touched, existing.Version, cancellationToken).ConfigureAwait(false);
-        if (updated)
+        if (await instanceStore.TrySetAsync(touched, existing.Version, cancellationToken).ConfigureAwait(false))
         {
             return touched;
         }

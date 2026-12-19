@@ -44,132 +44,190 @@ internal sealed partial class NetworkTopologyRebuildJobExecutor : IJobExecutor
         }
 
         using var scope = _scopeFactory.CreateScope();
-        var rebuildStore = scope.ServiceProvider.GetRequiredService<INetworkTopologyRebuildStore>();
-        var shadowBuilder = scope.ServiceProvider.GetRequiredService<NetworkTopologyShadowTopologyBuilder>();
-
-        var ownerId = job.ClaimedBy ?? job.OperationId;
-        var leased = await rebuildStore.TryAcquireOrTakeoverLeaseAsync(
-                request.DatasetId, request.Generation, request.Attempt, ownerId, LeaseDuration, cancellationToken)
-            .ConfigureAwait(false);
+        var run = new RebuildRunContext
+        {
+            Job = job,
+            Context = context,
+            Request = request,
+            RebuildStore = scope.ServiceProvider.GetRequiredService<INetworkTopologyRebuildStore>(),
+            ShadowBuilder = scope.ServiceProvider.GetRequiredService<NetworkTopologyShadowTopologyBuilder>(),
+        };
+        var leased = await TryAcquireLeaseAsync(run, cancellationToken).ConfigureAwait(false);
         if (leased is null)
         {
-            Log.LeaseHeldByAnotherOwner(_logger, job.OperationId, request.DatasetId, request.Generation, request.Attempt);
             return JobExecutionResult.Failed("routing.topology.rebuild_lease_held");
         }
 
-        var token = leased.FencingToken;
+        run.FencingToken = leased.FencingToken;
+        return await ExecuteLeasedRebuildAsync(run, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<NetworkTopologyRebuildAttempt?> TryAcquireLeaseAsync(
+        RebuildRunContext run,
+        CancellationToken cancellationToken)
+    {
+        var ownerId = run.Job.ClaimedBy ?? run.Job.OperationId;
+        var leased = await run.RebuildStore.TryAcquireOrTakeoverLeaseAsync(
+                run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, ownerId, LeaseDuration, cancellationToken)
+            .ConfigureAwait(false);
+        if (leased is null)
+        {
+            Log.LeaseHeldByAnotherOwner(_logger, run.Job.OperationId, run.Request.DatasetId, run.Request.Generation, run.Request.Attempt);
+        }
+
+        return leased;
+    }
+
+    private async Task<JobExecutionResult> ExecuteLeasedRebuildAsync(RebuildRunContext run, CancellationToken cancellationToken)
+    {
         using var buildCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(buildCts.Token);
-        var heartbeatTask = RunLeaseHeartbeatAsync(
-            new LeaseHeartbeatContext { Request = request, FencingToken = token, BuildCts = buildCts },
-            heartbeatStop.Token);
-
+        var heartbeat = new HeartbeatShutdown(
+            heartbeatStop,
+            RunLeaseHeartbeatAsync(
+                new LeaseHeartbeatContext { Request = run.Request, FencingToken = run.FencingToken, BuildCts = buildCts },
+                heartbeatStop.Token));
         try
         {
-            var buildToken = buildCts.Token;
-            await context.ReportProgressAsync(5, "snapshot", buildToken).ConfigureAwait(false);
-            await rebuildStore.TryWriteCheckpointAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    NetworkTopologyRebuildStage.Snapshot, NetworkTopologyRebuildCheckpointStatus.Completed,
-                    detail: null, buildToken)
+            var (result, built) = await RunBuildAndValidationAsync(run, buildCts.Token).ConfigureAwait(false);
+            return result ?? await FinalizeRebuildAsync(run, new FinalizeRequest(built!, heartbeat, buildCts.Token), cancellationToken)
                 .ConfigureAwait(false);
-
-            buildToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(25, "build", buildToken).ConfigureAwait(false);
-            var built = await shadowBuilder.BuildAsync(request.DatasetId, request.Generation, request.Attempt, request.Srid, buildToken)
-                .ConfigureAwait(false);
-            await rebuildStore.TryWriteCheckpointAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    NetworkTopologyRebuildStage.Build, NetworkTopologyRebuildCheckpointStatus.Completed,
-                    detail: $"edges={built.EdgeCount} vertices={built.VertexCount}", buildToken)
-                .ConfigureAwait(false);
-
-            buildToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(60, "analyze", buildToken).ConfigureAwait(false);
-            await rebuildStore.TryWriteCheckpointAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    NetworkTopologyRebuildStage.Analyze, NetworkTopologyRebuildCheckpointStatus.Completed,
-                    detail: $"self_loops={built.SelfLoopCount}", buildToken)
-                .ConfigureAwait(false);
-
-            buildToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(80, "validate", buildToken).ConfigureAwait(false);
-            if (built.EdgeCount == 0 || built.VertexCount == 0)
-            {
-                await rebuildStore.TryWriteCheckpointAsync(
-                        request.DatasetId, request.Generation, request.Attempt, token,
-                        NetworkTopologyRebuildStage.Validate, NetworkTopologyRebuildCheckpointStatus.Failed,
-                        detail: "empty graph", buildToken)
-                    .ConfigureAwait(false);
-                await rebuildStore.TryFailAsync(
-                        request.DatasetId, request.Generation, request.Attempt, token,
-                        "routing.topology.rebuild_empty_graph", CancellationToken.None)
-                    .ConfigureAwait(false);
-                return JobExecutionResult.Failed("Rebuild produced an empty shadow topology.");
-            }
-
-            await rebuildStore.TryWriteCheckpointAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    NetworkTopologyRebuildStage.Validate, NetworkTopologyRebuildCheckpointStatus.Completed,
-                    detail: null, buildToken)
-                .ConfigureAwait(false);
-
-            var digest = NetworkTopologyShadowTopologyBuilder.ComputeEvidenceDigest(
-                request.DatasetId, request.Generation, request.ExpectedSourceRevision, built.EdgeCount, built.VertexCount);
-
-            buildToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(95, "cleanup", buildToken).ConfigureAwait(false);
-            await rebuildStore.CleanupOrphanShadowArtifactsAsync(
-                    request.DatasetId, request.Generation, keepAttempt: request.Attempt, buildToken)
-                .ConfigureAwait(false);
-            await rebuildStore.TryWriteCheckpointAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    NetworkTopologyRebuildStage.Cleanup, NetworkTopologyRebuildCheckpointStatus.Completed,
-                    detail: null, buildToken)
-                .ConfigureAwait(false);
-
-            var completed = await rebuildStore.TryCompleteAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    built.EdgeTable, built.VertexTable, digest, buildToken)
-                .ConfigureAwait(false);
-            if (!completed)
-            {
-                Log.FencingLost(_logger, job.OperationId, request.DatasetId, request.Generation, request.Attempt);
-                return JobExecutionResult.Failed("routing.topology.rebuild_fencing_lost");
-            }
-
-            await context.ReportProgressAsync(100, "ready", buildToken).ConfigureAwait(false);
-            Log.RebuildCompleted(_logger, job.OperationId, request.DatasetId, request.Generation, built.EdgeCount, built.VertexCount);
-            return JobExecutionResult.Succeeded();
         }
-        catch (OperationCanceledException) when (buildCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (buildCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !run.Completed)
         {
-            Log.FencingLost(_logger, job.OperationId, request.DatasetId, request.Generation, request.Attempt);
+            Log.FencingLost(_logger, run.Job.OperationId, run.Request.DatasetId, run.Request.Generation, run.Request.Attempt);
             return JobExecutionResult.Failed("routing.topology.rebuild_fencing_lost");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !run.Completed)
         {
-            await rebuildStore.TryFailAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    "routing.topology.rebuild_cancelled", CancellationToken.None)
-                .ConfigureAwait(false);
+            await TryFailRebuildAsync(run, "routing.topology.rebuild_cancelled").ConfigureAwait(false);
             return JobExecutionResult.Failed("Rebuild cancelled.");
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !run.Completed)
         {
-            Log.RebuildFailed(_logger, job.OperationId, request.DatasetId, request.Generation, ex);
-            await rebuildStore.TryFailAsync(
-                    request.DatasetId, request.Generation, request.Attempt, token,
-                    "routing.topology.rebuild_failed", CancellationToken.None)
-                .ConfigureAwait(false);
+            Log.RebuildFailed(_logger, run.Job.OperationId, run.Request.DatasetId, run.Request.Generation, ex);
+            await TryFailRebuildAsync(run, "routing.topology.rebuild_failed").ConfigureAwait(false);
             return JobExecutionResult.Failed("Rebuild failed.");
         }
         finally
         {
-            await heartbeatStop.CancelAsync().ConfigureAwait(false);
-            await heartbeatTask.ConfigureAwait(false);
+            await StopHeartbeatAsync(heartbeat.Stop, heartbeat.Task).ConfigureAwait(false);
         }
     }
+
+    private async Task<(JobExecutionResult? Failure, ShadowTopologyBuildResult? Built)> RunBuildAndValidationAsync(
+        RebuildRunContext run, CancellationToken buildToken)
+    {
+        await run.Context.ReportProgressAsync(5, "snapshot", buildToken).ConfigureAwait(false);
+        await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Snapshot, NetworkTopologyRebuildCheckpointStatus.Completed, null), buildToken)
+            .ConfigureAwait(false);
+
+        buildToken.ThrowIfCancellationRequested();
+        await run.Context.ReportProgressAsync(25, "build", buildToken).ConfigureAwait(false);
+        var built = await run.ShadowBuilder.BuildAsync(run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, run.Request.Srid, buildToken)
+            .ConfigureAwait(false);
+        await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Build, NetworkTopologyRebuildCheckpointStatus.Completed, $"edges={built.EdgeCount} vertices={built.VertexCount}"), buildToken)
+            .ConfigureAwait(false);
+
+        buildToken.ThrowIfCancellationRequested();
+        await run.Context.ReportProgressAsync(60, "analyze", buildToken).ConfigureAwait(false);
+        await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Analyze, NetworkTopologyRebuildCheckpointStatus.Completed, $"self_loops={built.SelfLoopCount}"), buildToken)
+            .ConfigureAwait(false);
+
+        buildToken.ThrowIfCancellationRequested();
+        await run.Context.ReportProgressAsync(80, "validate", buildToken).ConfigureAwait(false);
+        if (built.EdgeCount == 0 || built.VertexCount == 0)
+        {
+            await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Validate, NetworkTopologyRebuildCheckpointStatus.Failed, "empty graph"), buildToken)
+                .ConfigureAwait(false);
+            await TryFailRebuildAsync(run, "routing.topology.rebuild_empty_graph").ConfigureAwait(false);
+            return (JobExecutionResult.Failed("Rebuild produced an empty shadow topology."), null);
+        }
+
+        await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Validate, NetworkTopologyRebuildCheckpointStatus.Completed, null), buildToken)
+            .ConfigureAwait(false);
+        return (null, built);
+    }
+
+    private async Task<JobExecutionResult> FinalizeRebuildAsync(
+        RebuildRunContext run,
+        FinalizeRequest finalize,
+        CancellationToken cancellationToken)
+    {
+        var built = finalize.Built;
+        var buildToken = finalize.BuildToken;
+        var digest = NetworkTopologyShadowTopologyBuilder.ComputeEvidenceDigest(
+            run.Request.DatasetId, run.Request.Generation, run.Request.ExpectedSourceRevision, built.EdgeCount, built.VertexCount);
+        buildToken.ThrowIfCancellationRequested();
+        await run.Context.ReportProgressAsync(95, "cleanup", buildToken).ConfigureAwait(false);
+        await run.RebuildStore.CleanupOrphanShadowArtifactsAsync(
+                run.Request.DatasetId, run.Request.Generation, keepAttempt: run.Request.Attempt, buildToken)
+            .ConfigureAwait(false);
+        await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Cleanup, NetworkTopologyRebuildCheckpointStatus.Completed, null), buildToken)
+            .ConfigureAwait(false);
+
+        var completed = await run.RebuildStore.TryCompleteAsync(
+                run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, run.FencingToken,
+                built.EdgeTable, built.VertexTable, digest, buildToken)
+            .ConfigureAwait(false);
+        if (!completed)
+        {
+            Log.FencingLost(_logger, run.Job.OperationId, run.Request.DatasetId, run.Request.Generation, run.Request.Attempt);
+            return JobExecutionResult.Failed("routing.topology.rebuild_fencing_lost");
+        }
+
+        // Once TryCompleteAsync commits the state transitions to ready, so a concurrent
+        // heartbeat sees false; shut it down and report completion on the caller token.
+        run.Completed = true;
+        await StopHeartbeatAsync(finalize.Heartbeat.Stop, finalize.Heartbeat.Task).ConfigureAwait(false);
+        await run.Context.ReportProgressAsync(100, "ready", cancellationToken).ConfigureAwait(false);
+        Log.RebuildCompleted(_logger, run.Job.OperationId, run.Request.DatasetId, run.Request.Generation, built.EdgeCount, built.VertexCount);
+        return JobExecutionResult.Succeeded();
+    }
+
+    private static Task<bool> WriteCheckpointAsync(
+        RebuildRunContext run, CheckpointEntry checkpoint, CancellationToken cancellationToken)
+        => run.RebuildStore.TryWriteCheckpointAsync(
+            run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, run.FencingToken,
+            checkpoint.Stage, checkpoint.Status, checkpoint.Detail, cancellationToken);
+
+    private static Task<bool> TryFailRebuildAsync(RebuildRunContext run, string failureCode)
+        => run.RebuildStore.TryFailAsync(
+            run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, run.FencingToken,
+            failureCode, CancellationToken.None);
+
+    private static async Task StopHeartbeatAsync(CancellationTokenSource heartbeatStop, Task heartbeatTask)
+    {
+        if (!heartbeatStop.IsCancellationRequested)
+        {
+            await heartbeatStop.CancelAsync().ConfigureAwait(false);
+        }
+
+        await heartbeatTask.ConfigureAwait(false);
+    }
+
+    private sealed class RebuildRunContext
+    {
+        public required ExecutionJobRecord Job { get; init; }
+        public required IJobExecutionContext Context { get; init; }
+        public required NetworkTopologyRebuildJobRequest Request { get; init; }
+        public required INetworkTopologyRebuildStore RebuildStore { get; init; }
+        public required NetworkTopologyShadowTopologyBuilder ShadowBuilder { get; init; }
+        public long FencingToken { get; set; }
+        public bool Completed { get; set; }
+    }
+
+    private readonly record struct FinalizeRequest(
+        ShadowTopologyBuildResult Built,
+        HeartbeatShutdown Heartbeat,
+        CancellationToken BuildToken);
+
+    private readonly record struct CheckpointEntry(
+        NetworkTopologyRebuildStage Stage,
+        NetworkTopologyRebuildCheckpointStatus Status,
+        string? Detail);
+
+    private readonly record struct HeartbeatShutdown(CancellationTokenSource Stop, Task Task);
 
     private sealed record LeaseHeartbeatContext
     {

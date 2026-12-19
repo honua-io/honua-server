@@ -11,6 +11,7 @@ using Honua.Server.Features.Forms;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.Forms;
@@ -21,15 +22,18 @@ public sealed class FormPackagePublishConcurrencyTests
     [Fact]
     public async Task PublishAsync_DraftMutatedAfterValidation_ReturnsConflictWithoutSuccessAudit()
     {
-        var store = new RacingFormPackageStore();
-        var validator = CreateValidator();
-        var audit = new RecordingAuditLog();
+        string? receivedETag = null;
+        var store = CreateRacingStore(etag => receivedETag = etag);
+        var auditEvents = new List<AuditEvent>();
+        var audit = Substitute.For<IAuditLog>();
+        audit.RecordAsync(Arg.Any<AuditEvent>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                auditEvents.Add(call.ArgAt<AuditEvent>(0));
+                return "1";
+            });
         var service = new FormPackageLifecycleService(
-            store,
-            validator,
-            audit,
-            NullLogger<FormPackageLifecycleService>.Instance);
-
+            store, CreateValidator(), audit, NullLogger<FormPackageLifecycleService>.Instance);
         var httpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "editor")], "test")),
@@ -40,8 +44,40 @@ public sealed class FormPackagePublishConcurrencyTests
         var statusCodeResult = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
 
         Assert.Equal(StatusCodes.Status409Conflict, statusCodeResult.StatusCode);
-        Assert.Equal("etag-validated", store.ReceivedExpectedETag);
-        Assert.DoesNotContain(audit.Events, e => e.Action == "forms.package.publish" && e.Outcome == AuditOutcome.Success);
+        Assert.Equal("etag-validated", receivedETag);
+        Assert.DoesNotContain(auditEvents, e => e.Action == "forms.package.publish" && e.Outcome == AuditOutcome.Success);
+    }
+
+    private static IFormPackageStore CreateRacingStore(Action<string> onPublish)
+    {
+        var store = Substitute.For<IFormPackageStore>();
+        store.GetVersionAsync("inspection", 1, Arg.Any<CancellationToken>())
+            .Returns(new FormPackageVersion
+            {
+                FormId = "inspection",
+                Version = 1,
+                Status = FormPackageStatus.Draft,
+                ETag = "etag-validated",
+                ContentHash = "hash-validated",
+                Package = new FormPackageDocument
+                {
+                    SchemaVersion = "honua.form-package.v1",
+                    Title = "Inspection",
+                    Target = new FormTargetDefinition { ServiceId = "test", LayerId = 0 },
+                    Sections = [new FormSectionDefinition { SectionId = "main", Label = "Main", FieldIds = ["name"] }],
+                    Fields = [new FormFieldDefinition { FieldId = "name", Label = "Name", Type = "text", TargetField = "name", Required = true, SectionId = "main" }],
+                    SubmitPolicy = new FormSubmitPolicy { AllowedOperations = [FormSubmissionOperations.Create] },
+                },
+                CreatedAt = DateTimeOffset.UtcNow,
+                CreatedBy = "editor",
+            });
+        store.PublishAsync(Arg.Any<FormPackagePublishRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                onPublish(call.ArgAt<FormPackagePublishRequest>(0).ExpectedETag);
+                return (FormPackageVersion?)null;
+            });
+        return store;
     }
 
     private static FormPackageValidator CreateValidator()
@@ -49,10 +85,7 @@ public sealed class FormPackagePublishConcurrencyTests
         var service = new MetadataV2Service
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "service-test", Name = "test", Title = "Test service" },
-            Options = new Dictionary<string, JsonElement>
-            {
-                ["capabilities"] = JsonSerializer.SerializeToElement(new[] { "Query", "Create" }),
-            },
+            Options = new Dictionary<string, JsonElement> { ["capabilities"] = JsonSerializer.SerializeToElement(new[] { "Query", "Create" }) },
         };
         var publication = new MetadataV2Layer
         {
@@ -78,73 +111,9 @@ public sealed class FormPackagePublishConcurrencyTests
                 new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Nullable = true },
             ],
         };
-        return new FormPackageValidator(
-            new StaticTargetMetadataResolver(new FormTargetMetadataResolution(service, publication, resource, 0)),
-            Options.Create(new LimitsOptions()));
-    }
-
-    private sealed class StaticTargetMetadataResolver(FormTargetMetadataResolution resolution) : IFormTargetMetadataResolver
-    {
-        public Task<FormTargetMetadataResolution> ResolveAsync(FormTargetDefinition? target, CancellationToken cancellationToken = default)
-            => Task.FromResult(resolution);
-    }
-
-    private sealed class RecordingAuditLog : IAuditLog
-    {
-        public List<AuditEvent> Events { get; } = [];
-
-        public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
-        {
-            Events.Add(auditEvent);
-            return Task.FromResult<string?>("1");
-        }
-    }
-
-    private sealed class RacingFormPackageStore : IFormPackageStore
-    {
-        public string? ReceivedExpectedETag { get; private set; }
-
-        public Task<FormPackageVersion?> GetVersionAsync(string formId, int version, CancellationToken cancellationToken = default)
-            => Task.FromResult<FormPackageVersion?>(new FormPackageVersion
-            {
-                FormId = formId,
-                Version = version,
-                Status = FormPackageStatus.Draft,
-                ETag = "etag-validated",
-                ContentHash = "hash-validated",
-                Package = new FormPackageDocument
-                {
-                    SchemaVersion = "honua.form-package.v1",
-                    Title = "Inspection",
-                    Target = new FormTargetDefinition { ServiceId = "test", LayerId = 0 },
-                    Sections = [new FormSectionDefinition { SectionId = "main", Label = "Main", FieldIds = ["name"] }],
-                    Fields = [new FormFieldDefinition { FieldId = "name", Label = "Name", Type = "text", TargetField = "name", Required = true, SectionId = "main" }],
-                    SubmitPolicy = new FormSubmitPolicy { AllowedOperations = [FormSubmissionOperations.Create] },
-                },
-                CreatedAt = DateTimeOffset.UtcNow,
-                CreatedBy = "editor",
-            });
-
-        public Task<FormPackageVersion?> PublishAsync(FormPackagePublishRequest request, CancellationToken cancellationToken = default)
-        {
-            ReceivedExpectedETag = request.ExpectedETag;
-            return Task.FromResult<FormPackageVersion?>(null);
-        }
-
-        public Task<FormPackageVersion?> PublishAsync(string formId, int version, FormPackageValidationResult validation, string actor, CancellationToken cancellationToken = default)
-            => Task.FromResult<FormPackageVersion?>(null);
-
-        public Task<FormPackageSummary[]> ListPackagesAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormPackageVersion?> GetCurrentVersionAsync(string formId, string status, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormPackageVersion[]> ListVersionsAsync(string formId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormPackageVersion> SaveDraftAsync(FormPackageDocument package, string actor, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormPackageVersion?> UpdateDraftAsync(string formId, int version, FormPackageDocument package, string expectedETag, string actor, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormPackageVersion?> StoreValidationAsync(string formId, int version, FormPackageValidationResult validation, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormPackageVersion?> ReopenAsync(string formId, int publishedVersion, string actor, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<FormSubmissionRecord?> GetSubmissionByIdempotencyAsync(string formId, int formVersion, string actorHash, string idempotencyKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> CreateSubmissionAsync(Guid submissionId, string? idempotencyKey, string actorHash, string requestHash, FormPackageVersion packageVersion, FormSubmissionRequest request, string status, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task CompleteSubmissionAsync(Guid submissionId, FormSubmissionResponse response, string status, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task RecordAttachmentOutcomeAsync(Guid submissionId, FormSubmissionAttachmentDescriptor descriptor, FormSubmissionAttachmentOutcome outcome, FormPackageVersion packageVersion, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> DeleteSubmissionAsync(Guid submissionId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        var resolver = Substitute.For<IFormTargetMetadataResolver>();
+        resolver.ResolveAsync(Arg.Any<FormTargetDefinition?>(), Arg.Any<CancellationToken>())
+            .Returns(new FormTargetMetadataResolution(service, publication, resource, 0));
+        return new FormPackageValidator(resolver, Options.Create(new LimitsOptions()));
     }
 }

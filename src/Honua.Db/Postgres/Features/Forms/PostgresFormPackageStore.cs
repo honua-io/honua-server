@@ -262,13 +262,13 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
             : await GetVersionAsync(formId, version, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<FormPackageVersion?> PublishAsync(
+    public async Task<FormPackageVersion?> PublishAsync(
         string formId,
         int version,
         FormPackageValidationResult validation,
         string actor,
         CancellationToken cancellationToken = default)
-        => PublishCoreAsync(
+        => await PublishCoreAsync(
             new FormPackagePublishRequest
             {
                 FormId = formId,
@@ -277,7 +277,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
                 Actor = actor,
                 ExpectedETag = string.Empty,
             },
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
 
     public Task<FormPackageVersion?> PublishAsync(
         FormPackagePublishRequest request,
