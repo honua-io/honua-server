@@ -53,11 +53,6 @@ public class FeaturePropertyTests
             // Some attribute values might not be JSON serializable
             return feature.Attributes.Values.Any(v => v is not null and not (string or int or long or double or bool or DateTime or decimal));
         }
-        catch (NotSupportedException)
-        {
-            // Complex objects might not be supported
-            return true;
-        }
     }
 
     [Trait("Tier", "Fast")]
@@ -300,12 +295,13 @@ public class FeatureEdgeCaseTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Feature_RejectsInvalidCoordinates()
+    public void Feature_StoresRawWkbWithNonFiniteCoordinates()
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);
         var writer = new WKBWriter();
+        var reader = new WKBReader();
 
-        var invalidCoords = new[]
+        var nonFiniteCoords = new[]
         {
             new Coordinate(double.NaN, 0),
             new Coordinate(0, double.NaN),
@@ -313,24 +309,23 @@ public class FeatureEdgeCaseTests
             new Coordinate(0, double.NegativeInfinity)
         };
 
-        foreach (var coord in invalidCoords)
+        // Feature.Create stores raw WKB bytes without parsing or rejecting ordinates.
+        foreach (var coord in nonFiniteCoords)
         {
-            Action createFeature = () =>
-            {
-                var point = factory.CreatePoint(coord);
-                var wkb = writer.Write(point);
-                _ = Feature.Create(1, wkb, ImmutableDictionary<string, object?>.Empty);
-            };
+            var point = factory.CreatePoint(coord);
+            var wkb = writer.Write(point);
+            var feature = Feature.Create(1, wkb, ImmutableDictionary<string, object?>.Empty);
 
-            // May throw or create invalid geometry - both are acceptable
-            // The key is that the system handles it gracefully
-            try
+            feature.Geometry.Should().Equal(wkb);
+            var roundTripped = reader.Read(feature.Geometry!);
+            if (double.IsNaN(coord.X) || double.IsNaN(coord.Y))
             {
-                createFeature();
+                roundTripped.IsEmpty.Should().BeTrue();
             }
-            catch (ArgumentException)
+            else
             {
-                // Expected for invalid coordinates
+                BitConverter.DoubleToInt64Bits(roundTripped.Coordinate.X).Should().Be(BitConverter.DoubleToInt64Bits(coord.X));
+                BitConverter.DoubleToInt64Bits(roundTripped.Coordinate.Y).Should().Be(BitConverter.DoubleToInt64Bits(coord.Y));
             }
         }
     }

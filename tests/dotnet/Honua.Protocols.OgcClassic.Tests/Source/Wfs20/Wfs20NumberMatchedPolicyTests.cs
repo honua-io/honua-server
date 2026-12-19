@@ -53,15 +53,13 @@ public sealed class Wfs20NumberMatchedPolicyTests : IClassFixture<Wfs20NumberMat
         using var document = JsonDocument.Parse(content);
         document.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
         document.RootElement.TryGetProperty("numberMatched", out _).Should().BeFalse();
-        document.RootElement.GetProperty("numberReturned").GetInt32().Should().BeLessOrEqualTo(1);
+        document.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
 
         var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
-        if (features.Length > 0)
-        {
-            features[0].GetProperty("id").ValueKind.Should().BeOneOf(JsonValueKind.String, JsonValueKind.Number);
-            features[0].GetProperty("properties").TryGetProperty("id", out _).Should().BeFalse();
-            features[0].GetProperty("properties").TryGetProperty("objectid", out _).Should().BeFalse();
-        }
+        features.Should().HaveCount(1);
+        features[0].GetProperty("id").ValueKind.Should().BeOneOf(JsonValueKind.String, JsonValueKind.Number);
+        features[0].GetProperty("properties").TryGetProperty("id", out _).Should().BeFalse();
+        features[0].GetProperty("properties").TryGetProperty("objectid", out _).Should().BeFalse();
     }
 
     [IntegrationTest]

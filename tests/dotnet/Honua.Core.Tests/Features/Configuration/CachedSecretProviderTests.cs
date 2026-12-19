@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Caching;
 using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.Configuration;
 using Honua.Core.Features.Security.Abstractions;
@@ -163,27 +164,82 @@ public class CachedSecretProviderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task ClearCacheAsync_WithSpecificSecretRef_RemovesSpecificEntry()
+    public async Task ClearCacheAsync_WithSpecificSecretRef_RemovesOnlyTargetedEntry()
     {
-        // Arrange
-        const string secretRef = "env:TEST_SECRET";
+        var cache = CreateInMemoryCache();
+        var resolver = new Mock<IConnectionSecretResolver>();
+        resolver.SetupSequence(x => x.ResolveConnectionStringAsync("env:TARGET", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("target-v1")
+            .ReturnsAsync("target-v2");
+        resolver.Setup(x => x.ResolveConnectionStringAsync("env:OTHER", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("other-v1");
+        var provider = new CachedSecretProvider(resolver.Object, cache, NullLogger<CachedSecretProvider>.Instance);
 
-        // Act
-        await _provider.ClearCacheAsync(secretRef);
+        Assert.Equal("target-v1", await provider.GetSecretAsync("env:TARGET"));
+        Assert.Equal("other-v1", await provider.GetSecretAsync("env:OTHER"));
+        Assert.Equal("target-v1", await provider.GetSecretAsync("env:TARGET"));
 
-        // Assert
-        _mockCacheService.Verify(x => x.RemoveAsync("secret:env:TEST_SECRET", It.IsAny<CancellationToken>()), Times.Once);
+        await provider.ClearCacheAsync("env:TARGET");
+
+        Assert.Equal("target-v2", await provider.GetSecretAsync("env:TARGET"));
+        Assert.Equal("other-v1", await provider.GetSecretAsync("env:OTHER"));
+        resolver.Verify(x => x.ResolveConnectionStringAsync("env:OTHER", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task ClearCacheAsync_WithoutSecretRef_RemovesAllSecrets()
+    public async Task ClearCacheAsync_WithoutSecretRef_RemovesAllCachedSecrets()
     {
-        // Act
-        await _provider.ClearCacheAsync();
+        var cache = CreateInMemoryCache();
+        var resolver = new Mock<IConnectionSecretResolver>();
+        resolver.SetupSequence(x => x.ResolveConnectionStringAsync("env:FIRST", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("first-v1")
+            .ReturnsAsync("first-v2");
+        resolver.SetupSequence(x => x.ResolveConnectionStringAsync("env:SECOND", It.IsAny<CancellationToken>()))
+            .ReturnsAsync("second-v1")
+            .ReturnsAsync("second-v2");
+        var provider = new CachedSecretProvider(resolver.Object, cache, NullLogger<CachedSecretProvider>.Instance);
 
-        // Assert
-        _mockCacheService.Verify(x => x.RemoveByPatternAsync("secret:*", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal("first-v1", await provider.GetSecretAsync("env:FIRST"));
+        Assert.Equal("second-v1", await provider.GetSecretAsync("env:SECOND"));
+
+        await provider.ClearCacheAsync();
+
+        Assert.Equal("first-v2", await provider.GetSecretAsync("env:FIRST"));
+        Assert.Equal("second-v2", await provider.GetSecretAsync("env:SECOND"));
+    }
+
+    private static ICacheService CreateInMemoryCache()
+    {
+        var entries = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var cache = new Mock<ICacheService>();
+        cache.Setup(x => x.GetAsync<string>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, CancellationToken _) =>
+                entries.TryGetValue(key, out var value) ? value as string : null);
+        cache.Setup(x => x.SetAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Returns((string key, string value, TimeSpan _, CancellationToken _) =>
+            {
+                entries[key] = value;
+                return Task.CompletedTask;
+            });
+        cache.Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string key, CancellationToken _) =>
+            {
+                entries.Remove(key);
+                return Task.CompletedTask;
+            });
+        cache.Setup(x => x.RemoveByPatternAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string pattern, CancellationToken _) =>
+            {
+                var prefix = pattern.TrimEnd('*');
+                foreach (var key in entries.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                {
+                    entries.Remove(key);
+                }
+
+                return Task.CompletedTask;
+            });
+        return cache.Object;
     }
 
     [Trait("Tier", "Fast")]

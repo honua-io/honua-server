@@ -22,60 +22,79 @@ public class DefaultPerformanceMonitorTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void RecordDatabaseQuery_ShouldNotThrow()
+    public void RecordDatabaseQuery_EmitsCountDurationAndRecordCountWithQueryTypeTag()
     {
-        // Arrange
-        var queryType = "select";
-        var layerId = "test-layer";
-        var duration = TimeSpan.FromMilliseconds(150);
-        var recordCount = 42;
+        var recorded = new ConcurrentBag<(string Instrument, double Value, Dictionary<string, object?> Tags)>();
+        using var listener = CaptureInstruments(
+            ["honua_database_query_total", "honua_database_query_duration_ms", "honua_database_query_records"],
+            recorded);
 
-        // Act & Assert
-        var exception = Record.Exception(() => _monitor.RecordDatabaseQuery(queryType, layerId, duration, recordCount));
-        Assert.Null(exception);
+        _monitor.RecordDatabaseQuery("select", "test-layer", TimeSpan.FromMilliseconds(150), 42);
+
+        Assert.Contains(recorded, m => m.Instrument == "honua_database_query_total"
+            && Math.Abs(m.Value - 1) < 1e-6 && Equals(m.Tags["query_type"], "select"));
+        Assert.Contains(recorded, m => m.Instrument == "honua_database_query_duration_ms"
+            && Math.Abs(m.Value - 150) < 1e-6 && Equals(m.Tags["query_type"], "select"));
+        Assert.Contains(recorded, m => m.Instrument == "honua_database_query_records"
+            && Math.Abs(m.Value - 42) < 1e-6 && Equals(m.Tags["query_type"], "select"));
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void RecordHttpRequest_ShouldNotThrow()
+    public void RecordHttpRequest_EmitsCountAndDurationWithRouteTags()
     {
-        // Arrange
-        var method = "GET";
-        var endpoint = "/api/test";
-        var statusCode = 200;
-        var duration = TimeSpan.FromMilliseconds(85);
+        var recorded = new ConcurrentBag<(string Instrument, double Value, Dictionary<string, object?> Tags)>();
+        using var listener = CaptureInstruments(
+            ["honua_http_request_total", "honua_http_request_duration_ms"],
+            recorded);
 
-        // Act & Assert
-        var exception = Record.Exception(() => _monitor.RecordHttpRequest(method, endpoint, statusCode, duration));
-        Assert.Null(exception);
+        _monitor.RecordHttpRequest("GET", "/api/test", 200, TimeSpan.FromMilliseconds(85));
+
+        Assert.Contains(recorded, m => m.Instrument == "honua_http_request_total"
+            && Math.Abs(m.Value - 1) < 1e-6
+            && Equals(m.Tags["method"], "GET")
+            && Equals(m.Tags["endpoint"], "/api/test")
+            && Equals(m.Tags["status_code"], "200"));
+        Assert.Contains(recorded, m => m.Instrument == "honua_http_request_duration_ms"
+            && Math.Abs(m.Value - 85) < 1e-6
+            && Equals(m.Tags["endpoint"], "/api/test"));
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void RecordMemoryUsage_ShouldNotThrow()
+    public void RecordMemoryUsage_EmitsGcGenerationDeltasAfterBaseline()
     {
-        // Arrange
-        var allocatedBytes = 1024 * 1024 * 50; // 50MB
-        var gen0Collections = 10;
-        var gen1Collections = 5;
-        var gen2Collections = 2;
+        var recorded = new ConcurrentBag<(string Instrument, double Value, Dictionary<string, object?> Tags)>();
+        using var listener = CaptureInstruments(["honua_gc_collection_total"], recorded);
 
-        // Act & Assert
-        var exception = Record.Exception(() => _monitor.RecordMemoryUsage(allocatedBytes, gen0Collections, gen1Collections, gen2Collections));
-        Assert.Null(exception);
+        _monitor.RecordMemoryUsage(1024 * 1024 * 50, gen0Collections: 10, gen1Collections: 5, gen2Collections: 2);
+        Assert.Empty(recorded);
+
+        _monitor.RecordMemoryUsage(1024 * 1024 * 52, gen0Collections: 13, gen1Collections: 6, gen2Collections: 2);
+
+        Assert.Contains(recorded, m => Equals(m.Tags["generation"], "0") && Math.Abs(m.Value - 3) < 1e-6);
+        Assert.Contains(recorded, m => Equals(m.Tags["generation"], "1") && Math.Abs(m.Value - 1) < 1e-6);
+        Assert.DoesNotContain(recorded, m => Equals(m.Tags["generation"], "2"));
     }
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void RecordCacheMetrics_ShouldNotThrow()
+    public void RecordCacheMetrics_EmitsOperationCountAndHitRatio()
     {
-        // Arrange
-        var cacheType = "layer_metadata";
-        var operation = "hit";
+        var recorded = new ConcurrentBag<(string Instrument, double Value, Dictionary<string, object?> Tags)>();
+        using var listener = CaptureInstruments(
+            ["honua_cache_operation_total", "honua_cache_hit_ratio"],
+            recorded);
 
-        // Act & Assert
-        var exception = Record.Exception(() => _monitor.RecordCacheMetrics(cacheType, operation));
-        Assert.Null(exception);
+        _monitor.RecordCacheMetrics("layer_metadata", "hit");
+
+        Assert.Contains(recorded, m => m.Instrument == "honua_cache_operation_total"
+            && Math.Abs(m.Value - 1) < 1e-6
+            && Equals(m.Tags["cache_type"], "layer_metadata")
+            && Equals(m.Tags["operation"], "hit"));
+        Assert.Contains(recorded, m => m.Instrument == "honua_cache_hit_ratio"
+            && Equals(m.Tags["cache_type"], "layer_metadata")
+            && m.Value > 0);
     }
 
     [Trait("Tier", "Fast")]
@@ -279,7 +298,29 @@ public class DefaultPerformanceMonitorTests
         return listener;
     }
 
-    private static void CaptureTags(ReadOnlySpan<KeyValuePair<string, object?>> tags, ConcurrentBag<Dictionary<string, object?>> sink)
+    private static MeterListener CaptureInstruments(
+        string[] instrumentNames,
+        ConcurrentBag<(string Instrument, double Value, Dictionary<string, object?> Tags)> sink)
+    {
+        var names = new HashSet<string>(instrumentNames, StringComparer.Ordinal);
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, active) =>
+            {
+                if (names.Contains(instrument.Name))
+                {
+                    active.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<int>((inst, value, tags, _) => sink.Add((inst.Name, value, SnapshotTags(tags))));
+        listener.SetMeasurementEventCallback<long>((inst, value, tags, _) => sink.Add((inst.Name, value, SnapshotTags(tags))));
+        listener.SetMeasurementEventCallback<double>((inst, value, tags, _) => sink.Add((inst.Name, value, SnapshotTags(tags))));
+        listener.Start();
+        return listener;
+    }
+
+    private static Dictionary<string, object?> SnapshotTags(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         var map = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var tag in tags)
@@ -287,7 +328,12 @@ public class DefaultPerformanceMonitorTests
             map[tag.Key] = tag.Value;
         }
 
-        sink.Add(map);
+        return map;
+    }
+
+    private static void CaptureTags(ReadOnlySpan<KeyValuePair<string, object?>> tags, ConcurrentBag<Dictionary<string, object?>> sink)
+    {
+        sink.Add(SnapshotTags(tags));
     }
 
 }
