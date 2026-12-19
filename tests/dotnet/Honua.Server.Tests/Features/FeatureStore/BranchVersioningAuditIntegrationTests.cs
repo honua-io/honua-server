@@ -21,6 +21,7 @@ namespace Honua.Server.Tests.Features.FeatureStore;
 
 [Collection("Database")]
 [Protocol(TestProtocols.TestQuality)]
+[Operation(Operations.VersionManagement)]
 public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixture<PrivateDatabaseFixtureAdapter>, IAsyncLifetime
 {
     private const int PointsLayerId = 91099;
