@@ -10,7 +10,8 @@ public readonly record struct CreateVersionRequest(
     string Owner,
     VersionAccess Access,
     Guid? ParentVersion = null,
-    string? Description = null);
+    string? Description = null,
+    string? ServiceId = null);
 
 public readonly record struct AlterVersionRequest(
     Guid VersionId,
