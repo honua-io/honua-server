@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Exceptions;
@@ -104,7 +105,7 @@ public sealed class MapServerMaskedFieldFilterTests
         => WithStrictMaskedClientAsync(new FixedFieldMaskSource(MaskedField), async client =>
         {
             var dynamicLayers = Uri.EscapeDataString(
-                """[{"id":0,"source":{"type":"dataLayer","dataSource":{"type":"joinTable","leftTableSource":{"type":"mapLayer","mapLayerId":0},"rightTableSource":{"type":"mapLayer","mapLayerId":1},"leftTableKey":"category","rightTableKey":"name","joinType":"esriLeftOuterJoin"}}}]""");
+                """[{"id":0,"source":{"type":"dataLayer","dataSource":{"type":"joinTable","leftTableSource":{"type":"mapLayer","mapLayerId":0},"rightTableSource":{"type":"mapLayer","mapLayerId":1},"leftTableKey":"category","rightTableKey":"name","joinType":"leftOuterJoin"}}}]""");
 
             using var response = await client.GetAsync(IdentifyUrl(dynamicLayers));
             var body = await response.Content.ReadAsStringAsync();
@@ -154,7 +155,7 @@ public sealed class MapServerMaskedFieldFilterTests
             services.RemoveAll<ISqlFilterTranslator>();
             services.AddScoped<ISqlFilterTranslator, SchemaValidatingSqlFilterTranslator>();
             services.RemoveAll<IFeatureReader>();
-            services.AddScoped<IFeatureReader>(provider => new SecurityValidatingFeatureReader(
+            services.AddScoped<IFeatureReader>(provider => SecurityValidatingFeatureReaderProxy.Create(
                 provider.GetRequiredService<TestFeatureStore>(),
                 fieldMaskSource));
             services.RemoveAll<ILayerStyleCatalog>();
@@ -250,56 +251,40 @@ public sealed class MapServerMaskedFieldFilterTests
         };
     }
 
-    private sealed class SecurityValidatingFeatureReader(IFeatureReader inner, IFieldMaskSource maskSource) : IFeatureReader
+#pragma warning disable CA1852 // DispatchProxy emits a runtime subclass and requires a non-sealed proxy type.
+    private class SecurityValidatingFeatureReaderProxy : DispatchProxy
+#pragma warning restore CA1852
     {
-        public async Task<QueryResult<Feature>> QueryAsync(
-            int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
+        private IFeatureReader _inner = null!;
+        private IFieldMaskSource _maskSource = null!;
+
+        public static IFeatureReader Create(IFeatureReader inner, IFieldMaskSource maskSource)
         {
-            var masks = await maskSource.ResolveAsync(null!, cancellationToken).ConfigureAwait(false);
-            FeatureQuerySecurity.Validate(query with { EnforcedMaskedFields = masks });
-            return await inner.QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+            var proxy = DispatchProxy.Create<IFeatureReader, SecurityValidatingFeatureReaderProxy>();
+            var state = (SecurityValidatingFeatureReaderProxy)(object)proxy;
+            state._inner = inner;
+            state._maskSource = maskSource;
+            return proxy;
         }
 
-        public Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
-            => inner.GetAsync(layerId, featureId, cancellationToken);
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IFeatureReader.QueryAsync) && args is { Length: 3 })
+            {
+                return ValidateAndQueryAsync((int)args[0]!, (FeatureQuery)args[1]!, (CancellationToken)args[2]!);
+            }
 
-        public Task<byte[]?> QueryFlatGeobufAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => inner.QueryFlatGeobufAsync(layerId, query, cancellationToken);
+            return targetMethod!.Invoke(_inner, args);
+        }
 
-        public Task<ImmutableArray<long>> QueryObjectIdsAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => inner.QueryObjectIdsAsync(layerId, query, cancellationToken);
-
-        public Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => inner.CountAsync(layerId, query, cancellationToken);
-
-        public Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
-            => inner.GetExtentAsync(layerId, query, cancellationToken);
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
-            int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => inner.QueryStatisticsAsync(layerId, query, cancellationToken);
-
-        public Task<TemporalExtentResult?> GetTemporalExtentAsync(
-            int layerId, string fieldName, TemporalPropertyType propertyType, CancellationToken cancellationToken = default)
-            => inner.GetTemporalExtentAsync(layerId, fieldName, propertyType, cancellationToken);
-
-        public Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
-            => inner.GetEstimatesAsync(layerId, cancellationToken);
-
-        public Task<QueryResult<Feature>> QueryTopFeaturesAsync(
-            int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => inner.QueryTopFeaturesAsync(layerId, query, cancellationToken);
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryDateBinsAsync(
-            int layerId, FeatureQuery query, DateBinDefinition dateBin, CancellationToken cancellationToken = default)
-            => inner.QueryDateBinsAsync(layerId, query, dateBin, cancellationToken);
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryBinsAsync(
-            int layerId, FeatureQuery query, BinDefinition binDefinition, CancellationToken cancellationToken = default)
-            => inner.QueryBinsAsync(layerId, query, binDefinition, cancellationToken);
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryH3Async(
-            int layerId, FeatureQuery query, H3AggregationQuery h3Query, CancellationToken cancellationToken = default)
-            => inner.QueryH3Async(layerId, query, h3Query, cancellationToken);
+        private async Task<QueryResult<Feature>> ValidateAndQueryAsync(
+            int layerId,
+            FeatureQuery query,
+            CancellationToken cancellationToken)
+        {
+            var masks = await _maskSource.ResolveAsync(null!, cancellationToken).ConfigureAwait(false);
+            FeatureQuerySecurity.Validate(query with { EnforcedMaskedFields = masks });
+            return await _inner.QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        }
     }
 }

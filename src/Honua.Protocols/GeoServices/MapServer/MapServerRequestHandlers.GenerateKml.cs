@@ -214,41 +214,28 @@ internal static partial class MapServerEndpoints
                     cancellationToken.ThrowIfCancellationRequested();
 
                     var resource = renderLayer.Resource;
-                    layerDefs.TryGetValue(renderLayer.PublicLayerId, out var layerDef);
-                    var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
-                    var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
-                        context, resource, cancellationToken).ConfigureAwait(false);
-                    if (FindWithheldFieldError(filterExpressionService, callerResource, combinedDefinition) is { } withheldFieldError)
+                    var filterResult = await ResolveCallerLayerFilterAsync(
+                        new CallerLayerFilterRequest
+                        {
+                            Context = context,
+                            FilterExpressionService = filterExpressionService,
+                            Resource = resource,
+                            LayerDefs = layerDefs,
+                            LayerId = renderLayer.Id,
+                            PublicLayerId = renderLayer.PublicLayerId,
+                            DefinitionExpression = renderLayer.DefinitionExpression,
+                            TimeValue = timeValue,
+                            TimeRelationValue = timeRelationValue,
+                            LayerTimeOptions = layerTimeOptions
+                        },
+                        cancellationToken).ConfigureAwait(false);
+                    if (filterResult.Error is { } layerFilterError)
                     {
-                        return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                        return StandardErrorHelpers.CreateBadRequest(context, layerFilterError);
                     }
 
-                    var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
-                    {
-                        GlobalTime = timeValue,
-                        GlobalTimeRelation = timeRelationValue,
-                        Target = new LayerTimeTarget(renderLayer.Id, renderLayer.PublicLayerId),
-                        LayerTimeOptions = layerTimeOptions
-                    });
-                    if (!timeResolution.IsValid)
-                    {
-                        return StandardErrorHelpers.CreateBadRequest(context, timeResolution.Error ?? "Invalid time parameter.");
-                    }
-
-                    var effectiveTime = timeResolution.EffectiveTime;
-                    var effectiveTimeRelation = timeResolution.EffectiveTimeRelation;
-
-                    if (!TryBuildLayerSqlFilter(
-                            filterExpressionService,
-                            resource,
-                            combinedDefinition,
-                            effectiveTime,
-                            effectiveTimeRelation,
-                            out var sqlFilter,
-                            out var filterError))
-                    {
-                        return StandardErrorHelpers.CreateBadRequest(context, filterError ?? "Invalid filter parameter.");
-                    }
+                    var callerResource = filterResult.CallerResource!;
+                    var sqlFilter = filterResult.SqlFilter;
 
                     var featureQuery = new FeatureQuery
                     {
