@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 using Proto = Geospatial.V1;
@@ -57,12 +58,11 @@ public sealed class ReadParitySecurityProbeTests(ProtocolParityFixture fixture)
             Environment.NewLine,
             string.Join(Environment.NewLine, permLeaks));
 
+        (await _client.GetOgcItemAsync(layer, 1)).Status.Should().Be(200, "public row 1 must be visible before deny-all RLS");
+        (await _client.GetODataItemAsync(layer, 1)).Status.Should().Be(200, "public row 1 must be visible before deny-all RLS");
+
         await using var rls = await _harness.ApplyDenyAllRlsAsync(layer, "pub_flag");
-        var rlsLeaks = await CollectBodyLeaksAsync(layer, "Mānoa");
-        rlsLeaks.Should().BeEmpty(
-            "deny-all RLS must hide all rows on every protocol:{0}{1}",
-            Environment.NewLine,
-            string.Join(Environment.NewLine, rlsLeaks));
+        await AssertDenyAllRlsHidesAllRowsAsync(layer);
     }
 
     private async Task<List<ProbePair>> RunMaskedVsUnknownProbesAsync(ReadProbeLayer layer)
@@ -196,6 +196,63 @@ public sealed class ReadParitySecurityProbeTests(ProtocolParityFixture fixture)
                 await _client.QueryGrpcAsync(WithCountWhere(layer, $"{unknown} LIKE 'MASKED%'"))),
         };
         return list;
+    }
+
+    private async Task AssertDenyAllRlsHidesAllRowsAsync(ReadProbeLayer layer)
+    {
+        var fs = await _client.GetFeatureServerAsync(layer, "where=1%3D1&outFields=*&f=json");
+        AssertEmptyJsonCollection(fs, "features");
+        var fsCount = await _client.GetFeatureServerAsync(layer, "where=1%3D1&returnCountOnly=true&f=json");
+        AssertJsonCountZero(fsCount, "count");
+
+        var ogc = await _client.GetOgcAsync(layer, "limit=20");
+        AssertEmptyJsonCollection(ogc, "features");
+        AssertJsonCountZero(ogc, "numberMatched");
+        (await _client.GetOgcItemAsync(layer, 1)).Status.Should().Be(404, "deny-all RLS must hide otherwise-visible OGC item 1");
+
+        var wfs = await _client.GetWfsAsync(layer, "OUTPUTFORMAT=application/json");
+        AssertEmptyJsonCollection(wfs, "features");
+
+        var odata = await _client.GetODataAsync(layer, "$count=true&$top=20");
+        AssertEmptyJsonCollection(odata, "value");
+        AssertJsonCountZero(odata, "@odata.count");
+        (await _client.GetODataItemAsync(layer, 1)).Status.Should().Be(404, "deny-all RLS must hide otherwise-visible OData item 1");
+
+        var (gs, gr, ge) = await _client.QueryGrpcTypedAsync(ReadParityProbeClient.GrpcBase(layer));
+        gs.Should().Be(200, ge);
+        gr.Should().NotBeNull();
+        gr!.Features.Should().BeEmpty("deny-all RLS must hide all gRPC rows");
+
+        var grpcCountReq = ReadParityProbeClient.GrpcBase(layer);
+        grpcCountReq.ReturnCountOnly = true;
+        var (gcs, gcr, gce) = await _client.QueryGrpcTypedAsync(grpcCountReq);
+        gcs.Should().Be(200, gce);
+        gcr.Should().NotBeNull();
+        gcr!.Count.Should().Be(0, "deny-all RLS must report zero gRPC count");
+    }
+
+    private static void AssertEmptyJsonCollection(ProbeHttpResponse response, string propertyName)
+    {
+        response.Status.Should().Be(200, "{0} deny-all query must succeed: {1}", response.Protocol, Short(response.Body));
+        using var doc = JsonDocument.Parse(response.Body);
+        doc.RootElement.TryGetProperty(propertyName, out var items).Should().BeTrue(
+            "{0} response must contain '{1}': {2}",
+            response.Protocol,
+            propertyName,
+            Short(response.Body));
+        items.GetArrayLength().Should().Be(0, "{0} deny-all query must return no rows", response.Protocol);
+    }
+
+    private static void AssertJsonCountZero(ProbeHttpResponse response, string propertyName)
+    {
+        response.Status.Should().Be(200, "{0} deny-all count query must succeed: {1}", response.Protocol, Short(response.Body));
+        using var doc = JsonDocument.Parse(response.Body);
+        doc.RootElement.TryGetProperty(propertyName, out var count).Should().BeTrue(
+            "{0} response must contain '{1}': {2}",
+            response.Protocol,
+            propertyName,
+            Short(response.Body));
+        count.GetInt64().Should().Be(0, "{0} deny-all count must be 0", response.Protocol);
     }
 
     private async Task<List<string>> CollectBodyLeaksAsync(ReadProbeLayer layer, string forbidden)
