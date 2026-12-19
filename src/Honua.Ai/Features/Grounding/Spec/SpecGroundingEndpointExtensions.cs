@@ -403,7 +403,7 @@ internal static partial class SpecGroundingEndpointExtensions
 
             return new SpecDocumentReadResult(null, "spec is not valid canonical JSON.");
         }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException)
         {
             if (logger is not null)
             {

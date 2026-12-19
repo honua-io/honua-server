@@ -34,5 +34,5 @@ internal static class FormPackageAudit
             RemoteIp = context.Connection.RemoteIpAddress?.ToString(),
             UserAgent = context.Request.Headers.UserAgent.ToString(),
             Details = entry.Details
-        }, context.RequestAborted);
+        }, CancellationToken.None);
 }

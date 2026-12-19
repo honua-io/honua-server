@@ -544,6 +544,8 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
                 + "dataset feature (NEAR_DIST) and has no match set to aggregate");
         }
 
+        EnsureNoAggregateCollisions(stats, carryFields);
+
         var distance = 0d;
         // The within-distance threshold is geodesic metres. The dataset's default distance is
         // not inherited: callers state the threshold explicitly.
@@ -573,6 +575,20 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
 
         return new EnrichmentPlan(
             methodName, nearest, predicate, distance, carryFields, stats, maxInputFeatures, maxCarriedMatchValues);
+    }
+
+    private static void EnsureNoAggregateCollisions(
+        IReadOnlyList<StatisticsSupport.StatSpec> stats,
+        IReadOnlyCollection<string> carryFields)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var spec in stats.Where(spec => !names.Add(spec.OutputName)))
+        {
+            throw new TransformInputException(
+                $"'aggregates' requests output name '{spec.OutputName}' more than once; give each aggregate a distinct output column.");
+        }
+
+        StatisticsSupport.EnsureNoOutputCollisions(stats, [.. carryFields, SpatialJoinSupport.JoinCountAttribute]);
     }
 
     private static long? TryReadNonNegativeLong(StepInputReader inputs, string name)

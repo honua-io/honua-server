@@ -1935,7 +1935,7 @@ internal sealed partial class SpecGroundingService
     [GeneratedRegex(@"^buffer\s+(?<target>@?[a-z0-9_]+)\s+by\s+(?<distance>\d+(?:\.\d+)?)(?:\.(?<unit>km|m|mi|ft|nm)|\s+(?<unit>km|m|mi|ft|nm))?(?:\s+(?:in|using)\s+(?<crs>epsg:\d+))?(?:\s+as\s+(?<id>[a-z0-9_]+))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BufferPattern();
 
-    [GeneratedRegex(@"^(?<left>[a-z0-9_\s]+?)\s+within\s+(?<distance>\d+(?:\.\d+)?)(?:\.(?<unit>km|m|mi|ft|nm)|\s+(?<unit>km|m|mi|ft|nm))?\s+of\s+(?<right>[a-z0-9_\s]+?)(?:\s+(?:in|using)\s+(?<crs>epsg:\d+))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<left>[a-z0-9_\s]+?)\s+within\s+(?<distance>\d+(?:\.\d+)?)(?:\.(?<unit>km|m|mi|ft|nm)|\s+(?<unit>km|m|mi|ft|nm))?\s+of\s+(?<right>[a-z0-9_\s]+?)(?:\s+(?:in|using)\s+(?<crs>epsg:\d+))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex WithinPattern();
 
     [GeneratedRegex(@"^(?:show|shows|display|displays)(?:\s+layers?)?\s+(?<layers>.+?)\s+on\s+the\s+map$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

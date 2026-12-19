@@ -401,6 +401,7 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
                 SELECT artifact_body
                 FROM {_artifactsTable}
                 WHERE artifact_id = @artifact_id
+                  AND (expires_at IS NULL OR expires_at > NOW())
                 """;
 
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
@@ -423,6 +424,7 @@ internal sealed class PostgresAnalysisContentStore : IAnalysisContentStore
                 SELECT artifact_body
                 FROM {_artifactsTable}
                 WHERE job_id = @job_id
+                  AND (expires_at IS NULL OR expires_at > NOW())
                 ORDER BY created_at ASC, artifact_id ASC
                 """;
 
