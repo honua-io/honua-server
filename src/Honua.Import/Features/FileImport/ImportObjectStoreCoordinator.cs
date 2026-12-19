@@ -192,11 +192,14 @@ internal static partial class ImportObjectStoreCoordinator
             return Denied(admitted, ProblemFor(ex), OutcomeFor(ex), head);
         }
 
+        var syncLimit = Math.Min(limits.MaxObjectStoreImportBytes, limits.BackgroundJobThresholdBytes);
         var tempPath = PrivateTempFile.NewPath("honua-import-object-", Path.GetExtension(fileName));
+        var exceededLimit = false;
         try
         {
             await using var file = PrivateTempFile.Create(tempPath, FileOptions.Asynchronous, bufferSize: 4096);
-            await stream.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            exceededLimit = !await CopyWithinLimitAsync(stream, file, syncLimit, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -206,6 +209,22 @@ internal static partial class ImportObjectStoreCoordinator
         finally
         {
             await stream.DisposeAsync().ConfigureAwait(false);
+        }
+
+        if (exceededLimit)
+        {
+            TryDelete(tempPath);
+            return Denied(
+                admitted,
+                new ImportObjectStoreProblem
+                {
+                    StatusCode = StatusCodes.Status413PayloadTooLarge,
+                    Title = "Object store source is too large",
+                    Detail = $"The object stream exceeded the synchronous limit ({syncLimit} bytes).",
+                    Code = ImportObjectStoreProblems.TooLarge,
+                },
+                ImportObjectStoreAudit.TooLarge,
+                head);
         }
 
         if (await ContentRefusalAsync(new StagedObject(tempPath, fileName, head), host.MaxScanBytes, cancellationToken)
@@ -319,6 +338,29 @@ internal static partial class ImportObjectStoreCoordinator
             ImportObjectStoreProblems.Forbidden or ImportObjectStoreProblems.RequesterPays => ImportObjectStoreAudit.Forbidden,
             _ => ImportObjectStoreAudit.Failed,
         };
+
+    private static async Task<bool> CopyWithinLimitAsync(
+        Stream source,
+        Stream destination,
+        long limit,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        var total = 0L;
+        int read;
+        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (read > limit - total)
+            {
+                return false;
+            }
+
+            total += read;
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
+    }
 
     private static void TryDelete(string path)
     {

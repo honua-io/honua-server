@@ -106,6 +106,20 @@ public sealed class ImportObjectStoreCoordinatorTests
     }
 
     [UnitTest]
+    public async Task StreamLargerThanSyncLimit_IsRefusedWith413AndDeletesTempFile()
+    {
+        var oversizedBody = Encoding.UTF8.GetBytes(new string('x', 64));
+        var reader = new FakeReader { Head = Head(size: 10), Body = oversizedBody };
+        var limits = new ImportLimits { BackgroundJobThresholdBytes = 20, MaxObjectStoreImportBytes = 500 };
+
+        var admission = await Evaluate("parcels.geojson", HostFor(reader, limits));
+
+        admission.Problem!.Code.Should().Be(ImportObjectStoreProblems.TooLarge);
+        admission.Problem.StatusCode.Should().Be(413);
+        admission.Request.Should().BeNull();
+    }
+
+    [UnitTest]
     public async Task Archive_IsQueuedEvenWhenSmall()
     {
         var reader = new FakeReader { Head = Head(size: 4) };
