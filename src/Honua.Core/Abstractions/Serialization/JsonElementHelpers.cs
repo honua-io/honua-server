@@ -32,10 +32,6 @@ public static class JsonElementHelpers
             : JsonStringPropertyResult.Invalid;
     }
 
-    /// <summary>
-    /// Returns <see langword="false"/> if any JSON object within <paramref name="element"/>
-    /// (including nested objects and arrays) contains duplicate property names.
-    /// </summary>
     public static bool HasUniquePropertyNames(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Object)

@@ -184,7 +184,7 @@ internal static partial class WmtsRequestHandlers
             // resource (prefer IsPrimary), drop those without a usable storage layer id, and
             // sort by storage layer id so capabilities/themes order is stable.
             var (accessibleLayers, accessError) = await ResolveAccessibleWmtsLayersAsync(
-                context, snapshot, svcDef, cancellationToken).ConfigureAwait(false);
+                context, snapshot, svcDef).ConfigureAwait(false);
             if (accessError != null)
             {
                 return accessError;
@@ -410,9 +410,9 @@ internal static partial class WmtsRequestHandlers
     private static async Task<(WmtsLayer[] Layers, IResult? Error)> ResolveAccessibleWmtsLayersAsync(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
-        MetadataV2Service svcDef,
-        CancellationToken cancellationToken)
+        MetadataV2Service svcDef)
     {
+        var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var layers = ResolveWmtsLayers(snapshot, svcDef, context);
 
         // Gate the request the same way the v1 path did: 401/403 when nothing on the

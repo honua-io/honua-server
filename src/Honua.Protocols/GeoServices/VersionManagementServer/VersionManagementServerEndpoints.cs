@@ -533,8 +533,8 @@ public static class VersionManagementServerEndpoints
         VersionAccess? access = string.IsNullOrWhiteSpace(accessRaw) ? null : ParseAccess(accessRaw);
 
         var request = new AlterVersionRequest(versionId, newName, access, description);
-        var (altered, error) = await TryAlterVersionAsync(context, versionManager, request, cancellationToken)
-            .ConfigureAwait(false);
+        var (altered, error) = await TryAlterVersionAsync(
+            request, new AlterVersionCall(context, versionManager, cancellationToken)).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
@@ -549,28 +549,31 @@ public static class VersionManagementServerEndpoints
         return Moment(true);
     }
 
+    private readonly record struct AlterVersionCall(
+        HttpContext Context,
+        IVersionManager VersionManager,
+        CancellationToken CancellationToken);
+
     private static async Task<(GdbVersion? Altered, IResult? Error)> TryAlterVersionAsync(
-        HttpContext context,
-        IVersionManager versionManager,
         AlterVersionRequest request,
-        CancellationToken cancellationToken)
+        AlterVersionCall call)
     {
         try
         {
-            var altered = await versionManager.AlterAsync(request, cancellationToken).ConfigureAwait(false);
+            var altered = await call.VersionManager.AlterAsync(request, call.CancellationToken).ConfigureAwait(false);
             return (altered, null);
         }
         catch (DuplicateVersionNameException ex)
         {
             var conflict = StandardErrorHelpers.CreateConflict(
-                context,
+                call.Context,
                 ex.Message,
                 [$"Version '{ex.VersionName}' already exists. Choose a different name or delete the existing version first."]);
             return (null, conflict);
         }
         catch (ArgumentException)
         {
-            return (null, StandardErrorHelpers.CreateBadRequest(context, "versionName is not a valid branch name."));
+            return (null, StandardErrorHelpers.CreateBadRequest(call.Context, "versionName is not a valid branch name."));
         }
     }
 
