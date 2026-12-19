@@ -42,7 +42,8 @@ internal sealed class ClientCertificateExtractor(
         if (!forwarded.Enabled ||
             string.IsNullOrWhiteSpace(forwarded.HeaderName) ||
             !context.Request.Headers.TryGetValue(forwarded.HeaderName, out var values) ||
-            string.IsNullOrWhiteSpace(values.FirstOrDefault()))
+            values.Count == 0 ||
+            values.All(static value => string.IsNullOrWhiteSpace(value)))
         {
             return ClientCertificateExtractionResult.NotPresent();
         }
@@ -53,6 +54,13 @@ internal sealed class ClientCertificateExtractor(
             return ClientCertificateExtractionResult.Failure(
                 ClientCertificateValidationErrorCode.ForwardedCertificateUntrusted,
                 "Forwarded client certificate headers are only accepted from configured trusted proxies.");
+        }
+
+        if (values.Count > 1)
+        {
+            return ClientCertificateExtractionResult.Failure(
+                ClientCertificateValidationErrorCode.ForwardedCertificateInvalid,
+                "Multiple forwarded client certificate headers are not allowed.");
         }
 
         try
@@ -114,10 +122,9 @@ internal sealed class ClientCertificateExtractor(
 
     private static IPAddress? ResolveProxyPeerIpAddress(HttpContext context)
     {
-        if (context.Items.TryGetValue(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress, out var value) &&
-            value is IPAddress originalProxyPeerIpAddress)
+        if (context.Items.TryGetValue(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress, out var value))
         {
-            return originalProxyPeerIpAddress;
+            return value as IPAddress;
         }
 
         return context.Connection.RemoteIpAddress;

@@ -68,6 +68,16 @@ internal sealed class ClientCertificateValidator(
         }
 
         var environmentId = _options.CurrentValue.EnvironmentId;
+        if (string.IsNullOrWhiteSpace(environmentId))
+        {
+            return ClientCertificateValidationResult.Failure(
+                ClientCertificateValidationErrorCode.UntrustedIssuer,
+                "No client-certificate environment is configured.",
+                fingerprintSha256: fingerprint,
+                issuerHash: issuerHash,
+                daysUntilExpiry: daysUntilExpiry);
+        }
+
         var profiles = await _trustStore.ListProfilesAsync(environmentId, cancellationToken).ConfigureAwait(false);
         var enabledProfiles = profiles
             .Where(static profile => profile.Enabled)
@@ -188,7 +198,7 @@ internal sealed class ClientCertificateValidator(
                 daysUntilExpiry);
         }
 
-        if (profile.RequireChainTrust)
+        if (profile.RequireChainTrust || profile.ChainRevocationMode != X509RevocationMode.NoCheck)
         {
             var chainOutcome = ValidateChain(profile, certificate);
             if (chainOutcome == ChainTrustOutcome.Revoked)
@@ -450,7 +460,7 @@ internal sealed class ClientCertificateValidator(
         // The build failed. If the only remaining blockers are that revocation status could not
         // be determined (responder/CRL offline or unreachable) and the profile tolerates that,
         // accept the otherwise-valid chain (best-effort revocation).
-        if (!revocationStatusUnknownIsFatal)
+        if (!revocationStatusUnknownIsFatal && aggregated != X509ChainStatusFlags.NoError)
         {
             const X509ChainStatusFlags unknownRevocation =
                 X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
@@ -738,7 +748,10 @@ internal sealed class ClientCertificateValidator(
 
             if (!_values.TryGetValue(type, out var values))
             {
-                values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var comparer = type == ClientCertificateIdentityType.SanUri
+                    ? StringComparer.Ordinal
+                    : StringComparer.OrdinalIgnoreCase;
+                values = new HashSet<string>(comparer);
                 _values[type] = values;
             }
 
