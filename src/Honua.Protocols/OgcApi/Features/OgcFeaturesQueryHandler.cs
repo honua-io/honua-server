@@ -1500,7 +1500,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     JsonSerializer.Serialize(writer, feature, OgcJsonContext.Default.GeoJsonFeature);
                 }
 
-                if (++numberReturned % StreamingFlushInterval == 0)
+                numberReturned++;
+                // At the page limit, probe for a next row and release the reader before the final flush.
+                if (numberReturned < _effectiveLimit && numberReturned % StreamingFlushInterval == 0)
                 {
                     await FlushAsync(context, writer, cancellationToken).ConfigureAwait(false);
                 }

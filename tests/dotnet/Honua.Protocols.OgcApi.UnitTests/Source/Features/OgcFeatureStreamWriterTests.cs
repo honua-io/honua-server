@@ -71,6 +71,26 @@ public sealed class OgcFeatureStreamWriterTests
     }
 
     [UnitTest]
+    public async Task ExecuteAsync_LimitAtFlushInterval_ReleasesSourceBeforeFinalDrain()
+    {
+        const int limit = 256;
+        using var services = CreateServices();
+        using var body = new TrackingBody();
+        var context = CreateContext(body, services);
+        var result = CreateResult(Rows(body, limit: limit), "application/geo+json", FeatureLinks.Omit, limit);
+
+        await result.ExecuteAsync(context);
+
+        body.ReleasedAtFlush.Should().Equal(false, true);
+        using var document = JsonDocument.Parse(body.ToArray());
+        var root = document.RootElement;
+        root.GetProperty("numberReturned").GetInt32().Should().Be(limit);
+        root.GetProperty("features").GetArrayLength().Should().Be(limit);
+        root.GetProperty("links").EnumerateArray().Single(link => link.GetProperty("rel").GetString() == "next")
+            .GetProperty("href").GetString().Should().Contain("offset=256");
+    }
+
+    [UnitTest]
     public async Task ExecuteAsync_CanceledBeforeFirstRow_DisposesWithoutWritingCollectionPrefix()
     {
         using var body = new TrackingBody();
@@ -115,10 +135,11 @@ public sealed class OgcFeatureStreamWriterTests
         return context;
     }
 
-    private static OgcFeaturesQueryHandler.StreamingItemsResult CreateResult(IAsyncEnumerable<Feature> rows, string format, FeatureLinks links)
+    private static OgcFeaturesQueryHandler.StreamingItemsResult CreateResult(
+        IAsyncEnumerable<Feature> rows, string format, FeatureLinks links, int limit = 2)
     {
         var store = Substitute.For<IStreamingFeatureStore>();
-        store.StreamFeaturesAsync(0, Arg.Is<FeatureQuery>(query => query.Limit == 3), Arg.Any<CancellationToken>())
+        store.StreamFeaturesAsync(0, Arg.Is<FeatureQuery>(query => query.Limit == limit + 1), Arg.Any<CancellationToken>())
             .Returns(rows);
         var resource = new MetadataV2Object
         {
@@ -135,12 +156,14 @@ public sealed class OgcFeatureStreamWriterTests
         return new OgcFeaturesQueryHandler.StreamingItemsResult(
             store, resource, 0, new FeatureQuery(), "places", AxisOrder.NorthEast, geometry,
             projectedProperties: null, outputFormat: format, streamBasePath: "/ogc/features/collections/places/items",
-            effectiveLimit: 2, effectiveOffset: 0, maxOffset: 100, includeFeatureLinks: links == FeatureLinks.Include,
-            numberMatched: 2, crsUri: "http://www.opengis.net/def/crs/EPSG/0/4326", requestCancellationToken: default);
+            effectiveLimit: limit, effectiveOffset: 0, maxOffset: Math.Max(100, limit),
+            includeFeatureLinks: links == FeatureLinks.Include,
+            numberMatched: limit, crsUri: "http://www.opengis.net/def/crs/EPSG/0/4326", requestCancellationToken: default);
     }
 
     private static async IAsyncEnumerable<Feature> Rows(
-        TrackingBody body, object? value = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        TrackingBody body, object? value = null, int limit = 2,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         try
         {
@@ -149,7 +172,11 @@ public sealed class OgcFeatureStreamWriterTests
             yield return Feature.Create(1, new WKBWriter().Write(new Point(10, 20)),
                 ImmutableDictionary<string, object?>.Empty.Add("code", "part/1").Add("name", value ?? "Å").Add("secret", "private"));
             yield return Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("code", 1.5));
-            yield return Feature.Create(3, null, ImmutableDictionary<string, object?>.Empty);
+            for (var id = 3; id <= limit + 1; id++)
+            {
+                yield return Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty);
+            }
+
             throw new InvalidOperationException("Read past the next-page probe.");
         }
         finally
@@ -162,6 +189,14 @@ public sealed class OgcFeatureStreamWriterTests
     {
         public bool Released { get; set; }
         public bool? ReleasedAtFirstWrite { get; private set; }
+
+        public List<bool> ReleasedAtFlush { get; } = [];
+
+        public override Task FlushAsync(CancellationToken cancellationToken)
+        {
+            ReleasedAtFlush.Add(Released);
+            return base.FlushAsync(cancellationToken);
+        }
 
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
