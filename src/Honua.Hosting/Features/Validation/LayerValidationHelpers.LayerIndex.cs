@@ -93,19 +93,19 @@ internal static partial class LayerValidationHelpers
             StorageCandidateLookup lookup,
             CancellationToken cancellationToken)
     {
-        if (!HasMultipleDistinctResources(lookup.Candidates))
+        var protocolCandidates = FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+        if (!HasMultipleDistinctResources(protocolCandidates))
         {
-            return SelectTripleFromCandidates(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+            return SelectTripleFromCandidates(lookup.Snapshot, protocolCandidates, lookup.RequiredProtocol);
         }
 
         var accessible = await FilterAccessiblePublicationsAsync(
-            context, (lookup.Snapshot, lookup.Candidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
-        var effective = accessible.Count > 0 ? accessible : lookup.Candidates;
-        var protocolMatched = FilterByRequiredProtocol(lookup.Snapshot, effective, lookup.RequiredProtocol);
-        var exactIndex = protocolMatched.Where(p => p.LayerIndex == lookup.LayerId).ToList();
+            context, (lookup.Snapshot, protocolCandidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
+        var effective = accessible.Count > 0 ? accessible : protocolCandidates;
+        var exactIndex = effective.Where(p => p.LayerIndex == lookup.LayerId).ToList();
         return SelectTripleFromCandidates(
             lookup.Snapshot,
-            exactIndex.Count > 0 ? exactIndex : protocolMatched,
+            exactIndex.Count > 0 ? exactIndex : effective,
             lookup.RequiredProtocol);
     }
 

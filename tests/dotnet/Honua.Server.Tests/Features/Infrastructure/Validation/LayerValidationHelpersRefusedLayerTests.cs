@@ -61,6 +61,35 @@ public sealed class LayerValidationHelpersRefusedLayerTests
         result.Resource.Should().BeNull();
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollectionWithAccessV2_SharedStorageIdRefusedRequiredProtocolAndReadableOtherProtocol_SelectsRequiredProtocol()
+    {
+        var graph = AllowAnonymous(new TestMetadataV2GraphBuilder()
+            .AddService("svc-ogc", "ogc-svc", protocols: [ServiceProtocols.OgcFeatures])
+            .AddService("svc-other", "other-svc", protocols: [ServiceProtocols.FeatureServer])
+            .AddResource("res-refused", "refused-resource")
+            .AddResource("res-readable", "readable-resource")
+            .AddStorageBinding("bind-refused", "res-refused", "public.refused", storageLayerId: 0)
+            .AddStorageBinding("bind-readable", "res-readable", "public.readable", storageLayerId: 0)
+            .AddPublication("pub-refused", "svc-ogc", "res-refused", null, 0, "bind-refused", null, MetadataV2LayerType.OgcCollection)
+            .AddPublication("pub-readable", "svc-other", "res-readable", null, 0, "bind-readable", null, MetadataV2LayerType.Custom)
+            .Build());
+        var context = BuildHttpContext(graph, refusedResourceId: "res-refused");
+
+        var result = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context,
+            collectionId: "0",
+            requiredProtocol: ServiceProtocols.OgcFeatures,
+            preferExactPublicationId: true,
+            preferAdvertisedCollectionId: true,
+            cancellationToken: CancellationToken.None);
+
+        result.IsValid.Should().BeTrue();
+        result.Service!.Metadata.Id.Should().Be("svc-ogc");
+        result.Resource!.Metadata.Id.Should().Be("res-refused");
+    }
+
     private static MetadataV2Graph BuildSharedIndexGraph()
     {
         var graph = new TestMetadataV2GraphBuilder()
@@ -70,8 +99,8 @@ public sealed class LayerValidationHelpersRefusedLayerTests
             .AddResource("res-readable", "readable-resource")
             .AddStorageBinding("bind-refused", "res-refused", "public.refused", storageLayerId: 10)
             .AddStorageBinding("bind-readable", "res-readable", "public.readable", storageLayerId: 11)
-            .AddPublication("pub-refused", "svc-refused", "res-refused", null, 0, "bind-refused", null, MetadataV2LayerType.EsriFeatureLayer)
-            .AddPublication("pub-readable", "svc-readable", "res-readable", null, 0, "bind-readable", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-refused", "svc-refused", "res-refused", null, 0, "bind-refused", null, MetadataV2LayerType.OgcCollection)
+            .AddPublication("pub-readable", "svc-readable", "res-readable", null, 0, "bind-readable", null, MetadataV2LayerType.OgcCollection)
             .Build();
         return AllowAnonymous(graph);
     }
@@ -82,7 +111,7 @@ public sealed class LayerValidationHelpersRefusedLayerTests
             .AddService("svc-refused", "svc-a", protocols: [ServiceProtocols.FeatureServer])
             .AddResource("res-refused", "refused-resource")
             .AddStorageBinding("bind-refused", "res-refused", "public.refused", storageLayerId: 10)
-            .AddPublication("pub-refused", "svc-refused", "res-refused", null, 0, "bind-refused", null, MetadataV2LayerType.EsriFeatureLayer)
+            .AddPublication("pub-refused", "svc-refused", "res-refused", null, 0, "bind-refused", null, MetadataV2LayerType.OgcCollection)
             .Build();
         return AllowAnonymous(graph);
     }
