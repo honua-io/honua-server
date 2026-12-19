@@ -12,6 +12,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Realtime;
 
@@ -26,7 +27,7 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
     public async Task DispatchOnceAsync_NonContiguousFeatures_BatchAfterRetentionGap_EmitsRetentionReset()
     {
         var source = new FakeFeatureSource(initialHead: 50, initialOldest: 1);
-        var (harness, dispatcher, channel, subscription) = await CreateLiveSubscriberAsync(source);
+        var (harness, dispatcher, channel, subscription) = await CreateLiveSubscriberAsync(source.Instance);
         await using var _ = harness;
         await using var __ = subscription;
 
@@ -43,7 +44,7 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
     public async Task DispatchOnceAsync_NonContiguousFeatures_EmptyBatchAfterRetentionGap_EmitsRetentionReset()
     {
         var source = new FakeFeatureSource(initialHead: 50, initialOldest: 1);
-        var (harness, dispatcher, channel, subscription) = await CreateLiveSubscriberAsync(source);
+        var (harness, dispatcher, channel, subscription) = await CreateLiveSubscriberAsync(source.Instance);
         await using var _ = harness;
         await using var __ = subscription;
 
@@ -60,7 +61,7 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
     public async Task DispatchOnceAsync_NonContiguousFeatures_GapWithoutRetentionLoss_DeliversEventWithoutReset()
     {
         var source = new FakeFeatureSource(initialHead: 50, initialOldest: 1);
-        var (harness, dispatcher, channel, subscription) = await CreateLiveSubscriberAsync(source);
+        var (harness, dispatcher, channel, subscription) = await CreateLiveSubscriberAsync(source.Instance);
         await using var _ = harness;
         await using var __ = subscription;
 
@@ -72,11 +73,42 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
         evt.Value.Sequence.Should().Be(81);
     }
 
+    [IntegrationTest]
+    public async Task DispatchOnceAsync_NonContiguousFeatures_RetentionGapUsesOldestBoundary()
+    {
+        var source = new FakeFeatureSource(initialHead: 50, initialOldest: 1);
+        var harness = await RealtimeLogHarness.CreateAsync(database);
+        await using var _ = harness;
+        var dispatcher = new RealtimeDispatcher(
+            harness.Log,
+            [source.Instance],
+            Options.Create(new RealtimeOptions()),
+            NullLogger<RealtimeDispatcher>.Instance);
+        await dispatcher.InitializeAsync(CancellationToken.None);
+
+        var behindChannel = Channel.CreateUnbounded<RealtimeDelivery>();
+        await using var behindSub = await SubscribeLiveAsync(dispatcher, behindChannel.Writer, 50);
+
+        source.Advance(head: 70, oldest: 1);
+        var recentChannel = Channel.CreateUnbounded<RealtimeDelivery>();
+        await using var recentSub = await SubscribeLiveAsync(dispatcher, recentChannel.Writer, 70);
+
+        source.Advance(head: 100, oldest: 60, MakeEvent(81));
+        await dispatcher.DispatchOnceAsync(CancellationToken.None);
+
+        var behindReset = (await ReadNextAsync(behindChannel.Reader)).Should().BeOfType<RealtimeDelivery.Reset>().Subject;
+        behindReset.Reason.Should().Be(RealtimeResetReasons.Retention);
+        behindReset.Head.Should().Be(100);
+
+        var recentEvent = (await ReadNextAsync(recentChannel.Reader)).Should().BeOfType<RealtimeDelivery.Event>().Subject;
+        recentEvent.Value.Sequence.Should().Be(81);
+    }
+
     private async Task<(
         RealtimeLogHarness Harness,
         RealtimeDispatcher Dispatcher,
         Channel<RealtimeDelivery> Channel,
-        RealtimeSubscription Subscription)> CreateLiveSubscriberAsync(FakeFeatureSource source)
+        RealtimeSubscription Subscription)> CreateLiveSubscriberAsync(IRealtimeFamilySource source)
     {
         var harness = await RealtimeLogHarness.CreateAsync(database);
         var dispatcher = new RealtimeDispatcher(
@@ -86,15 +118,24 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
             NullLogger<RealtimeDispatcher>.Instance);
         await dispatcher.InitializeAsync(CancellationToken.None);
         var channel = Channel.CreateUnbounded<RealtimeDelivery>();
+        var subscription = await SubscribeLiveAsync(dispatcher, channel.Writer, null);
+        return (harness, dispatcher, channel, subscription);
+    }
+
+    private static async Task<RealtimeSubscription> SubscribeLiveAsync(
+        RealtimeDispatcher dispatcher,
+        ChannelWriter<RealtimeDelivery> writer,
+        long? after)
+    {
         var subscription = (RealtimeSubscription)dispatcher.Subscribe(
-            new RealtimeSubscriptionRequest(RealtimeFamily.Features, [], null, channel.Writer));
+            new RealtimeSubscriptionRequest(RealtimeFamily.Features, [], after, writer));
         using var timeout = new CancellationTokenSource(DeliveryTimeout);
         while (!subscription.IsLive)
         {
             await Task.Delay(10, timeout.Token);
         }
 
-        return (harness, dispatcher, channel, subscription);
+        return subscription;
     }
 
     private static async Task<RealtimeDelivery> ReadNextAsync(ChannelReader<RealtimeDelivery> reader)
@@ -112,14 +153,29 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
             JsonSerializer.SerializeToElement(new { sequence }),
             DateTimeOffset.UtcNow);
 
-    private sealed class FakeFeatureSource(long initialHead, long initialOldest) : IRealtimeFamilySource
+    private sealed class FakeFeatureSource
     {
         private readonly Lock _gate = new();
-        private long _head = initialHead;
-        private long _oldest = initialOldest;
+        private long _head;
+        private long _oldest;
         private RealtimeEvent[] _events = [];
 
-        public RealtimeFamily Family => RealtimeFamily.Features;
+        public FakeFeatureSource(long initialHead, long initialOldest)
+        {
+            _head = initialHead;
+            _oldest = initialOldest;
+            Instance = Substitute.For<IRealtimeFamilySource>();
+            Instance.Family.Returns(RealtimeFamily.Features);
+            Instance.ReadHeadAsync(Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult(ReadHead()));
+            Instance.ReadWindowAsync(Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult(ReadWindow()));
+            Instance.ReadAfterAsync(
+                    Arg.Any<long>(), Arg.Any<IReadOnlyCollection<string>?>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+                .Returns(call => Task.FromResult<IReadOnlyList<RealtimeEvent>>(ReadAfter(call.ArgAt<long>(0), call.ArgAt<int>(2))));
+        }
+
+        public IRealtimeFamilySource Instance { get; }
 
         public void Advance(long head, long oldest, params RealtimeEvent[] events)
         {
@@ -131,35 +187,30 @@ public sealed class RealtimeDispatcherFeatureRetentionTests(DatabaseFixtureAdapt
             }
         }
 
-        public Task<long> ReadHeadAsync(CancellationToken cancellationToken)
+        private long ReadHead()
         {
             lock (_gate)
             {
-                return Task.FromResult(_head);
+                return _head;
             }
         }
 
-        public Task<RealtimeLogWindow> ReadWindowAsync(CancellationToken cancellationToken)
+        private RealtimeLogWindow ReadWindow()
         {
             lock (_gate)
             {
-                return Task.FromResult(new RealtimeLogWindow(RealtimeFamily.Features, _oldest, _head));
+                return new RealtimeLogWindow(RealtimeFamily.Features, _oldest, _head);
             }
         }
 
-        public Task<IReadOnlyList<RealtimeEvent>> ReadAfterAsync(
-            long after,
-            IReadOnlyCollection<string>? scopeKeys,
-            int limit,
-            CancellationToken cancellationToken)
+        private RealtimeEvent[] ReadAfter(long after, int limit)
         {
             lock (_gate)
             {
-                IReadOnlyList<RealtimeEvent> result = _events
+                return _events
                     .Where(item => item.Sequence > after)
                     .Take(limit)
                     .ToArray();
-                return Task.FromResult(result);
             }
         }
     }

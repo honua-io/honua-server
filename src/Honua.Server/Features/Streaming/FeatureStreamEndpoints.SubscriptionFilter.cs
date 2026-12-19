@@ -460,24 +460,13 @@ internal static partial class FeatureStreamEndpoints
         var policies = new Dictionary<string, StreamLayerReadPolicy>(StringComparer.Ordinal);
         foreach (var service in snapshot.Graph.Services)
         {
-            foreach (var layer in ResolveServiceStreamLayers(snapshot, service))
+            foreach (var layer in ResolveServiceStreamLayers(snapshot, service)
+                .Where(l => IsFeatureStreamLayer(l.Resource.Type) && (layerIds is null || layerIds.Contains(l.LayerId))))
             {
-                // Raster and other non-feature publications may reuse a numeric layer ID.
-                // They cannot supply feature events and must not contribute read policies.
-                if (layer.Resource.Type is not (MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table))
-                {
-                    continue;
-                }
-
-                if (layerIds is not null && !layerIds.Contains(layer.LayerId))
-                {
-                    continue;
-                }
 
                 var nameKey = (service.Metadata.Name.ToUpperInvariant(), layer.LayerId);
-                if (!await AccessPolicyHelpers.IsResourceAccessibleWithScopeAsync(
-                        accessRefresh, (layer.Resource, service), cancellationToken).ConfigureAwait(false) ||
-                    !TenantScopeHelpers.IsTenantVisible(context, layer.Publication!, layer.Resource, service))
+                if (!await IsAccessibleStreamLayerAsync(
+                        accessRefresh, (context, service, layer), cancellationToken).ConfigureAwait(false))
                 {
                     // Ambiguous display-name routes must not alias an inaccessible tenant.
                     deniedNames.Add(nameKey);
@@ -492,31 +481,21 @@ internal static partial class FeatureStreamEndpoints
 
                 if (!policies.TryGetValue(layer.Resource.Metadata.Id, out var policy))
                 {
-                    var predicates = (await rowSource.ResolveExpressionsAsync(layer.Resource, cancellationToken).ConfigureAwait(false)).ToList();
-                    if (!PermanentFilterAccepted(layer.Resource, filterService, predicates) ||
-                        predicates.Any(static predicate => !InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _)))
+                    var resolution = await ResolveSingleLayerPolicyAsync(
+                        layer.Resource, (rowSource, fieldSource, filterService), cancellationToken).ConfigureAwait(false);
+                    if (resolution.Policy is null)
                     {
                         deniedNames.Add(nameKey);
                         deniedExact.Add((service.Metadata.Id, layer.LayerId));
-                        unstreamablePolicyLayers.Add(layer.LayerId);
+                        if (resolution.Unstreamable)
+                        {
+                            unstreamablePolicyLayers.Add(layer.LayerId);
+                        }
+
                         continue;
                     }
 
-                    ImmutableArray<string> masked;
-                    try
-                    {
-                        masked = await fieldSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (ResourceAccessDeniedException)
-                    {
-                        deniedNames.Add(nameKey);
-                        deniedExact.Add((service.Metadata.Id, layer.LayerId));
-                        continue;
-                    }
-
-                    var unavailable = new HashSet<string>(masked, StringComparer.OrdinalIgnoreCase);
-                    unavailable.UnionWith(layer.Resource.HiddenSchemaFieldNames());
-                    policy = new StreamLayerReadPolicy(predicates, unavailable);
+                    policy = resolution.Policy;
                     policies.Add(layer.Resource.Metadata.Id, policy);
                 }
 
@@ -538,6 +517,47 @@ internal static partial class FeatureStreamEndpoints
         {
             UnstreamablePolicyLayers = unstreamablePolicyLayers,
         };
+    }
+
+    private static bool IsFeatureStreamLayer(MetadataV2ObjectType type)
+        // Raster and other non-feature publications may reuse a numeric layer ID.
+        // They cannot supply feature events and must not contribute read policies.
+        => type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table;
+
+    private static async Task<bool> IsAccessibleStreamLayerAsync(
+        AccessPolicyHelpers.ResourceAccessRefreshContext accessRefresh,
+        (HttpContext Context, MetadataV2Service Service, StreamLayerDescriptor Layer) target,
+        CancellationToken cancellationToken)
+        => await AccessPolicyHelpers.IsResourceAccessibleWithScopeAsync(
+               accessRefresh, (target.Layer.Resource, target.Service), cancellationToken).ConfigureAwait(false) &&
+           TenantScopeHelpers.IsTenantVisible(
+               target.Context, target.Layer.Publication!, target.Layer.Resource, target.Service);
+
+    private static async Task<(StreamLayerReadPolicy? Policy, bool Unstreamable)> ResolveSingleLayerPolicyAsync(
+        MetadataV2Object resource,
+        (IRowLevelSecurityFilterSource RowSource, IFieldMaskSource FieldSource, IFilterExpressionService FilterService) sources,
+        CancellationToken cancellationToken)
+    {
+        var predicates = (await sources.RowSource.ResolveExpressionsAsync(resource, cancellationToken).ConfigureAwait(false)).ToList();
+        if (!PermanentFilterAccepted(resource, sources.FilterService, predicates) ||
+            predicates.Any(static predicate => !InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _)))
+        {
+            return (null, true);
+        }
+
+        ImmutableArray<string> masked;
+        try
+        {
+            masked = await sources.FieldSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return (null, false);
+        }
+
+        var unavailable = new HashSet<string>(masked, StringComparer.OrdinalIgnoreCase);
+        unavailable.UnionWith(resource.HiddenSchemaFieldNames());
+        return (new StreamLayerReadPolicy(predicates, unavailable), false);
     }
 
     private static bool TryResolveFilterLanguage(string? filterLang, out FilterLanguage language, out string error)

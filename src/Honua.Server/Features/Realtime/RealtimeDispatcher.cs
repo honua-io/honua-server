@@ -263,6 +263,7 @@ internal sealed partial class RealtimeDispatcher(
     {
         public required long ProbedHead { get; init; }
         public required long Dispatched { get; init; }
+        public bool UseWindowOldest { get; init; }
     }
 
     private async Task<(long? Head, bool SkipRest)> CheckRetentionGapAsync(
@@ -283,7 +284,8 @@ internal sealed partial class RealtimeDispatcher(
         var window = await ReadWindowAsync(gap.Family, cancellationToken).ConfigureAwait(false);
         if (window.Oldest > gap.Dispatched + 1 && gap.Dispatched < window.Head)
         {
-            var newHead = await DeliverRetentionGapAsync(gap, window, cancellationToken).ConfigureAwait(false);
+            var newHead = await DeliverRetentionGapAsync(
+                gap with { UseWindowOldest = true }, window, cancellationToken).ConfigureAwait(false);
             return (newHead, gap.Batch.Count == 0);
         }
 
@@ -301,7 +303,7 @@ internal sealed partial class RealtimeDispatcher(
 
         var window = knownWindow ?? await ReadWindowAsync(gap.Family, cancellationToken).ConfigureAwait(false);
         var head = Math.Min(gap.ProbedHead, window.Head);
-        var firstAfterGap = gap.Batch.Count == 0 ? window.Oldest : gap.Batch[0].Sequence;
+        var firstAfterGap = gap.UseWindowOldest || gap.Batch.Count == 0 ? window.Oldest : gap.Batch[0].Sequence;
         foreach (var subscriber in gap.Subscribers)
         {
             subscriber.DeliverGap(firstAfterGap, window.Head);
