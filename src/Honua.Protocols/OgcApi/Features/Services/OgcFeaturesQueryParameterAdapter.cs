@@ -74,8 +74,14 @@ internal sealed class OgcFeaturesQueryInput
 
     public Task<QueryAdapterResult> ConvertAsync(
         IQueryParameterAdapter<OgcFeaturesQueryParameters> adapter, CancellationToken cancellationToken)
+        => ConvertAsync(adapter, null, cancellationToken);
+
+    public Task<QueryAdapterResult> ConvertAsync(
+        IQueryParameterAdapter<OgcFeaturesQueryParameters> adapter,
+        MetadataV2StorageBinding? sortBinding,
+        CancellationToken cancellationToken)
         => adapter is OgcFeaturesQueryParameterAdapter builtIn
-            ? builtIn.ConvertWithSchemaAsync(this, cancellationToken)
+            ? builtIn.ConvertWithSchemaAsync(this, sortBinding, cancellationToken)
             : adapter.ConvertAsync(Parameters, Resource, cancellationToken);
 }
 
@@ -112,18 +118,16 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         CancellationToken cancellationToken = default)
     {
         var input = await OgcFeaturesQueryInput.ResolveAsync(parameters, resource, cancellationToken).ConfigureAwait(false);
-        return await ConvertWithSchemaAsync(input, cancellationToken).ConfigureAwait(false);
+        return await ConvertWithSchemaAsync(input, null, cancellationToken).ConfigureAwait(false);
     }
 
     internal async Task<QueryAdapterResult> ConvertWithSchemaAsync(
-        OgcFeaturesQueryInput input, CancellationToken cancellationToken)
+        OgcFeaturesQueryInput input, MetadataV2StorageBinding? sortBinding, CancellationToken cancellationToken)
     {
         var parameters = input.Parameters;
         var callerResource = input.CallerResource;
         try
         {
-            var allowedCoreFields = SortByCoreFields.Except(callerResource.SchemaFields
-                .Where(field => field.Hidden).Select(field => field.Name));
             var visibleResource = callerResource with
             {
                 SchemaFields = callerResource.SchemaFields.Where(field => !field.Hidden).ToArray()
@@ -177,7 +181,8 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return QueryAdapterResult.Failure(propertiesError ?? "Invalid properties parameter.");
             }
 
-            if (!TryParseSortBy(parameters.Sortby, visibleResource, allowedCoreFields, out var orderBy, out var sortByError))
+            var sortSchema = new SortSchema(callerResource, visibleResource, sortBinding);
+            if (!TryParseSortBy(parameters.Sortby, sortSchema, out var orderBy, out var sortByError))
             {
                 return QueryAdapterResult.Failure(sortByError ?? "Invalid sortby parameter.");
             }
@@ -288,10 +293,12 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         return true;
     }
 
+    private readonly record struct SortSchema(
+        MetadataV2Object Caller, MetadataV2Object Visible, MetadataV2StorageBinding? Binding);
+
     private static bool TryParseSortBy(
         string? rawSortBy,
-        MetadataV2Object resource,
-        IReadOnlySet<string> allowedCoreFields,
+        SortSchema schema,
         out ImmutableArray<OrderByClause>? orderBy,
         out string? error)
     {
@@ -345,15 +352,22 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return false;
             }
 
-            normalized.Add(ascending ? token : $@"{token} DESC");
+            var field = ResolveSortName(token, schema);
+            if (field is null || !IsSimpleFieldName(field))
+            {
+                error = $"Unknown sortby value: {token}";
+                return false;
+            }
+
+            normalized.Add(ascending ? field : $@"{field} DESC");
         }
 
         try
         {
             orderBy = OrderByParsing.ParseFeatureServerOrderBy(
                 string.Join(",", normalized),
-                resource,
-                allowedCoreFields);
+                schema.Visible,
+                SortByCoreFields);
             return true;
         }
         catch (InvalidOperationException ex)
@@ -361,6 +375,67 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             error = ex.Message.Replace("orderByFields", "sortby", StringComparison.OrdinalIgnoreCase);
             return false;
         }
+    }
+
+    private static string? ResolveSortName(string name, SortSchema schema)
+    {
+        if (!SortByCoreFields.Contains(name))
+        {
+            return name;
+        }
+
+        // An explicit field owns its spelling, even when hidden. Never reinterpret it as an alias.
+        var fields = schema.Caller.SchemaFields;
+        var declared = fields.FirstOrDefault(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        var isId = name.Equals("id", StringComparison.OrdinalIgnoreCase);
+        var alternateKey = name.Equals("object_id", StringComparison.OrdinalIgnoreCase);
+        // The direct store always sorts object_id and untyped id by its physical objectid column.
+        if (schema.Binding is null && (alternateKey || (isId && declared is null)) &&
+            schema.Caller.IsHiddenSchemaField(FieldNames.ObjectId))
+        {
+            return null;
+        }
+
+        if (declared is not null)
+        {
+            return declared.Hidden ? null : declared.Name;
+        }
+
+        if (schema.Binding is not { StorageType: MetadataV2StorageType.RelationalTable } binding)
+        {
+            return name;
+        }
+
+        // Mapped tables have no implicit created_at or updated_at fields.
+        if (!isId && !alternateKey && !name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (isId && schema.Caller.FindPrimaryIdField() is { } published)
+        {
+            return published.Hidden ? null : published.Name;
+        }
+
+        return ResolveStorageKey(schema.Caller, binding, isId ? FieldNames.ObjectId : name);
+    }
+
+    private static string? ResolveStorageKey(
+        MetadataV2Object resource, MetadataV2StorageBinding binding, string alias)
+    {
+        // A source table's published identifier can be a separate attribute from its storage key.
+        var keyName = binding.ReadStringOption("primaryKeyColumn") ?? resource.FindPrimaryIdField()?.Name ?? FieldNames.ObjectId;
+        var key = binding.FindDocumentStoreKeyField(resource) ?? resource.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(keyName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(field.SourceColumn, keyName, StringComparison.Ordinal));
+        if (key is not null)
+        {
+            return key.Hidden ? null : key.Name;
+        }
+
+        // A provider may supply an implicit object ID. Never let its alias select an unrelated source column.
+        return resource.SchemaFields.Any(field => string.Equals(field.SourceColumn, alias, StringComparison.OrdinalIgnoreCase))
+            ? null : alias;
     }
 
     private static bool IsSimpleFieldName(string value)

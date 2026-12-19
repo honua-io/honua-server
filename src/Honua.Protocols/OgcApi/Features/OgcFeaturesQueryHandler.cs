@@ -140,7 +140,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return OgcCommonUtilities.CreateFormatError(context, formatError);
             }
 
-            var queryAdapterResult = await input.ConvertAsync(_queryParameterAdapter, cancellationToken).ConfigureAwait(false);
+            var sortBinding = !string.IsNullOrWhiteSpace(sortby) && _providerQueryRouter is not null &&
+                service is not null && ShouldRouteProviderReader(publication)
+                ? snapshot.ResolveStorageBinding(publication)
+                : null;
+            var queryAdapterResult = await input.ConvertAsync(_queryParameterAdapter, sortBinding, cancellationToken)
+                .ConfigureAwait(false);
             if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
             {
                 return StandardErrorHelpers.CreateBadRequest(
