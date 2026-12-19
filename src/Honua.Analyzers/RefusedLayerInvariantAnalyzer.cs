@@ -37,7 +37,7 @@ public sealed class RefusedLayerInvariantAnalyzer : DiagnosticAnalyzer
         title: "Broad catch swallows ResourceAccessDeniedException at request boundary",
         messageFormat: "Broad catch in '{0}' may convert ResourceAccessDeniedException into a generic failure. Add a sibling catch (ResourceAccessDeniedException), narrow the when filter, delegate to a canonical mapper, or add '// honua-allow: HN0006a <reason>'.",
         category: "Honua.Security",
-        defaultSeverity: DiagnosticSeverity.Info,
+        defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description:
             "Request-boundary catch clauses that catch System.Exception and return an error response " +
@@ -49,7 +49,7 @@ public sealed class RefusedLayerInvariantAnalyzer : DiagnosticAnalyzer
         title: "Resource access check missing field-mask refusal check",
         messageFormat: "'{0}' calls '{1}' without checking caller-visible field masks in the same method. Call CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync or mark an internal helper with [ChecksFieldMaskAtCaller].",
         category: "Honua.Security",
-        defaultSeverity: DiagnosticSeverity.Info,
+        defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         description:
             "Checking AccessPolicyHelpers resource access without also checking caller-visible field masks " +
