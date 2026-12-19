@@ -1890,6 +1890,7 @@ internal sealed partial class Wfs20Handler
             DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             TimeOnly timeOnly => timeOnly.ToString("HH:mm:ss.fffffff", CultureInfo.InvariantCulture),
             Guid guid => guid.ToString("D", CultureInfo.InvariantCulture),
+            byte[] bytes => Convert.ToBase64String(bytes),
             IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
             _ => ConvertStructuredValueToJson(value)
         };
