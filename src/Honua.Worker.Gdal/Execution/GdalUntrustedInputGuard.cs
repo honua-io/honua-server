@@ -36,6 +36,8 @@ internal static class GdalUntrustedInputGuard
         "/vsirar",
         "/vsimem",
         "/vsistdin",
+        "/vsisubfile",
+        "/vsicrypt",
     ];
 
     public static bool IsAdmissible(ReadOnlySpan<byte> decoded, out string reason)

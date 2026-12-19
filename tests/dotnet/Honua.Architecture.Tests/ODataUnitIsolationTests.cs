@@ -26,7 +26,8 @@ public sealed class ODataUnitIsolationTests
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
             "Honua.Core.Abstractions", "Honua.Core", "Honua.Geometry", "Honua.ServiceDefaults",
-            "Honua.Hosting", "Honua.Protocols.OData", "Honua.TestKit.Abstractions", "Honua.Protocols.OData.UnitTests"
+            "Honua.Hosting", "Honua.Protocols.OData", "Honua.TestKit.Abstractions", "Honua.TestKit.Core",
+            "Honua.Protocols.OData.UnitTests"
         };
         var pending = new Stack<string>(); pending.Push(project);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
