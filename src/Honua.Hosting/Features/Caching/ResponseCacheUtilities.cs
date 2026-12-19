@@ -371,7 +371,7 @@ internal static class ResponseCacheUtilities
 
     private static bool SqlFilterContainsSpatialOperation(SqlFragment? sqlFilter)
         => sqlFilter?.Sql?.Contains("ST_", StringComparison.OrdinalIgnoreCase) == true ||
-           sqlFilter?.Sql?.Contains(" && ", StringComparison.Ordinal) == true;
+           sqlFilter?.Sql?.Contains("&&", StringComparison.Ordinal) == true;
 
     private static bool FilterTextContainsSpatialOperation(string? filterText)
     {
