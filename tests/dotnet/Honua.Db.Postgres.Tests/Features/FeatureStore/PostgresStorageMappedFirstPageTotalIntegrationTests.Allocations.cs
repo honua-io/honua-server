@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Reflection;
+using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
@@ -11,6 +12,46 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTest]
+    public async Task QueryPageAsync_NativePointFields_BoundsProjectionAllocations()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = Viewport(0, 0);
+        var page = await reader.QueryPageAsync(1, query);
+        var row = Assert.Single(page.Items);
+        Assert.Equal(1L, row.Id);
+        Assert.Equal("point 1", row.Attributes["name"]);
+
+        // Isolate projection scratch from growing the SQL text and resolving the request's field mask.
+        const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var type = typeof(PostgresStorageMappedFeatureReader);
+        var builder = type.GetNestedType("SqlBuilder", BindingFlags.NonPublic)!;
+        var text = builder.GetField("_text", Flags)!;
+        var resolve = type.GetMethod("GetStatementAttributeFields", Flags)!;
+        var project = type.GetMethod("TryAppendNativeAttributesProjection", Flags)!;
+        long Allocated()
+        {
+            var sql = Activator.CreateInstance(builder, true)!;
+            ((StringBuilder)text.GetValue(sql)!).EnsureCapacity(2048);
+            resolve.Invoke(reader, [sql, query]);
+            object?[] args = [query, sql];
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            var projected = (bool)project.Invoke(reader, args)!;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+            Assert.True(projected);
+            return bytes;
+        }
+
+        for (var i = 0; i < 8; ++i)
+        {
+            Allocated();
+        }
+
+        var allocated = Allocated();
+        testOutput.WriteLine($"Two-field native point projection allocated {allocated} bytes.");
+        Assert.InRange(allocated, 1, 768);
+    }
+
     [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_WideMask_ResolvesVisibleColumnsOncePerStatement()
     {

@@ -10,14 +10,13 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
-using Honua.Db.Postgres.Queries.Filters;
 using Microsoft.Extensions.ObjectPool;
 using NSubstitute;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
-public sealed class PostgresStorageMappedFeatureReaderSqlTests
+public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 {
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
@@ -103,76 +102,6 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
         sql.Should().Contain("NULLIF(((\"attributes\" ->> $2::text))::text, '')::bigint");
     }
-
-    [global::Xunit.Trait("Tier", "Fast")]
-    [Theory]
-    [InlineData(MetadataV2FieldType.Integer)]
-    [InlineData(MetadataV2FieldType.BigInteger)]
-    [InlineData(MetadataV2FieldType.Float)]
-    [InlineData(MetadataV2FieldType.Double)]
-    public void BuildFeatureSelect_CanonicalNumericFilter_UsesTypedPhysicalColumn(MetadataV2FieldType type)
-    {
-        var resource = CreateResource() with
-        {
-            SchemaFields = [new MetadataV2Field { Name = "measurement", Type = type }]
-        };
-        var filter = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(
-            new BinaryExpression(new PropertyReference("measurement"), BinaryOperator.GreaterThanOrEqual,
-                new Literal(25, LiteralType.Number)), resource);
-        var reader = CreateReader(resource);
-        var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildFeatureSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [new FeatureQuery { SqlFilter = filter }, false])!.ToString()!;
-
-        sql.Should().Contain("WHERE ((\"measurement\")::");
-        sql.Should().NotContain("NULLIF");
-    }
-
-    [global::Xunit.Trait("Tier", "Fast")]
-    [Theory]
-    [InlineData(MetadataV2FieldType.Integer)]
-    [InlineData(MetadataV2FieldType.BigInteger)]
-    [InlineData(MetadataV2FieldType.Float)]
-    [InlineData(MetadataV2FieldType.Double)]
-    public void BuildFeatureSelect_CanonicalNumericFilter_JsonbRetainsNumericConversion(MetadataV2FieldType type)
-    {
-        var resource = CreateResource() with
-        {
-            SchemaFields = [new MetadataV2Field { Name = "measurement", Type = type }]
-        };
-        var filter = new PostgresSqlFilterTranslator(useJsonAttributes: true).Translate(
-            new BinaryExpression(new PropertyReference("measurement"), BinaryOperator.GreaterThanOrEqual,
-                new Literal(25, LiteralType.Number)), resource);
-        var reader = CreateReader(resource, attributesColumn: "attributes");
-        var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildFeatureSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [new FeatureQuery { SqlFilter = filter }, false])!.ToString()!;
-
-        sql.Should().Contain("NULLIF").And.Contain("->>");
-        sql.Should().NotContain("WHERE (\"measurement\" >=");
-    }
-
-    [global::Xunit.Trait("Tier", "Fast")]
-    [Theory]
-    [InlineData(MetadataV2FieldType.Double, "integer")]
-    [InlineData(MetadataV2FieldType.Integer, "double precision")]
-    [InlineData(MetadataV2FieldType.String, "integer")]
-    public void BuildFeatureSelect_NumericFilterWithDifferentDeclaredType_RetainsExplicitCast(
-        MetadataV2FieldType type, string cast)
-    {
-        var resource = CreateResource() with
-        {
-            SchemaFields = [new MetadataV2Field { Name = "measurement", Type = type }]
-        };
-        var filter = new SqlFragment($"NULLIF(\"attributes\" ->> 'measurement', '')::{cast} >= @p0", [25]);
-        var sql = typeof(PostgresStorageMappedFeatureReader)
-            .GetMethod("BuildFeatureSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(CreateReader(resource), [new FeatureQuery { SqlFilter = filter }, false])!.ToString()!;
-
-        sql.Should().Contain("NULLIF").And.Contain($"::{cast} >= $");
-    }
-
-
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
@@ -537,6 +466,69 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(1000)]
+    public void BuildFeatureSelect_MixedPointPage_VerifiesOnlyRequestedUnmaskedSourceTypes(int offset)
+    {
+        var sql = BuildSourcePage(new FeatureQuery
+        {
+            Limit = 100,
+            Offset = offset,
+            OutFields = ["name", "reading", "secret"],
+            EnforcedMaskedFields = ["SECRET"]
+        });
+
+        sql.Should().Contain("CASE WHEN (SELECT ARRAY[pg_catalog.pg_typeof((NULL::\"data\".\"locations\").\"label\")] OPERATOR(pg_catalog.<@) ARRAY[");
+        sql.Should().Contain("THEN (jsonb_build_object($1::text, \"reading\")) ELSE");
+        sql.Should().Contain("ELSE jsonb_build_object($2::text, \"label\") END");
+        sql.Should().Contain("\"label\" AS __honua_native_attribute_0");
+        sql.Should().Contain(" LIMIT $3 OFFSET $4");
+        sql.Should().NotContain("secret").And.NotContain("tenant_id").And.NotContain("pg_catalog.timestamp");
+    }
+
+    [UnitTest]
+    public void BuildFeatureSelect_OutsideDirectMixedPointPages_RetainsRowTypeChecks()
+    {
+        var page = new FeatureQuery { Limit = 100 };
+        var statements = new[]
+        {
+            BuildSourcePage(page, MetadataV2GeometryType.Polygon),
+            BuildSourcePage(page with { SpatialFilter = SpatialFilter.Create([1, 2, 3], SpatialRelationship.Intersects, srid: 4326) }),
+            BuildSourcePage(page with { Offset = 10_000 }),
+            BuildSourcePage(page with { OutFields = ["name"] })
+        };
+
+        foreach (var statement in statements)
+        {
+            statement.Should().NotContain("OPERATOR(pg_catalog.<@)");
+            statement.Should().Contain("CASE WHEN pg_catalog.pg_typeof(\"label\")");
+        }
+    }
+
+    private static string BuildSourcePage(FeatureQuery query, MetadataV2GeometryType geometry = MetadataV2GeometryType.Point)
+    {
+        var resource = CreateResource() with
+        {
+            Spatial = new MetadataV2ObjectSpatial { GeometryType = geometry, PrimaryGeometryField = "geom" },
+            SchemaFields =
+            [
+                new() { Name = "name", SourceColumn = "label", Type = MetadataV2FieldType.String },
+                new() { Name = "reading", Type = MetadataV2FieldType.Double },
+                new() { Name = "secret", Type = MetadataV2FieldType.String },
+                new() { Name = "tenant_id", Type = MetadataV2FieldType.Integer }
+            ]
+        };
+        var mapping = new FeatureStorageMapping(
+            SchemaName: "data", TableName: "locations", PrimaryKeyColumn: "objectid", GeometryColumn: "geom",
+            ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" });
+        var reader = new PostgresStorageMappedFeatureReader(
+            Substitute.For<IAdoNetDatabaseConnectionProvider>(),
+            new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
+            resource, mapping, connection: null, connectionEncryptionService: null);
+        return BuildFeatureSelect(reader, query);
+    }
+
     [UnitTest]
     public void BuildAttributesJsonbExpression_WithWideOutFields_ChunksJsonbBuildObjectCalls()
     {
@@ -841,8 +833,10 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     }
 
     private static string BuildFeatureSelect(FeatureQuery query, int? storageSrid = null)
+        => BuildFeatureSelect(CreateReader(CreateResource(), storageSrid: storageSrid), query);
+
+    private static string BuildFeatureSelect(PostgresStorageMappedFeatureReader reader, FeatureQuery query)
     {
-        var reader = CreateReader(CreateResource(), storageSrid: storageSrid);
         return typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("BuildFeatureSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(reader, [query, false])!

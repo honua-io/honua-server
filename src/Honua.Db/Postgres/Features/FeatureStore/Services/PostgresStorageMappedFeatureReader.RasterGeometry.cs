@@ -126,10 +126,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
     {
         var (projection, probeLimit) = selection;
         var geometrySelect = BuildGeometrySelect(query, projection);
-        if (projection == FeatureSelectProjection.RasterPoints && CanStreamNativeRasterPoints(query))
+        if (projection == FeatureSelectProjection.RasterPoints && CanStreamRasterPoints(query))
         {
-            AppendRasterPointStream(sql, query, geometrySelect);
-            return;
+            if (CanReadNativeRasterPoints(query))
+            {
+                AppendRasterPointStream(sql, query, geometrySelect);
+                return;
+            }
+
+            if (CanReadMercatorGridPoints(query))
+            {
+                AppendMercatorPointStream(sql, query, geometrySelect);
+                return;
+            }
         }
 
         var columns = projection == FeatureSelectProjection.RasterPoints
@@ -229,10 +238,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
                CanReadGeographicPoints(query, outputSrid == 4326 ? 90 : SpatialConstants.WebMercatorMaxLatitude);
     }
 
-    private bool CanStreamNativeRasterPoints(FeatureQuery query) =>
+    private bool CanStreamRasterPoints(FeatureQuery query) =>
         query.Limit is null && query.Offset.GetValueOrDefault() == 0 && HasDefaultPlannerOrder(query) &&
-        _geometryColumn != "\"__honua_wgs84_point\"" && _primaryKeyColumn != "\"__honua_wgs84_point\"" &&
-        CanReadNativeRasterPoints(query);
+        _geometryColumn != "\"__honua_wgs84_point\"" && _primaryKeyColumn != "\"__honua_wgs84_point\"";
 
     private void AppendRasterPointStream(SqlBuilder sql, FeatureQuery query, string geometrySelect)
     {
@@ -265,20 +273,70 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
             """);
     }
 
+    private void AppendMercatorPointStream(SqlBuilder sql, FeatureQuery query, string geometrySelect)
+    {
+        var column = $"{_geometryColumn}::geometry";
+        var source = BuildFeatureSource(query, sql);
+        var conditions = BuildFilterConditions(sql, query);
+        var latitude = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+        var inRange = $"(__honua_wgs84_point)[0] BETWEEN -180 AND 180 AND (__honua_wgs84_point)[1] BETWEEN -{latitude} AND {latitude}";
+
+        // Keep the exact transformed spatial predicate and any row filters on the source.
+        // OFFSET 0 prevents PostgreSQL from inlining the point cast into both output columns.
+        // Sort before expanding the fallback geometry so the sort carries only source data.
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT {_primaryKeyColumn}::bigint AS objectid,
+                   CASE WHEN {inRange} THEN NULL ELSE {geometrySelect} END AS geometry,
+                   CASE WHEN {inRange} THEN __honua_wgs84_point END AS __honua_wgs84_point
+            FROM (SELECT {_primaryKeyColumn}, {_geometryColumn},
+                         CASE WHEN {IsOrdinaryRasterPoint(column)} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point
+                  FROM {source}
+            """);
+        AppendConditions(sql, conditions, "WHERE");
+        sql.Append(CultureInfo.InvariantCulture, $"""
+
+                  ORDER BY {_primaryKeyColumn}
+                  OFFSET 0) AS candidates
+            ORDER BY candidates.{_primaryKeyColumn}
+            """);
+    }
+
     private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
     {
+        var column = $"{_geometryColumn}::geometry";
+        var direct = IsOrdinaryRasterPoint(column);
         if (!CanReadNativeRasterPoints(query))
         {
-            return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+            if (!CanReadMercatorGridPoints(query))
+            {
+                return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+            }
+
+            // Keep the original transformed viewport predicate. Verify source ordinates
+            // independently before bypassing the clamp. CASE keeps ST_X/Y off non-points.
+            var latitude = DatumTransformSql.WebMercatorMaxLatitudeLiteral;
+            direct = $"CASE WHEN {direct} THEN ST_X({column}) BETWEEN -180 AND 180 " +
+                     $"AND ST_Y({column}) BETWEEN -{latitude} AND {latitude} END";
         }
 
         // Preserve the normal encoded geometry for mixed rows. Only XY points in the exact
         // viewport can bypass WKB serialization and be sent as a native pair of doubles.
-        var column = $"{_geometryColumn}::geometry";
-        var direct = IsOrdinaryRasterPoint(column);
         return $"CASE WHEN {direct} THEN NULL ELSE {geometrySelect} END AS geometry, " +
                $"CASE WHEN {direct} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point";
     }
+
+    private bool CanReadMercatorGridPoints(FeatureQuery query) =>
+        !query.ExcludeGeometry && _geometryColumn is not null && _storageSrid == 4326 &&
+        (query.OutputSrid ?? _advertisedSrid) == 3857 && query.OutputDatumTransformation is null &&
+        query.SpatialFilter is
+        {
+            EnvelopeMinX: >= -SpatialConstants.WebMercatorExtent,
+            EnvelopeMaxX: <= SpatialConstants.WebMercatorExtent,
+            EnvelopeMinY: >= -SpatialConstants.WebMercatorExtent,
+            EnvelopeMaxY: <= SpatialConstants.WebMercatorExtent
+        } filter &&
+        filter.EnvelopeMinX < filter.EnvelopeMaxX && filter.EnvelopeMinY < filter.EnvelopeMaxY &&
+        IsPointEnvelope(query, filter, 3857);
 
     private bool CanReadGeographicPoints(FeatureQuery query, double maxLatitude) =>
         query.OutputDatumTransformation is null &&

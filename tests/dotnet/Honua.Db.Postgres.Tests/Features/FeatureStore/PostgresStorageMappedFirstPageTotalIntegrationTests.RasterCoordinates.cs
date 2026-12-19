@@ -2,15 +2,178 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Attributes;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTest]
+    public async Task RasterPoints_MercatorViewport_ProjectsOnlyVerifiedWgs84Points()
+    {
+        await CreateProjectionShapesAsync();
+        await fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.shapes VALUES
+                (6, 'southern', ST_GeomFromText('POINT (-157.5 -75)', 4326)),
+                (7, 'equator', ST_GeomFromText('POINT (0 0)', 4326)),
+                (8, 'past edge', ST_GeomFromText('POINT (0 85.051129)', 4326)),
+                (9, 'filtered', ST_GeomFromText('POINT (1 2)', 4326));
+            """);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = MercatorViewport() with
+        {
+            IncludeZ = true,
+            IncludeM = true,
+            EnforcedSqlFilter = new SqlFragment("\"id\" <> @p0", [9L])
+        };
+        await using var baseline = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
+        (await baseline.MoveNextAsync()).Should().BeTrue();
+        var page = baseline.Current;
+        page.Select(row => row.Id).Should().Equal(1L, 2L, 3L, 4L, 5L, 6L, 7L);
+        (await baseline.MoveNextAsync()).Should().BeFalse();
+
+        var rows = new List<byte[]>();
+        var coordinates = new List<(double X, double Y)>();
+        var batch = new RasterPointBatch(3, bytes => rows.Add(bytes.ToArray()), (x, y) => coordinates.Add((x, y)));
+        var counts = new List<int>();
+        await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+        {
+            counts.Add(count);
+        }
+
+        counts.Should().Equal(3, 3, 1);
+        rows.Single().Should().Equal(page[1].Geometry!);
+        var wkb = new WKBReader();
+        coordinates.Should().Equal(new[] { page[0], page[5], page[6] }
+            .Select(row => wkb.Read(row.Geometry!).Coordinate).Select(point => (point.X, point.Y)));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task RasterPoints_PartialMercatorTile_MatchesPostGisAtAndAcrossEdges()
+    {
+        // Tile 2/2/1 has exact west and south edges at zero. Straddle the other
+        // two edges by about a nanodegree to avoid relying on a PROJ round trip.
+        const double edge = SpatialConstants.WebMercatorExtent / 2;
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry(Point, 4326));
+            INSERT INTO {{_schema}}.shapes VALUES
+                (8, 'north outside', ST_GeomFromText('POINT (30 66.513260444)', 4326)),
+                (7, 'north inside', ST_GeomFromText('POINT (30 66.513260442)', 4326)),
+                (6, 'east outside', ST_GeomFromText('POINT (90.000000001 40)', 4326)),
+                (5, 'east inside', ST_GeomFromText('POINT (89.999999999 40)', 4326)),
+                (4, 'south outside', ST_GeomFromText('POINT (60 -0.000000001)', 4326)),
+                (3, 'south edge', ST_GeomFromText('POINT (60 0)', 4326)),
+                (2, 'west outside', ST_GeomFromText('POINT (-0.000000001 40)', 4326)),
+                (1, 'west edge', ST_GeomFromText('POINT (0 40)', 4326));
+            """);
+        var expected = await ReadProjectedTilePointsAsync(edge);
+        expected.Select(point => point.Id).Should().Equal(1L, 3L, 5L, 7L);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = MercatorViewport(new Envelope(0, edge, 0, edge));
+        var coordinates = new List<(double X, double Y)>();
+        var batch = new RasterPointBatch(3,
+            _ => throw new InvalidOperationException("Ordinary WGS84 points should use the native point path."),
+            (x, y) => coordinates.Add((x, y)));
+        var counts = new List<int>();
+        await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+        {
+            counts.Add(count);
+        }
+
+        counts.Should().Equal(3, 1);
+        coordinates.Should().HaveCount(expected.Count);
+        for (var i = 0; i < expected.Count; i++)
+        {
+            coordinates[i].X.Should().BeApproximately(expected[i].X, 0.000001);
+            coordinates[i].Y.Should().BeApproximately(expected[i].Y, 0.000001);
+        }
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task RasterPoints_AlternatingMercatorZooms_UsesTileBoundsAndRestoresPlannerSettings()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var world = MercatorViewport();
+        var small = MercatorViewport(new Envelope(-1, 1, -1, 1));
+        for (var i = 0; i < 8; i++)
+        {
+            var query = i % 2 == 0 ? small : world;
+            var points = new List<(double X, double Y)>();
+            var batch = new RasterPointBatch(64,
+                _ => throw new InvalidOperationException("Expected two-dimensional WGS84 points."),
+                (x, y) => points.Add((x, y)));
+            var total = 0;
+            await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+            {
+                total += count;
+            }
+
+            total.Should().Be(i % 2 == 0 ? 1 : 250);
+            points.Should().HaveCount(total);
+            points[0].Should().Be((0d, 0d));
+        }
+
+        await AssertSessionRestoredAsync();
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT current_setting('plan_cache_mode'), sum(custom_plans)::int, sum(generic_plans)::int
+            FROM pg_prepared_statements WHERE statement LIKE 'SELECT ALL /* honua:projected-grid-points */%'
+            """, connection);
+        await using var plans = await command.ExecuteReaderAsync();
+        (await plans.ReadAsync()).Should().BeTrue();
+        plans.GetString(0).Should().Be("auto");
+        plans.GetInt32(1).Should().Be(8);
+        plans.GetInt32(2).Should().Be(0);
+    }
+
+    private async Task<List<(long Id, double X, double Y)>> ReadProjectedTilePointsAsync(double edge)
+    {
+        // Independently intersect projected points in metres. The reader transforms
+        // the tile into WGS84 and tests the source coordinates instead.
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $$"""
+            SELECT id, ST_X(point), ST_Y(point)
+            FROM (SELECT id, ST_Transform(geom, 3857) AS point FROM {{_schema}}.shapes) AS projected
+            WHERE ST_Intersects(point, ST_MakeEnvelope(0, 0, $1, $1, 3857))
+            ORDER BY id
+            """;
+        command.Parameters.AddWithValue(edge);
+        await using var rows = await command.ExecuteReaderAsync();
+        var points = new List<(long Id, double X, double Y)>();
+        while (await rows.ReadAsync())
+        {
+            points.Add((rows.GetInt64(0), rows.GetDouble(1), rows.GetDouble(2)));
+        }
+        return points;
+    }
+
+    private static FeatureQuery MercatorViewport(Envelope? box = null)
+    {
+        const double edge = SpatialConstants.WebMercatorExtent;
+        box ??= new Envelope(-edge, edge, -edge, edge);
+        return new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create(
+                new GeometryFactory(new PrecisionModel(), 3857).ToGeometry(box).AsBinary(),
+                SpatialRelationship.Intersects, 3857, isSimpleEnvelope: true, allowEnvelopeOnly: true,
+                envelopeMinX: box.MinX, envelopeMinY: box.MinY, envelopeMaxX: box.MaxX, envelopeMaxY: box.MaxY),
+            OutputSrid = 3857,
+            ExcludeAttributes = true,
+            Limit = null,
+            Offset = 0
+        };
+    }
+
     [IntegrationTest]
     public async Task RasterPoints_StreamingViewport_RechecksNativeCoordinatesBeforeBatching()
     {
@@ -107,11 +270,14 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         coordinates[1].Y.Should().BeApproximately(278387.075954, 0.000001);
     }
 
-    [IntegrationTest]
-    public async Task RasterPoints_ExplicitTransformation_PreservesPipelineResult()
+    [IntegrationTheory]
+    [InlineData(4326)]
+    [InlineData(3857)]
+    public async Task RasterPoints_ExplicitTransformation_PreservesPipelineResult(int filterSrid)
     {
         var reader = CreateReader("points", Reads.OnePass).Should().BeAssignableTo<IRasterPointBatchReader>().Which;
-        var query = Viewport(49, 2) with
+        var viewport = filterSrid == 3857 ? MercatorViewport() : Viewport(49, 2);
+        var query = viewport with
         {
             OutputSrid = 3857,
             ExcludeAttributes = true,

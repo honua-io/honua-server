@@ -35,6 +35,8 @@ internal sealed record RasterLayerDraw
 
     public required RenderZoom Zoom { get; init; }
 
+    public bool IsTile { get; init; }
+
     // The point fast path addresses device pixels, so a canvas drawn in scaled units must skip it.
     public bool DrawsInDevicePixels { get; init; } = true;
 }
@@ -67,16 +69,17 @@ internal static partial class RasterMapRenderingPipeline
         var source = new LayerFeatureSource { Reader = draw.Reader, LayerId = draw.LayerId, Query = draw.Query };
         // A layer-bound reader can stream the ordered points in one query. Full providers
         // may implement streaming with their own smaller LIMIT/OFFSET queries.
+        var hasExplicitOrder = draw.Query.OrderBy is { IsDefaultOrEmpty: false };
         var canStream = draw.GeometryType == MetadataV2GeometryType.Point &&
             draw.StylePlan.StyleLayers.Length <= 1 && draw.Query.ExcludeAttributes &&
-            draw.Query.OrderBy is { IsDefaultOrEmpty: false } &&
             draw.Reader is IStreamingFeatureStore and not IFeatureDataProvider;
-        if (canStream && visible && draw.Reader is IRasterPointBatchReader points && CanReadGeometryOnly(draw))
+        if (canStream && visible && draw.Reader is IRasterPointBatchReader points && CanReadGeometryOnly(draw) &&
+            (hasExplicitOrder || (draw.IsTile && points.SupportsImplicitPrimaryKeyOrder)))
         {
             return await DrawStreamedPointsAsync(draw, points, cancellationToken).ConfigureAwait(false);
         }
 
-        var batches = canStream
+        var batches = canStream && hasExplicitOrder
             ? StreamPointBatchesAsync(draw, (IStreamingFeatureStore)draw.Reader, cancellationToken)
             : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
         var featureCount = 0;

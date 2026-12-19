@@ -63,9 +63,11 @@ internal static class OgcFeatureIdentifierResolver
         => GetPublicId(feature.Id, feature.Attributes, resource);
 
     public static object GetPublicId(long objectId, IReadOnlyDictionary<string, object?> attributes, MetadataV2Object resource)
-    {
-        var objectIdFieldName = ResolveObjectIdFieldName(resource);
+        => GetPublicIdForField(objectId, attributes, ResolveObjectIdFieldName(resource));
 
+    internal static object GetPublicIdForField(
+        long objectId, IReadOnlyDictionary<string, object?> attributes, string objectIdFieldName)
+    {
         if (TryGetAttributeValue(attributes, objectIdFieldName, out var configuredId) &&
             NormalizePublicId(configuredId) is { } normalizedConfiguredId)
         {
@@ -459,7 +461,7 @@ internal static class OgcFeatureIdentifierResolver
         };
     }
 
-    private static string ResolveObjectIdFieldName(MetadataV2Object resource)
+    internal static string ResolveObjectIdFieldName(MetadataV2Object resource)
         => resource.FindPrimaryIdField()?.Name ?? "objectid";
 
     private static bool IsGeometryField(MetadataV2Field field)
@@ -599,6 +601,14 @@ internal static class OgcFeatureIdentifierResolver
         string key,
         out object? value)
     {
+        // Postgres builds case-insensitive maps. Other comparers can admit keys differing
+        // only by case, where the first enumerated match must keep taking precedence.
+        if (attributes is ImmutableDictionary<string, object?> map &&
+            ReferenceEquals(map.KeyComparer, StringComparer.OrdinalIgnoreCase))
+        {
+            return map.TryGetValue(key, out value);
+        }
+
         foreach (var (candidateKey, candidateValue) in attributes)
         {
             if (candidateKey.Equals(key, StringComparison.OrdinalIgnoreCase))

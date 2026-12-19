@@ -27,9 +27,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     private bool IsNativePointEnvelope(FeatureQuery query, SpatialFilter filter) =>
+        IsPointEnvelope(query, filter, _storageSrid);
+
+    private bool IsPointEnvelope(FeatureQuery query, SpatialFilter filter, int filterSrid) =>
         filter.SpatialRelationship == SpatialRelationship.Intersects &&
         filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
-        (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
+        (filter.Srid ?? _advertisedSrid) == filterSrid && query.SpatialFilterDatumTransformation is null &&
         _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
 
     private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter, int axisDivisor = 32) =>

@@ -101,8 +101,8 @@ internal static class ResponseCacheUtilities
         return string.IsNullOrWhiteSpace(advertisedCollectionId) ? string.Empty : advertisedCollectionId;
     }
 
-    internal static string BuildOgcCollectionKey(string collectionId, HttpRequest request)
-        => BuildKey($"{OgcPrefix}{NormalizeKeyPart(collectionId)}:", request);
+    internal static string BuildOgcCollectionKey(string collectionId, HttpRequest request, string baseUrl)
+        => BuildKey($"{OgcPrefix}{NormalizeKeyPart(collectionId)}:", request, baseUrl);
 
     internal static string BuildOgcCollectionPattern(string collectionId)
         => $"{OgcPrefix}{NormalizeKeyPart(collectionId)}:*";
@@ -202,33 +202,43 @@ internal static class ResponseCacheUtilities
         return Results.Bytes(cached.Payload, cached.ContentType);
     }
 
-    private static string BuildKey(string prefix, HttpRequest request)
+    private static string BuildKey(string prefix, HttpRequest request, string? ogcBaseUrl = null)
     {
-        var canonicalQuery = BuildCanonicalQueryString(request.Query);
-        var accept = request.Headers.Accept.ToString();
-        var prefer = request.Headers["Prefer"].ToString();
-        var tenant = TenantScopeHelpers.ResolveRequestTenantId(request.HttpContext) ?? "<none>";
-        // Same fingerprint the output cache varies on. Anonymous metadata
-        // and query bodies that differ by edition must not share an entry.
-        var license = ResolveLicenseKey(request);
-        var testSchema = ResolveTestSchemaKey(request);
-        var keyMaterial = string.Concat(
-            request.Method, '|',
-            request.Scheme, '|',
-            request.Host.Value, '|',
-            request.PathBase.Value ?? string.Empty, '|',
-            request.Path.Value ?? string.Empty, '|',
-            canonicalQuery, '|',
-            accept, '|',
-            prefer, '|',
-            tenant, '|',
-            license, '|',
-            testSchema);
+        var tenant = TenantScopeHelpers.ResolveRequestTenantId(request.HttpContext);
+        string?[] fields =
+        [
+            request.Method,
+            request.Scheme,
+            request.Host.Value,
+            request.PathBase.Value ?? string.Empty,
+            request.Path.Value ?? string.Empty,
+            ogcBaseUrl is null ? BuildCanonicalQueryString(request.Query) : request.QueryString.Value,
+            request.Headers.Accept.ToString(),
+            request.Headers["Prefer"].ToString(),
+            ogcBaseUrl is null ? tenant ?? "<none>" : tenant,
+            ResolveLicenseKey(request),
+            ResolveTestSchemaKey(request)
+        ];
+        var keyMaterial = ogcBaseUrl is null ? string.Join('|', fields) : BuildOgcKeyMaterial(ogcBaseUrl, fields);
 
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyMaterial)))
             .ToLowerInvariant();
 
         return string.Concat(prefix, hash);
+    }
+
+    // OGC self links preserve the wire query. Frame each field, since queries, headers and
+    // URLs can contain delimiters. The version separates even empty queries from old entries.
+    private static string BuildOgcKeyMaterial(string baseUrl, string?[] fields)
+    {
+        var material = new StringBuilder("ogc:2|");
+        material.Append(CultureInfo.InvariantCulture, $"{baseUrl.Length}:{baseUrl}");
+        foreach (var field in fields)
+        {
+            material.Append(CultureInfo.InvariantCulture, $"{field?.Length ?? -1}:{field}");
+        }
+
+        return material.ToString();
     }
 
     private static string BuildCanonicalQueryString(IQueryCollection query)

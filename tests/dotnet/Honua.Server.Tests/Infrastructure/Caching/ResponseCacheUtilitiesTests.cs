@@ -465,8 +465,8 @@ public sealed class ResponseCacheUtilitiesTests
             path: "/ogc/features/collections/7/items",
             queryString: "?limit=10");
 
-        var aliasKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", alias.Request);
-        var numericKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", numeric.Request);
+        var aliasKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", alias.Request, "https://api.example.test");
+        var numericKey = ResponseCacheUtilities.BuildOgcCollectionKey("pub-parcels", numeric.Request, "https://api.example.test");
 
         aliasKey.Should().StartWith("response:query:ogc:collection:pub-parcels:");
         numericKey.Should().StartWith("response:query:ogc:collection:pub-parcels:");

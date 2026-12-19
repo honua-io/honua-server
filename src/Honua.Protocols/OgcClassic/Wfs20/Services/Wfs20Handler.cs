@@ -98,112 +98,106 @@ internal sealed partial class Wfs20Handler
             "id");
     }
 
+    private readonly record struct LayerPage(int Offset, int Count, string? ResultsFormat = null);
+
+    private readonly record struct LayerQueryRequest(LayerPage Page)
+    {
+        public string? PropertyName { get; init; }
+        public string? SortBy { get; init; }
+        public string? Bbox { get; init; }
+        public string? Filter { get; init; }
+        public string? ResourceId { get; init; }
+        public string? SrsName { get; init; }
+        public string? WfsVersion { get; init; }
+    }
+
+    private readonly record struct LayerMatches(WfsFeatureTypeDescriptor Descriptor, FeatureQuery Query, IFeatureReader Reader)
+    {
+        public required long Count { get; init; }
+        public ImmutableArray<Feature> Rows { get; init; }
+    }
+
     private async Task<LayerQueryPlanSet> BuildLayerQueryPlansAsync(
         IReadOnlyList<WfsFeatureTypeDescriptor> featureTypes,
-        string? propertyName,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        int offset,
-        int count,
-        CancellationToken cancellationToken,
-        string? wfsVersion = null)
+        LayerQueryRequest request,
+        CancellationToken cancellationToken)
     {
-        var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>(featureTypes.Count);
-        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, filter, featureTypes.Count);
+        var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, request.Filter, featureTypes.Count);
+        var canReadFirstPage = featureTypes.Count == 1 && _wfs20Options.NumberMatchedPolicy == Wfs20NumberMatchedPolicy.Exact &&
+            request.Page is { Offset: 0, Count: > 0, ResultsFormat: Wfs20Utilities.OutputFormats.Json or Wfs20Utilities.OutputFormats.GeoJson };
 
-        // The per-feature-type query build + count has no cross-type dependency, so the
-        // build+count pairs run concurrently, a bounded number at a time.
-        // The offset/limit distribution below IS sequential (each type's share depends
-        // on how much of the offset/count budget prior types in request order
-        // consumed), so that accounting still runs as a second, I/O-free pass over the
-        // precomputed results in the original order.
+        // Count independently, then distribute the shared page in request order.
         var indexedFeatureTypes = featureTypes.Select((featureType, index) => (featureType, index)).ToArray();
         var perTypeResults = await RequestFanOut.SelectAsync(indexedFeatureTypes, async (entry, typeCancellation) =>
         {
             var (featureType, index) = entry;
             using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
+            // A qualified RESOURCEID only constrains its own type in a multi-type request.
             var query = await BuildFeatureQueryAsync(
-                featureType,
-                propertyName,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                // A qualified RESOURCEID is scoped by its own type name. When the request
-                // selects multiple types (including the implicit all-types selection), ignore
-                // that id while building the other type's plan instead of rejecting the entire
-                // request because the prefix does not match that plan.
+                featureType, request.PropertyName, request.SortBy, request.Bbox,
+                request.Filter, request.ResourceId, request.SrsName,
                 enforceResourceIdTypeMatch: featureTypes.Count == 1,
                 requireResourceIdQualifier: featureTypes.Count > 1,
                 cancellationToken: typeCancellation,
-                wfsVersion: wfsVersion);
+                wfsVersion: request.WfsVersion);
 
             var reader = await ResolveQueryReaderAsync(featureType, typeCancellation).ConfigureAwait(false);
-            var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, typeCancellation).ConfigureAwait(false);
-            return (featureType, query, layerMatched, reader);
-        }, cancellationToken).ConfigureAwait(false);
+            if (canReadFirstPage && reader is IPagedFeatureReader pages && reader is not IGeoJsonFeatureStore)
+            {
+                var firstPage = query with { Offset = 0, Limit = request.Page.Count };
+                if (pages.PrefersExactFirstPage(firstPage))
+                {
+                    var result = await reader.QueryAsync(featureType.StorageLayerId, firstPage, typeCancellation).ConfigureAwait(false);
+                    return new LayerMatches(featureType, query, reader) { Count = result.TotalCount, Rows = result.Items };
+                }
+            }
 
-        // Known limitation (BH2-006): the per-type COUNT results above are snapshots taken at
-        // slightly different points in time.  A concurrent INSERT or DELETE on any feature type
-        // between its COUNT and the subsequent read in ExecuteFetchAsync can cause the paging
-        // offset distribution to be off-by-one (or more) for multi-type GetFeature requests.
-        // Fixing this atomically would require a distributed serialisable transaction across
-        // multiple storage layers, which is not supported.  Single-type GetFeature uses cursor
-        // paging and is not affected.  Tracked as a known TOCTOU limitation; not a regression.
-        var remainingOffset = offset;
-        var remainingCount = count;
+            var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, typeCancellation).ConfigureAwait(false);
+            return new LayerMatches(featureType, query, reader) { Count = layerMatched };
+        }, cancellationToken).ConfigureAwait(false);
+        return BuildLayerPagePlans(perTypeResults, request);
+    }
+
+    // Counts across layers have independent snapshots. Concurrent edits can shift page boundaries.
+    private static LayerQueryPlanSet BuildLayerPagePlans(LayerMatches[] matches, LayerQueryRequest request)
+    {
+        var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>(matches.Length);
+        var remainingOffset = request.Page.Offset;
+        var remainingCount = request.Page.Count;
         long totalMatched = 0;
 
-        foreach (var (featureType, query, layerMatched, reader) in perTypeResults)
+        foreach (var match in matches)
         {
-            totalMatched += layerMatched;
-
-            if (layerMatched == 0)
+            totalMatched += match.Count;
+            if (match.Count == 0 || remainingCount <= 0)
             {
                 continue;
             }
 
-            if (remainingOffset >= layerMatched)
+            if (remainingOffset >= match.Count)
             {
-                remainingOffset -= (int)Math.Min(remainingOffset, layerMatched);
-                continue;
-            }
-
-            if (remainingCount <= 0)
-            {
+                remainingOffset -= (int)Math.Min(remainingOffset, match.Count);
                 continue;
             }
 
             var layerOffset = remainingOffset;
             remainingOffset = 0;
-            var availableCount = layerMatched - layerOffset;
-            var layerLimit = (int)Math.Min(remainingCount, Math.Min(availableCount, int.MaxValue));
-
+            var layerLimit = (int)Math.Min(remainingCount, match.Count - layerOffset);
             if (layerLimit <= 0)
             {
                 continue;
             }
 
-            plans.Add(new LayerQueryPlan(
-                featureType,
-                query with { Offset = layerOffset, Limit = layerLimit },
-                layerMatched,
-                srsName,
-                reader)
+            var query = match.Query with { Offset = layerOffset, Limit = layerLimit };
+            plans.Add(new LayerQueryPlan(match.Descriptor, query, match.Count, request.SrsName, match.Reader)
             {
-                IncludeGeometry = ShouldProjectGeometry(featureType.Resource, propertyName)
+                IncludeGeometry = ShouldProjectGeometry(match.Descriptor.Resource, request.PropertyName),
+                FirstPage = match.Rows
             });
-
             remainingCount -= layerLimit;
         }
-
         return new LayerQueryPlanSet(plans.ToImmutable(), totalMatched);
     }
-
 
     private async ValueTask<FeatureQuery> BuildFeatureQueryAsync(
         WfsFeatureTypeDescriptor descriptor,
@@ -1002,11 +996,26 @@ internal sealed partial class Wfs20Handler
         return builder.Count > 0 ? builder.ToImmutable() : null;
     }
 
+    private static GeoJsonFeatureBuildOptions PrepareGeoJsonOptions(WfsFeatureTypeDescriptor descriptor, FeatureQuery query)
+    {
+        var idPrefix = descriptor.FeatureIdPrefix;
+        return GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
+            new GeoJsonFeatureBuildOptions(
+                ProjectedProperties: GetProjectedProperties(query),
+                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
+                IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
+    }
+
     private async Task<(IResult Result, int ReturnedCount)> BuildJsonResultAsync(
         LayerQueryPlanSet planSet,
         JsonResultFormat format,
         CancellationToken cancellationToken)
     {
+        var contentType = string.Equals(format.NormalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
+            ? MediaTypes.Json
+            : MediaTypes.GeoJson;
+        var links = BuildGeoJsonPagingLinks(format.PagingLinks, contentType);
+        var crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query));
         var features = new List<GeoJsonFeature>();
 
         foreach (var plan in planSet.Plans)
@@ -1014,12 +1023,7 @@ internal sealed partial class Wfs20Handler
             // GeoJSON positions are always longitude,latitude (RFC 7946 §3.1.1);
             // OutputAxisOrder applies only to GML serialization.
             const AxisOrder axisOrder = AxisOrder.EastNorth;
-            var projectedProperties = GetProjectedProperties(plan.Query);
-            var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(plan.Descriptor.Resource,
-                new GeoJsonFeatureBuildOptions(
-                    ProjectedProperties: projectedProperties,
-                    IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(plan.Descriptor.Resource),
-                    IdFactory: featureId => BuildFeatureId(plan.Descriptor, featureId)));
+            var buildOptions = PrepareGeoJsonOptions(plan.Descriptor, plan.Query);
             var reader = ReaderFor(plan);
 
             if (reader is IGeoJsonFeatureStore geoJsonFeatureStore)
@@ -1027,38 +1031,38 @@ internal sealed partial class Wfs20Handler
                 var result = await geoJsonFeatureStore.QueryGeoJsonAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
                 foreach (var feature in result.Items)
                 {
-                    features.Add(CreateGeoJsonFeature(
-                        feature,
-                        plan.Descriptor.Resource,
-                        axisOrder,
-                        buildOptions));
+                    features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
                 }
 
                 continue;
             }
 
-            var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
+            var rows = plan.FirstPage.IsDefault
+                ? await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false)
+                : plan.FirstPage;
+            if (planSet.Plans.Length == 1 && reader is IPagedFeatureReader &&
+                plan.Descriptor.Resource.ReadGeometryType() == MetadataV2GeometryType.Point)
+            {
+                var page = new GeoJsonPageFormat(contentType, plan.Descriptor.FeatureIdPrefix, crs)
+                {
+                    Options = buildOptions,
+                    NumberMatched = planSet.TotalMatched,
+                    Links = links
+                };
+                if (TryBufferGeoJsonPage(rows, page, cancellationToken) is { } body)
+                {
+                    return (body, rows.Length);
+                }
+            }
+
             foreach (var feature in rows)
             {
-                features.Add(CreateGeoJsonFeature(
-                    feature,
-                    plan.Descriptor.Resource,
-                    axisOrder,
-                    buildOptions));
+                cancellationToken.ThrowIfCancellationRequested();
+                features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
             }
         }
 
-        var contentType = string.Equals(format.NormalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
-            ? MediaTypes.Json
-            : MediaTypes.GeoJson;
-        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
-            features,
-            planSet.TotalMatched,
-            BuildGeoJsonPagingLinks(format.PagingLinks, contentType)) with
-        {
-            Crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query)),
-        };
-
+        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(features, planSet.TotalMatched, links) with { Crs = crs };
         return (Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType), features.Count);
     }
 
@@ -1113,12 +1117,7 @@ internal sealed partial class Wfs20Handler
         var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
             ? MediaTypes.Json
             : MediaTypes.GeoJson;
-        var idPrefix = descriptor.FeatureIdPrefix;
-        var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
-            new GeoJsonFeatureBuildOptions(
-                ProjectedProperties: GetProjectedProperties(query),
-                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
-                IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
+        var buildOptions = PrepareGeoJsonOptions(descriptor, query);
 
         GeoJsonFeature[] features;
         long? totalCount;
@@ -1138,11 +1137,11 @@ internal sealed partial class Wfs20Handler
             totalCount = result.TotalCount;
             if (!totalCount.HasValue)
             {
-                var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
+                var format = new GeoJsonPageFormat(contentType, descriptor.FeatureIdPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
                 {
                     Options = buildOptions
                 };
-                if (TryBufferUnknownCountJsonPage(result.Items, format, cancellationToken) is { } body)
+                if (TryBufferGeoJsonPage(result.Items, format, cancellationToken) is { } body)
                 {
                     return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null));
                 }
@@ -2124,6 +2123,8 @@ internal sealed partial class Wfs20Handler
         IFeatureReader? Reader = null)
     {
         public bool IncludeGeometry { get; init; } = true;
+
+        public ImmutableArray<Feature> FirstPage { get; init; }
 
         public FeatureQuery GmlQuery => IncludeGeometry ? Query : Query with { ExcludeGeometry = true };
     }

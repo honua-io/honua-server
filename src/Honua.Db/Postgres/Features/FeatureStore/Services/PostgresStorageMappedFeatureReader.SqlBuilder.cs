@@ -13,12 +13,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 {
     private sealed class SqlBuilder
     {
+        private static readonly string[] CommonPlaceholders = ["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8"];
         private readonly StringBuilder _text = new();
         private readonly List<object?> _parameters = [];
 
         public IReadOnlyList<object?> Parameters => _parameters;
 
         public bool IsFeaturePage { get; init; }
+
+        public bool IsCount { get; init; }
 
         public void BindTo(NpgsqlParameterCollection parameters)
         {
@@ -58,7 +61,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public string AddParameter(object? value)
         {
             _parameters.Add(value);
-            return "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+            var position = _parameters.Count;
+            return position <= CommonPlaceholders.Length
+                ? CommonPlaceholders[position - 1]
+                : "$" + position.ToString(CultureInfo.InvariantCulture);
         }
 
         public string BuildScopedSelect(ScopedPlannerStatement plan)

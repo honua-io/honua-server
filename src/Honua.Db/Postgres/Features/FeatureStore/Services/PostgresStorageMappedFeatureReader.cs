@@ -68,7 +68,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly int? _layerDiscriminatorValue;
     private string? _resolvedBoundConnectionString;
 
+    internal IRuntimeTunableAdmissionGate? AdmissionGate { get; init; }
     internal bool ForceCustomPlanForPointViewports { get; init; }
+
+    bool IRasterPointBatchReader.SupportsImplicitPrimaryKeyOrder => _mapping.IsSourceBacked;
 
     public PostgresStorageMappedFeatureReader(
         IAdoNetDatabaseConnectionProvider connectionProvider,
@@ -330,7 +333,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private SqlBuilder BuildCountSql(FeatureQuery query)
     {
-        var sql = new SqlBuilder();
+        var sql = new SqlBuilder { IsCount = true };
         if (!query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
@@ -515,6 +518,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         H3AggregationQuery h3Query,
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("H3 queries are not supported for source-backed PostGIS layers yet.");
+
+    bool IPagedFeatureReader.PrefersExactFirstPage(FeatureQuery query) =>
+        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        query.Offset.GetValueOrDefault() == 0 && query.Limit is > 0 and <= MaxBoundedSpatialPlanLimit &&
+        !query.Distinct && !query.IncludeReadStateToken && query.StatementBudget is null &&
+        HasOnlySpatialPredicate(query) && HasDefaultPlannerOrder(query) &&
+        (query.SpatialFilter is null || CanUseBoundedSpatialPlan(query));
 
     // Source GetAsync reads a full page. Managed writes need a separate concurrency snapshot.
     public bool ReturnsStorageSnapshots(FeatureQuery query)
@@ -1478,18 +1488,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
     {
-        var filter = query.SpatialFilter!.Value;
         var geometryColumn = $"{_geometryColumn}::geometry";
-        if (filter.SpatialRelationship == SpatialRelationship.NearestNeighbor)
+        if (query.SpatialFilter!.Value.SpatialRelationship == SpatialRelationship.NearestNeighbor)
         {
             return $"{geometryColumn} IS NOT NULL";
         }
 
-        if (TryBuildPointEnvelopeFilter(query, sql, geometryColumn) is { } pointPredicate)
+        if (sql.IsCount && TryBuildContainedCountFilter(query, sql, geometryColumn) is { } contained)
         {
-            return pointPredicate;
+            return contained;
         }
 
+        return TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
+            ?? BuildSpatialRelationshipPredicate(query, sql, geometryColumn);
+    }
+
+    private string BuildSpatialRelationshipPredicate(FeatureQuery query, SqlBuilder sql, string geometryColumn)
+    {
+        var filter = query.SpatialFilter!.Value;
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
 
         return filter.SpatialRelationship switch
@@ -1784,6 +1800,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             throw new ArgumentException($"Field '{fieldName}' was not found on resource '{_resource.Metadata.Name}'.");
         }
 
+        return ResolveFieldColumnExpression(field, sql);
+    }
+
+    private string ResolveFieldColumnExpression(MetadataV2Field field, SqlBuilder sql)
+    {
         if (field.Name.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase))
         {
             return _primaryKeyColumn;
@@ -1815,21 +1836,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private string ResolveSortColumnExpression(string fieldName, SqlBuilder sql)
     {
-        var column = ResolveColumnExpression(fieldName, sql);
-
-        // Only attributes-JSONB scalar accessors need a typed cast. The primary key and
-        // physical (non-JSONB) columns are already correctly typed, and geometry columns
-        // are not orderable here.
-        if (string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ||
-            !column.StartsWith('(') ||
-            !column.Contains("->>", StringComparison.Ordinal))
-        {
-            return column;
-        }
-
+        // Sort keys are validated and masked by published name. A different
+        // field's physical column may have the same spelling.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
-        if (field is null)
+        if (field is not null && !_mapping.StoresAttributesAsDocument)
+        {
+            return ResolveFieldColumnExpression(field, sql);
+        }
+
+        var column = ResolveColumnExpression(fieldName, sql);
+        if (field is null || !column.StartsWith('(') || !column.Contains("->>", StringComparison.Ordinal))
         {
             return column;
         }

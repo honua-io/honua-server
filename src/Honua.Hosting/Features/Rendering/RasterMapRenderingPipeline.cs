@@ -195,34 +195,15 @@ internal static partial class RasterMapRenderingPipeline
             tileBounds.XMax,
             tileBounds.YMax);
 
-        IDisposable? heavyLease = null;
-        if (services.GetService<HeavyWorkAdmissionGate>() is { } heavyGate)
-        {
-            var decision = await heavyGate.TryAcquireAsync("tile.render", cancellationToken).ConfigureAwait(false);
-            if (!decision.IsAdmitted)
-            {
-                throw new RasterRenderCapacityExceededException(
-                    RasterRenderCapacityLimiter.CapacityExceededMessage,
-                    decision.RetryAfterSeconds ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
-            }
+        var (lease, retryAfter) = await RasterAdmissionLeaseScope.TryAcquireAsync(
+            (services.GetRequiredService<RasterRenderCapacityLimiter>(), services.GetService<HeavyWorkAdmissionGate>(), null),
+            ("tile.render", TileSize, TileSize),
+            cancellationToken).ConfigureAwait(false);
 
-            heavyLease = decision.Lease;
-        }
-
-        using var heavyScope = heavyLease;
-
-        await using var renderLease = await services
-            .GetRequiredService<RasterRenderCapacityLimiter>()
-            .TryAcquireAsync(TileSize, TileSize, cancellationToken)
-            .ConfigureAwait(false);
-        if (renderLease is null)
-        {
-            // The core is HTTP-independent: signal the failure through a typed exception so an
-            // HTTP caller can shape a 503 while the durable tile-export producer fails the job.
-            throw new RasterRenderCapacityExceededException(
-                RasterRenderCapacityLimiter.CapacityExceededMessage,
-                RasterRenderCapacityLimiter.RetryAfterSeconds);
-        }
+        // HTTP callers shape a 503. The durable tile-export producer fails the job.
+        await using var renderScope = lease ?? throw new RasterRenderCapacityExceededException(
+            RasterRenderCapacityLimiter.CapacityExceededMessage,
+            retryAfter ?? RasterRenderCapacityLimiter.RetryAfterSeconds);
 
         if (renderLayers.Count == 0)
         {
@@ -323,6 +304,7 @@ internal static partial class RasterMapRenderingPipeline
                     Canvas = canvas,
                     Reader = await LayerFeatureReaders.ResolveAsync(services, layer.Source, cancellationToken).ConfigureAwait(false),
                     LayerId = layer.LayerId,
+                    IsTile = true,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,

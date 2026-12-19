@@ -71,25 +71,32 @@ internal static class HeavyWorkAdmissionHttpResults
         (string Operation, int Width, int Height) work,
         (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
     {
-        var (heavyLease, heavyError) = await TryAcquireWithPriorLeaseAsync(
-                context,
-                work.Operation,
-                scope)
-            .ConfigureAwait(false);
-        if (heavyError is not null)
+        RasterRenderCapacityLimiter? limiter;
+        HeavyWorkAdmissionGate? gate;
+        try
         {
-            return (null, heavyError);
+            limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
+            gate = context.RequestServices.GetService<HeavyWorkAdmissionGate>();
+        }
+        catch
+        {
+            scope.PriorLease?.Dispose();
+            throw;
         }
 
-        var limiter = context.RequestServices.GetService<RasterRenderCapacityLimiter>();
-        var combined = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, scope.PriorLease, heavyLease),
-                (work.Width, work.Height),
-                scope.CancellationToken)
-            .ConfigureAwait(false);
+        // The scope owns the prior lease from here, including on cancellation or failure.
+        var (combined, heavyRetryAfter) = await RasterAdmissionLeaseScope.TryAcquireAsync(
+            (limiter, gate, scope.PriorLease),
+            work,
+            scope.CancellationToken).ConfigureAwait(false);
         if (combined is not null)
         {
             return (combined, null);
+        }
+
+        if (heavyRetryAfter.HasValue)
+        {
+            return (null, new BackpressureHttpResult(BackpressureKind.Saturated, heavyRetryAfter));
         }
 
         return (null, StandardErrorHelpers.CreateServiceUnavailable(

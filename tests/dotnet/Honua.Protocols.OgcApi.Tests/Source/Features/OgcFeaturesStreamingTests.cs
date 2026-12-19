@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Xml.Linq;
 using Honua.Core.Configuration;
+using Honua.Protocols.Ogc.Api.Features;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using FluentAssertions;
@@ -17,7 +18,7 @@ using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
-public sealed class OgcFeaturesStreamingTestsFixture : IAsyncLifetime
+public class OgcFeaturesStreamingTestsFixture : IAsyncLifetime
 {
     public WebAppFixture App { get; } = new WebAppFixture()
         .UseKestrel()
@@ -44,6 +45,48 @@ public sealed class OgcFeaturesStreamingTestsFixture : IAsyncLifetime
     }
 
     public Task DisposeAsync() => App.DisposeAsync();
+}
+
+public sealed class OgcFeaturesDirectStreamingFixture : OgcFeaturesStreamingTestsFixture
+{
+    public OgcFeaturesDirectStreamingFixture()
+        => App.ConfigureServices(services => services.Configure<OgcFeaturesOptions>(options =>
+            options.IncludeFeatureLinks = false));
+}
+
+[Protocol(TestProtocols.OgcApiFeatures)]
+[Operation(Operations.Query)]
+[Collection("Database")]
+public sealed class OgcFeaturesDirectStreamingTests(OgcFeaturesDirectStreamingFixture fixture)
+    : IClassFixture<OgcFeaturesDirectStreamingFixture>
+{
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_UnlinkedStream_MatchesBufferedFeaturesAcrossFlushBoundary()
+    {
+        const string path = "/ogc/features/collections/0/items?sortby=objectid&offset=1000";
+        using var response = await fixture.App.Client.GetAsync($"{path}&limit=400");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.TransferEncodingChunked.Should().BeTrue();
+        using var page = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+        var root = page.RootElement;
+        var features = root.GetProperty("features");
+        root.GetProperty("numberMatched").GetInt32().Should().Be(1200);
+        root.GetProperty("numberReturned").GetInt32().Should().Be(200);
+        features.GetArrayLength().Should().Be(200);
+        root.GetProperty("links").EnumerateArray().Any(link => link.GetProperty("rel").GetString() == "next")
+            .Should().BeFalse();
+
+        using var buffered = await fixture.App.Client.GetAsync($"{path}&limit=200");
+        buffered.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var expected = JsonDocument.Parse(await buffered.Content.ReadAsByteArrayAsync());
+        var reference = expected.RootElement.GetProperty("features");
+        for (var i = 0; i < features.GetArrayLength(); i++)
+        {
+            features[i].TryGetProperty("links", out _).Should().BeFalse();
+            JsonElement.DeepEquals(features[i], reference[i]).Should().BeTrue($"feature {i} must match");
+        }
+    }
 }
 
 [Protocol(TestProtocols.OgcApiFeatures)]
@@ -91,6 +134,8 @@ public sealed class OgcFeaturesStreamingTests : IClassFixture<OgcFeaturesStreami
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
         features.Should().HaveCount(400);
+        features[0].GetProperty("links").EnumerateArray().Any(link => link.GetProperty("rel").GetString() == "self")
+            .Should().BeTrue();
         features.Select(feature => feature.GetProperty("id").GetInt64())
             .Should().BeInAscendingOrder();
         document.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(400);

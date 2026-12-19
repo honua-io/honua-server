@@ -363,10 +363,15 @@ internal sealed partial class OgcFeaturesGeometryServices
     }
 
     private SimpleGeoJsonGeometry ConvertGeometryToSimpleGeometry(Geometry geometry, AxisOrder axisOrder)
+        => Materialize(NormalizeGeometry(ApplyLimits(geometry), axisOrder));
+
+    private Geometry ApplyLimits(Geometry geometry)
+        => GeometryOutputProcessor.ApplyLimitsInPlace(geometry, _geometryLimits) ?? geometry;
+
+    private static Geometry NormalizeGeometry(Geometry geometry, AxisOrder axisOrder)
     {
         // Apply simplification/precision limits and right-hand-rule ring normalization in
         // canonical (East, North) space before swapping axes for NorthEast output.
-        geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, _geometryLimits) ?? geometry;
         geometry = RingWindingNormalizer.NormalizeToRightHandRule(geometry);
 
         if (axisOrder == AxisOrder.NorthEast)
@@ -375,6 +380,11 @@ internal sealed partial class OgcFeaturesGeometryServices
             geometry.GeometryChanged();
         }
 
+        return geometry;
+    }
+
+    private SimpleGeoJsonGeometry Materialize(Geometry geometry)
+    {
         var geoJson = _geoJsonWriter.Write(geometry);
 
         using var document = JsonDocument.Parse(geoJson);

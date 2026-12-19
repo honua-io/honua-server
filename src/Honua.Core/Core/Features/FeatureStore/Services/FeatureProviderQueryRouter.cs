@@ -49,10 +49,13 @@ public sealed class FeatureProviderQueryRouter
             operation,
             cancellationToken).ConfigureAwait(false);
 
-        return providerBinding.Provider is IBindableFeatureDataProvider bindable
+        return CreateReader(providerBinding);
+    }
+
+    private static IFeatureReader CreateReader(FeatureProviderBinding providerBinding)
+        => providerBinding.Provider is IBindableFeatureDataProvider bindable
             ? bindable.CreateReaderForBinding(providerBinding)
             : providerBinding.Provider.Reader;
-    }
 
     // Null when the layer lives in the server's own features table, which the default provider's store reads directly.
     public async Task<IFeatureReader?> ResolveSourceReaderAsync(
@@ -133,9 +136,51 @@ public sealed class FeatureProviderQueryRouter
         return ResolveBindingCoreAsync(layer, new BindingRequest(operation, null), cancellationToken);
     }
 
-    // Resolve the caller-visible schema and the registration from the same authorized publication.
-    // Relationships need a separate visibility check for the related resource's keys.
     public async Task<FeatureProviderBinding?> TryResolveMaskedQueryBindingAsync(
+        MetadataV2ServiceLayerTriple layer,
+        IRegisteredLayerMaskSource masks,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await TryResolveRegisteredMasksAsync(layer, masks, cancellationToken).ConfigureAwait(false);
+        if (resolved is null)
+        {
+            return null;
+        }
+
+        var visible = layer.Resource.WithSchemaFieldsHidden(resolved.Fields);
+        var request = new BindingRequest(FeatureProviderReadOperation.Query, resolved);
+        return await ResolveBindingCoreAsync(layer with { Resource = visible }, request, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal async ValueTask<RegisteredQuery?> TryPrepareRegisteredQueryAsync(
+        MetadataV2ServiceLayerTriple layer,
+        IRegisteredLayerMaskSource masks,
+        CancellationToken cancellationToken)
+    {
+        var resolved = await TryResolveRegisteredMasksAsync(layer, masks, cancellationToken).ConfigureAwait(false);
+        return resolved is null ? null : new RegisteredQuery(this, layer, resolved);
+    }
+
+    // Keep the registration tied to its authorized publication. Validate against the caller's schema
+    // before checking provider availability and binding the reader to the original storage schema.
+    internal sealed class RegisteredQuery(
+        FeatureProviderQueryRouter router, MetadataV2ServiceLayerTriple layer, RegisteredLayerMasks masks)
+    {
+        internal MetadataV2Object Resource => layer.Resource;
+        internal MetadataV2Object CallerResource => Resource.WithSchemaFieldsHidden(masks.Fields);
+
+        internal async Task<IFeatureReader> ResolveReaderAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var request = new BindingRequest(FeatureProviderReadOperation.Query, masks);
+            var binding = await router.ResolveBindingCoreAsync(layer, request, cancellationToken).ConfigureAwait(false);
+            return CreateReader(binding);
+        }
+    }
+
+    // Relationships need a separate visibility check for the related resource's keys.
+    private Task<RegisteredLayerMasks?> TryResolveRegisteredMasksAsync(
         MetadataV2ServiceLayerTriple layer,
         IRegisteredLayerMaskSource masks,
         CancellationToken cancellationToken)
@@ -146,21 +191,11 @@ public sealed class FeatureProviderQueryRouter
             !snapshot.Index.StorageBindingsById.TryGetValue(layer.Publication.StorageBindingId, out var binding) ||
             binding.ResourceId != layer.Resource.Metadata.Id || snapshot.ResolveConnection(binding) is not { } metadata)
         {
-            return null;
+            return Task.FromResult<RegisteredLayerMasks?>(null);
         }
 
         var registration = new LayerRegistration(_connectionRegistry, metadata.Metadata.Id);
-        var resolved = await masks.TryResolveRegisteredMasksAsync(layer.Resource, registration, cancellationToken)
-            .ConfigureAwait(false);
-        if (resolved is null)
-        {
-            return null;
-        }
-
-        var visible = layer.Resource.WithSchemaFieldsHidden(resolved.Fields);
-        var request = new BindingRequest(FeatureProviderReadOperation.Query, resolved);
-        return await ResolveBindingCoreAsync(layer with { Resource = visible }, request, cancellationToken)
-            .ConfigureAwait(false);
+        return masks.TryResolveRegisteredMasksAsync(layer.Resource, registration, cancellationToken);
     }
 
     private readonly record struct BindingRequest(FeatureProviderReadOperation Operation, RegisteredLayerMasks? Masks);

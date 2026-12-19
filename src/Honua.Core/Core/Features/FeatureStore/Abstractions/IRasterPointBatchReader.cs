@@ -11,6 +11,9 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 // The consumer can draw and reset its buffer before requesting the next batch.
 public interface IRasterPointBatchReader : IRasterGeometryReader
 {
+    // Without an explicit sort, tile batches follow the same primary-key order as paged reads.
+    bool SupportsImplicitPrimaryKeyOrder => false;
+
     IAsyncEnumerable<int> StreamRasterPointBatchesAsync(
         FeatureQuery query,
         RasterPointBatch batch,

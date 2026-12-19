@@ -40,11 +40,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         DisableJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
         "SELECT ALL /* honua:serial-jit-off-source-count */");
 
+    // Avoid competing for parallel workers and JIT time while requests queue for
+    // the shared admission gate. Source-bound pools also acquire slots here.
+    private bool IsAdmissionSaturated() =>
+        AdmissionGate?.GetPressure() is { QueuedWaiters: > 0, InFlight: > 1, CurrentLimit: > 0 } pressure &&
+        pressure.InFlight >= pressure.CurrentLimit;
+
     private ScopedPlannerStatement? ResolveCountPlan(FeatureQuery query, CountScope scope)
     {
         if (ShouldReplanOrderedViewport(query))
         {
-            return CustomOrderedViewportPlan;
+            return _preferSerialSourceSpatialCounts is not false && IsAdmissionSaturated()
+                ? SerialOrderedViewportCountPlan
+                : CustomOrderedViewportPlan;
         }
 
         var serial = ShouldUseSerialSourceSpatialCount(query, scope == CountScope.AssociatedFeatureRead);

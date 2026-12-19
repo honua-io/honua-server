@@ -40,28 +40,53 @@ internal class RasterRenderCapacityLimiter : IDisposable
     }
 
     public async ValueTask<Lease?> TryAcquireAsync(int width, int height, CancellationToken cancellationToken)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        => (await TryAcquireForRenderAsync((width, height), null, cancellationToken).ConfigureAwait(false)).Lease;
 
-        var estimatedBytes = checked((long)width * height * BytesPerPixel);
+    internal async ValueTask<(Lease? Lease, int? HeavyRetryAfter)> TryAcquireForRenderAsync(
+        (int Width, int Height) size,
+        Func<HeavyWorkAdmissionDecision>? reserveWait,
+        CancellationToken cancellationToken)
+    {
+        var estimatedBytes = EstimateRenderBytes(size);
         if (estimatedBytes > _maxReservedBytes)
         {
-            return null;
+            return (null, null);
         }
 
-        if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
+        // Only reserve a position if the renderer is actually busy. The reservation ends
+        // with the renderer wait, including on timeout or cancellation.
+        if (reserveWait is null || !_concurrencyGate.Wait(0, cancellationToken))
         {
-            return null;
+            using var reservation = _acquireTimeout > TimeSpan.Zero && reserveWait is not null
+                ? reserveWait()
+                : HeavyWorkAdmissionDecision.Admitted();
+            if (!reservation.IsAdmitted)
+            {
+                return (null, reservation.RetryAfterSeconds);
+            }
+
+            if (!await _concurrencyGate.WaitAsync(_acquireTimeout, cancellationToken).ConfigureAwait(false))
+            {
+                return (null, null);
+            }
         }
 
         if (!TryReserve(estimatedBytes))
         {
             _concurrencyGate.Release();
-            return null;
+            return (null, null);
         }
 
-        return new Lease(this, estimatedBytes);
+        return (new Lease(this, estimatedBytes), null);
+    }
+
+    private static long EstimateRenderBytes((int Width, int Height) size)
+    {
+        var (width, height) = size;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+
+        return checked((long)width * height * BytesPerPixel);
     }
 
     private bool TryReserve(long estimatedBytes)

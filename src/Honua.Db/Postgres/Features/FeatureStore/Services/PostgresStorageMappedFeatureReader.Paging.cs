@@ -27,9 +27,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var conditions = BuildFilterConditions(sql, query);
         if (query.Offset is >= MinKeySeekOffset && query.Limit is > 0 and <= MaxKeySeekPageSize &&
             ordersByKey && innerOrder.Count == 1 && conditions is [] or ["TRUE"] &&
-            _mapping.IsSourceBacked && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
-            query.VersionContext is not { IsDefault: false } &&
-            TryResolveFieldType(_primaryIdFieldName) is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+            query.VersionContext is not { IsDefault: false } && CanUsePrimaryKeyPaging())
         {
             var limit = query.Limit.Value + (probeLimit ? 1 : 0);
             AppendKeySeekPage(sql, (query.Offset.Value, limit), page);
@@ -114,12 +112,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return (new PagedSourceColumns(columns, outerOrder), innerOrder, ordersByKey);
     }
 
+    private bool CanUsePrimaryKeyPaging() =>
+        _mapping.IsSourceBacked && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
+        TryResolveFieldType(_primaryIdFieldName) is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger;
+
+    // A parent index does not cover inherited rows. Both paging strategies depend on a
+    // single, immediately unique key across every row visible to their source scans.
+    private static string PrimaryKeyExistsSql(string tableParameter, string keyParameter) => $"""
+        EXISTS (
+            SELECT FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+            JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+            WHERE i.indrelid = pg_catalog.to_regclass({tableParameter})
+              AND i.indisprimary AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+              AND i.indpred IS NULL AND i.indexprs IS NULL
+              AND i.indnkeyatts = 1 AND a.attname = {keyParameter} AND a.attnotnull
+              AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
+              AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+        )
+        """;
+
+    private string PrimaryKeyExistsSql(SqlBuilder sql) =>
+        PrimaryKeyExistsSql(sql.AddParameter(_qualifiedTableName), sql.AddParameter(_mapping.PrimaryKeyColumn.Trim()));
+
     private void AppendKeySeekPage(SqlBuilder sql, (int Offset, int Limit) window, PagedSourceColumns page)
     {
         var skip = sql.AddParameter(window.Offset);
         var take = sql.AddParameter(window.Limit);
-        var table = sql.AddParameter(_qualifiedTableName);
-        var keyName = sql.AddParameter(_mapping.PrimaryKeyColumn.Trim());
         var key = _primaryKeyColumn;
         var projection = string.Join(", ", page.Columns);
 
@@ -131,16 +150,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
              FROM (
                 WITH key_seek AS MATERIALIZED (
                     SELECT (SELECT {key} FROM {_qualifiedTableName} ORDER BY {key} LIMIT 1 OFFSET {skip}) AS start_key
-                    WHERE EXISTS (
-                        SELECT FROM pg_catalog.pg_index i
-                        JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
-                        JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
-                        WHERE i.indrelid = pg_catalog.to_regclass({table})
-                          AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
-                          AND i.indnkeyatts = 1 AND a.attname = {keyName}
-                          AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
-                          AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
-                    )
+                    WHERE {PrimaryKeyExistsSql(sql)}
                 )
                 (SELECT {projection} FROM {_qualifiedTableName}
                  WHERE EXISTS (SELECT FROM key_seek) AND {key} OPERATOR(pg_catalog.>=) (SELECT start_key FROM key_seek)

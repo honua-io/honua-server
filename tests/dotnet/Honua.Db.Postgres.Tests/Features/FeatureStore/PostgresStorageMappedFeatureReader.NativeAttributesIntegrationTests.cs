@@ -17,6 +17,31 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
     [Fact]
+    public async Task QueryPageAsync_MixedPointPage_PreservesJsonValuesAcrossNativeColumnTypeChange()
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ADD COLUMN reading double precision;
+            UPDATE {_schema}.cities SET reading = 12.5 WHERE objectid = 1;
+            """);
+        var provider = CreateReader(
+            additionalFields: [new() { Name = "reading", Type = MetadataV2FieldType.Double }],
+            providerOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" });
+        var query = new FeatureQuery { Limit = 100, Offset = 0, OrderBy = [OrderByClause.Asc("objectid")] };
+
+        AssertNativeAttributeOracle((await provider.QueryPageAsync(1, query)).Items.ToList(),
+            await NativeAttributeOracleAsync(["reading"]));
+
+        // The compact GeoServices projection supports timestamps, but the native
+        // feature decoder needs their JSONB representation after schema drift.
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ALTER COLUMN name TYPE timestamptz
+            USING CASE WHEN objectid = 1 THEN TIMESTAMPTZ '2024-03-12 00:00:00.123456+09' END;
+            """);
+        AssertNativeAttributeOracle((await provider.QueryPageAsync(1, query)).Items.ToList(),
+            await NativeAttributeOracleAsync(["reading"]));
+    }
+
+    [Fact]
     public async Task StreamRasterGeometryBatchesAsync_ShortPage_ReleasesConnectionBeforeDrawing()
     {
         var connections = new FixtureConnectionProvider(_fixture.ConnectionString);

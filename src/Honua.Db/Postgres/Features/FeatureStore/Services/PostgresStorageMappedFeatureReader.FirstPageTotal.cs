@@ -73,20 +73,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private static readonly ScopedPlannerStatement FirstPageTotalPlan = new(
         SerialCountPlanWithoutJit.Settings, "SELECT ALL /* honua:first-page-total */");
 
-    private const string UniqueKeyIndexSql = """
-        SELECT EXISTS (
-            SELECT 1 FROM pg_catalog.pg_index key_index
-            JOIN pg_catalog.pg_attribute key_column
-              ON key_column.attrelid = key_index.indrelid AND key_column.attnum = key_index.indkey[0]
-            WHERE key_index.indrelid = pg_catalog.to_regclass($1)
-              AND key_index.indisunique AND key_index.indisvalid AND key_index.indisready
-              AND key_index.indnkeyatts = 1 AND key_index.indpred IS NULL AND key_index.indexprs IS NULL
-              AND key_column.attname = $2 AND key_column.attnotnull)
-        """;
+    private static readonly string PrimaryKeyProbeSql = "SELECT " + PrimaryKeyExistsSql("$1", "$2");
 
     private readonly record struct KeyIndexProbe
     {
-        public required bool HasUniqueKey { get; init; }
+        public required bool HasPrimaryKey { get; init; }
 
         public required long CheckedAt { get; init; }
     }
@@ -95,10 +86,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         connection.Transaction is null &&
         query.Offset.GetValueOrDefault() == 0 &&
         ShouldUseSerialSpatialPlan(query) &&
+        // A short first page already proves its total. For very small native windows avoid
+        // materializing and rejoining keys. A full page still gets the ordinary exact count.
+        !CanReuseTinyPointPagePlan(query) &&
+        CanUsePrimaryKeyPaging() &&
         !query.IncludeReadStateToken &&
         query.SpatialFilter is { ReturnDistance: false } viewport &&
         TryGetSmallintComparison(query) is null &&
-        !IsKnownOverBudget(viewport);
+        !IsKnownOverBudget(viewport) &&
+        !MapsMatchedTotalColumn();
+
+    // The count and the physical page columns share the same projection.
+    private bool MapsMatchedTotalColumn() =>
+        _mapping.PrimaryKeyColumn.Trim() == MatchedTotalColumn ||
+        _mapping.GeometryColumn?.Trim() == MatchedTotalColumn ||
+        _mapping.AttributesColumn?.Trim() == MatchedTotalColumn ||
+        _resource.SchemaFields.Any(static field => SourceColumnOf(field) == MatchedTotalColumn);
 
     private string OverBudgetKey(SpatialFilter viewport) => string.Create(
         CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{viewport.Srid}");
@@ -130,7 +133,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private async Task<QueryResult<Feature>?> TryReadFirstPageWithTotalAsync(
         FeatureQuery query, NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
-        if (!await HasUniqueKeyIndexAsync(connection, cancellationToken).ConfigureAwait(false))
+        if (!await HasPrimaryKeyAsync(connection, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -148,9 +151,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             }
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
-            return rows.Count == 0
-                ? QueryResult<Feature>.Empty()
-                : QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), rows.Count < total);
+            return QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), rows.Count < total);
         }
         catch (PostgresException exception) when (
             !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))
@@ -163,8 +164,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
     }
 
-    // The key index can be dropped or replaced inside the probe lifetime. A page that is not
-    // exactly the first rows of the counted matches is discarded instead of being trusted.
     private bool IsExactFirstPage(FeatureQuery query, int rowCount, long total)
     {
         if (total > MaxFirstPageTotalMatches)
@@ -173,27 +172,29 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return false;
         }
 
-        return rowCount == Math.Min(total, query.Limit.GetValueOrDefault());
+        // No rows can mean an empty viewport or a failed live key check. The ordinary page
+        // resolves both cases and proves a short page's total without a separate count.
+        return rowCount > 0 && rowCount == Math.Min(total, query.Limit.GetValueOrDefault());
     }
 
-    // Joining keys back is only exact, and only cheap, through a unique index on a non-null key.
-    // Views and tables without one keep the separate page and count.
-    private async Task<bool> HasUniqueKeyIndexAsync(NpgsqlConnectionLease connection, CancellationToken cancellationToken)
+    // Skip the combined statement on views and other ineligible sources. A cached positive
+    // only permits an attempt, since the key can change before the page is read.
+    private async Task<bool> HasPrimaryKeyAsync(NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
         var key = string.Create(CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{_mapping.PrimaryKeyColumn}");
         var now = Environment.TickCount64;
         if (KeyIndexProbes.TryGetValue(key, out var probe) && now - probe.CheckedAt < KeyIndexProbeLifetime.TotalMilliseconds)
         {
-            return probe.HasUniqueKey;
+            return probe.HasPrimaryKey;
         }
 
-        await using var command = new NpgsqlCommand(UniqueKeyIndexSql, connection.Connection);
+        await using var command = new NpgsqlCommand(PrimaryKeyProbeSql, connection.Connection);
         command.Parameters.AddWithValue(_qualifiedTableName);
-        command.Parameters.AddWithValue(_mapping.PrimaryKeyColumn);
-        var hasUniqueKey = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
-        KeyIndexProbes[key] = new KeyIndexProbe { HasUniqueKey = hasUniqueKey, CheckedAt = now };
+        command.Parameters.AddWithValue(_mapping.PrimaryKeyColumn.Trim());
+        var hasPrimaryKey = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+        KeyIndexProbes[key] = new KeyIndexProbe { HasPrimaryKey = hasPrimaryKey, CheckedAt = now };
         DropExpired(KeyIndexProbes, static known => known.CheckedAt, KeyIndexProbeLifetime);
-        return hasUniqueKey;
+        return hasPrimaryKey;
     }
 
     private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadPagingMode paging) =>
@@ -213,11 +214,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         sql.Append(CultureInfo.InvariantCulture, $"""
              LIMIT {MaxFirstPageTotalMatches + 1})
             SELECT {string.Join(", ", page.Columns)}, (SELECT COUNT(*) FROM matched) AS {MatchedTotalColumn}
-            FROM {source} JOIN (SELECT {_primaryKeyColumn} FROM matched ORDER BY {_primaryKeyColumn} ASC
+            FROM {source} AS page_rows JOIN (SELECT {_primaryKeyColumn} FROM matched
+            WHERE {PrimaryKeyExistsSql(sql)} ORDER BY {_primaryKeyColumn} ASC
             """);
         AppendPagination(sql, query);
+        // Bound the rejoin before sorting or decoding. One excess row is enough to reject the page.
+        var bound = sql.AddParameter(checked(query.Limit.GetValueOrDefault() + 1));
         sql.Append(CultureInfo.InvariantCulture,
-            $") AS page_keys USING ({_primaryKeyColumn})) AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}");
+            $") AS page_keys USING ({_primaryKeyColumn}) LIMIT {bound}) AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}");
     }
 
     private static void ReadMatchedTotal(FeatureReadSession session, NpgsqlDataReader reader)
