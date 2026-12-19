@@ -321,18 +321,16 @@ internal static class DataEnrichmentRequestHandlers
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            return RecordAndMapEnrichFailure(new(context, activity, logger), new(dataset.Id, sourceLayerId), ex);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all request-handling boundary: this is the enrichment
             // reader call boundary; the failure is logged and mapped to a safe error
             // response below.
-            HonuaTelemetry.RecordException(activity, ex);
-            if (logger is not null)
-            {
-                LogEnrichFailed(logger, dataset.Id, sourceLayerId, ex);
-            }
-
-            return MapEnrichmentExecutionFailure(context, ex);
+            return RecordAndMapEnrichFailure(new(context, activity, logger), new(dataset.Id, sourceLayerId), ex);
         }
 
         // ----- Over-limit guard: point large inputs at the async batch path -----
@@ -382,6 +380,21 @@ internal static class DataEnrichmentRequestHandlers
             contentType: "application/geo+json");
     }
 
+    private readonly record struct EnrichFailureContext(HttpContext Context, Activity? Activity, ILogger? Logger);
+
+    private readonly record struct EnrichTarget(string DatasetId, int SourceLayerId);
+
+    private static IResult RecordAndMapEnrichFailure(EnrichFailureContext failure, EnrichTarget target, Exception ex)
+    {
+        HonuaTelemetry.RecordException(failure.Activity, ex);
+        if (failure.Logger is not null)
+        {
+            LogEnrichFailed(failure.Logger, target.DatasetId, target.SourceLayerId, ex);
+        }
+
+        return MapEnrichmentExecutionFailure(failure.Context, ex);
+    }
+
     internal static IResult MapEnrichmentExecutionFailure(HttpContext context, Exception ex)
     {
         if (ex is NotSupportedException)
@@ -397,7 +410,9 @@ internal static class DataEnrichmentRequestHandlers
         }
 
         if (ExceptionMapper.IsRetryableServiceUnavailable(ex)
-            || ex is TimeoutException or Honua.Core.Exceptions.MaskedFieldReferenceException)
+            || ex is TimeoutException
+                or Honua.Core.Exceptions.MaskedFieldReferenceException
+                or Honua.Core.Exceptions.ResourceAccessDeniedException)
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
         }

@@ -945,21 +945,26 @@ internal sealed partial class AnalysisContentService(
         IReadOnlyDictionary<string, string> overrides)
     {
         var builder = new StringBuilder();
-        builder.Append(itemId).Append('\n')
-            .Append(sourceVersionId).Append('\n')
-            .Append(idempotencyKey.Trim()).Append('\n');
+        AppendLengthPrefixed(builder, itemId);
+        AppendLengthPrefixed(builder, sourceVersionId);
+        AppendLengthPrefixed(builder, idempotencyKey.Trim());
         foreach (var pair in overrides.OrderBy(pair => pair.Key.Trim(), StringComparer.Ordinal))
         {
-            if (string.IsNullOrWhiteSpace(pair.Key))
+            var key = pair.Key.Trim();
+            if (string.IsNullOrWhiteSpace(key))
             {
                 continue;
             }
 
-            builder.Append(pair.Key.Trim()).Append('=').Append(pair.Value).Append('\n');
+            AppendLengthPrefixed(builder, key);
+            AppendLengthPrefixed(builder, pair.Value);
         }
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
+
+    private static void AppendLengthPrefixed(StringBuilder builder, string value)
+        => builder.Append(value.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(value).Append(';');
 
     private static AnalysisContentVersion? FindReusableRerunVersion(
         IReadOnlyList<AnalysisContentVersion> versions,
@@ -1243,18 +1248,12 @@ internal sealed partial class AnalysisContentService(
 
     private static readonly string[] SensitiveDiagnosticMarkers =
     [
-        "Npgsql",
-        "connection string",
-        "password",
-        "pwd=",
-        "secret",
-        "token",
-        "credential",
-        "api key",
-        "apikey",
-        "api_key",
-        "bearer",
-        "private key"
+        "Npgsql", "connection string", "password", "pwd=", "secret", "token", "credential",
+        "api key", "apikey", "api_key", "bearer", "private key",
+        "Host=", "Server=", "Database=", "User Id=", "Username=", "postgres://", "postgresql://",
+        "relation \"", "column \"", "ERROR:", "SELECT ", "INSERT ", "UPDATE ", "DELETE ",
+        "/app/", "/var/", "/tmp/", "/etc/", "/home/", "C:\\",
+        "AKIA", "ASIA", "X-Amz-Signature", "sig=", "sv="
     ];
 
     private static string SanitizeDiagnostic(string? value)
@@ -1280,12 +1279,31 @@ internal sealed partial class AnalysisContentService(
         // " at " (case-sensitive) catches stack-trace frames; the remaining markers catch
         // provider internals and secret-bearing fragments (secret/token/credential/api key/
         // bearer) regardless of case, including values embedded in otherwise innocuous keys.
-        if (value.Contains(" at ", StringComparison.Ordinal))
+        if (value.Contains(" at ", StringComparison.Ordinal) || ContainsUserInfoUrl(value))
         {
             return true;
         }
 
         return SensitiveDiagnosticMarkers.Any(marker => value.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool ContainsUserInfoUrl(string value)
+    {
+        var schemeEnd = value.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0)
+        {
+            return false;
+        }
+
+        var authority = value.AsSpan(schemeEnd + 3);
+        var pathStart = authority.IndexOfAny("/?# ");
+        if (pathStart >= 0)
+        {
+            authority = authority[..pathStart];
+        }
+
+        var at = authority.IndexOf('@');
+        return at > 0 && authority[..at].Contains(':');
     }
 
     private static string? SanitizePhase(string? value)
@@ -1313,17 +1331,10 @@ internal sealed partial class AnalysisContentService(
     // sibling console job viewer while preserving the original password/secret/connection coverage.
     private static readonly string[] SensitiveMetadataKeyMarkers =
     [
-        "password",
-        "pwd",
-        "secret",
-        "connection",
-        "token",
-        "credential",
-        "api key",
-        "apikey",
-        "api_key",
-        "bearer",
-        "private key"
+        "password", "pwd", "secret", "connection", "token", "credential",
+        "api key", "apikey", "api_key", "bearer", "private key",
+        "private_key", "access_key", "secret_key", "host", "dsn",
+        "auth", "authorization", "cookie", "sas", "signature", "x-amz-signature", "conn"
     ];
 
     private static bool IsSensitiveMetadataKey(string key)

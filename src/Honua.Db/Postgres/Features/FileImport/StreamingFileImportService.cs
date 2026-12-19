@@ -27,8 +27,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService : IFileImportService
 {
-    // Local ActivitySource named "Honua" for TracerProvider correlation,
-    // matching the convention already used by PostgresAnomalyAnalyzer in this project.
+    // Local ActivitySource named "Honua" for TracerProvider correlation.
     private static readonly ActivitySource _activitySource = new("Honua", "1.0.0");
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
@@ -222,60 +221,9 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         }
 
         // Handle cloud storage file download if needed
-        Stream fileStream;
-        bool shouldDisposeStream = false;
+        Stream? fileStream = null;
+        Stream? ownedFileStream = null;
         long? totalBytes = null;
-
-        if (request.UsesCloudStorage)
-        {
-            if (_cloudStorage == null)
-            {
-                throw new InvalidOperationException("Cloud storage is not configured, but CloudFileId was provided.");
-            }
-
-            var metadata = await _cloudStorage.GetMetadataAsync(request.CloudFileId!, cancellationToken);
-            var downloadStream = await _cloudStorage.DownloadAsync(request.CloudFileId!, cancellationToken);
-            if (downloadStream == null)
-            {
-                var cloudErrorMessage = "Failed to download file from cloud storage.";
-                return ImportResult.CreateFailure(
-                    request.TableName,
-                    format ?? SupportedFileFormat.GeoJson,
-                    cloudErrorMessage,
-                    stopwatch.Elapsed,
-                    warnings,
-                    ImportFailureCodes.ServerFault);
-            }
-
-            fileStream = downloadStream;
-            shouldDisposeStream = true;
-            totalBytes = metadata?.SizeBytes;
-        }
-        else if (request.UsesLocalFile)
-        {
-            var fileInfo = new FileInfo(request.LocalFilePath!);
-            if (!fileInfo.Exists)
-            {
-                throw new FileNotFoundException("Local staged import file was not found.", request.LocalFilePath);
-            }
-
-            fileStream = new FileStream(request.LocalFilePath!, new FileStreamOptions
-            {
-                Mode = FileMode.Open,
-                Access = FileAccess.Read,
-                Share = FileShare.Read,
-                BufferSize = _limits.StreamBufferSize,
-                Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-            });
-            shouldDisposeStream = true;
-            totalBytes = fileInfo.Length;
-        }
-        else
-        {
-            fileStream = request.FileStream!;
-            totalBytes = fileStream.CanSeek ? fileStream.Length : null;
-        }
-
         long? bytesRead = null;
         var importedCount = 0;
         var failedCount = 0;
@@ -288,12 +236,61 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         FileGdbScratch? fileGdbScratch = null;
         GeoParquetScratch? geoParquetScratch = null;
         double? coordinateEpoch = null;
+        FileStream? localFileStream = null;
+        FileStream? geoPackageStream = null;
+        FileStream? kmzStream = null;
         FileStream? fgbTempStream = null;
-
-        ImportLog.ImportStarted(_logger, jobId, request.TableName, formatName, mode, totalBytes);
+        PrefixedReadStream? prefixedStream = null;
+        var startedLogged = false;
 
         try
         {
+            if (request.UsesCloudStorage)
+            {
+                if (_cloudStorage == null)
+                {
+                    throw new InvalidOperationException("Cloud storage is not configured, but CloudFileId was provided.");
+                }
+
+                var metadata = await _cloudStorage.GetMetadataAsync(request.CloudFileId!, cancellationToken);
+                var downloadStream = await _cloudStorage.DownloadAsync(request.CloudFileId!, cancellationToken);
+                if (downloadStream == null)
+                {
+                    var cloudErrorMessage = "Failed to download file from cloud storage.";
+                    return ImportResult.CreateFailure(
+                        request.TableName,
+                        format ?? SupportedFileFormat.GeoJson,
+                        cloudErrorMessage,
+                        stopwatch.Elapsed,
+                        warnings,
+                        ImportFailureCodes.ServerFault);
+                }
+
+                ownedFileStream = downloadStream;
+                fileStream = ownedFileStream;
+                totalBytes = metadata?.SizeBytes;
+            }
+            else if (request.UsesLocalFile)
+            {
+                var fileInfo = new FileInfo(request.LocalFilePath!);
+                if (!fileInfo.Exists)
+                {
+                    throw new FileNotFoundException("Local staged import file was not found.", request.LocalFilePath);
+                }
+
+                localFileStream = OpenSequentialReadStream(request.LocalFilePath!);
+                ownedFileStream = localFileStream;
+                fileStream = localFileStream;
+                totalBytes = fileInfo.Length;
+            }
+            else
+            {
+                fileStream = request.FileStream!;
+                totalBytes = fileStream.CanSeek ? fileStream.Length : null;
+            }
+
+            ImportLog.ImportStarted(_logger, jobId, request.TableName, formatName, mode, totalBytes);
+            startedLogged = true;
             if (format == null)
             {
                 errorMessage = "Unsupported file format: " + Path.GetExtension(request.FileName);
@@ -330,21 +327,14 @@ internal sealed partial class StreamingFileImportService : IFileImportService
 
                 detectedSrid = layer.Srid;
 
-                if (shouldDisposeStream)
+                if (ownedFileStream != null)
                 {
-                    await fileStream.DisposeAsync();
-                    shouldDisposeStream = false;
+                    await ownedFileStream.DisposeAsync();
+                    ownedFileStream = null;
                 }
 
-                fileStream = new FileStream(geoPackageScratch.FilePath, new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = _limits.StreamBufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
-                shouldDisposeStream = true;
+                geoPackageStream = OpenSequentialReadStream(geoPackageScratch.FilePath);
+                fileStream = geoPackageStream;
             }
             else if (format.Value == SupportedFileFormat.Shapefile)
             {
@@ -369,21 +359,14 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             {
                 kmzScratch = await PrepareKmzScratchAsync(fileStream, cancellationToken);
 
-                if (shouldDisposeStream)
+                if (ownedFileStream != null)
                 {
-                    await fileStream.DisposeAsync();
-                    shouldDisposeStream = false;
+                    await ownedFileStream.DisposeAsync();
+                    ownedFileStream = null;
                 }
 
-                fileStream = new FileStream(kmzScratch.KmlPath, new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = _limits.StreamBufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
-                shouldDisposeStream = true;
+                kmzStream = OpenSequentialReadStream(kmzScratch.KmlPath);
+                fileStream = kmzStream;
                 detectedSrid = 4326;
             }
             else if (format.Value == SupportedFileFormat.FileGdb)
@@ -433,10 +416,10 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 coordinateEpoch = prep.CoordinateEpoch;
 
                 // If scratch created a new stream (non-seekable input), dispose the original
-                if (geoParquetScratch!.ScratchDir != null && shouldDisposeStream)
+                if (geoParquetScratch!.ScratchDir != null && ownedFileStream != null)
                 {
-                    await fileStream.DisposeAsync();
-                    shouldDisposeStream = false;
+                    await ownedFileStream.DisposeAsync();
+                    ownedFileStream = null;
                 }
 
                 fileStream = prep.Stream!;
@@ -447,13 +430,13 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 // can sit past the CRS-detection header); FlatGeobuf requires seeking to deserialize; CSV text
                 // is checked for UTF-8 before it is read.
                 fgbTempStream = await SpillToSeekableTempAsync(fileStream, cancellationToken);
-                if (shouldDisposeStream)
+                if (ownedFileStream != null)
                 {
-                    await fileStream.DisposeAsync();
+                    await ownedFileStream.DisposeAsync();
+                    ownedFileStream = null;
                 }
 
                 fileStream = fgbTempStream;
-                shouldDisposeStream = true;
                 totalBytes = fgbTempStream.Length;
                 ImportLog.SpilledToTempFile(_logger, totalBytes.Value);
                 detectedSrid = await DetectCrsStreamingAsync(fileStream, format.Value, cancellationToken);
@@ -470,7 +453,8 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                         : await DetectCrsFromHeaderAsync(header, format.Value, cancellationToken);
                     if (header != null && header.Length > 0)
                     {
-                        fileStream = new PrefixedReadStream(header, fileStream);
+                        prefixedStream = PrefixedReadStream.LeavingInnerOpen(header, fileStream);
+                        fileStream = prefixedStream;
                     }
                 }
                 else
@@ -783,11 +767,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             // explanation and includes the SQL state code so operators can correlate
             // without leaking provider internals.
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = ImportTargetDependencies.IsFailure(ex)
-                ? ImportTargetDependencies.Message
-                : ex.SqlState == "HN409"
-                ? $"IMPORT_TARGET_NOT_OWNED: Import target '{request.TableName}' or its staging table is not owned by the importer; it was not modified. Choose a new target or ask the database administrator to adopt a verified legacy import."
-                : $"Import failed: {DescribePostgresError(ex.SqlState)} (SQL state {ex.SqlState}).";
+            errorMessage = FormatPostgresFailureMessage(ex, request.TableName);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,
@@ -801,7 +781,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         // not already covered by a specific catch above must still surface as a Failed
         // ImportResult instead of crashing the request/job, and the message is a generic
         // client-safe fallback so no provider internals leak.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (startedLogged && ex is not OutOfMemoryException)
         {
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
             errorMessage = "Import failed.";
@@ -817,20 +797,39 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         finally
         {
             stopwatch.Stop();
-            if (fileStream.CanSeek)
+            if (fileStream?.CanSeek == true)
             {
                 bytesRead = fileStream.Position;
             }
 
-            // Dispose cloud storage stream if needed
-            if (shouldDisposeStream)
+            if (prefixedStream != null)
             {
-                await fileStream.DisposeAsync();
+                await prefixedStream.DisposeAsync();
             }
 
-            if (fgbTempStream != null && fgbTempStream != fileStream)
+            if (geoPackageStream != null)
+            {
+                await geoPackageStream.DisposeAsync();
+            }
+
+            if (kmzStream != null)
+            {
+                await kmzStream.DisposeAsync();
+            }
+
+            if (fgbTempStream != null)
             {
                 await fgbTempStream.DisposeAsync();
+            }
+
+            if (ownedFileStream != null)
+            {
+                await ownedFileStream.DisposeAsync();
+            }
+
+            if (localFileStream != null)
+            {
+                await localFileStream.DisposeAsync();
             }
 
             CleanupShapefileScratch(shapefileScratch);
@@ -838,22 +837,21 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             CleanupKmzScratch(kmzScratch);
             CleanupFileGdbScratch(fileGdbScratch);
             CleanupGeoParquetScratch(geoParquetScratch);
-            RecordImportMetrics(formatName, mode, status, stopwatch.Elapsed, bytesRead, importedCount, failedCount);
-
-            if (status == "success")
+            if (startedLogged)
             {
-                ImportLog.ImportCompleted(_logger, jobId, request.TableName, formatName, mode, importedCount, failedCount,
-                    stopwatch.Elapsed.TotalMilliseconds, bytesRead);
-            }
-            else if (status == "cancelled")
-            {
-                ImportLog.ImportCancelled(_logger, jobId, request.TableName, formatName, mode, importedCount, failedCount,
-                    stopwatch.Elapsed.TotalMilliseconds, bytesRead);
-            }
-            else
-            {
-                ImportLog.ImportFailed(_logger, jobId, request.TableName, formatName, mode, importedCount, failedCount,
-                    errorMessage ?? "Unknown error", stopwatch.Elapsed.TotalMilliseconds, bytesRead);
+                RecordImportOutcome(new ImportOutcome
+                {
+                    JobId = jobId,
+                    TableName = request.TableName,
+                    FormatName = formatName,
+                    Mode = mode,
+                    Status = status,
+                    ErrorMessage = errorMessage,
+                    Elapsed = stopwatch.Elapsed,
+                    BytesRead = bytesRead,
+                    ImportedCount = importedCount,
+                    FailedCount = failedCount
+                });
             }
         }
     }

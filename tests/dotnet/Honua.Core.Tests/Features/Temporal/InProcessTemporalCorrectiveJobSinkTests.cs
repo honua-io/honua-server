@@ -43,16 +43,17 @@ public sealed class InProcessTemporalCorrectiveJobSinkTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public async Task SubmitAsync_WhenWorkFails_RecordsFailedStatusWithError()
+    public async Task SubmitAsync_WhenWorkFails_RecordsFailedStatusWithoutLeakingExceptionMessage()
     {
         var store = new RecordingProgressStore();
         var sink = CreateSink(store);
 
         var (jobId, _) = await sink.SubmitAsync(
-            Job(3, _ => throw new InvalidOperationException("corrective work failed")));
+            Job(3, _ => throw new InvalidOperationException("relation \"secret_table\" violated constraint")));
 
         var failed = await WaitForStatusAsync(store, jobId, OperationStatus.Failed);
-        failed.ErrorMessage.Should().Be("corrective work failed");
+        failed.ErrorMessage.Should().Be("The corrective run failed.");
+        failed.ErrorMessage.Should().NotContain("secret_table");
         failed.CompletedAt.Should().NotBeNull();
         failed.LayerId.Should().Be(3);
     }

@@ -624,11 +624,17 @@ internal sealed class GeocodingHandler(
                 "Batch geocoding is not supported by the configured geocode provider.");
         }
 
+        // Resolve the effective provider's advertised batch cap before parsing so oversized
+        // JSON arrays are rejected without allocating or regex-checking every record.
+        var effectiveBatchProvider = provider ?? TryGetProvider(resolvedProviderName);
+        var providerBatchCap = effectiveBatchProvider?.Capabilities.MaxBatchSize ?? 0;
+        var maxBatchSize = providerBatchCap > 0 ? providerBatchCap : 100;
+
         // GSR clients (Python SDK batch geocoding, desktop clients) send the batch payload
         // under the "addresses" parameter, e.g. addresses={"records":[{"attributes":{...}}]}.
         // Accept that as the primary name and fall back to "records" for direct callers.
         var recordsJson = GetValue(values, "addresses") ?? GetValue(values, "records");
-        var parsedRecords = ParseRecords(recordsJson);
+        var parsedRecords = ParseRecords(recordsJson, maxBatchSize);
         if (parsedRecords.Error is { } parseError)
         {
             GeocodingLog.BatchRecordsParseFailed(_logger, parseError);
@@ -642,13 +648,6 @@ internal sealed class GeocodingHandler(
             return StandardErrorHelpers.CreateBadRequest(context, "records parameter is required and must contain at least one address.");
         }
 
-        // Resolve the effective provider's advertised batch cap so the up-front 400 reflects the
-        // provider that will actually serve the batch — the explicitly requested one, or the default
-        // provider when none was named (rather than an unrelated hard-coded constant). The coordinator
-        // re-checks this and the configured licensing cap as defense-in-depth before any provider work.
-        var effectiveBatchProvider = provider ?? TryGetProvider(resolvedProviderName);
-        var providerBatchCap = effectiveBatchProvider?.Capabilities.MaxBatchSize ?? 0;
-        var maxBatchSize = providerBatchCap > 0 ? providerBatchCap : 100;
         if (queries.Count > maxBatchSize)
         {
             return StandardErrorHelpers.CreateBadRequest(
@@ -772,7 +771,7 @@ internal sealed class GeocodingHandler(
 
     private sealed record ParsedRecords(List<string> Queries, List<int?> RecordIds, string? Error);
 
-    private static ParsedRecords ParseRecords(string? recordsJson)
+    private static ParsedRecords ParseRecords(string? recordsJson, int maxBatchSize)
     {
         if (string.IsNullOrWhiteSpace(recordsJson))
         {
@@ -798,7 +797,13 @@ internal sealed class GeocodingHandler(
                 return new([], [], "records must be a JSON array or an object with a 'records' array property.");
             }
 
-            var queries = new List<string>(recordsArray.GetArrayLength());
+            var recordCount = recordsArray.GetArrayLength();
+            if (recordCount > maxBatchSize)
+            {
+                return new([], [], $"Batch size {recordCount} {GeocodeLimitMetadata.BatchSizeMarker} of {maxBatchSize}.");
+            }
+
+            var queries = new List<string>(recordCount);
             List<int?> recordIds = [.. recordsArray.EnumerateArray().Select(ExtractObjectIdFromRecord)];
             List<int>? invalidIndices = null;
             var index = 0;
@@ -1154,6 +1159,7 @@ internal sealed class GeocodingHandler(
         var structuredParts = new[]
         {
             GetValue(values, "address"),
+            GetValue(values, "neighborhood"),
             GetValue(values, "city"),
             GetValue(values, "region"),
             GetValue(values, "postal"),

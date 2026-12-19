@@ -322,7 +322,7 @@ internal static class LegendClassifier
                 : null;
         }
 
-        // Unwrap the coercion wrappers Studio emits around a plain attribute read
+        // Unwrap coercion wrappers around a plain attribute read
         // (["to-string", ["get", "kind"]]); anything else is not a bare attribute.
         if (items.Length == 2 &&
             (string.Equals(items[0].StringValue, "to-string", StringComparison.Ordinal) ||

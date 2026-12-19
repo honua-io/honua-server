@@ -113,7 +113,7 @@ internal static class InvestigationEndpoints
         var record = await store.CreateAsync(body.Title.Trim(), actor, body.Summary, DateTimeOffset.UtcNow, cancellationToken)
             .ConfigureAwait(false);
 
-        await RecordAuditAsync(auditLog, context, actor, record.InvestigationId, "investigation.create", string.Empty, cancellationToken)
+        await RecordAuditAsync(auditLog, context, actor, record.InvestigationId, "investigation.create", string.Empty)
             .ConfigureAwait(false);
 
         return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse,
@@ -181,7 +181,7 @@ internal static class InvestigationEndpoints
             return NotFound(investigationId);
         }
 
-        await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.update", string.Empty, cancellationToken)
+        await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.update", string.Empty)
             .ConfigureAwait(false);
 
         return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
@@ -223,7 +223,7 @@ internal static class InvestigationEndpoints
         var pinDetails = JsonSerializer.Serialize(
             new InvestigationPinAddAuditDetails { EventRef = eventRef },
             InvestigationJsonContext.Default.InvestigationPinAddAuditDetails);
-        await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.pin.add", pinDetails, cancellationToken)
+        await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.pin.add", pinDetails)
             .ConfigureAwait(false);
 
         return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
@@ -246,8 +246,7 @@ internal static class InvestigationEndpoints
         }
 
         await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.pin.remove",
-            $"{{\"pinId\":{pinId.ToString(CultureInfo.InvariantCulture)}}}",
-            cancellationToken)
+            $"{{\"pinId\":{pinId.ToString(CultureInfo.InvariantCulture)}}}")
             .ConfigureAwait(false);
 
         return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
@@ -292,7 +291,7 @@ internal static class InvestigationEndpoints
                 ResourceId = resourceId
             },
             InvestigationJsonContext.Default.InvestigationLinkAddAuditDetails);
-        await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.link.add", linkDetails, cancellationToken)
+        await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.link.add", linkDetails)
             .ConfigureAwait(false);
 
         return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
@@ -315,8 +314,7 @@ internal static class InvestigationEndpoints
         }
 
         await RecordAuditAsync(auditLog, context, actor, investigationId, "investigation.link.remove",
-            $"{{\"linkId\":{linkId.ToString(CultureInfo.InvariantCulture)}}}",
-            cancellationToken)
+            $"{{\"linkId\":{linkId.ToString(CultureInfo.InvariantCulture)}}}")
             .ConfigureAwait(false);
 
         return Results.Json(MapRecord(record), InvestigationJsonContext.Default.InvestigationResponse);
@@ -432,8 +430,7 @@ internal static class InvestigationEndpoints
         string actor,
         string investigationId,
         string action,
-        string details,
-        CancellationToken cancellationToken)
+        string details)
     {
         var evt = new AuditEvent
         {
@@ -449,7 +446,7 @@ internal static class InvestigationEndpoints
             Details = details
         };
 
-        return auditLog.RecordAsync(evt, cancellationToken);
+        return auditLog.RecordAsync(evt, CancellationToken.None);
     }
 
     private static IResult BadRequest(string detail)

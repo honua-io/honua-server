@@ -21,11 +21,14 @@ internal sealed class FieldWorkflowSubmissionSeed(IServiceProvider services, str
         var store = scope.ServiceProvider.GetRequiredService<IFormPackageStore>();
 
         var draft = await store.SaveDraftAsync(CreatePackage(titlePrefix + " " + suffix), "test-admin");
-        var published = await store.PublishAsync(
-            draft.FormId,
-            draft.Version,
-            new FormPackageValidationResult { IsValid = true },
-            "test-admin")
+        var published = await store.PublishAsync(new FormPackagePublishRequest
+        {
+            FormId = draft.FormId,
+            Version = draft.Version,
+            Validation = new FormPackageValidationResult { IsValid = true },
+            Actor = "test-admin",
+            ExpectedETag = draft.ETag,
+        })
             ?? throw new InvalidOperationException("Failed to publish seeded form package.");
 
         var submission = new FormSubmissionRequest

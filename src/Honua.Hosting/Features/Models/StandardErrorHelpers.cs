@@ -81,9 +81,11 @@ internal static class StandardErrorHelpers
             ? CreateFromException(context, exception)
             : CreateInternalServerError(context, internalErrorDetail);
 
-    // A retryable outage or a layer source refusal keeps its own status and message; anything else is a generic 500.
+    // A retryable outage, a refused layer, or a layer source refusal keeps its own status and message; anything else is a generic 500.
     internal static IResult CreateReadFailure(HttpContext context, Exception exception, string internalErrorDetail)
-        => ExceptionMapper.IsRetryableServiceUnavailable(exception) || ExceptionMapper.IsLayerSourceRefusal(exception)
+        => exception is ResourceAccessDeniedException
+            || ExceptionMapper.IsRetryableServiceUnavailable(exception)
+            || ExceptionMapper.IsLayerSourceRefusal(exception)
             ? CreateFromException(context, exception)
             : CreateInternalServerError(context, internalErrorDetail);
 

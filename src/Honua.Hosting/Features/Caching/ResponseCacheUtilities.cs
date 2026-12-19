@@ -219,7 +219,7 @@ internal static class ResponseCacheUtilities
             ResolveLicenseKey(request),
             ResolveTestSchemaKey(request)
         ];
-        var keyMaterial = ogcBaseUrl is null ? string.Join('|', fields) : BuildOgcKeyMaterial(ogcBaseUrl, fields);
+        var keyMaterial = BuildKeyMaterial(ogcBaseUrl, fields);
 
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyMaterial)))
             .ToLowerInvariant();
@@ -227,15 +227,27 @@ internal static class ResponseCacheUtilities
         return string.Concat(prefix, hash);
     }
 
-    // OGC self links preserve the wire query. Frame each field, since queries, headers and
-    // URLs can contain delimiters. The version separates even empty queries from old entries.
-    private static string BuildOgcKeyMaterial(string baseUrl, string?[] fields)
+    // Frame all fields because queries, headers and URLs can contain delimiters.
+    // OGC self links include the public base URL and the wire query. Keep their versioned
+    // representation (including nulls) separate from the canonical query cache keys.
+    private static string BuildKeyMaterial(string? ogcBaseUrl, string?[] fields)
     {
-        var material = new StringBuilder("ogc:2|");
-        material.Append(CultureInfo.InvariantCulture, $"{baseUrl.Length}:{baseUrl}");
+        var material = new StringBuilder();
+        if (ogcBaseUrl is not null)
+        {
+            material.Append(CultureInfo.InvariantCulture, $"ogc:2|{ogcBaseUrl.Length}:{ogcBaseUrl}");
+        }
+
         foreach (var field in fields)
         {
-            material.Append(CultureInfo.InvariantCulture, $"{field?.Length ?? -1}:{field}");
+            if (ogcBaseUrl is null)
+            {
+                material.Append(CultureInfo.InvariantCulture, $"{field?.Length ?? 0}:{field}|");
+            }
+            else
+            {
+                material.Append(CultureInfo.InvariantCulture, $"{field?.Length ?? -1}:{field}");
+            }
         }
 
         return material.ToString();

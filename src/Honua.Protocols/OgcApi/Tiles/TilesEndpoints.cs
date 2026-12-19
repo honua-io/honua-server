@@ -762,6 +762,10 @@ internal static partial class TilesEndpoints
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level tile request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -1489,14 +1493,16 @@ internal static partial class TilesEndpoints
                     AuthorizationOperation.Query,
                     cancellationToken).ConfigureAwait(false);
 
-                if (decision.IsAllowed)
+                if (decision.IsAllowed
+                    && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, resource!, cancellationToken).ConfigureAwait(false) is { } callerResource)
                 {
-                    var layer = CreateTileRequestLayer(snapshot, publication, service, resource!);
+                    var layer = CreateTileRequestLayer(snapshot, publication, service, callerResource);
                     if (layer is not null &&
-                        (!accessibleLayersByResource.TryGetValue(resource!.Metadata.Id, out var existing) ||
+                        (!accessibleLayersByResource.TryGetValue(callerResource.Metadata.Id, out var existing) ||
                          (publication.IsPrimary && !existing.Publication.IsPrimary)))
                     {
-                        accessibleLayersByResource[resource.Metadata.Id] = layer;
+                        accessibleLayersByResource[callerResource.Metadata.Id] = layer;
                     }
                     continue;
                 }

@@ -18,10 +18,8 @@
       without a using-clause sweep — the same pattern Honua.Cloud.Aws,
       Honua.Cloud.Azure, and Honua.Jobs already use.
 
-      The McpPlanAnalysisModels DTO surface moves here too because
-      AiBuilder's FixturePlanAnalysisService is the producer of those
-      wire-format objects; the Mcp PlanAnalysisTool stays in Server and
-      reads them through the Honua.Ai project reference.
+      The McpPlanAnalysisModels DTO surface lives here alongside
+      AiBuilder's FixturePlanAnalysisService and MCP's PlanAnalysisTool.
     -->
     <NoWarn>$(NoWarn);CS1591;CA1041;CA1000;CA1862;IDE0051;IDE0052;IDE0005;CA1844</NoWarn>
     <RootNamespace>Honua.Ai</RootNamespace>
@@ -54,11 +52,6 @@
          extensions used by AnalysisContent and Spec grounding endpoints.
          Mirrors the Server csproj's existing reference. -->
     <PackageReference Include="Asp.Versioning.Http" />
-    <PackageReference Include="AWSSDK.BedrockRuntime" />
-    <PackageReference Include="AWSSDK.KeyManagementService" />
-    <PackageReference Include="Microsoft.Extensions.AI" />
-    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
-    <PackageReference Include="BouncyCastle.Cryptography" />
   </ItemGroup>
 
   <ItemGroup>

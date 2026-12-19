@@ -128,7 +128,6 @@ internal static class FeatureRegistrationExtensions
         services.AddFieldWorkflows();
         services.AddAssets();
         services.AddCogServices(configuration);
-        services.AddMultidimensionalCoverageServices();
         services.AddZarrServices();
         services.AddTileExportRuntime();
 #if !HONUA_EXCLUDE_GEOSERVICES

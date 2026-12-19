@@ -78,12 +78,14 @@ internal static class StacV2Lookups
             }
 
             if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                    context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                || await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, resource, cancellationToken).ConfigureAwait(false) is not { } callerResource)
             {
                 continue;
             }
 
-            resolved.Add(new ResolvedStacPublication(pub, resource, service, pub.LayerIndex.Value, snapshot));
+            resolved.Add(new ResolvedStacPublication(pub, callerResource, service, pub.LayerIndex.Value, snapshot));
         }
 
         // Deterministic order keyed on layer index keeps catalog child links stable.
@@ -161,7 +163,9 @@ internal static class StacV2Lookups
         foreach (var match in matches)
         {
             if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                context, match.Resource, match.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                    context, match.Resource, match.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, match.Resource, cancellationToken).ConfigureAwait(false) is not null)
             {
                 readable.Add(match);
             }

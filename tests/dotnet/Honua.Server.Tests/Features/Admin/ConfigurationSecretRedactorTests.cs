@@ -83,4 +83,12 @@ public sealed class ConfigurationSecretRedactorTests
             .LooksCredentialBearing("This is a perfectly ordinary configuration description value.")
             .Should().BeFalse();
     }
+
+    [UnitTheory]
+    [InlineData("psw=hunter2!")]
+    [InlineData("Uid=sa;PSW=hunter2!")]
+    public void LooksCredentialBearing_PswFragment_IsDetected(string value)
+    {
+        ConfigurationSecretRedactor.LooksCredentialBearing(value).Should().BeTrue();
+    }
 }

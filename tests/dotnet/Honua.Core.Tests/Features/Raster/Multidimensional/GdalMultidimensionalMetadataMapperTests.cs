@@ -241,4 +241,11 @@ public sealed class GdalMultidimensionalMetadataMapperTests
 
         act.Should().Throw<MultidimensionalCoverageUnsupportedLayoutException>();
     }
+
+    [UnitTest]
+    public void UnsupportedLayoutException_ProblemCode_MatchesContract()
+    {
+        MultidimensionalCoverageUnsupportedLayoutException.ProblemCode
+            .Should().Be("HONUA-COV-HDF-UNSUPPORTED-LAYOUT");
+    }
 }

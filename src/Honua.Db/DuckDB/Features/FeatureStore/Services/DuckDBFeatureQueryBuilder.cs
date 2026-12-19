@@ -271,8 +271,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         ValidateFieldName(fieldName);
+        var resolvedField = ResolveDeclaredField(fieldName, mapping, "temporal extent");
 
-        var fieldExpression = DuckDBExternalSourceSql.QuoteIdentifier(fieldName);
+        var fieldExpression = DuckDBExternalSourceSql.QuoteIdentifier(resolvedField);
 
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture,
@@ -305,7 +306,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             return new ParameterizedQuery($"SELECT 1 WHERE FALSE", []);
         }
 
-        var statisticColumnsExpr = BuildStatisticColumns(query.OutStatistics);
+        var statisticColumnsExpr = BuildStatisticColumns(mapping, query.OutStatistics);
 
         var groupByColumns = new List<string>();
         if (query.GroupByFields.HasValue && !query.GroupByFields.Value.IsDefaultOrEmpty)
@@ -313,7 +314,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             foreach (var field in query.GroupByFields.Value)
             {
                 ValidateFieldName(field);
-                groupByColumns.Add(DuckDBExternalSourceSql.QuoteIdentifier(field));
+                var resolved = ResolveDeclaredField(field, mapping, "GROUP BY");
+                groupByColumns.Add(DuckDBExternalSourceSql.QuoteIdentifier(resolved));
             }
         }
 
@@ -445,26 +447,25 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             return BuildSelectQuery(layerId, query, geometryStorageType);
         }
 
+        var groupByResolved = new List<string>(topFilter.GroupByFields.Length);
         foreach (var field in topFilter.GroupByFields)
         {
             ValidateFieldName(field);
+            groupByResolved.Add(ResolveDeclaredField(field, mapping, "GROUP BY"));
         }
 
+        var orderByExprs = new List<string>(topFilter.OrderByFields.Length);
         foreach (var orderBy in topFilter.OrderByFields)
         {
             ValidateFieldName(orderBy.Field);
+            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
+            var dir = orderBy.Ascending ? "ASC" : "DESC";
+            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {dir}");
         }
 
         var geometryExpr = BuildGeometryWkbExpression(mapping, query);
         var columnsExpr = BuildAttributeColumnsExpression(mapping, query);
-        var partitionFields = string.Join(", ", topFilter.GroupByFields.Select(DuckDBExternalSourceSql.QuoteIdentifier));
-
-        var orderByExprs = new List<string>();
-        foreach (var orderBy in topFilter.OrderByFields)
-        {
-            var dir = orderBy.Ascending ? "ASC" : "DESC";
-            orderByExprs.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(orderBy.Field)} {dir}");
-        }
+        var partitionFields = string.Join(", ", groupByResolved.Select(DuckDBExternalSourceSql.QuoteIdentifier));
 
         var orderByStr = string.Join(", ", orderByExprs);
 
@@ -507,7 +508,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         var paramIndex = 1;
 
         ValidateFieldName(dateBin.BinField);
-        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(dateBin.BinField);
+        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(
+            ResolveDeclaredField(dateBin.BinField, mapping, "date bin"));
 
         string binExpr;
         if (dateBin.IsCalendarBin && dateBin.CalendarUnit != null)
@@ -533,7 +535,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             throw new ArgumentException("Date bin must specify either CalendarUnit or FixedInterval.");
         }
 
-        var statisticColumns = BuildStatisticColumns(dateBin.OutStatistics);
+        var statisticColumns = BuildStatisticColumns(mapping, dateBin.OutStatistics);
 
         sb.Append(CultureInfo.InvariantCulture,
             $"SELECT {binExpr} AS bin_start");
@@ -571,7 +573,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         var paramIndex = 1;
 
         ValidateFieldName(binDefinition.Field);
-        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(binDefinition.Field);
+        var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(
+            ResolveDeclaredField(binDefinition.Field, mapping, "bin"));
 
         if (binDefinition.Type == BinType.Date && binDefinition.DateBin is { } dateBinDef)
         {
@@ -604,7 +607,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             binExpr = fieldExpr;
         }
 
-        var statisticColumns = BuildStatisticColumns(binDefinition.OutStatistics);
+        var statisticColumns = BuildStatisticColumns(mapping, binDefinition.OutStatistics);
 
         sb.Append(CultureInfo.InvariantCulture,
             $"SELECT {binExpr} AS bin_value");
@@ -930,8 +933,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         // cannot be overridden by caller-supplied filters.
         if (query.EnforcedSqlFilter != null)
         {
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND ({ConvertNamedParametersToPositional(query.EnforcedSqlFilter.Sql, ref paramIndex)})");
+            var rebased = ConvertNamedParametersToPositional(query.EnforcedSqlFilter.Sql, paramIndex);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
             foreach (var param in query.EnforcedSqlFilter.Parameters)
             {
                 parameters.Add(param ?? DBNull.Value);
@@ -940,8 +944,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
         if (query.SqlFilter != null)
         {
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND ({ConvertNamedParametersToPositional(query.SqlFilter.Sql, ref paramIndex)})");
+            var rebased = ConvertNamedParametersToPositional(query.SqlFilter.Sql, paramIndex);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
 
             foreach (var param in query.SqlFilter.Parameters)
             {
@@ -1144,8 +1149,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                 throw new ArgumentException($"Invalid order-by field name: {orderBy.Field}");
             }
 
+            var resolved = ResolveDeclaredField(orderBy.Field, mapping, "ORDER BY");
             var direction = orderBy.Ascending ? "ASC" : "DESC";
-            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(orderBy.Field)} {direction}");
+            clauses.Add($"{DuckDBExternalSourceSql.QuoteIdentifier(resolved)} {direction}");
         }
 
         sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", clauses)}");
@@ -1160,7 +1166,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         if (query.Limit.HasValue)
         {
             sb.Append(CultureInfo.InvariantCulture, $" LIMIT ${paramIndex++}");
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
         }
 
         if (query.Offset.HasValue && query.Offset.Value > 0)
@@ -1171,6 +1177,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     }
 
     private static string BuildStatisticColumns(
+        DuckDBLayerMapping mapping,
         System.Collections.Immutable.ImmutableArray<StatisticDefinition>? statistics)
     {
         if (!statistics.HasValue || statistics.Value.IsDefaultOrEmpty)
@@ -1183,7 +1190,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         {
             ValidateFieldName(stat.OnStatisticField);
             ValidateOutputAlias(stat.OutStatisticFieldName);
-            var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(stat.OnStatisticField);
+            var resolved = ResolveDeclaredField(stat.OnStatisticField, mapping, "OutStatistics");
+            var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(resolved);
             var alias = DuckDBExternalSourceSql.QuoteIdentifier(stat.OutStatisticFieldName);
             var statExpr = FormatStatisticExpression(stat.StatisticType, fieldExpr);
             columns.Add($"{statExpr} AS {alias}");
@@ -1259,6 +1267,18 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
     }
 
+    private static string ResolveDeclaredField(string fieldName, DuckDBLayerMapping mapping, string clause)
+        => RelationalFeatureStoreHelpers.ResolveDeclaredField(
+            new DeclaredFieldScope
+            {
+                LayerId = mapping.LayerId,
+                PrimaryKeyColumn = mapping.ObjectIdColumn,
+                GeometryColumn = mapping.GeometryColumn,
+                AttributeColumns = mapping.AttributeColumns,
+            },
+            fieldName,
+            clause);
+
     private static void EnsureFieldIsConfigured(string fieldName, DuckDBLayerMapping mapping)
     {
         if (!mapping.AttributeColumns.Contains(fieldName, StringComparer.OrdinalIgnoreCase))
@@ -1284,73 +1304,20 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             _ => throw new ArgumentException($"Unsupported calendar unit: {unit}")
         };
 
-    [GeneratedRegex(@"@p(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex NamedParameterRegex();
+    private static readonly SqlParameterDialect PositionalParameterDialect = new('"', SqlParameterSyntax.Positional, "$");
+    private static readonly SqlParameterDialect NamedParameterDialect = new('"', SqlParameterSyntax.Named, "$");
 
-    [GeneratedRegex(@"\$(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex PositionalParameterRegex();
-
-    private static string ConvertNamedParametersToPositional(string sql, ref int paramIndex)
+    private static SqlParameterRebaseResult ConvertNamedParametersToPositional(string sql, int paramIndex)
     {
         // DuckDB's native translator emits 1-based $N placeholders. Rebase them to the
         // builder's current position so enforced filters, caller filters, object IDs, and
-        // temporal predicates cannot reuse the same parameter slots.
-        var positionalIndices = new SortedSet<int>();
-        foreach (Match match in PositionalParameterRegex().Matches(sql))
-        {
-            positionalIndices.Add(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
+        // temporal predicates cannot reuse the same parameter slots. Scan outside quoted
+        // literals and identifiers so tokens such as 'cost is $100' or "col@p0" stay intact.
+        var positional = SqlParameterTokenRebaser.Rebase(sql, paramIndex, PositionalParameterDialect);
 
-        if (positionalIndices.Count > 0)
-        {
-            var positionalStart = paramIndex;
-            var positionalMap = new Dictionary<int, int>(positionalIndices.Count);
-            var positionalRank = 0;
-            foreach (var sourceIndex in positionalIndices)
-            {
-                positionalMap[sourceIndex] = positionalStart + positionalRank++;
-            }
-
-            sql = PositionalParameterRegex().Replace(sql, match =>
-            {
-                var sourceIndex = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-                return $"${positionalMap[sourceIndex]}";
-            });
-            paramIndex = positionalStart + positionalIndices.Count;
-        }
-
-        // Collect unique @pN indices in ascending order. SqlFragment.Parameters is always
-        // ordered by @pN index, so sorting unique indices gives the correct Parameters[rank]
-        // <-> positional-$index alignment. Using a dense mapping also prevents sparse
-        // filters (@p0, @p3 with only 2 entries) from advancing paramIndex by 4 and
-        // misaligning every subsequent temporal/pagination parameter.
-        var current = paramIndex;
-        var sortedIndices = new SortedSet<int>();
-        foreach (Match m in NamedParameterRegex().Matches(sql))
-        {
-            sortedIndices.Add(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
-        if (sortedIndices.Count == 0)
-        {
-            return sql;
-        }
-
-        // Build dense mapping: @pN -> current + rank(N)
-        var indexMap = new Dictionary<int, int>(sortedIndices.Count);
-        var rank = 0;
-        foreach (var paramN in sortedIndices)
-        {
-            indexMap[paramN] = current + rank++;
-        }
-
-        var result = NamedParameterRegex().Replace(sql, m =>
-        {
-            var idx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            return $"${indexMap[idx]}";
-        });
-        paramIndex = current + sortedIndices.Count;
-        return result;
+        // Collect unique @pN indices in ascending order and map densely so sparse filters
+        // (@p0, @p3 with only 2 entries) do not advance paramIndex past the bound count.
+        return SqlParameterTokenRebaser.Rebase(positional.Sql, positional.NextParamIndex, NamedParameterDialect);
     }
 
     private static string ParseAndParameterizeWhereClause(
@@ -1516,7 +1483,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     {
         if (h3Query.OutStatistics is { IsDefaultOrEmpty: false } stats)
         {
-            var statsSql = BuildStatisticColumns(stats);
+            var statsSql = BuildStatisticColumns(mapping, stats);
             sb.Append(CultureInfo.InvariantCulture, $", {statsSql}");
             return;
         }

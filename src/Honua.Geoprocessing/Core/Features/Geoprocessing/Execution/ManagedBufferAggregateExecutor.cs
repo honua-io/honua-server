@@ -51,6 +51,11 @@ internal sealed class ManagedBufferAggregateExecutor(
         var effectiveDistance = useGeodesicBuffer || frame.SourceUnits is not { IsGeographic: false } projectedUnits
             ? distanceMeters
             : distanceMeters / projectedUnits.MetersPerUnit;
+        if (useGeodesicBuffer)
+        {
+            EnsureGeodesicDistanceInRange(effectiveDistance);
+        }
+
         var mode = useGeodesicBuffer ? BufferMode.Geodesic : BufferMode.Planar;
         var buffer = SelectBuffer(new BufferPlan(mode, frame.SourceSrid, effectiveDistance), cancellationToken);
         var dissolve = inputs.ReadBoolDefaultTrue("dissolve");
@@ -77,7 +82,7 @@ internal sealed class ManagedBufferAggregateExecutor(
                 bufferedGeometry.SRID = declared;
             }
 
-            buffered.Add(new BufferedInput(feature, bufferedGeometry, BuildGroupKey(feature, groupByFields)));
+            buffered.Add(new BufferedInput(feature, bufferedGeometry, StatisticsSupport.GroupKey(feature, groupByFields)));
         }
 
         if (!dissolve)
@@ -137,28 +142,6 @@ internal sealed class ManagedBufferAggregateExecutor(
         return new Feature(entry.Geometry, merged);
     }
 
-    private static string BuildGroupKey(IFeature feature, List<string> groupByFields)
-    {
-        if (groupByFields.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var attributes = feature.Attributes;
-        var parts = new string[groupByFields.Count];
-        for (var i = 0; i < groupByFields.Count; i++)
-        {
-            object? value = attributes is not null && attributes.Exists(groupByFields[i])
-                ? attributes.GetOptionalValue(groupByFields[i])
-                : null;
-            parts[i] = value is null
-                ? "\u0000"
-                : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "\u0000";
-        }
-
-        return string.Join("\u001f", parts);
-    }
-
     private static Func<NtsGeometry, NtsGeometry> SelectBuffer(BufferPlan plan, CancellationToken cancellationToken)
     {
         if (plan.Mode == BufferMode.Planar)
@@ -178,6 +161,16 @@ internal sealed class ManagedBufferAggregateExecutor(
         }
 
         return geometry => GeodesicGeometryOperations.BufferGeodesic(geometry, plan.Distance, cancellationToken);
+    }
+
+    private static void EnsureGeodesicDistanceInRange(double distanceMeters)
+    {
+        var limit = GeodesicGeometryOperations.MaxGeodesicBufferMeters;
+        if (!double.IsFinite(distanceMeters) || distanceMeters <= 0d || distanceMeters > limit)
+        {
+            throw new TransformInputException(
+                $"invalid input 'distance'; geodesic buffer distance exceeds maximum supported physical limit ({limit.ToString("0", CultureInfo.InvariantCulture)} meters)");
+        }
     }
 
     private static bool IsWebMercator(int srid)
@@ -340,11 +333,11 @@ internal sealed class ManagedBufferAggregateExecutor(
                     object? value = _firstFeature.Attributes.Exists(field)
                         ? _firstFeature.Attributes.GetOptionalValue(field)
                         : null;
-                    attributes.Add(field, value);
+                    OverlayExecutorSupport.Upsert(attributes, field, value);
                 }
             }
 
-            attributes.Add(CountAttribute, (long)_geometries.Count);
+            OverlayExecutorSupport.Upsert(attributes, CountAttribute, (long)_geometries.Count);
             return new Feature(unioned, attributes);
         }
     }

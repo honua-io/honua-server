@@ -234,9 +234,13 @@ internal static partial class FeatureStreamEndpoints
                     layer.Resource,
                     layer.Service,
                     AuthorizationOperation.Query,
-                    context.RequestAborted).ConfigureAwait(false))
+                    context.RequestAborted).ConfigureAwait(false)
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context,
+                    layer.Resource,
+                    context.RequestAborted).ConfigureAwait(false) is { } callerResource)
             {
-                visibleLayerList.Add(layer);
+                visibleLayerList.Add(layer with { Resource = callerResource });
             }
         }
 

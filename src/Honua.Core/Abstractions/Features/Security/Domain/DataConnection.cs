@@ -130,7 +130,7 @@ public class DataConnection
         SslMode sslMode)
     {
         // Validate SSL requirements
-        if (sslRequired && (sslMode == SslMode.Allow || sslMode == SslMode.Prefer))
+        if (!IsSslModeCompatibleWithRequirement(sslMode, sslRequired))
         {
             throw new InvalidOperationException("SSL mode must require encrypted transport when SslRequired is true");
         }
@@ -239,7 +239,7 @@ public class DataConnection
         SslMode sslMode)
     {
         // Validate SSL requirements
-        if (sslRequired && (sslMode == SslMode.Allow || sslMode == SslMode.Prefer))
+        if (!IsSslModeCompatibleWithRequirement(sslMode, sslRequired))
         {
             throw new InvalidOperationException("SSL mode must require encrypted transport when SslRequired is true");
         }
@@ -318,7 +318,7 @@ public class DataConnection
             return false;
 
         // SSL validation
-        if (SslRequired && (SslMode == SslMode.Allow || SslMode == SslMode.Prefer))
+        if (!IsSslModeCompatibleWithRequirement(SslMode, SslRequired))
             return false;
 
         return true;

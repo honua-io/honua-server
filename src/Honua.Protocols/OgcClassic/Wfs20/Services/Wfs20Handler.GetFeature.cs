@@ -321,6 +321,10 @@ internal sealed partial class Wfs20Handler
                 ex.Message,
                 ex.Locator);
         }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateRefusedTypeResult(context);
+        }
         catch (Exception ex) when (IsRequestValidationFailure(ex))
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
@@ -331,10 +335,6 @@ internal sealed partial class Wfs20Handler
                 context,
                 exceptionCode,
                 DescribeValidationFailure(ex));
-        }
-        catch (ResourceAccessDeniedException)
-        {
-            return CreateRefusedTypeResult(context);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException &&
                                    (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested))

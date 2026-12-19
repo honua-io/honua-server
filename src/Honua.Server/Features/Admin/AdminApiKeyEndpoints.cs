@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
@@ -279,7 +281,35 @@ internal static partial class AdminApiKeyEndpoints
             : null;
     }
 
+    internal static string FormatAuditDetails(AdminApiKeyRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var details = new AdminApiKeyAuditDetails
+        {
+            KeyId = record.Id.ToString("D"),
+            Name = record.Name,
+            Permissions = string.Join(",", record.Permissions),
+            ExpiresAt = record.ExpiresAt?.ToString("O") ?? "none"
+        };
+        return JsonSerializer.Serialize(details, AdminApiKeyAuditJsonContext.Default.AdminApiKeyAuditDetails);
+    }
+
     internal sealed record AuditedKeyGrant(string Action, string ResourceType);
+
+    internal sealed record AdminApiKeyAuditDetails
+    {
+        [JsonPropertyName("keyId")]
+        public required string KeyId { get; init; }
+
+        [JsonPropertyName("name")]
+        public required string Name { get; init; }
+
+        [JsonPropertyName("permissions")]
+        public required string Permissions { get; init; }
+
+        [JsonPropertyName("expiresAt")]
+        public required string ExpiresAt { get; init; }
+    }
 
     private static async Task<bool> TryAuditKeyGrantAsync(
         HttpContext context,
@@ -294,11 +324,7 @@ internal static partial class AdminApiKeyEndpoints
         }
 
         var actor = AdminPrincipalHelpers.ResolveCreator(context) ?? AuditEvent.AnonymousActor;
-        var permissionsList = string.Join(",", record.Permissions);
-        var escapedName = record.Name.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-        var escapedPerms = permissionsList.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-        var expiresAt = record.ExpiresAt?.ToString("O") ?? "none";
-        var details = $"{{\"keyId\":\"{record.Id:D}\",\"name\":\"{escapedName}\",\"permissions\":\"{escapedPerms}\",\"expiresAt\":\"{expiresAt}\"}}";
+        var details = FormatAuditDetails(record);
         var auditId = await auditLog.RecordAsync(
             new AuditEvent
             {
@@ -343,6 +369,12 @@ internal static partial class AdminApiKeyEndpoints
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             validationMessage = "Validation failed: name is required";
+            return false;
+        }
+
+        if (request.Name.Any(char.IsControl))
+        {
+            validationMessage = "Validation failed: name must not contain control characters";
             return false;
         }
 
@@ -532,3 +564,6 @@ internal sealed class CreateApiKeyScope
 
     public HttpContext Context { get; init; } = null!;
 }
+
+[JsonSerializable(typeof(AdminApiKeyEndpoints.AdminApiKeyAuditDetails))]
+internal sealed partial class AdminApiKeyAuditJsonContext : JsonSerializerContext;

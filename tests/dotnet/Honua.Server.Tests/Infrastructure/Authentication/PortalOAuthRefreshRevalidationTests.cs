@@ -146,8 +146,9 @@ public sealed class PortalOAuthRefreshRevalidationTests
                 ClientId = client.ClientId,
                 RedirectUri = client.RedirectUris[0],
                 ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
-                CodeChallenge = PkceVerifier,
-                CodeChallengeMethod = "plain",
+                CodeChallenge = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(PkceVerifier))),
+                CodeChallengeMethod = "S256",
                 Principal = Principal(["viewer"], sourceExpiresAt: null),
             },
             CancellationToken.None);
@@ -222,8 +223,9 @@ public sealed class PortalOAuthRefreshRevalidationTests
             {
                 ClientId = ClientId,
                 RedirectUri = "http://127.0.0.1:49152/callback",
-                CodeChallenge = PkceVerifier,
-                CodeChallengeMethod = "plain",
+                CodeChallenge = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(PkceVerifier))),
+                CodeChallengeMethod = "S256",
                 ExpirationMinutes = 60,
                 Principal = Principal(["viewer"], sourceExpiresAt: now.AddMinutes(60)),
                 ProviderKey = "oidc",

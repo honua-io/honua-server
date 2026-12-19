@@ -229,7 +229,7 @@ internal static partial class MapServerEndpoints
                 layerDefs.TryGetValue(layer.PublicLayerId, out var rawLayerDef);
                 var layerDef = CombineDefinitionExpressions(layer.DefinitionExpression, rawLayerDef);
                 var callerResource = layer.Resource.WithSchemaFieldsHidden(maskedFields);
-                if (FindWithheldFieldError(filterExpressionService, callerResource, rawLayerDef) is { } withheldFieldError)
+                if (FindWithheldFieldError(filterExpressionService, callerResource, layerDef) is { } withheldFieldError)
                 {
                     return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
                 }
@@ -377,6 +377,12 @@ internal static partial class MapServerEndpoints
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            MapServerLog.FindFailed(logger, serviceId, ex.Message, ex);
+            scope.RecordException(ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.

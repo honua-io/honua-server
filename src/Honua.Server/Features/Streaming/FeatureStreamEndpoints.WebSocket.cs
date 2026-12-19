@@ -1238,7 +1238,9 @@ internal static partial class FeatureStreamEndpoints
                 }
 
                 if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                        context, layer.Resource, authService, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                        context, layer.Resource, authService, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                    || await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                        context, layer.Resource, cancellationToken).ConfigureAwait(false) is null)
                 {
                     return (null, "Access to the requested stream layer is forbidden.");
                 }
@@ -1411,7 +1413,9 @@ internal static partial class FeatureStreamEndpoints
         foreach (var layer in serviceLayers)
         {
             if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, layer.Resource, service, AuthorizationOperation.Query, context.RequestAborted).ConfigureAwait(false))
+                    context, layer.Resource, service, AuthorizationOperation.Query, context.RequestAborted).ConfigureAwait(false)
+                || await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, layer.Resource, context.RequestAborted).ConfigureAwait(false) is null)
             {
                 return (null, "Access to the requested stream service is forbidden.");
             }

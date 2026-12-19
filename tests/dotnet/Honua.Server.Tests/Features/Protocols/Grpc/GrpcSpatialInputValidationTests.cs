@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -67,6 +68,61 @@ public sealed class GrpcSpatialInputValidationTests
         var act = () => GrpcConversionHelpers.ToFeatureQuery(Query(PointFilter(double.NaN, double.PositiveInfinity)));
 
         act.Should().Throw<RpcException>().Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+    }
+
+    [UnitTheory]
+    [InlineData(double.PositiveInfinity, null)]
+    [InlineData(double.NegativeInfinity, null)]
+    [InlineData(null, double.PositiveInfinity)]
+    [InlineData(null, double.NegativeInfinity)]
+    public void ToFeatureQuery_InfinitePointZOrM_IsRejected(double? z, double? m)
+    {
+        var point = new Proto.PointGeometry { X = 1, Y = 2 };
+        if (z.HasValue)
+        {
+            point.Z = z.Value;
+        }
+        if (m.HasValue)
+        {
+            point.M = m.Value;
+        }
+
+        var act = () => GrpcConversionHelpers.ToFeatureQuery(Query(new Proto.SpatialFilter
+        {
+            Geometry = new Proto.Geometry { Point = point },
+            SpatialRelationship = Proto.SpatialRelationship.Intersects
+        }));
+
+        act.Should().Throw<RpcException>().Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+    }
+
+    [UnitTheory]
+    [InlineData(3u, "z", 1.0, 2.0, double.PositiveInfinity)]
+    [InlineData(3u, "m", 1.0, 2.0, double.NegativeInfinity)]
+    [InlineData(4u, "zm", 1.0, 2.0, double.PositiveInfinity, 3.0)]
+    [InlineData(4u, "zm", 1.0, 2.0, 3.0, double.NegativeInfinity)]
+    public void PackedOrdinates_InfiniteZOrM_IsRejected(uint stride, string flags, params double[] ordinates)
+    {
+        var sequence = new Proto.CoordinateSequence { Stride = stride, HasZ = flags.Contains('z'), HasM = flags.Contains('m') };
+        sequence.Ordinates.AddRange(ordinates);
+
+        var act = () => GrpcPackedOrdinates.Decode(sequence);
+
+        act.Should().Throw<RpcException>().Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+    }
+
+    [UnitTest]
+    public void PackedOrdinates_NanZOrM_IsPreservedForAbsentDimension()
+    {
+        var sequence = new Proto.CoordinateSequence { Stride = 4, HasZ = true, HasM = true };
+        sequence.Ordinates.AddRange(new[] { 1.0, 2.0, double.NaN, 5.0 });
+
+        var coordinate = GrpcPackedOrdinates.Decode(sequence)[0];
+
+        coordinate.X.Should().Be(1.0);
+        coordinate.Y.Should().Be(2.0);
+        double.IsNaN(coordinate.Z).Should().BeTrue();
+        coordinate.M.Should().Be(5.0);
     }
 
     [UnitTheory]
@@ -175,6 +231,34 @@ public sealed class GrpcSpatialInputValidationTests
         var geometry = new WKBReader().Read(batch.Creates[0].Geometry!);
         geometry.NumPoints.Should().Be(2);
         geometry.Coordinates[1].Should().Be(new Coordinate(11, 21));
+    }
+
+    [UnitTest]
+    public void ToFeatureEditBatch_CustomCulturePositiveSignObjectId_IsRejectedUsingInvariantCulture()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        var custom = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        custom.NumberFormat.PositiveSign = "POS";
+        try
+        {
+            CultureInfo.CurrentCulture = custom;
+            var request = new Proto.ApplyEditsRequest
+            {
+                ServiceId = "test",
+                LayerId = 0
+            };
+            var feature = new Proto.Feature();
+            feature.Attributes["objectid"] = new Proto.AttributeValue { StringValue = "POS42" };
+            request.Updates.Add(feature);
+
+            var act = () => GrpcConversionHelpers.ToFeatureEditBatch(request);
+
+            act.Should().Throw<ArgumentException>();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     private static Geometry PolygonFilterGeometry(Proto.CoordinateSequence ring)

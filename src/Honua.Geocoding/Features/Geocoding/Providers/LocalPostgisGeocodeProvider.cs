@@ -202,6 +202,8 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             return [];
         }
 
+        GeocodeQueryLimits.EnsureBounded(request.Text, "text");
+
         var prefix = Normalize(request.Text);
         if (string.IsNullOrEmpty(prefix))
         {

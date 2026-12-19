@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.Temporal.Services;
 
@@ -15,6 +16,7 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
     private readonly IFeatureWriter _featureWriter;
     private readonly IChangeTracker _changeTracker;
     private readonly ITemporalCorrectiveJobSink _jobSink;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     public TemporalRollbackRunner(
         ITemporalHistoryStore historyStore,
@@ -26,6 +28,16 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
         _featureWriter = featureWriter ?? throw new ArgumentNullException(nameof(featureWriter));
         _changeTracker = changeTracker ?? throw new ArgumentNullException(nameof(changeTracker));
         _jobSink = jobSink ?? throw new ArgumentNullException(nameof(jobSink));
+    }
+
+    public TemporalRollbackRunner(TemporalRollbackDependencies dependencies)
+    {
+        ArgumentNullException.ThrowIfNull(dependencies);
+        _historyStore = dependencies.HistoryStore ?? throw new ArgumentException("HistoryStore is required.", nameof(dependencies));
+        _featureWriter = dependencies.FeatureWriter ?? throw new ArgumentException("FeatureWriter is required.", nameof(dependencies));
+        _changeTracker = dependencies.ChangeTracker ?? throw new ArgumentException("ChangeTracker is required.", nameof(dependencies));
+        _jobSink = dependencies.JobSink ?? throw new ArgumentException("JobSink is required.", nameof(dependencies));
+        _scopeFactory = dependencies.ScopeFactory;
     }
 
     public async Task<TemporalRollbackJobHandle> SubmitRollbackAsync(
@@ -148,6 +160,16 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
         // change-tracking trigger records these as new change-log rows and advances the generation, so the
         // rollback produces a new checkpoint and leaves prior history intact.
         var batch = FeatureEditBatch.Create(deletes: correctiveDeletes, rollbackOnFailure: true);
+        if (_scopeFactory is not null)
+        {
+            // Background work outlives the submitting HTTP request scope; resolve a fresh writer
+            // so it never shares a disposed connection provider or request concurrency slot.
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var scopedWriter = scope.ServiceProvider.GetRequiredService<IFeatureWriter>();
+            _ = await scopedWriter.ApplyEditsAsync(storageLayerId, batch, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         _ = await _featureWriter.ApplyEditsAsync(storageLayerId, batch, cancellationToken).ConfigureAwait(false);
     }
 }

@@ -74,24 +74,6 @@
           "Honua.Sdk.Abstractions": "5.0.1"
         }
       },
-      "Microsoft.AspNetCore.Authentication.JwtBearer": {
-        "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "iWIWAOw3TGa8OxAForwBWlkp/VCelVTYbSc633I6E8zfpjG456xOtSMGIiSEU2E6rdSfJS1vf+EySP19efab8g==",
-        "dependencies": {
-          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
-        }
-      },
-      "Microsoft.AspNetCore.Authentication.OpenIdConnect": {
-        "type": "Direct",
-        "requested": "[11.0.0, )",
-        "resolved": "11.0.0",
-        "contentHash": "fXRbqkMfaylLtMpEh4ZQQDE9IZtHcf9hXRbScll7MRECpfE1l85kcd/YrVV/WcHJyDqCw/MiU7Mzh7uKrcSX4w==",
-        "dependencies": {
-          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
-        }
-      },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",
@@ -985,11 +967,6 @@
         "resolved": "10.0.3",
         "contentHash": "MaGhRfGunmrj/nHjtsi9XkhlYJ/ERGWrbA+BiSKNtGnAjc9XlG5EhAvak6VRcX5LYzPF6pBO8nJ613dTgzabig=="
       },
-      "System.Numerics.Tensors": {
-        "type": "Transitive",
-        "resolved": "10.0.6",
-        "contentHash": "DOZ8Z8CxHVWU8gSo4ZQ8sCAPIQb+agp56ISuMiu39WWZiV+reZwn9NM1tj4lRDfqLaOAinF6zTi0csmFBQes9Q=="
-      },
       "System.Security.Cryptography.ProtectedData": {
         "type": "Transitive",
         "resolved": "9.0.4",
@@ -1013,10 +990,7 @@
       "honua.ai": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.BedrockRuntime": "[4.0.21.1, )",
-          "AWSSDK.KeyManagementService": "[4.0.101.5, )",
           "Asp.Versioning.Http": "[8.1.1, )",
-          "BouncyCastle.Cryptography": "[2.7.0, )",
           "Honua.Core": "[2026.1.1, )",
           "Honua.Core.Abstractions": "[2026.1.1, )",
           "Honua.Geocoding": "[2026.1.1, )",
@@ -1024,9 +998,7 @@
           "Honua.Hosting": "[2026.1.1, )",
           "Honua.Jobs": "[2026.1.1, )",
           "Honua.Routing": "[2026.1.1, )",
-          "Honua.ServiceDefaults": "[2026.1.1, )",
-          "Microsoft.Extensions.AI": "[10.5.2, )",
-          "Microsoft.Extensions.AI.Abstractions": "[10.5.2, )"
+          "Honua.ServiceDefaults": "[2026.1.1, )"
         }
       },
       "honua.aws": {
@@ -1340,7 +1312,6 @@
         "dependencies": {
           "Geospatial.Grpc": "[1.7.0, )",
           "Google.Protobuf": "[3.36.2, )",
-          "Grpc.AspNetCore": "[2.80.0, )",
           "Grpc.Core.Api": "[2.85.0, )",
           "Honua.Core": "[2026.1.1, )",
           "Honua.Core.Abstractions": "[2026.1.1, )",
@@ -1393,15 +1364,6 @@
         "contentHash": "zlYpjWtZdTOV1mx3sEoJNs3Mo6D/otmUHIDmRf6WJGf7V6Zex+lk72zb0+i7BhB1CHKbH8U+hvZsKXSJsLL8yA==",
         "dependencies": {
           "AWSSDK.Core": "[4.0.3.29, 5.0.0)"
-        }
-      },
-      "AWSSDK.BedrockRuntime": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.21.1, )",
-        "resolved": "4.0.21.1",
-        "contentHash": "ec1uHKBW3JusA4HzBqk9OlDDMlnq0bDUj/JWSrTFV8goQHD4ysx95bIYPwhJmJ1T+Q6IgpWDVsuViRNoR+3KkQ==",
-        "dependencies": {
-          "AWSSDK.Core": "[4.0.9.4, 5.0.0)"
         }
       },
       "AWSSDK.CloudFront": {
@@ -1604,6 +1566,24 @@
           "NodaTime": "3.3.1"
         }
       },
+      "Microsoft.AspNetCore.Authentication.JwtBearer": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "iWIWAOw3TGa8OxAForwBWlkp/VCelVTYbSc633I6E8zfpjG456xOtSMGIiSEU2E6rdSfJS1vf+EySP19efab8g==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
+        }
+      },
+      "Microsoft.AspNetCore.Authentication.OpenIdConnect": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "fXRbqkMfaylLtMpEh4ZQQDE9IZtHcf9hXRbScll7MRECpfE1l85kcd/YrVV/WcHJyDqCw/MiU7Mzh7uKrcSX4w==",
+        "dependencies": {
+          "Microsoft.IdentityModel.Protocols.OpenIdConnect": "8.19.2"
+        }
+      },
       "dbup-postgresql": {
         "type": "CentralTransitive",
         "requested": "[7.0.1, )",
@@ -1702,22 +1682,6 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
           "SQLitePCLRaw.core": "3.0.5"
         }
-      },
-      "Microsoft.Extensions.AI": {
-        "type": "CentralTransitive",
-        "requested": "[10.5.2, )",
-        "resolved": "10.5.2",
-        "contentHash": "nmhzep22lJmDvv15wDlM+bwhr3o4G+hTTrIL9veNmXqtsJdpNkh2JAz1UMy72AqVPuysSDMLajuOLsLqSuyH4A==",
-        "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "10.5.2",
-          "System.Numerics.Tensors": "10.0.6"
-        }
-      },
-      "Microsoft.Extensions.AI.Abstractions": {
-        "type": "CentralTransitive",
-        "requested": "[10.5.2, )",
-        "resolved": "10.5.2",
-        "contentHash": "Ei+YWV9Ybnps7pR1dgjlG29gelXEwZkhLVAcWmKe6HvXS6LNBYgSdWiY3Hk9OZXYtK34rv/NtLWBQYQGOBQYPQ=="
       },
       "Microsoft.Extensions.Http.Polly": {
         "type": "CentralTransitive",

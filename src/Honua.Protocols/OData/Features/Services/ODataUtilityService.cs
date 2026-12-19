@@ -87,10 +87,10 @@ internal static class ODataUtilityService
         }
     }
 
-    // A layer source refusal keeps its mapped status and message; any other failure is a generic 500.
+    // A refused layer or a layer source refusal keeps its mapped status and message; any other failure is a generic 500.
     public static IResult CreateODataFailure(HttpContext context, Exception exception, string internalErrorMessage)
     {
-        if (!ExceptionMapper.IsLayerSourceRefusal(exception))
+        if (exception is not Honua.Core.Exceptions.ResourceAccessDeniedException && !ExceptionMapper.IsLayerSourceRefusal(exception))
         {
             return CreateODataError(context, "InternalServerError", internalErrorMessage, StatusCodes.Status500InternalServerError);
         }

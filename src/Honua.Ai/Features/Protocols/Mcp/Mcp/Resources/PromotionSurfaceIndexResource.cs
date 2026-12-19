@@ -9,7 +9,10 @@ using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
 
@@ -111,7 +114,10 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             return await ReadPublishedServiceIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
         }
 
-        return await ReadDeploymentIndexAsync(principal, uri, cancellationToken).ConfigureAwait(false);
+        return await ReadDeploymentIndexAsync(
+                new DeploymentIndexRequest { HttpContext = httpContext, Principal = principal, Uri = uri },
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<McpResourcesReadResult> ReadPublishedServiceIndexAsync(
@@ -130,9 +136,11 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         // Active subset here to match the "active published services" descriptor
         // and keep the list root consistent with what agents expect when they ask
         // for the currently-serving catalog.
-        IReadOnlyList<PublishedServiceRecord> records = _services is null
+        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        var promotionStore = PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions) ? _services : null;
+        IReadOnlyList<PublishedServiceRecord> records = promotionStore is null
             ? []
-            : await _services.ListActiveAsync(cancellationToken).ConfigureAwait(false);
+            : await promotionStore.ListActiveAsync(cancellationToken).ConfigureAwait(false);
         var active = new List<PublishedServiceRecord>(records.Count);
         for (var i = 0; i < records.Count; i++)
         {
@@ -168,9 +176,9 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             // Fetch all matching identities in one query rather than doing a
             // store round trip for every catalog service before the page cap.
             var collidingNames = new HashSet<string>(
-                _services is null
+                promotionStore is null
                     ? []
-                    : await _services.FindCollidingPublicIdsAsync(
+                    : await promotionStore.FindCollidingPublicIdsAsync(
                         catalog.Select(service => service.ServiceName).ToArray(),
                         cancellationToken).ConfigureAwait(false),
                 StringComparer.Ordinal);
@@ -209,46 +217,53 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         ?? throw new GeoprocessingNotFoundException("Promotion deployment resources are not configured.");
 
     private async Task<McpResourcesReadResult> ReadDeploymentIndexAsync(
-        System.Security.Claims.ClaimsPrincipal principal,
-        string uri,
+        DeploymentIndexRequest request,
         CancellationToken cancellationToken)
     {
         McpTelemetry.EnrichActivity("ListDeployments");
-        await _jobService.EnsureCallerAuthorizedAsync(
-                principal, OperatorResourceType.Deployment, OperatorOperation.Read, cancellationToken)
+        await DeploymentReadAuthorization
+            .EnsureAuthorizedAsync(request.HttpContext, request.Principal, cancellationToken)
             .ConfigureAwait(false);
-        McpLog.ResourceRead(_logger, McpTelemetry.ResourceFamily.Deployments, uri);
+        await _jobService.EnsureCallerAuthorizedAsync(
+                request.Principal, OperatorResourceType.Deployment, OperatorOperation.Read, cancellationToken)
+            .ConfigureAwait(false);
+        McpLog.ResourceRead(_logger, McpTelemetry.ResourceFamily.Deployments, request.Uri);
 
         var records = await RequireDeploymentStore().ListActiveAsync(cancellationToken).ConfigureAwait(false);
-        var published = DeploymentResource.FilterPublished(records);
-        var orderedPublished = published
+        var orderedPublished = DeploymentResource.FilterPublished(records)
             .OrderBy(deployment => deployment.DeploymentId, StringComparer.Ordinal)
             .ToList();
         var truncated = orderedPublished.Count > _pageSize;
-        var items = orderedPublished
-            .Take(_pageSize)
-            .Select(deployment => new McpDeploymentSummary
-            {
-                DeploymentId = deployment.DeploymentId,
-                ResourceUri = McpResourceUris.DeploymentUri(deployment.DeploymentId),
-                Status = deployment.Status.ToString(),
-                PublicationState = deployment.PublicationState.ToString(),
-                SourceKind = deployment.Source.Kind.ToString(),
-                TargetId = deployment.Target.TargetId,
-                UpdatedAt = deployment.UpdatedAt,
-                Etag = PromotionSurfaceEtag.ForDeployment(deployment)
-            })
-            .ToList();
+        var items = orderedPublished.Take(_pageSize).Select(ToDeploymentSummary).ToList();
 
         McpLog.PromotionListRead(_logger, McpTelemetry.ResourceFamily.Deployments, items.Count, truncated);
 
         var view = new McpDeploymentListView
         {
-            ResourceUri = uri,
+            ResourceUri = request.Uri,
             Count = items.Count,
             Truncated = truncated,
             Items = items
         };
-        return McpResourceHelpers.SingleJsonContent(uri, view, McpJsonContext.Default.McpDeploymentListView);
+        return McpResourceHelpers.SingleJsonContent(request.Uri, view, McpJsonContext.Default.McpDeploymentListView);
+    }
+
+    private static McpDeploymentSummary ToDeploymentSummary(Deployment deployment) => new()
+    {
+        DeploymentId = deployment.DeploymentId,
+        ResourceUri = McpResourceUris.DeploymentUri(deployment.DeploymentId),
+        Status = deployment.Status.ToString(),
+        PublicationState = deployment.PublicationState.ToString(),
+        SourceKind = deployment.Source.Kind.ToString(),
+        TargetId = deployment.Target.TargetId,
+        UpdatedAt = deployment.UpdatedAt,
+        Etag = PromotionSurfaceEtag.ForDeployment(deployment)
+    };
+
+    private sealed class DeploymentIndexRequest
+    {
+        public required HttpContext HttpContext { get; init; }
+        public required System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+        public required string Uri { get; init; }
     }
 }

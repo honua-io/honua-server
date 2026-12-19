@@ -215,6 +215,10 @@ internal sealed partial class Wfs20Handler
             return await BuildLegacyFeatureCollectionResultAsync(context, version, planSet, cancellationToken)
                 .ConfigureAwait(false);
         }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateLegacyRefusedTypeResult(version);
+        }
         catch (Exception ex) when (IsRequestValidationFailure(ex))
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
@@ -224,10 +228,6 @@ internal sealed partial class Wfs20Handler
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return CreateLegacyWfsException(version, ex.ExceptionCode, ex.Message, ex.Locator);
-        }
-        catch (ResourceAccessDeniedException)
-        {
-            return CreateLegacyRefusedTypeResult(version);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -289,8 +289,11 @@ internal sealed partial class Wfs20Handler
         return sb.ToString();
     }
 
-    private static string BuildWfs10Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata)
+    private string BuildWfs10Capabilities(string wfsUrl, IReadOnlyList<FeatureType> featureTypes, MetadataV2ObjectMetadata metadata)
     {
+        var edits = _featureReader is IFeatureDataProvider provider
+            ? provider.Capabilities.Edits
+            : FeatureProviderEditCapabilities.ReadOnly;
         var sb = new StringBuilder(8192);
         sb.AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""");
         sb.AppendLine($"""<WFS_Capabilities xmlns="{LegacyWfsNamespace}" xmlns:ogc="{OgcFilterNamespace}" xmlns:gml="{GmlLegacyNamespace}" xmlns:{FeatureNamespacePrefix}="{FeatureNamespaceUri}" xmlns:xlink="{Wfs20Utilities.XLinkNamespace}" xmlns:xsi="{Wfs20Utilities.XsiNamespace}" version="1.0.0" updateSequence="{Wfs20Utilities.CurrentUpdateSequence}" xsi:schemaLocation="{LegacyWfsNamespace} http://schemas.opengis.net/wfs/1.0.0/WFS-capabilities.xsd">""");
@@ -313,7 +316,7 @@ internal sealed partial class Wfs20Handler
         AppendWfs10Operation(sb, "Transaction", wfsUrl, includeSchemaDescriptionLanguage: false, includeResultFormat: false, includeGet: false);
         sb.AppendLine("    </Request>");
         sb.AppendLine("  </Capability>");
-        AppendWfs10FeatureTypeList(sb, featureTypes);
+        AppendWfs10FeatureTypeList(sb, featureTypes, edits);
         AppendWfs10FilterCapabilities(sb);
         sb.AppendLine("</WFS_Capabilities>");
         return sb.ToString();
@@ -423,14 +426,23 @@ internal sealed partial class Wfs20Handler
         sb.AppendLine("  </wfs:FeatureTypeList>");
     }
 
-    private static void AppendWfs10FeatureTypeList(StringBuilder sb, IReadOnlyList<FeatureType> featureTypes)
+    private static void AppendWfs10FeatureTypeList(StringBuilder sb, IReadOnlyList<FeatureType> featureTypes, FeatureProviderEditCapabilities edits)
     {
         sb.AppendLine("  <FeatureTypeList>");
         sb.AppendLine("    <Operations>");
         sb.AppendLine("      <Query />");
-        sb.AppendLine("      <Insert />");
-        sb.AppendLine("      <Update />");
-        sb.AppendLine("      <Delete />");
+        if (edits.SupportsCreate)
+        {
+            sb.AppendLine("      <Insert />");
+        }
+        if (edits.SupportsUpdate)
+        {
+            sb.AppendLine("      <Update />");
+        }
+        if (edits.SupportsDelete)
+        {
+            sb.AppendLine("      <Delete />");
+        }
         sb.AppendLine("    </Operations>");
         foreach (var featureType in featureTypes)
         {

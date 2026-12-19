@@ -39,6 +39,14 @@ public sealed class EditorConfigPolicyTests
         "csharp_prefer_static_local_function",
     ];
 
+    // Intentional path-scoped overrides allowed outside [*.cs]. Keep this list narrow:
+    // global conventions and analyzer severities must stay in [*.cs] so they cannot be
+    // accidentally trapped under a single file section.
+    private static readonly HashSet<(string Section, string Key)> AllowedScopedOverrides =
+    [
+        ("[tests/**/*.cs]", "dotnet_diagnostic.CA2000.severity"),
+    ];
+
     [ArchitectureTest]
     public void EditorConfig_GlobalCSharpRules_ApplyUnderGlobalSection()
     {
@@ -97,6 +105,11 @@ public sealed class EditorConfigPolicyTests
 
     private static string? FormatMisplacedRule(string key, string? currentSection, int lineNumber)
     {
+        if (currentSection is not null && AllowedScopedOverrides.Contains((currentSection, key)))
+        {
+            return null;
+        }
+
         return GlobalRulePrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal))
             ? $"line {lineNumber}: '{key}' sits under '{currentSection ?? "<root>"}' instead of '[*.cs]'"
             : null;

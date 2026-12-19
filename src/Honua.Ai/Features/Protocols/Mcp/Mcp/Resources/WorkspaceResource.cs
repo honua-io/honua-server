@@ -7,6 +7,8 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Infrastructure.MultiTenancy;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
 
@@ -94,12 +96,7 @@ internal sealed class WorkspaceResource : IMcpResource
 
         // Load first, then enforce tenant boundary and authorize with the workspace's owner or
         // scope. A denial is not_found so a caller cannot probe which workspace ids exist.
-        var tenantId = NormalizeScope(httpContext.RequestServices?.GetService<ITenantContext>()?.TenantId);
-        var scopeId = NormalizeScope(workspace.ScopeId);
-        if (principal.Identity?.IsAuthenticated == true
-            && tenantId is not null
-            && scopeId is not null
-            && !string.Equals(scopeId, tenantId, StringComparison.Ordinal))
+        if (!IsTenantBoundaryAllowed(httpContext, workspace.ScopeId))
         {
             throw new GeoprocessingNotFoundException($"Workspace '{workspaceId}' not found.");
         }
@@ -144,9 +141,10 @@ internal sealed class WorkspaceResource : IMcpResource
         // workspaces authorize as personal. In single-tenant deployments (no active tenant),
         // a non-empty ScopeId denotes a shared workspace scope evaluated against the configured
         // workspace-scope claim.
+        var tenantOptions = httpContext.RequestServices?.GetService<IOptions<TenantContextOptions>>()?.Value;
         var scopeId = NormalizeScope(workspace.ScopeId);
         var tenantId = NormalizeScope(httpContext.RequestServices?.GetService<ITenantContext>()?.TenantId);
-        var shared = tenantId is null && scopeId is not null;
+        var shared = tenantOptions?.Enabled != true && tenantId is null && scopeId is not null;
         return new OperatorAuthorizationRequest
         {
             ResourceType = OperatorResourceType.Workspace,
@@ -156,6 +154,31 @@ internal sealed class WorkspaceResource : IMcpResource
             WorkspaceOwnerId = shared ? null : workspace.OwnerId,
             WorkspaceScopeId = shared ? scopeId : null
         };
+    }
+
+    private static bool IsTenantBoundaryAllowed(HttpContext httpContext, string? workspaceScopeId)
+    {
+        var tenantOptions = httpContext.RequestServices?.GetService<IOptions<TenantContextOptions>>()?.Value;
+        var tenantId = NormalizeScope(httpContext.RequestServices?.GetService<ITenantContext>()?.TenantId);
+        var scopeId = NormalizeScope(workspaceScopeId);
+        if (tenantOptions is { Enabled: true })
+        {
+            var isPlatformAdmin = httpContext.User.Identity?.IsAuthenticated == true
+                && tenantOptions.MultiTenantAdminRoles.Any(
+                    role => !string.IsNullOrWhiteSpace(role) && httpContext.User.IsInRole(role));
+            if (isPlatformAdmin)
+            {
+                return true;
+            }
+
+            return tenantId is not null
+                && scopeId is not null
+                && string.Equals(scopeId, tenantId, StringComparison.Ordinal);
+        }
+
+        return tenantId is null
+            || scopeId is null
+            || string.Equals(scopeId, tenantId, StringComparison.Ordinal);
     }
 
     private static string? NormalizeScope(string? value)

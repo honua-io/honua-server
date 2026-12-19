@@ -9,7 +9,7 @@ namespace Honua.Server.Features.Admin.Models;
 
 public sealed class LayerFieldConfigurationUpdateRequest
 {
-    public IReadOnlyList<LayerFieldConfigurationUpdateItem> Fields { get; init; } = Array.Empty<LayerFieldConfigurationUpdateItem>();
+    public IReadOnlyList<LayerFieldConfigurationUpdateItem> Fields { get; init => field = value ?? Array.Empty<LayerFieldConfigurationUpdateItem>(); } = Array.Empty<LayerFieldConfigurationUpdateItem>();
 }
 
 // An omitted alias or domain keeps the stored value; an explicit null clears it.

@@ -7,10 +7,20 @@ using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Validation;
+using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
+using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
@@ -67,4 +77,78 @@ public sealed class WfsLegacyEndpointsTests
             .Should().Equal("Query", "Update");
     }
 
+    [UnitTheory]
+    [InlineData("DuckDB")]
+    [InlineData("MySQL")]
+    [InlineData("MariaDB")]
+    public async Task Wfs10_GetCapabilities_ReadOnlyProvider_AdvertisesQueryOnly(string provider)
+    {
+        var capabilities = provider == "DuckDB"
+            ? FeatureProviderCapabilities.ReadOnlyAnalytical
+            : FeatureProviderCapabilities.ReadOnlyMySql;
+        var reader = Substitute.For<IFeatureReader, IFeatureDataProvider>();
+        ((IFeatureDataProvider)reader).Capabilities.Returns(capabilities);
+
+        var content = await CreateWfs10CapabilitiesAsync(reader);
+
+        ReadWfs10OperationNames(content).Should().Equal("Query");
+    }
+
+    [UnitTest]
+    public async Task Wfs10_GetCapabilities_UnknownReader_DoesNotAssumeWriteSupport()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+
+        var content = await CreateWfs10CapabilitiesAsync(reader);
+
+        ReadWfs10OperationNames(content).Should().Equal("Query");
+    }
+
+    [UnitTest]
+    public async Task Wfs10_GetCapabilities_UpdateOnlyProvider_DoesNotAdvertiseInsertOrDelete()
+    {
+        var reader = Substitute.For<IFeatureReader, IFeatureDataProvider>();
+        ((IFeatureDataProvider)reader).Capabilities.Returns(new FeatureProviderCapabilities
+        {
+            Edits = new FeatureProviderEditCapabilities { SupportsUpdate = true }
+        });
+
+        var content = await CreateWfs10CapabilitiesAsync(reader);
+
+        ReadWfs10OperationNames(content).Should().Equal("Query", "Update");
+    }
+
+    private static string[] ReadWfs10OperationNames(string xml)
+    {
+        XNamespace wfs = "http://www.opengis.net/wfs";
+        return XElement.Parse(xml).Element(wfs + "FeatureTypeList")!
+            .Element(wfs + "Operations")!.Elements()
+            .Select(element => element.Name.LocalName)
+            .ToArray();
+    }
+
+    private static async Task<string> CreateWfs10CapabilitiesAsync(IFeatureReader reader)
+    {
+        var graphProvider = new StaticGraphProvider(
+            new MetadataV2GraphSnapshot(new MetadataV2Graph(), "\"test\"", DateTimeOffset.UtcNow));
+        var queryServices = new Wfs20QueryServices(
+            reader,
+            graphProvider,
+            Substitute.For<IFilterExpressionService>(),
+            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
+            Substitute.For<IQueryProcessor>(),
+            Options.Create(new Wfs20Options()),
+            Substitute.For<IConfiguration>());
+        var handler = Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
+        return await handler.HandleLegacyGetCapabilitiesAsync(new DefaultHttpContext(), "1.0.0", "https://owned.example/wfs");
+    }
+
+    private sealed class StaticGraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
+    {
+        public ValueTask<MetadataV2GraphSnapshot> GetCurrentAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(snapshot);
+
+        public ValueTask<MetadataV2GraphSnapshot?> GetByRevisionAsync(long revision, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<MetadataV2GraphSnapshot?>(snapshot);
+    }
 }

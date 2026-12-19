@@ -63,14 +63,22 @@ internal static class StatisticsSupport
             ? ParseGeoServicesStatistics(trimmed)
             : ParseStatistics(raw);
 
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var spec in specs.Where(spec => !names.Add(spec.OutputName)))
-        {
-            throw new TransformInputException(
-                $"'outStatistics' requests output name '{spec.OutputName}' more than once; give each aggregate a distinct outStatisticFieldName.");
-        }
+        EnsureNoDuplicateOutputNames(specs, "outStatistics", "outStatisticFieldName");
 
         return specs;
+    }
+
+    public static void EnsureNoDuplicateOutputNames(
+        IReadOnlyList<StatSpec> stats,
+        string parameterName,
+        string distinctLabel)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var spec in stats.Where(spec => !names.Add(spec.OutputName)))
+        {
+            throw new TransformInputException(
+                $"'{parameterName}' requests output name '{spec.OutputName}' more than once; give each aggregate a distinct {distinctLabel}.");
+        }
     }
 
     public static void EnsureNoOutputCollisions(IReadOnlyList<StatSpec> stats, IReadOnlyCollection<string> reservedNames)
@@ -227,19 +235,24 @@ internal static class StatisticsSupport
             return string.Empty;
         }
 
-        // Use a delimiter unlikely to appear in attribute values; key is internal only.
-        return string.Join('', caseFields.Select(f => ReadKeyComponent(feature, f)));
+        return string.Join(KeySeparator, caseFields.Select(f => ReadKeyComponent(feature, f)));
     }
+
+    // Unit-separator boundary; escape prefix + NUL is unreachable from EscapeKeyComponent.
+    private const char KeySeparator = '\u001f';
+    private const string NullKeyMarker = "\u001e\u0000";
 
     public static string ReadKeyComponent(IFeature feature, string field)
     {
         if (feature.Attributes is null || !feature.Attributes.Exists(field))
         {
-            return "\0NULL";
+            return NullKeyMarker;
         }
 
         var value = feature.Attributes.GetOptionalValue(field);
-        return value is null ? "\0NULL" : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "\0NULL";
+        return value is null
+            ? NullKeyMarker
+            : EscapeKeyComponent(Convert.ToString(value, CultureInfo.InvariantCulture) ?? NullKeyMarker);
     }
 
     // U+001E and U+001F inside a component are escaped so a single unescaped U+001F always means a field boundary.

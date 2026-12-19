@@ -48,29 +48,15 @@ internal static partial class FeatureServerEndpoints
                 [formatError ?? "Output format is not supported."]);
         }
 
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
+        var (layer, layerError) = await ResolveAuthorizedQueryLayerAsync(
+            context, new FeatureServerLayerTarget(serviceId, layerId), cancellationToken).ConfigureAwait(false);
+        if (layerError != null)
         {
-            return validationResult.ErrorResult!;
+            return layerError;
         }
 
-        var service = validationResult.Service!;
-        var publication = validationResult.Publication!;
-        var resource = validationResult.Resource!;
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, AuthorizationOperation.Query, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return accessError;
-        }
+        var (service, publication, resource) = layer!.Value;
 
         // Discovery is opt-in (docs/gis/temporal-animation-api.md): a layer is
         // exposed via temporalExtent only when an explicit start-time field has

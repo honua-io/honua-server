@@ -93,12 +93,8 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
         var sql = RedshiftFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var hasMore = false;
-        if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
-        {
-            hasMore = true;
-            features = features.RemoveAt(features.Length - 1);
-        }
+        var (trimmed, hasMore) = TrimProbeResult(requestedLimit, features);
+        features = trimmed;
 
         var offset = query.Offset ?? 0;
         long exactMatchCount = features.Length;
@@ -224,6 +220,18 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
             .ToArray();
 
         return (mapping, attributeColumns);
+    }
+
+    internal static (ImmutableArray<Feature> Features, bool HasMore) TrimProbeResult(
+        int? requestedLimit,
+        ImmutableArray<Feature> features)
+    {
+        if (requestedLimit is > 0 && features.Length > requestedLimit.Value)
+        {
+            return (features.RemoveAt(features.Length - 1), true);
+        }
+
+        return (features, false);
     }
 
     private static NotSupportedException NotSupported(string operation, int layerId)

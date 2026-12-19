@@ -1,0 +1,335 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using Honua.Analyzers;
+using Microsoft.CodeAnalysis;
+using Xunit;
+using static Honua.Architecture.Tests.RefusedLayerAnalyzerTestHarness;
+
+namespace Honua.Architecture.Tests;
+
+public sealed class RefusedLayerBroadCatchAnalyzerTests
+{
+    private const string BroadCatchFlaggedSource = """
+        using System;
+        using System.Threading.Tasks;
+
+        public sealed class BadHandlers
+        {
+            private readonly IFieldMaskSource _mask = null!;
+            private readonly IFeatureReader _reader = null!;
+            private readonly ISpatialAnalyticsReader _analytics = null!;
+
+            private static IResult CreateReaderFailureResult(HttpContext ctx, string op, Exception ex) => Results.StatusCode(500);
+            private static IResult MapEnrichmentExecutionFailure(HttpContext ctx, Exception ex) => Results.StatusCode(500);
+
+            public async Task<IResult> DirectMaskSwallow(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> OomOnlyFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> PositiveAllowlistIncludesRefusal(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is ArgumentException or ResourceAccessDeniedException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> PositiveAllowlistDerivedRefusal(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is DerivedRefusalException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> ConditionalMapperOnly(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    if (ExceptionMapper.IsLayerSourceRefusal(ex))
+                    {
+                        var mapped = ExceptionMapper.Map(ex);
+                        return Results.StatusCode(mapped.StatusCode);
+                    }
+
+                    return Results.StatusCode(500);
+                }
+            }
+
+            public async Task<IResult> FilteredSiblingCatch(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (ResourceAccessDeniedException) when (flag) { return Results.StatusCode(403); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> DerivedSiblingCatchOnly(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (DerivedRefusalException) { return Results.StatusCode(403); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<ODataBatchResponseItem> BareCatchBatch()
+            {
+                try { await _reader.QueryAsync(); return new ODataBatchResponseItem(); }
+                catch { return new ODataBatchResponseItem(); }
+            }
+
+            public async Task ThrowsRpcException()
+            {
+                try { await _analytics.QueryAsync(); }
+                catch (Exception) { throw new RpcException("boom"); }
+            }
+
+            public async Task WritesStatusCode(HttpContext ctx)
+            {
+                try { await ProtocolEditGate.ApplyAsync(); }
+                catch (Exception) { ctx.Response.StatusCode = 500; }
+            }
+
+            public async Task<IResult> OneHopLocalHelper(HttpContext ctx)
+            {
+                try { await ResolveLocalAsync(); return Results.StatusCode(200); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> OgcGateBoundary(HttpContext ctx)
+            {
+                try { await OgcFeatureEditGate.PrepareAsync(); return Results.StatusCode(200); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> PrintingBoundary(HttpContext ctx)
+            {
+                try { await PrintingToolsRequestHandlers.BuildLegendEntriesAsync(); return Results.StatusCode(200); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> ExcludedWithOrStillAllowsRefusal(HttpContext ctx, bool log)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is not ResourceAccessDeniedException || log) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> CallerVisibleBoundary(HttpContext ctx)
+            {
+                try { await CallerVisibleSchema.HideMaskedFieldsAsync(); return Results.StatusCode(200); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> UsesUnsafeCreateReadFailure(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return StandardErrorHelpers.CreateReadFailure(ctx, ex, "r"); }
+            }
+
+            public async Task<IResult> UsesUnsafeReaderFailureHelper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return CreateReaderFailureResult(ctx, "op", ex); }
+            }
+
+            public async Task<IResult> UsesUnsafeEnrichmentHelper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return MapEnrichmentExecutionFailure(ctx, ex); }
+            }
+
+            private Task ResolveLocalAsync() => _mask.ResolveAsync();
+        }
+        """;
+
+    private const string BroadCatchSafeSource = """
+        using System;
+        using System.Threading.Tasks;
+
+        public sealed class GoodHandlers
+        {
+            private readonly IFieldMaskSource _mask = null!;
+
+            [MapsResourceAccessDenied]
+            private static IResult MapCustomFailure(Exception ex) => Results.StatusCode(403);
+
+            public async Task<IResult> SiblingCatch(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (ResourceAccessDeniedException) { return Results.StatusCode(403); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> ExcludedInNotOrFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is not (OutOfMemoryException or ResourceAccessDeniedException)) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> ExcludedWithAndFilter(HttpContext ctx, bool log)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is not ResourceAccessDeniedException && log) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> SafePositiveAllowlist(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is ArgumentException or FormatException) { return Results.StatusCode(400); }
+            }
+
+            public async Task Rethrows()
+            {
+                try { await _mask.ResolveAsync(); }
+                catch (Exception) { throw; }
+            }
+
+            public async Task<IResult> UsesCreateFromException(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return StandardErrorHelpers.CreateFromException(ctx, ex); }
+            }
+
+            public async Task<IResult> UsesCreateQueryFailure(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return StandardErrorHelpers.CreateQueryFailure(ctx, ex, "q"); }
+            }
+
+            public async Task<IResult> UsesODataFailure(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return ODataUtilityService.CreateODataFailure(ctx, ex, "o"); }
+            }
+
+            public async Task<IResult> UsesExceptionMapper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { var m = ExceptionMapper.Map(ex); return Results.StatusCode(m.StatusCode); }
+            }
+
+            public async Task<IResult> UsesAttributedMapper(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) { return MapCustomFailure(ex); }
+            }
+
+            public async Task<IResult> ExplicitAllowComment(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                // honua-allow: HN0006a intentional fallback for legacy endpoint
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> NegatedIsExpression(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (!(ex is ResourceAccessDeniedException)) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> SingleIsAllowlist(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is ArgumentException) { return Results.StatusCode(400); }
+            }
+
+            public IResult PureParserTry()
+            {
+                try { _ = int.Parse("42"); return Results.StatusCode(200); }
+                catch (Exception) { return Results.StatusCode(400); }
+            }
+        }
+        """;
+
+    [Fact]
+    public async Task HN0006a_BroadCatchAtRefusalBoundary_FlagsAllUnsafePatterns()
+    {
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Protocols.OgcApi" });
+        var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
+
+        Assert.Equal(18, hn0006a.Length);
+        Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+        var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.Contains(messages, m => m.Contains("'DirectMaskSwallow'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'PositiveAllowlistDerivedRefusal'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'DerivedSiblingCatchOnly'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ConditionalMapperOnly'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'FilteredSiblingCatch'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'OneHopLocalHelper'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'UsesUnsafeCreateReadFailure'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'UsesUnsafeReaderFailureHelper'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'UsesUnsafeEnrichmentHelper'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task HN0006a_BroadCatchSafePatterns_ProducesZeroDiagnostics()
+    {
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchSafeSource, AssemblyName = "Honua.Server" });
+        var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
+
+        Assert.Empty(hn0006a);
+    }
+
+    [Fact]
+    public async Task HN0006a_PartialClassHelperInSecondFile_IsFlagged()
+    {
+        const string mainPart = """
+            using System;
+            using System.Threading.Tasks;
+
+            public sealed partial class SplitHandler
+            {
+                private readonly IFeatureReader _reader = null!;
+
+                public async Task<IResult> HandleAsync()
+                {
+                    try { await ReadViaOtherPartAsync(); return Results.StatusCode(200); }
+                    catch (Exception) { return Results.StatusCode(500); }
+                }
+            }
+            """;
+
+        const string helperPart = """
+            using System.Threading.Tasks;
+
+            public sealed partial class SplitHandler
+            {
+                private Task ReadViaOtherPartAsync() => _reader.QueryAsync();
+            }
+            """;
+
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest
+        {
+            Source = mainPart,
+            FilePath = "/repo/src/SplitHandler.cs",
+            AdditionalFiles = [("/repo/src/SplitHandler.Helpers.cs", helperPart)],
+        });
+
+        var hit = Assert.Single(diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+        Assert.Contains("'HandleAsync'", hit.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HN0006a_AssemblyAndPathGating_RestrictsToTargetAssemblies()
+    {
+        var coreDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Core" });
+        Assert.Empty(coreDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+
+        var hostingDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Hosting" });
+        Assert.Empty(hostingDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+
+        var testAsmDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Server.Tests" });
+        Assert.Empty(testAsmDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+
+        var testPathDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Ai", FilePath = "/repo/tests/dotnet/Sample.cs" });
+        Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+
+        var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Io" });
+        Assert.Equal(18, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+    }
+}

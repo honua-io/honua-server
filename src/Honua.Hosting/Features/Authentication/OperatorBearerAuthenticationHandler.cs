@@ -49,7 +49,8 @@ internal sealed class OperatorBearerAuthenticationHandler(
             return FailOperatorBearer("The operator bearer is invalid or expired.");
         }
 
-        if (validation.Binding.Session is { } binding && !await IsSessionLiveAsync(binding).ConfigureAwait(false))
+        var issuedAt = ReadIssuedAt(token);
+        if (validation.Binding.Session is { } binding && !await IsSessionLiveAsync(binding, validation, issuedAt).ConfigureAwait(false))
         {
             return FailOperatorBearer("The operator bearer's session has ended.");
         }
@@ -116,11 +117,38 @@ internal sealed class OperatorBearerAuthenticationHandler(
                 ? new("AdminSessionBearerBinding", LiveStreamInvalidation.Hash(session)) : null
         };
 
-    private async Task<bool> IsSessionLiveAsync(string binding)
+    private static DateTimeOffset ReadIssuedAt(string token)
+    {
+        var issuedAt = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().ReadJsonWebToken(token).IssuedAt;
+        return issuedAt == DateTime.MinValue
+            ? DateTimeOffset.MinValue
+            : new DateTimeOffset(DateTime.SpecifyKind(issuedAt, DateTimeKind.Utc));
+    }
+
+    private async Task<bool> IsSessionLiveAsync(string binding, OperatorBearerValidation validation, DateTimeOffset issuedAt)
     {
         var sessions = Context.RequestServices.GetService<AdminAuthSessionStore>();
-        return sessions is not null
-            && await sessions.IsOperatorBearerBindingLiveAsync(binding, Context.RequestAborted).ConfigureAwait(false);
+        if (sessions is null || !await sessions.IsOperatorBearerBindingLiveAsync(binding, Context.RequestAborted).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var isBuiltin = validation.Claims.Any(static claim =>
+            string.Equals(claim.Type, "auth_type", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(claim.Value, "admin", StringComparison.OrdinalIgnoreCase));
+        if (isBuiltin)
+        {
+            return true;
+        }
+
+        return !await sessions.IsPrincipalRevokedAsync(
+            new PrincipalRevocationCheck
+            {
+                Claims = validation.Claims,
+                SubjectIssuer = validation.SubjectIssuer,
+                IssuedAt = issuedAt,
+            },
+            Context.RequestAborted).ConfigureAwait(false);
     }
 
     // Fails closed like the session check: a bearer minted from the administrator password is refused

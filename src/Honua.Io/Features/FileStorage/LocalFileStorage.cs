@@ -505,14 +505,31 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         // The local index already holds the full CloudFile (including metadata and expiry), so
         // includeMetadata cannot save any work here and is intentionally ignored.
         _ = includeMetadata;
+        var prefix = NormalizeListPrefix(folder);
         var files = _fileIndex.Values
-            .Where(f => string.IsNullOrEmpty(folder) || f.StoragePath.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+            .Where(f => prefix is null || MatchesFolderPrefix(f.StoragePath, prefix))
             .OrderByDescending(f => f.UploadedAt)
             .Take(maxResults)
             .ToList();
 
         return Task.FromResult<IReadOnlyList<CloudFile>>(files);
     }
+
+    private static string? NormalizeListPrefix(string? folder)
+    {
+        var prefix = CloudStoragePath.BuildPrefix(folder, prefix: null);
+        if (prefix is null)
+        {
+            return null;
+        }
+
+        ValidateReservedFolder(prefix);
+        return prefix;
+    }
+
+    private static bool MatchesFolderPrefix(string storagePath, string prefix)
+        => storagePath.Replace('\\', '/').TrimStart('/')
+            .StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
 
     public override Task<string?> GetPresignedUrlAsync(
         string fileId,
@@ -806,6 +823,13 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             throw new ArgumentException("Folder must not contain relative traversal segments.", nameof(folder));
         }
 
+        ValidateReservedFolder(folder);
+    }
+
+    private static void ValidateReservedFolder(string folder)
+    {
+        var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+        var segments = folder.Split(separators, StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length > 0 && string.Equals(segments[0], ".metadata", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException("Folder must not target the reserved '.metadata' directory.", nameof(folder));

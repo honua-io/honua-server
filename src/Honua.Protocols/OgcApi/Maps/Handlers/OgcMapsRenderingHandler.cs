@@ -223,9 +223,11 @@ internal sealed class OgcMapsRenderingHandler
                             AuthorizationOperation.Query,
                             cancellationToken).ConfigureAwait(false);
 
-                        if (decision.IsAllowed)
+                        if (decision.IsAllowed
+                            && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                                context, entry.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
                         {
-                            entries.Add(entry);
+                            entries.Add(entry with { Resource = callerResource });
                             if (entries.Count > OgcMapsLimits.MaxCollectionsPerDatasetMapRequest)
                             {
                                 return CreateBadRequestResult(
@@ -404,6 +406,12 @@ internal sealed class OgcMapsRenderingHandler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            OgcMapsLog.DatasetMapRenderFailed(_logger, ex, resolvedLayerCount);
+            scope.RecordException(ex);
+            return CreateErrorResult(context, ex, "An error occurred while rendering the dataset map.");
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -850,9 +858,13 @@ internal sealed class OgcMapsRenderingHandler
             : Results.NotFound();
 
     private static IResult CreateErrorResult(HttpContext? context, Exception exception, string message)
-        => context is not null
-            ? StandardErrorHelpers.CreateReadFailure(context, exception, message)
-            : Results.Problem(message, statusCode: 500);
+        => exception is Honua.Core.Exceptions.ResourceAccessDeniedException
+            ? (context is not null
+                ? StandardErrorHelpers.CreateFromException(context, exception)
+                : Results.StatusCode(StatusCodes.Status403Forbidden))
+            : context is not null
+                ? StandardErrorHelpers.CreateReadFailure(context, exception, message)
+                : Results.Problem(message, statusCode: 500);
 
     private static IResult CreateMapFileResult(
         HttpContext? context, RasterResult result, (MapRenderRequest Request, string? Crs) rendering)

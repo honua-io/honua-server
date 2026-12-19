@@ -251,6 +251,11 @@ internal static partial class WmsRequestHandlers
                 "WMS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            OgcClassicLog.WmsFailed(logger, serviceId, ex.Message, ex);
+            return CreateWmsFailure(context, ex);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all: outermost WMS request-dispatch boundary. Already
@@ -260,10 +265,17 @@ internal static partial class WmsRequestHandlers
         }
     }
 
-    // A FILTER naming a field the caller's read policy withholds is a request error, a layer source refusal keeps
-    // its mapped status and message, and any other failure at the dispatch boundary is a server fault.
+    // A layer/read refusal keeps its 403 XML report, a FILTER naming a field the caller's read policy withholds
+    // is a request error, a layer source refusal keeps its mapped status and message, and any other failure at
+    // the dispatch boundary is a server fault.
     private static IResult CreateWmsFailure(HttpContext context, Exception exception)
     {
+        if (exception is ResourceAccessDeniedException)
+        {
+            return CreateWmsAccessDeniedReport(
+                context, AccessPolicyHelpers.AccessForbiddenMessage, StatusCodes.Status403Forbidden);
+        }
+
         if (exception is MaskedFieldReferenceException)
         {
             return CreateWmsServiceException(context, "InvalidParameterValue", "WMS request includes an invalid FILTER.", StatusCodes.Status400BadRequest);

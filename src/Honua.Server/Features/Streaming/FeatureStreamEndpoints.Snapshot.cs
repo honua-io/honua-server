@@ -7,6 +7,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Realtime;
@@ -501,6 +502,10 @@ internal static partial class FeatureStreamEndpoints
             {
                 throw;
             }
+            catch (ResourceAccessDeniedException exception)
+            {
+                return StandardErrorHelpers.CreateFromException(context, exception);
+            }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
                 FeatureStreamLog.SnapshotProbeFailed(logger, layerId, exception);
@@ -692,6 +697,8 @@ internal static partial class FeatureStreamEndpoints
                     },
                     cancellationToken).ConfigureAwait(false);
 
+                await RefreshSnapshotSecurityAsync(filter, cancellationToken).ConfigureAwait(false);
+
                 foreach (var feature in page.Items)
                 {
                     if (emitted >= options.MaxSnapshotFeatures)
@@ -836,6 +843,23 @@ internal static partial class FeatureStreamEndpoints
             };
     }
 
+    private static async Task RefreshSnapshotSecurityAsync(
+        StreamSubscriptionFilter filter,
+        CancellationToken cancellationToken)
+    {
+        if (filter.SubscriberSecurity is not { } security)
+        {
+            return;
+        }
+
+        await security.RefreshForReplayAsync(cancellationToken).ConfigureAwait(false);
+        if (security.HasRowPredicates)
+        {
+            throw new UnauthorizedAccessException(
+                "A row-level read policy became active while the baseline snapshot was being read.");
+        }
+    }
+
     private static SnapshotFeatureProjection? ProjectSnapshotFeature(
         Feature feature,
         string serviceId,
@@ -848,6 +872,7 @@ internal static partial class FeatureStreamEndpoints
     {
         var objectId = feature.ObjectId ?? feature.Id;
         var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
+        var rawAttributes = FeatureStreamPublisher.ParseAttributes(enrichment.PropertiesJson);
 
         // Evaluate the subscription predicate against an insert-shaped envelope: the same
         // representation and the same rules the live broadcast path uses.
@@ -863,10 +888,17 @@ internal static partial class FeatureStreamEndpoints
             Operation = "insert",
             Protocol = "snapshot",
             RequestId = snapshotId,
-            SubscriptionId = subscriptionId
+            SubscriptionId = subscriptionId,
+            Attributes = rawAttributes
         };
 
         if (!filter.Matches(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson))
+        {
+            return null;
+        }
+
+        var delivered = filter.PrepareDelivery(probe);
+        if (delivered is null)
         {
             return null;
         }
@@ -882,11 +914,11 @@ internal static partial class FeatureStreamEndpoints
             baselineCursor,
             serviceId,
             layerId,
-            probe.FeatureId,
+            delivered.FeatureId,
             objectId,
             geometry,
             geometryCrs,
-            FeatureStreamPublisher.ParseAttributes(enrichment.PropertiesJson));
+            delivered.Attributes);
     }
 
     private static long NextSequence(

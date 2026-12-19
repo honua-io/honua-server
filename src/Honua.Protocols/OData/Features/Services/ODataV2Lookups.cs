@@ -32,9 +32,13 @@ internal static class ODataV2Lookups
                     publication.Resource,
                     publication.Service,
                     AuthorizationOperation.Query,
-                    cancellationToken).ConfigureAwait(false))
+                    cancellationToken).ConfigureAwait(false)
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context,
+                    publication.Resource,
+                    cancellationToken).ConfigureAwait(false) is { } callerResource)
             {
-                visible.Add(publication);
+                visible.Add(publication with { Resource = callerResource });
             }
         }
 

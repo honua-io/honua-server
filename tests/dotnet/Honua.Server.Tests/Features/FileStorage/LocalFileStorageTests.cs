@@ -623,6 +623,29 @@ public class LocalFileStorageTests : IAsyncLifetime, IDisposable
     }
 
     [UnitTest]
+    public async Task ListFilesAsync_SiblingPrefixFolder_ExcludesSiblingPrefixFiles()
+    {
+        await UploadTestFileAsync("Job 1 file", "job-1");
+        await UploadTestFileAsync("Job 10 file", "job-10");
+        await UploadTestFileAsync("Job 1 other file", "job-1-other");
+
+        var files = await _storage.ListFilesAsync("job-1");
+
+        files.Should().HaveCount(1);
+        files[0].StoragePath.Should().StartWith("job-1/");
+    }
+
+    [UnitTest]
+    public async Task ListFilesAsync_RootedOrTraversalFolder_ThrowsArgumentException()
+    {
+        var actTraversal = () => _storage.ListFilesAsync("../escape");
+        var actRooted = () => _storage.ListFilesAsync("/etc");
+
+        await actTraversal.Should().ThrowAsync<ArgumentException>();
+        await actRooted.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [UnitTest]
     public async Task GetPresignedUrlAsync_ExistingFile_ShouldReturnUrl()
     {
         // Arrange

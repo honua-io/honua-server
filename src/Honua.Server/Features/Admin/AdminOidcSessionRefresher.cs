@@ -235,26 +235,31 @@ internal sealed class AdminOidcSessionRefresher(
             return null;
         }
 
-        var updated = new AdminAuthAuthenticatedSession
-        {
-            Origin = execution.Session.Origin,
-            ProviderKey = execution.Session.ProviderKey,
-            AccessToken = string.IsNullOrWhiteSpace(refreshed.TokenResponse.AccessToken)
-                ? execution.Session.AccessToken
-                : refreshed.TokenResponse.AccessToken,
-            IdToken = refreshed.TokenResponse.IdToken,
-            RefreshToken = string.IsNullOrWhiteSpace(refreshed.TokenResponse.RefreshToken)
-                ? execution.Session.RefreshToken
-                : refreshed.TokenResponse.RefreshToken.Trim(),
-            CredentialExpiresAt = nextCredentialExpiresAt,
-            Claims = refreshed.SessionClaims.ToArray(),
-            ExpiresAt = execution.Session.ExpiresAt,
-        };
-
+        var updated = BuildRefreshedSession(execution.Session, refreshed, nextCredentialExpiresAt);
         var persisted = await sessionStore.UpdateAuthenticatedSessionAsync(execution.Request.SessionId, updated, cancellationToken)
             .ConfigureAwait(false);
         return persisted ? updated : null;
     }
+
+    private static AdminAuthAuthenticatedSession BuildRefreshedSession(
+        AdminAuthAuthenticatedSession original,
+        RefreshedTokenResult refreshed,
+        DateTimeOffset nextCredentialExpiresAt) => new()
+        {
+            Origin = original.Origin,
+            ProviderKey = original.ProviderKey,
+            AccessToken = string.IsNullOrWhiteSpace(refreshed.TokenResponse.AccessToken)
+                ? original.AccessToken
+                : refreshed.TokenResponse.AccessToken,
+            IdToken = refreshed.TokenResponse.IdToken,
+            RefreshToken = string.IsNullOrWhiteSpace(refreshed.TokenResponse.RefreshToken)
+                ? original.RefreshToken
+                : refreshed.TokenResponse.RefreshToken.Trim(),
+            CredentialExpiresAt = nextCredentialExpiresAt,
+            IssuedAt = original.IssuedAt,
+            Claims = refreshed.SessionClaims.ToArray(),
+            ExpiresAt = original.ExpiresAt,
+        };
 
     private static bool MatchesOriginalIdentity(
         IReadOnlyList<Claim> refreshedClaims,

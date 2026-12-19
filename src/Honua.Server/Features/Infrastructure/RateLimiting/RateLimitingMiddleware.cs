@@ -151,8 +151,7 @@ internal sealed partial class RateLimitingMiddleware
             // Prefer the stable subject identifiers carried by OIDC/JWT principals. Many
             // providers intentionally omit a display-name claim, and falling those callers
             // back to the source IP would make unrelated users behind one NAT share a bucket.
-            // Keep the API-key id/name fallbacks aligned with StudioAuthorizationService's
-            // actor resolution before finally using ClaimsIdentity.Name for legacy schemes.
+            // Try the API-key id/name fallbacks before finally using ClaimsIdentity.Name for legacy schemes.
             var authenticatedSubject = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (string.IsNullOrWhiteSpace(authenticatedSubject))
             {

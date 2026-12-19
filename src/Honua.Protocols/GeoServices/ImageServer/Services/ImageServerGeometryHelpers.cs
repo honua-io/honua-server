@@ -153,6 +153,12 @@ internal static class ImageServerGeometryHelpers
                 double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
                 foreach (var (x, y) in coordinates)
                 {
+                    if (!double.IsFinite(x) || !double.IsFinite(y))
+                    {
+                        error = "geometry coordinates must be finite numbers.";
+                        return false;
+                    }
+
                     minX = Math.Min(minX, x);
                     minY = Math.Min(minY, y);
                     maxX = Math.Max(maxX, x);
@@ -416,7 +422,9 @@ internal static class ImageServerGeometryHelpers
                 pair[0].ValueKind == JsonValueKind.Number &&
                 pair[1].ValueKind == JsonValueKind.Number)
             {
-                result.Add((pair[0].GetDouble(), pair[1].GetDouble()));
+                var x = pair[0].TryGetDouble(out var px) ? px : double.NaN;
+                var y = pair[1].TryGetDouble(out var py) ? py : double.NaN;
+                result.Add((x, y));
             }
 
             pairIndex++;

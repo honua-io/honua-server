@@ -33,10 +33,12 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore
-        run: dotnet restore Honua.sln
+        # CrossServerConsume tests live solely in Honua.Server.Tests with no
+        # sibling build outputs; scoping matches ci.yml's postgres-compat pattern.
+        run: scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj
 
       - name: Build
-        run: dotnet build Honua.sln --no-restore --configuration Release
+        run: dotnet build tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj --no-restore --configuration Release
 
       - name: Run cross-server consume suite
         id: consume-tests

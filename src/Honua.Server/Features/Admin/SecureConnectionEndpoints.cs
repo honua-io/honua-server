@@ -875,6 +875,7 @@ internal static partial class SecureConnectionEndpoints
                 SslMode = sslMode,
                 ConnectionStringEncrypted = encryptedConnection,
                 EncryptionKeyVersion = encryptionVersion,
+                IsEncrypted = encryptedConnection != null,
                 SecretRef = secretRef,
                 SecretType = secretType,
                 CreatedAt = existing.CreatedAt,

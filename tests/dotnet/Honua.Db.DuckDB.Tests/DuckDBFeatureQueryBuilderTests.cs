@@ -711,12 +711,23 @@ public class DuckDBFeatureQueryBuilderTests
     [InlineData("cloud-cover")]
     public void BuildSelectQuery_WithExtendedOrderByField_QuotesSingleIdentifier(string field)
     {
+        var builder = new DuckDBFeatureQueryBuilder(new DuckDBLayerRegistry([
+            new DuckDBLayerMapping
+            {
+                LayerId = TestLayerId,
+                TableName = "parcels",
+                GeometryColumn = "geom",
+                ObjectIdColumn = "id",
+                Srid = 4326,
+                AttributeColumns = [field]
+            }
+        ]));
         var query = new FeatureQuery
         {
             OrderBy = ImmutableArray.Create(OrderByClause.Asc(field))
         };
 
-        var result = _builder.BuildSelectQuery(TestLayerId, query);
+        var result = builder.BuildSelectQuery(TestLayerId, query);
 
         Assert.Contains($"ORDER BY \"{field}\" ASC", result.Sql, StringComparison.Ordinal);
     }
@@ -738,7 +749,19 @@ public class DuckDBFeatureQueryBuilderTests
     [Fact]
     public void BuildTemporalExtentQuery_GeneratesMinMax()
     {
-        var result = _builder.BuildTemporalExtentQuery(TestLayerId, "created_date", TemporalPropertyType.DateTime);
+        var builder = new DuckDBFeatureQueryBuilder(new DuckDBLayerRegistry([
+            new DuckDBLayerMapping
+            {
+                LayerId = TestLayerId,
+                TableName = "parcels",
+                GeometryColumn = "geom",
+                ObjectIdColumn = "id",
+                Srid = 4326,
+                AttributeColumns = ["created_date"]
+            }
+        ]));
+
+        var result = builder.BuildTemporalExtentQuery(TestLayerId, "created_date", TemporalPropertyType.DateTime);
 
         Assert.Contains("MIN(\"created_date\") AS min_value", result.Sql);
         Assert.Contains("MAX(\"created_date\") AS max_value", result.Sql);

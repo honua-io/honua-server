@@ -620,10 +620,10 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         // allowedOrigins are compared against request origins; frameAncestors are
         // written into the Content-Security-Policy header on embed reads. Both are
-        // single space-delimited tokens, so reject empty, whitespace, or control
-        // characters here to keep malformed values out of persistence and off the
-        // response header path (a stray control character would otherwise fail the
-        // header write and surface as a 500).
+        // single space-delimited tokens, so reject empty, whitespace, control
+        // characters, semicolons (CSP directive separators), and commas (CSP policy
+        // separators) here to keep malformed or injected directives out of
+        // persistence and off the response header path.
         ValidateEmbedTokens(embed.AllowedOrigins, "embed.allowedOrigins");
         ValidateEmbedTokens(embed.FrameAncestors, "embed.frameAncestors");
     }
@@ -635,17 +635,17 @@ public sealed class ContentPublicationService : IContentPublicationService
             return;
         }
 
-        if (tokens.Any(token => string.IsNullOrWhiteSpace(token) || ContainsWhitespaceOrControl(token)))
+        if (tokens.Any(token => string.IsNullOrWhiteSpace(token) || ContainsInvalidEmbedTokenChar(token)))
         {
             throw new ContentPublicationValidationException(
-                $"{field} entries must be non-empty values without whitespace or control characters.",
+                $"{field} entries must be non-empty values without whitespace, control characters, semicolons, or commas.",
                 code: "publication.embed.token.invalid",
                 path: "/policy/" + field.Replace('.', '/'));
         }
     }
 
-    private static bool ContainsWhitespaceOrControl(string value)
-        => value.Any(character => char.IsWhiteSpace(character) || char.IsControl(character));
+    private static bool ContainsInvalidEmbedTokenChar(string value)
+        => value.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || character is ';' or ',');
 
     private static void ValidateBbox(ContentPublicationBbox? bbox)
     {

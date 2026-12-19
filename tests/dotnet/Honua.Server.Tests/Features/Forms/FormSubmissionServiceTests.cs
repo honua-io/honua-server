@@ -1130,10 +1130,7 @@ public sealed partial class FormSubmissionServiceTests
             => throw new NotSupportedException();
 
         public Task<FormPackageVersion?> PublishAsync(
-            string formId,
-            int version,
-            FormPackageValidationResult validation,
-            string actor,
+            FormPackagePublishRequest request,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 

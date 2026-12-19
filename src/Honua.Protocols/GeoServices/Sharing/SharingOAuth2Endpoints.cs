@@ -344,18 +344,27 @@ internal static class SharingOAuth2Endpoints
         // must register a PKCE code_challenge up front so the matching code_verifier
         // is enforced at the token endpoint. Without this an intercepted code could
         // be redeemed by an attacker.
-        if (tokenOptions.Value.OAuth2.RequirePkce && string.IsNullOrWhiteSpace(ReadFirst(query["code_challenge"])))
+        var codeChallenge = ReadFirst(query["code_challenge"]);
+        var codeChallengeMethod = ReadFirst(query["code_challenge_method"]);
+        if (tokenOptions.Value.OAuth2.RequirePkce && string.IsNullOrWhiteSpace(codeChallenge))
         {
             return RedirectError(context, redirectUri, ReadFirst(query["state"]),
                 "invalid_request", "code_challenge is required (PKCE).");
+        }
+
+        if (!string.IsNullOrWhiteSpace(codeChallenge)
+            && !string.Equals(codeChallengeMethod, "S256", StringComparison.Ordinal))
+        {
+            return RedirectError(context, redirectUri, ReadFirst(query["state"]),
+                "invalid_request", "code_challenge_method must be S256 (PKCE).");
         }
 
         var request = new PortalOAuthAuthorizeRequest(
             ClientId: clientId,
             RedirectUri: redirectUri,
             State: ReadFirst(query["state"]),
-            CodeChallenge: ReadFirst(query["code_challenge"]),
-            CodeChallengeMethod: ReadFirst(query["code_challenge_method"]),
+            CodeChallenge: codeChallenge,
+            CodeChallengeMethod: codeChallengeMethod,
             ProviderKey: ReadFirst(query["provider"]),
             ExpirationMinutes: ParseExpirationMinutes(ReadFirst(query["expiration"])));
 

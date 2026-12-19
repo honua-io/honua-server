@@ -262,7 +262,7 @@ internal static class McpModernHttp
         return policy?.IsOriginAllowed(origins[0]!) == true;
     }
 
-    // Pages served from the deployment's own public origin (the Console and Studio on a
+    // Pages served from the deployment's own public origin (the Console on a
     // Launch Stack or quickstart) are same-origin. The configured Public:BaseUrl decides,
     // never the request's Host header, so a rebound hostname is still refused.
     private static bool IsConfiguredPublicOrigin(HttpContext context, Uri origin)

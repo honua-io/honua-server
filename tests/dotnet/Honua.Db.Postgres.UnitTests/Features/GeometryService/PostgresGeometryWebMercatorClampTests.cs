@@ -50,6 +50,46 @@ public sealed class PostgresGeometryWebMercatorClampTests
         Read(result).Y.Should().Be(-90);
     }
 
+    [UnitTest]
+    public void ClampSourceForWebMercator_PointWithZ_PreservesElevationWhenClamped()
+    {
+        var original = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true)
+            .Write(new Point(new CoordinateZ(10, 90, 123.45)));
+
+        var clamped = Read(PostgresGeometryOperationService.ClampSourceForWebMercator(original, 4326, 3857));
+
+        clamped.X.Should().Be(10);
+        clamped.Y.Should().Be(WebMercatorMaxAbsoluteLatitudeDegrees);
+        clamped.Z.Should().Be(123.45);
+    }
+
+    [UnitTest]
+    public void ClampSourceForWebMercator_PointWithM_PreservesMeasureWhenClamped()
+    {
+        var original = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false, emitM: true)
+            .Write(new Point(new CoordinateM(10, -90, 42.5)));
+
+        var clamped = Read(PostgresGeometryOperationService.ClampSourceForWebMercator(original, 4326, 3857));
+
+        clamped.X.Should().Be(10);
+        clamped.Y.Should().Be(-WebMercatorMaxAbsoluteLatitudeDegrees);
+        clamped.M.Should().Be(42.5);
+    }
+
+    [UnitTest]
+    public void ClampSourceForWebMercator_PointWithZM_PreservesBothOrdinatesWhenClamped()
+    {
+        var original = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: true)
+            .Write(new Point(new CoordinateZM(10, 90, 55.25, 99.75)));
+
+        var clamped = Read(PostgresGeometryOperationService.ClampSourceForWebMercator(original, 4326, 3857));
+
+        clamped.X.Should().Be(10);
+        clamped.Y.Should().Be(WebMercatorMaxAbsoluteLatitudeDegrees);
+        clamped.Z.Should().Be(55.25);
+        clamped.M.Should().Be(99.75);
+    }
+
     private static byte[] Write(Point point) => new WKBWriter().Write(point);
 
     private static Point Read(byte[] wkb) => (Point)new WKBReader().Read(wkb);

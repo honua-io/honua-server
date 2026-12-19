@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Serialization;
 using Honua.Scene.Assets;
 
 namespace Honua.Core.Features.Scene.Generation;
@@ -202,12 +203,25 @@ internal static class GltfModelNormalizer
         return new NormalizedModelResult(converted.GlbBytes, "obj", converted.Bounds);
     }
 
-    private static NormalizedModelResult NormalizeEmbeddedGltf(byte[] sourceBytes, CancellationToken cancellationToken)
+    private static JsonObject ParseGltfRootObject(byte[] sourceBytes)
     {
-        JsonNode? rootNode;
         try
         {
-            rootNode = JsonNode.Parse(sourceBytes);
+            using var document = JsonDocument.Parse(sourceBytes);
+            if (!JsonElementHelpers.HasUniquePropertyNames(document.RootElement))
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF JSON objects must not contain duplicate property names.");
+            }
+
+            var rootNode = JsonNode.Parse(sourceBytes);
+            if (rootNode is not JsonObject rootObj)
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF root must be a JSON object.");
+            }
+
+            return rootObj;
         }
         catch (JsonException ex)
         {
@@ -215,12 +229,11 @@ internal static class GltfModelNormalizer
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF payload is not valid JSON.",
                 ex);
         }
+    }
 
-        if (rootNode is not JsonObject rootObj)
-        {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF root must be a JSON object.");
-        }
+    private static NormalizedModelResult NormalizeEmbeddedGltf(byte[] sourceBytes, CancellationToken cancellationToken)
+    {
+        var rootObj = ParseGltfRootObject(sourceBytes);
 
         if (rootObj["buffers"] is not JsonArray buffers || buffers.Count == 0)
         {

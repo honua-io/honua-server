@@ -22,7 +22,7 @@ internal static class ConfigurationSecretRedactor
     // key=value fragment prefixes that reveal a secret embedded inside a connection/URI string.
     private static readonly string[] SecretValueKeyFragments =
     [
-        "password=", "pwd=", "accountkey=", "sharedaccesskey=", "sharedsecret=",
+        "password=", "pwd=", "psw=", "accountkey=", "sharedaccesskey=", "sharedsecret=",
         "secret=", "apikey=", "api_key=", "accesskey=", "access_key=",
         "token=", "authorization=", "credential=",
     ];

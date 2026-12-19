@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -118,6 +121,32 @@ public sealed class RealtimeNotificationLayersWave3Tests
         provider.DidNotReceive().Subscribe(Arg.Any<RealtimeSubscriptionRequest>());
     }
 
+    [UnitTest]
+    public async Task HandleLayersAsync_LayerRefusedByFieldMask_ReturnsForbidden()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-shared", "shared", protocols: ServiceProtocols.All)
+            .AddResource("res-a", "resource-a")
+            .AddPublication("pub-a", "svc-shared", "res-a", layerIndex: 0)
+            .Build();
+        var snapshot = new MetadataV2GraphSnapshot(graph, "etag-mask", DateTimeOffset.UtcNow);
+        var provider = Substitute.For<IRealtimeFanoutProvider>();
+        var graphs = Substitute.For<IMetadataV2GraphProvider>();
+        graphs.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
+        var history = Substitute.For<IMetadataV2EnvironmentSnapshotReader>();
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<ImmutableArray<string>>(new ResourceAccessDeniedException()));
+
+        await using var services = CreateServices("tenant-a", masks);
+        var context = CreateContext(services, "?serviceId=svc-shared");
+
+        var result = await RealtimeNotificationEndpoints.HandleLayersAsync(context, provider, graphs, history);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, ((IStatusCodeHttpResult)result).StatusCode);
+        provider.DidNotReceive().Subscribe(Arg.Any<RealtimeSubscriptionRequest>());
+    }
+
     private static MetadataV2Graph BuildTenantAndDraftGraph()
     {
         var baseGraph = new TestMetadataV2GraphBuilder()
@@ -177,16 +206,21 @@ public sealed class RealtimeNotificationLayersWave3Tests
         };
     }
 
-    private static ServiceProvider CreateServices(string tenantId)
+    private static ServiceProvider CreateServices(string tenantId, IFieldMaskSource? masks = null)
     {
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns(tenantId);
         tenant.Source.Returns(TenantContextSource.Claim);
-        return new ServiceCollection()
+        var services = new ServiceCollection()
             .AddOptions()
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
-            .AddSingleton(tenant)
-            .BuildServiceProvider();
+            .AddSingleton(tenant);
+        if (masks is not null)
+        {
+            services.AddSingleton(masks);
+        }
+
+        return services.BuildServiceProvider();
     }
 
     private static DefaultHttpContext CreateContext(IServiceProvider services, string query)

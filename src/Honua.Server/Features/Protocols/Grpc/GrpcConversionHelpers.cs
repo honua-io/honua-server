@@ -493,7 +493,7 @@ internal static partial class GrpcConversionHelpers
             case ulong ul when ul > 0 && ul <= long.MaxValue:
                 objectId = (long)ul;
                 return true;
-            case string text when long.TryParse(text, out var parsed) && parsed > 0:
+            case string text when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0:
                 objectId = parsed;
                 return true;
             default:
@@ -898,7 +898,9 @@ internal static partial class GrpcConversionHelpers
         bool hasM,
         double m)
     {
-        if (!double.IsFinite(x) || !double.IsFinite(y))
+        if (!double.IsFinite(x) || !double.IsFinite(y)
+            || (hasZ && double.IsInfinity(z))
+            || (hasM && double.IsInfinity(m)))
         {
             throw InvalidArgument("Geometry coordinates must be finite numbers.");
         }

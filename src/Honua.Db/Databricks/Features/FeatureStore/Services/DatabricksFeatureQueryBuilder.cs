@@ -187,6 +187,11 @@ internal static class DatabricksFeatureQueryBuilder
                 && spatial.EnvelopeMaxX is double maxX
                 && spatial.EnvelopeMaxY is double maxY)
             {
+                if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY))
+                {
+                    throw new ArgumentException("Envelope coordinates must be finite numbers.");
+                }
+
                 var filterSrid = spatial.Srid.GetValueOrDefault();
                 var srid = filterSrid > 0 ? filterSrid : mapping.Srid;
                 var feature = Dialect.QuoteIdentifier(mapping.GeometryColumn);
@@ -213,11 +218,13 @@ internal static class DatabricksFeatureQueryBuilder
             return;
         }
 
+        var scope = CreateFieldScope(mapping);
         var clauses = new List<string>(orderBy.Length);
         foreach (var clause in orderBy)
         {
             DatabricksIdentifier.ValidateAttributeName(clause.Field);
-            clauses.Add($"{Dialect.QuoteIdentifier(clause.Field)} {(clause.Ascending ? "ASC" : "DESC")}");
+            var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, clause.Field, "ORDER BY");
+            clauses.Add($"{Dialect.QuoteIdentifier(resolved)} {(clause.Ascending ? "ASC" : "DESC")}");
         }
 
         sql.Append(" ORDER BY ").Append(string.Join(", ", clauses));
@@ -225,9 +232,10 @@ internal static class DatabricksFeatureQueryBuilder
 
     private static void AppendPaging(StringBuilder sql, FeatureQuery query)
     {
-        if (query.Limit is int limit && limit >= 0)
+        if (query.Limit is int limit)
         {
-            sql.Append(" LIMIT ").Append(limit.ToString(CultureInfo.InvariantCulture));
+            var effectiveLimit = limit < 0 ? 0 : limit;
+            sql.Append(" LIMIT ").Append(effectiveLimit.ToString(CultureInfo.InvariantCulture));
         }
 
         if (query.Offset is int offset && offset > 0)
@@ -251,14 +259,14 @@ internal static class DatabricksFeatureQueryBuilder
         var parameters = new List<DatabricksSqlParameter>();
         var sql = new StringBuilder("SELECT ");
 
-        var resolvedGroupByColumns = ResolveGroupByColumns(query);
+        var resolvedGroupByColumns = ResolveGroupByColumns(mapping, query);
         var groupByColumns = resolvedGroupByColumns.Select(Dialect.QuoteIdentifier).ToList();
         if (groupByColumns.Count > 0)
         {
             sql.Append(string.Join(", ", groupByColumns)).Append(", ");
         }
 
-        sql.Append(BuildStatisticColumns(statistics));
+        sql.Append(BuildStatisticColumns(mapping, statistics));
         sql.Append(" FROM ").Append(mapping.QualifiedTable());
         AppendWhere(sql, mapping, query, parameters);
 
@@ -340,7 +348,7 @@ internal static class DatabricksFeatureQueryBuilder
         sql.Append("SELECT _h3cell AS `cellIndex`, h3_boundaryasgeojson(_h3cell) AS `cellGeometry`");
         if (h3Query.OutStatistics is { IsDefaultOrEmpty: false } stats)
         {
-            sql.Append(", ").Append(BuildStatisticColumns(stats));
+            sql.Append(", ").Append(BuildStatisticColumns(mapping, stats));
         }
         else
         {
@@ -425,15 +433,24 @@ internal static class DatabricksFeatureQueryBuilder
         }
     }
 
-    private static List<string> ResolveGroupByColumns(FeatureQuery query)
+    private static DeclaredFieldScope CreateFieldScope(DatabricksLayerMapping mapping) => new()
+    {
+        LayerId = mapping.LayerId,
+        PrimaryKeyColumn = mapping.PrimaryKeyColumn,
+        GeometryColumn = mapping.GeometryColumn,
+        AttributeColumns = mapping.AttributeColumns,
+    };
+
+    private static List<string> ResolveGroupByColumns(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         var columns = new List<string>();
         if (query.GroupByFields is { Length: > 0 } groupBy)
         {
+            var scope = CreateFieldScope(mapping);
             foreach (var field in groupBy)
             {
                 DatabricksIdentifier.ValidateIdentifier(field);
-                columns.Add(field);
+                columns.Add(RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, field, "GROUP BY"));
             }
         }
 
@@ -448,13 +465,7 @@ internal static class DatabricksFeatureQueryBuilder
         => RelationalFeatureStoreHelpers.AppendStatisticsHaving(new StatisticsHavingRequest
         {
             Sql = sql,
-            FieldScope = new DeclaredFieldScope
-            {
-                LayerId = mapping.LayerId,
-                PrimaryKeyColumn = mapping.PrimaryKeyColumn,
-                GeometryColumn = mapping.GeometryColumn,
-                AttributeColumns = mapping.AttributeColumns,
-            },
+            FieldScope = CreateFieldScope(mapping),
             Query = query,
             QuoteAttribute = QuoteValidatedAttribute,
             AddParameter = value =>
@@ -474,14 +485,18 @@ internal static class DatabricksFeatureQueryBuilder
         return Dialect.QuoteIdentifier(fieldName);
     }
 
-    private static string BuildStatisticColumns(ImmutableArray<StatisticDefinition> statistics)
+    private static string BuildStatisticColumns(
+        DatabricksLayerMapping mapping,
+        ImmutableArray<StatisticDefinition> statistics)
     {
+        var scope = CreateFieldScope(mapping);
         var columns = new List<string>(statistics.Length);
         foreach (var stat in statistics)
         {
             DatabricksIdentifier.ValidateIdentifier(stat.OnStatisticField);
             DatabricksIdentifier.ValidateIdentifier(stat.OutStatisticFieldName);
-            var fieldExpr = Dialect.QuoteIdentifier(stat.OnStatisticField);
+            var resolved = RelationalFeatureStoreHelpers.ResolveDeclaredField(scope, stat.OnStatisticField, "OutStatistics");
+            var fieldExpr = Dialect.QuoteIdentifier(resolved);
             var alias = Dialect.QuoteIdentifier(stat.OutStatisticFieldName);
             var statExpr = FormatStatisticExpression(stat.StatisticType, fieldExpr);
             columns.Add($"{statExpr} AS {alias}");

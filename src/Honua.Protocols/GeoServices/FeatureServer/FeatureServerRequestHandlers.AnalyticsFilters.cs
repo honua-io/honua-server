@@ -2,10 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
@@ -15,6 +18,45 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
+    private readonly record struct FeatureServerLayerTarget(string ServiceId, int LayerId);
+
+    private readonly record struct AuthorizedQueryLayer(
+        MetadataV2Service Service,
+        MetadataV2Layer Publication,
+        MetadataV2Object Resource);
+
+    private static async Task<(AuthorizedQueryLayer? Layer, IResult? Error)> ResolveAuthorizedQueryLayerAsync(
+        HttpContext context,
+        FeatureServerLayerTarget target,
+        CancellationToken cancellationToken)
+    {
+        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
+        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
+            resourceValidator,
+            target.ServiceId,
+            target.LayerId,
+            context,
+            logger: null,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!validationResult.IsValid)
+        {
+            return (null, validationResult.ErrorResult!);
+        }
+
+        var service = validationResult.Service!;
+        var publication = validationResult.Publication!;
+        var resource = validationResult.Resource!;
+        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
+            context, resource, AuthorizationOperation.Query, service, cancellationToken).ConfigureAwait(false);
+        if (accessError != null)
+        {
+            return (null, accessError);
+        }
+
+        var visibleResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        return (new AuthorizedQueryLayer(service, publication, visibleResource), null);
+    }
+
     internal static async Task<(FeatureQuery Query, IResult? Error)> ApplyAnalyticsFiltersAsync(
         HttpContext context,
         MetadataV2Object resource,

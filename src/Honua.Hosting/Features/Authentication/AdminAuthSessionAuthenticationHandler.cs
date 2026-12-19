@@ -63,6 +63,18 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return null;
         }
 
+        if (session.Origin != AdminAuthSessionOrigin.Builtin
+            && await _sessionStore.IsPrincipalRevokedAsync(
+                new PrincipalRevocationCheck
+                {
+                    Claims = session.Claims,
+                    IssuedAt = session.IssuedAt ?? DateTimeOffset.MinValue,
+                },
+                cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         var now = (Context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         if (!session.RequiresIdpRefresh(now))
         {

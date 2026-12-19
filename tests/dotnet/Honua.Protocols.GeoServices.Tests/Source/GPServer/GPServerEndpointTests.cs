@@ -593,22 +593,15 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task ExecutePost_WithEnvOutSR_HonorsControl()
     {
-        await _syncExecuteHost.StartCaseAsync();
-        using var client = _syncExecuteHost.Fixture.CreateAdminClient();
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["f"] = "json",
-            ["wkb"] = PointWkbBase64,
-            ["srid"] = "4326",
-            ["distance"] = "10",
-            ["env:outSR"] = "3857"
-        });
+        await using var executeFixture = CreateSyncInlinePointFixture();
+        await executeFixture.InitializeAsync();
+        using var client = executeFixture.CreateAdminClient();
 
-        var response = await client.PostAsync(
-            $"/rest/services/{ServiceId}/GPServer/geometry.buffer/execute", content);
+        var projected = await ExecuteBufferAsync(
+            client,
+            new Dictionary<string, string> { ["env:outSR"] = "3857" });
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "env:outSR is accepted on the synchronous execute route (and, as of #1228 follow-up, on submitJob too)");
+        AssertProjectedMercatorPoint(projected);
     }
 
     [IntegrationTest]
@@ -620,63 +613,73 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         // reproject the result exactly like env:outSR instead of being stored and ignored.
         // The job serves a WGS 84 point (1, 2); the baseline request without context proves
         // the output is otherwise unprojected, so the projected ordinates come from context.
+        await using var executeFixture = CreateSyncInlinePointFixture();
+        await executeFixture.InitializeAsync();
+        using var client = executeFixture.CreateAdminClient();
+
+        var baseline = await ExecuteBufferAsync(client, extraParameters: null);
+        baseline.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(4326);
+        var baselineGeometry = baseline.GetProperty("features")[0].GetProperty("geometry");
+        baselineGeometry.GetProperty("x").GetDouble().Should().Be(1.0);
+        baselineGeometry.GetProperty("y").GetDouble().Should().Be(2.0);
+
+        var projected = await ExecuteBufferAsync(
+            client,
+            new Dictionary<string, string> { ["context"] = "{\"outSR\":{\"wkid\":3857},\"extent\":{}}" });
+
+        AssertProjectedMercatorPoint(projected);
+    }
+
+    private static WebAppFixture CreateSyncInlinePointFixture()
+    {
         var inlinePoint = GeoJsonDataUriPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(
             "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}}"));
-        var executeFixture = new WebAppFixture()
+        return new WebAppFixture()
             .ConfigureServices(services =>
             {
                 services.RemoveAll<IGeoprocessingJobService>();
                 services.AddSingleton<IGeoprocessingJobService>(
                     new SyncExecuteGeoprocessingJobService(artifactUri: inlinePoint));
             });
+    }
 
-        await executeFixture.InitializeAsync();
-        try
+    private static async Task<JsonElement> ExecuteBufferAsync(
+        HttpClient client,
+        IReadOnlyDictionary<string, string>? extraParameters)
+    {
+        var form = new Dictionary<string, string>
         {
-            using var client = executeFixture.CreateAdminClient();
-
-            async Task<JsonElement> ExecuteAsync(string? contextValue)
+            ["f"] = "json",
+            ["wkb"] = PointWkbBase64,
+            ["srid"] = "4326",
+            ["distance"] = "10"
+        };
+        if (extraParameters is not null)
+        {
+            foreach (var (key, value) in extraParameters)
             {
-                var form = new Dictionary<string, string>
-                {
-                    ["f"] = "json",
-                    ["wkb"] = PointWkbBase64,
-                    ["srid"] = "4326",
-                    ["distance"] = "10"
-                };
-                if (contextValue is not null)
-                {
-                    form["context"] = contextValue;
-                }
-
-                using var content = new FormUrlEncodedContent(form);
-                var response = await client.PostAsync(
-                    $"/rest/services/{ServiceId}/GPServer/geometry.buffer/execute", content);
-                response.StatusCode.Should().Be(HttpStatusCode.OK);
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                doc.RootElement.TryGetProperty("error", out _).Should().BeFalse("context.outSR must be honored, not rejected");
-                return doc.RootElement.GetProperty("results")[0].GetProperty("value").Clone();
+                form[key] = value;
             }
-
-            var baseline = await ExecuteAsync(contextValue: null);
-            baseline.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(4326);
-            var baselineGeometry = baseline.GetProperty("features")[0].GetProperty("geometry");
-            baselineGeometry.GetProperty("x").GetDouble().Should().Be(1.0);
-            baselineGeometry.GetProperty("y").GetDouble().Should().Be(2.0);
-
-            var projected = await ExecuteAsync("{\"outSR\":{\"wkid\":3857},\"extent\":{}}");
-            projected.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(3857);
-            var geometry = projected.GetProperty("features")[0].GetProperty("geometry");
-            // Spherical Mercator formula, independently computed for longitude 1, latitude 2.
-            const double radius = 6378137;
-            geometry.GetProperty("x").GetDouble().Should().BeApproximately(radius * Math.PI / 180, 1e-6);
-            geometry.GetProperty("y").GetDouble().Should().BeApproximately(
-                radius * Math.Log(Math.Tan(Math.PI / 4 + Math.PI / 180)), 1e-6);
         }
-        finally
-        {
-            await executeFixture.DisposeAsync();
-        }
+
+        using var content = new FormUrlEncodedContent(form);
+        var response = await client.PostAsync(
+            $"/rest/services/{ServiceId}/GPServer/geometry.buffer/execute", content);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.TryGetProperty("error", out _).Should().BeFalse("output spatial reference must be honored, not rejected");
+        return doc.RootElement.GetProperty("results")[0].GetProperty("value").Clone();
+    }
+
+    private static void AssertProjectedMercatorPoint(JsonElement value)
+    {
+        value.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(3857);
+        var geometry = value.GetProperty("features")[0].GetProperty("geometry");
+        // Spherical Mercator formula, independently computed for longitude 1, latitude 2.
+        const double radius = 6378137;
+        geometry.GetProperty("x").GetDouble().Should().BeApproximately(radius * Math.PI / 180, 1e-6);
+        geometry.GetProperty("y").GetDouble().Should().BeApproximately(
+            radius * Math.Log(Math.Tan(Math.PI / 4 + Math.PI / 180)), 1e-6);
     }
 
     [IntegrationTest]

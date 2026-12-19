@@ -41,10 +41,7 @@ public interface IFormPackageStore
         CancellationToken cancellationToken = default);
 
     Task<FormPackageVersion?> PublishAsync(
-        string formId,
-        int version,
-        FormPackageValidationResult validation,
-        string actor,
+        FormPackagePublishRequest request,
         CancellationToken cancellationToken = default);
 
     Task<FormPackageVersion?> ReopenAsync(
@@ -87,4 +84,19 @@ public interface IFormPackageStore
     Task<bool> DeleteSubmissionAsync(
         Guid submissionId,
         CancellationToken cancellationToken = default);
+}
+
+// ETag-fenced publication parameters for a validated draft form package version.
+public sealed record FormPackagePublishRequest
+{
+    public required string FormId { get; init; }
+
+    public required int Version { get; init; }
+
+    public required FormPackageValidationResult Validation { get; init; }
+
+    public required string Actor { get; init; }
+
+    // ETag observed when the draft was read and validated.
+    public required string ExpectedETag { get; init; }
 }

@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization.Domain;
@@ -236,6 +237,7 @@ internal static class OperationsEndpoints
             // tier/role-aware engine (Phase 4) can decide per descriptor blast-radius. The
             // Community pass-through default ignores them. The running edition supplies
             // the same trusted tier used by MCP operation submissions.
+            var operationRequest = ToRequest(id, request);
             var principalId = CanonicalSecurityActor.Resolve(context.User)?.ActorId;
             var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
             var policyContext = new OperationPolicyContext
@@ -245,6 +247,9 @@ internal static class OperationsEndpoints
                 IdempotencyKey = idempotencyKey is null
                     ? null
                     : ScopeIdempotencyKey(idempotencyKey, tenantId, principalId),
+                IdempotencyRequestHash = idempotencyKey is null
+                    ? null
+                    : ComputeRequestHash(operationRequest),
                 Tier = context.RequestServices.GetService<ILicenseEntitlementService>()?
                     .GetSnapshot().Edition.ToString().ToLowerInvariant(),
                 SchemaName = context.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
@@ -257,7 +262,7 @@ internal static class OperationsEndpoints
             };
 
             var handle = await invoker
-                .SubmitAsync(ToRequest(id, request), policyContext, cancellationToken)
+                .SubmitAsync(operationRequest, policyContext, cancellationToken)
                 .ConfigureAwait(false);
             return Results.Json(
                 ApiResponse<OperationHandle>.CreateSuccess(handle),
@@ -423,6 +428,42 @@ internal static class OperationsEndpoints
             Fields = request.Fields ?? [],
             DryRun = request.DryRun
         };
+    }
+
+    internal static string ComputeRequestHash(OperationRequest request)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("operationId", request.OperationId);
+            writer.WriteString("connectionId", request.ConnectionId);
+            writer.WriteString("serviceName", request.ServiceName);
+            writer.WriteBoolean("dryRun", request.DryRun);
+            writer.WriteStartArray("fields");
+            foreach (var field in request.Fields.OrderBy(static f => f, StringComparer.Ordinal))
+            {
+                writer.WriteStringValue(field);
+            }
+            writer.WriteEndArray();
+            writer.WriteStartObject("parameters");
+            foreach (var pair in request.Parameters.OrderBy(static p => p.Key, StringComparer.Ordinal))
+            {
+                writer.WritePropertyName(pair.Key);
+                if (pair.Value is null)
+                {
+                    writer.WriteNullValue();
+                }
+                else
+                {
+                    writer.WriteStringValue(pair.Value);
+                }
+            }
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
     }
 
     // The operation catalog lists connectionId and serviceName as ordinary inputs, so a caller that

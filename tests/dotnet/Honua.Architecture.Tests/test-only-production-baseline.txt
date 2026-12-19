@@ -2,7 +2,6 @@
 # Each line is a src/ file whose declared types only tests use. Delete a line
 # only when the file is gone or production calls it. The architecture test
 # rejects a new line against trunk.
-src/Honua.Analyzers/ReviewBaselineSuppressor.cs
 src/Honua.Core/Core/Features/Migration/Domain/MigrationCutoverReadinessAttestationArtifact.cs
 src/Honua.Core/Core/Features/Migration/Services/GeoServicesMigrationParityRunner.cs
 src/Honua.Core/Core/Features/Migration/Services/MigrationAcceptanceApplyStageRunner.cs

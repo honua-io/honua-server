@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql.Features.Infrastructure;
@@ -13,9 +12,6 @@ namespace Honua.Db.MySql.Features.FeatureStore.Services;
 
 internal sealed partial class MySqlFeatureQueryBuilder
 {
-    [GeneratedRegex(@"@p(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex NamedParameterRegex();
-
     private static void AppendWhereClause(
         StringBuilder sb,
         MySqlLayerMapping mapping,
@@ -40,8 +36,9 @@ internal sealed partial class MySqlFeatureQueryBuilder
         {
             EnsureMySqlDialect(enforcedFilter, nameof(FeatureQuery.EnforcedSqlFilter));
             // Enforced row-visibility predicate — applied first, cannot be overridden by callers.
-            var renumbered = ConvertNamedParameters(enforcedFilter.Sql, ref paramIndex);
-            sb.Append(CultureInfo.InvariantCulture, $" AND ({renumbered})");
+            var rebased = SqlParameterTokenRebaser.Rebase(enforcedFilter.Sql, paramIndex, NamedParameterDialect);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
             foreach (var p in enforcedFilter.Parameters)
             {
                 parameters.Add(p ?? DBNull.Value);
@@ -53,8 +50,9 @@ internal sealed partial class MySqlFeatureQueryBuilder
             EnsureMySqlDialect(sqlFilter, nameof(FeatureQuery.SqlFilter));
             // Pre-translated SQL — re-number the embedded `@pN` placeholders so they
             // do not collide with the local sequence and append the filter parameters.
-            var renumbered = ConvertNamedParameters(sqlFilter.Sql, ref paramIndex);
-            sb.Append(CultureInfo.InvariantCulture, $" AND ({renumbered})");
+            var rebased = SqlParameterTokenRebaser.Rebase(sqlFilter.Sql, paramIndex, NamedParameterDialect);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
 
             foreach (var p in sqlFilter.Parameters)
             {
@@ -99,6 +97,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
             foreach (var clause in orderBy)
             {
                 MySqlIdentifier.ValidateAttributeName(clause.Field);
+                EnsureFieldIsConfigured(mapping, clause.Field);
                 var direction = clause.Ascending ? "ASC" : "DESC";
                 clauses.Add($"{MySqlIdentifier.Quote(clause.Field)} {direction}");
             }
@@ -171,7 +170,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         if (query.Limit.HasValue)
         {
             sb.Append(CultureInfo.InvariantCulture, $" LIMIT @p{paramIndex++}");
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
 
             if (query.Offset is > 0)
             {
@@ -198,22 +197,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         }
     }
 
-    private static string ConvertNamedParameters(string sql, ref int paramIndex)
-    {
-        var current = paramIndex;
-        var max = -1;
-        var result = NamedParameterRegex().Replace(sql, m =>
-        {
-            var idx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            if (idx > max)
-            {
-                max = idx;
-            }
-            return $"@p{current + idx}";
-        });
-        paramIndex = current + max + 1;
-        return result;
-    }
+    private static readonly SqlParameterDialect NamedParameterDialect = new('`', SqlParameterSyntax.Named, "@p");
 
     private static string ParseAndParameterizeWhereClause(
         MySqlLayerMapping mapping,
@@ -264,7 +248,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         return string.Join(" AND ", translated);
     }
 
-    // Reject WHERE field references that are not declared in the layer mapping. Without
+    // Reject field references that are not declared in the layer mapping. Without
     // this guard, a typo like `missing_field = 1` would reach MySQL as `\`missing_field\`
     // = 1`, surface as a DbException, and be wrapped to InvalidOperationException by the
     // data-access layer — which protocol adapters (FeatureServer / OGC API Features)

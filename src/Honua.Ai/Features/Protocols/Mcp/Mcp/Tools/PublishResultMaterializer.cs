@@ -12,9 +12,11 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
@@ -89,7 +91,43 @@ internal static class PublishResultMaterializer
                     + "result layer is readable by every signed-in user. Ingest it with honua_ingest_job_artifact and "
                     + "publish it with an access policy that matches its inputs.");
             }
+
+            if (await HasRowOrFieldPolicyAsync(services, layerId, cancellationToken).ConfigureAwait(false))
+            {
+                throw new GeoprocessingPreconditionFailedException(
+                    "This result was computed from a layer with row-level security or field-masking policies, "
+                    + "and publishing it would drop those restrictions. Ingest it with honua_ingest_job_artifact "
+                    + "and publish it with an access policy that matches its inputs.");
+            }
         }
+    }
+
+    private static async Task<bool> HasRowOrFieldPolicyAsync(
+        IServiceProvider services,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        if (services.GetService<IRlsPolicyStore>() is null
+            && services.GetService<IFieldMaskPolicyStore>() is null)
+        {
+            return false;
+        }
+
+        var graphProvider = services.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is null)
+        {
+            return true;
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource))
+        {
+            return true;
+        }
+
+        return await ImmutableArchiveReadPolicy
+            .AnyPolicyTargetsLayerAsync(services, resource.Metadata.Name, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public static async Task<MaterializedResultTable> MaterializeAsync(

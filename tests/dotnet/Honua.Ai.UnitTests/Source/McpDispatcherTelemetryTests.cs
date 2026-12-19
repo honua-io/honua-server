@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Linq;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Deployment.Abstractions;
@@ -18,6 +19,9 @@ using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -229,13 +233,25 @@ public sealed class McpDispatcherTelemetryTests
         };
 
         await surface.DispatchAsync(
-            McpTestFactory.AuthenticatedHttpContext(), request, CancellationToken.None);
+            AdminAuthorizedHttpContext(), request, CancellationToken.None);
 
         samples.Should().ContainSingle();
         var tags = samples[0].Tags;
         GetTagString(tags, "resource_family").Should().Be(McpTelemetry.ResourceFamily.Deployments);
         GetTagString(tags, "status").Should().Be(McpTelemetry.Status.Ok);
     }
+
+    private static DefaultHttpContext AdminAuthorizedHttpContext()
+        => McpTestFactory.AuthenticatedHttpContextWithServices(services =>
+        {
+            var authorization = Substitute.For<IAuthorizationService>();
+            authorization.AuthorizeAsync(
+                    Arg.Any<ClaimsPrincipal>(),
+                    Arg.Any<object?>(),
+                    Arg.Any<string>())
+                .Returns(AuthorizationResult.Success());
+            services.AddSingleton(authorization);
+        });
 
     [UnitTest]
     [Endpoint("POST /mcp")]

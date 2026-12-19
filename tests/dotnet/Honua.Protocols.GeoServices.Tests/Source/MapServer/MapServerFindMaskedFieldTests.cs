@@ -5,8 +5,6 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
@@ -76,13 +74,5 @@ public sealed class MapServerFindMaskedFieldTests
         allowed.StatusCode.Should().Be(HttpStatusCode.OK, allowedContent);
         using var document = JsonDocument.Parse(allowedContent);
         document.RootElement.GetProperty("results").GetArrayLength().Should().BeGreaterThan(0, allowedContent);
-    }
-
-    private sealed class FixedFieldMaskSource(string fieldName) : IFieldMaskSource
-    {
-        public Task<ImmutableArray<string>> ResolveAsync(
-            MetadataV2Object resource,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(ImmutableArray.Create(fieldName));
     }
 }

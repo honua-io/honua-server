@@ -124,13 +124,6 @@ for project, entry in json.loads((REPO_ROOT / ".github/test-projects.json").read
 #     required)"). Not run by any PR shard by design.
 EXEMPT_NAMESPACE_PREFIXES = [
     "Honua.Server.Tests.Scale",
-    # Quarantined (#1962): RoleEndpointsTests fails when run — built-in roles
-    # return NotFound and CreateRole 500s (likely the test fixture does not apply
-    # src/Honua.Server/Migrations/041_CreateRbacRoleStore.sql). Excluded from the
-    # Admin shard-family filters via !~RoleEndpointsTests
-    # and exempted here so the coverage guard stays green. Remove BOTH when #1962
-    # is fixed (un-quarantining then requires the class to be claimed + green).
-    "Honua.Server.Tests.Features.Admin.RoleEndpointsTests",
 ]
 
 # Classes that no shard filter claims and that therefore never run in CI, but

@@ -117,12 +117,17 @@ internal static class GrpcPackedOrdinates
 
         return layout switch
         {
-            Layout.Xyzm => new CoordinateZM(x, y, ordinates[offset + 2], ordinates[offset + 3]),
-            Layout.Xyz => new CoordinateZ(x, y, ordinates[offset + 2]),
-            Layout.Xym => new CoordinateM(x, y, ordinates[offset + 2]),
+            Layout.Xyzm => new CoordinateZM(x, y, FiniteOrNan(ordinates[offset + 2]), FiniteOrNan(ordinates[offset + 3])),
+            Layout.Xyz => new CoordinateZ(x, y, FiniteOrNan(ordinates[offset + 2])),
+            Layout.Xym => new CoordinateM(x, y, FiniteOrNan(ordinates[offset + 2])),
             _ => new Coordinate(x, y),
         };
     }
+
+    private static double FiniteOrNan(double value)
+        => double.IsInfinity(value)
+            ? throw GrpcConversionHelpers.InvalidArgument("Geometry coordinates must be finite numbers.")
+            : value;
 
     private enum Layout
     {
