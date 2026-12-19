@@ -460,7 +460,7 @@ internal static class GeoServicesJsonWkbWriter
         if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetDouble(out value))
         {
             throw new InvalidOperationException(
-                "ArcGIS point coordinate must be a finite JSON number.");
+                "Point coordinate must be a finite JSON number.");
         }
 
         return double.IsFinite(value);

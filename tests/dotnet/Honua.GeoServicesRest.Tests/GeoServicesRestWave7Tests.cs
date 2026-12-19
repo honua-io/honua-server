@@ -33,7 +33,7 @@ public sealed class GeoServicesRestWave7Tests
     [Fact]
     public async Task QueryAsync_OffsetAtIntMaxValue_BreaksWithoutWrappingOrOverflowingTotalCount()
     {
-        var client = new SingleFeatureOffsetClient(totalCount: (long)int.MaxValue + 2);
+        var client = SingleFeatureOffsetClient.ContinuingPage(totalCount: (long)int.MaxValue + 2);
         var reader = CreateReader(client);
 
         var result = await reader.QueryAsync(LayerId, new FeatureQuery { Offset = int.MaxValue, Limit = 2 });
@@ -47,7 +47,7 @@ public sealed class GeoServicesRestWave7Tests
     [Fact]
     public async Task QueryAsync_OffsetAtIntMaxValueFinalPage_ComputesNonNegativeLongTotalCount()
     {
-        var client = new SingleFeatureOffsetClient(totalCount: (long)int.MaxValue + 1, flagMore: false);
+        var client = SingleFeatureOffsetClient.FinalPage(totalCount: (long)int.MaxValue + 1);
         var reader = CreateReader(client);
 
         var result = await reader.QueryAsync(LayerId, new FeatureQuery { Offset = int.MaxValue, Limit = 2 });
@@ -60,7 +60,7 @@ public sealed class GeoServicesRestWave7Tests
     [Fact]
     public async Task QueryObjectIdsAsync_OffsetAtIntMaxValue_BreaksWithoutWrappingToZero()
     {
-        var client = new SingleFeatureOffsetClient(totalCount: (long)int.MaxValue + 2);
+        var client = SingleFeatureOffsetClient.ContinuingPage(totalCount: (long)int.MaxValue + 2);
         var reader = CreateReader(client);
 
         var ids = await reader.QueryObjectIdsAsync(LayerId, new FeatureQuery { Offset = int.MaxValue, Limit = 2 });
@@ -139,8 +139,19 @@ public sealed class GeoServicesRestWave7Tests
             Parcels.CreateBinding(provider, connection));
     }
 
-    private sealed class SingleFeatureOffsetClient(long totalCount, bool flagMore = true) : IGeoServicesRestFeatureClient
+    private sealed class SingleFeatureOffsetClient : IGeoServicesRestFeatureClient
     {
+        private readonly long _totalCount;
+        private bool ExceededTransferLimit { get; init; } = true;
+
+        private SingleFeatureOffsetClient(long totalCount) => _totalCount = totalCount;
+
+        public static SingleFeatureOffsetClient ContinuingPage(long totalCount)
+            => new(totalCount) { ExceededTransferLimit = true };
+
+        public static SingleFeatureOffsetClient FinalPage(long totalCount)
+            => new(totalCount) { ExceededTransferLimit = false };
+
         public int QueryCalls { get; private set; }
         public int ObjectIdsCalls { get; private set; }
 
@@ -156,7 +167,7 @@ public sealed class GeoServicesRestWave7Tests
             {
                 ObjectIdFieldName = "objectid",
                 Features = [new GeoServicesRestFeature { Attributes = attrs }],
-                ExceededTransferLimit = flagMore
+                ExceededTransferLimit = ExceededTransferLimit
             });
         }
 
@@ -164,7 +175,7 @@ public sealed class GeoServicesRestWave7Tests
             string url,
             string? authorizationHeader,
             CancellationToken cancellationToken)
-            => Task.FromResult(new GeoServicesRestCountResponse { Count = totalCount });
+            => Task.FromResult(new GeoServicesRestCountResponse { Count = _totalCount });
 
         public Task<GeoServicesRestExtentResponse> QueryExtentAsync(
             string url,

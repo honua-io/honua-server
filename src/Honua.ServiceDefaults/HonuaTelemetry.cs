@@ -84,7 +84,7 @@ public static class HonuaTelemetry
         "(?i)\\b(password|pwd|secret|token|api[-_]?key|access[-_]?key|client[-_]?secret|private[-_]?key|auth[-_]?token|session[-_]?id|refresh[-_]?token|database|connectionstring|connection[-_]?string)\\b\\s*([:=])\\s*(?:\"[^\"]*\"|'[^']*'|[^;\\s]+)",
         RegexOptions.CultureInvariant);
     private static readonly Regex AuthorizationPattern = new(
-        "(?i)\\bauthorization\\b\\s*([:=])\\s*(?:(?:basic|bearer|digest|token|apikey)\\s+)?[^;\\s,\"']+",
+        "(?i)\\bauthorization\\b\\s*([:=])\\s*(?:(?:basic|bearer|digest|token|apikey)\\s+)?(?:\"[^\"]*\"|'[^']*'|[^;\\s,\"']+)",
         RegexOptions.CultureInvariant);
     private static readonly Regex BearerPattern = new(
         "(?i)\\bbearer\\s+[A-Za-z0-9-._~+/]+=*",

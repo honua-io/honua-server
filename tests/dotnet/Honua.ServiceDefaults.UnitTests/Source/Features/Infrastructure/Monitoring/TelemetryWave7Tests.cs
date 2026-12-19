@@ -24,6 +24,17 @@ public sealed class TelemetryWave7Tests
         Assert.DoesNotContain("dXNlcjpwYXNz", basic, StringComparison.Ordinal);
         Assert.DoesNotContain("my secret pass", quoted, StringComparison.Ordinal);
         Assert.DoesNotContain("secret-token-123", sharePath, StringComparison.Ordinal);
+
+        var quotedAuth = HonuaTelemetry.SanitizeTelemetryText("Header Authorization: \"Basic dXNlcjpwYXNz\"");
+        var singleQuotedAuth = HonuaTelemetry.SanitizeTelemetryText("Header authorization='tok-quoted'");
+        var jsonAuth = HonuaTelemetry.SanitizeTelemetryText("authorization:\"Basic secret-basic\",next:\"ok\"");
+        var schemeQuotedAuth = HonuaTelemetry.SanitizeTelemetryText("Header Authorization: Bearer \"secret-in-quotes\"");
+
+        Assert.DoesNotContain("dXNlcjpwYXNz", quotedAuth, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok-quoted", singleQuotedAuth, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-basic", jsonAuth, StringComparison.Ordinal);
+        Assert.Contains("next:\"ok\"", jsonAuth, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-in-quotes", schemeQuotedAuth, StringComparison.Ordinal);
     }
 
     [UnitTest]
