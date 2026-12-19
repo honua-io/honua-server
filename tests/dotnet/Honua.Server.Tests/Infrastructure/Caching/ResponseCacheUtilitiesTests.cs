@@ -71,6 +71,33 @@ public sealed class ResponseCacheUtilitiesTests
     }
 
     [Fact]
+    public void BuildODataLayerKey_HeaderValuesWithPipeDelimiter_DoNotCollide()
+    {
+        var first = CreateRequest(
+            scheme: "https",
+            host: "api.example.test",
+            pathBase: string.Empty,
+            path: "/odata/Features(0)",
+            queryString: "?$top=25",
+            prefer: "bar");
+        first.Request.Headers.Accept = "application/json|foo";
+
+        var second = CreateRequest(
+            scheme: "https",
+            host: "api.example.test",
+            pathBase: string.Empty,
+            path: "/odata/Features(0)",
+            queryString: "?$top=25",
+            prefer: "foo|bar");
+        second.Request.Headers.Accept = "application/json";
+
+        var firstKey = ResponseCacheUtilities.BuildODataLayerKey(0, first.Request);
+        var secondKey = ResponseCacheUtilities.BuildODataLayerKey(0, second.Request);
+
+        firstKey.Should().NotBe(secondKey);
+    }
+
+    [Fact]
     public void BuildODataLayerKey_QueryValuesWithDelimiters_DoNotCollide()
     {
         var encodedValue = CreateRequest(
@@ -162,6 +189,19 @@ public sealed class ResponseCacheUtilitiesTests
         var query = new FeatureQuery
         {
             SqlFilter = new SqlFragment("ST_Intersects(geometry, @p0)", [Array.Empty<byte>()])
+        };
+
+        var result = ResponseCacheUtilities.ShouldBypassAdHocSpatialResponseCache(query);
+
+        result.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ShouldBypassAdHocSpatialResponseCache_WithUnspacedBboxOperatorSql_ReturnsTrue()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("geom&&@p0", ["BOX(0 0,1 1)"])
         };
 
         var result = ResponseCacheUtilities.ShouldBypassAdHocSpatialResponseCache(query);
