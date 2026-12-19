@@ -94,26 +94,52 @@ internal sealed partial class PortalOAuthStore(
             return false;
         }
 
-        var key = new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, principalKey.Trim());
-        StoredSecurityToken? stored;
+        var trimmedKey = principalKey.Trim();
         try
         {
-            stored = await tokens.FindAsync(key, cancellationToken).ConfigureAwait(false);
+            return await IsPrincipalRevokedMarkerActiveAsync(
+                tokens,
+                new PrincipalRevocationMarkerQuery
+                {
+                    PrincipalKey = trimmedKey,
+                    IssuedAt = issuedAt,
+                    Now = _timeProvider.GetUtcNow(),
+                },
+                cancellationToken).ConfigureAwait(false);
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
-            PortalOAuthLog.StoreReadFailed(logger, LogValueRedactor.Hash(key.Value), storeFailure);
+            PortalOAuthLog.StoreReadFailed(logger, LogValueRedactor.Hash(trimmedKey), storeFailure);
             throw;
         }
+    }
 
+    internal static async Task<bool> IsPrincipalRevokedMarkerActiveAsync(
+        ISecurityTokenStore tokens,
+        PrincipalRevocationMarkerQuery query,
+        CancellationToken cancellationToken)
+    {
+        var key = new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, query.PrincipalKey);
+        var stored = await tokens.FindAsync(key, cancellationToken).ConfigureAwait(false);
         if (stored is null)
         {
             return false;
         }
 
-        var marker = JsonSerializer.Deserialize(stored.Payload, PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation)
+        var marker = JsonSerializer.Deserialize(
+            stored.Payload,
+            PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation)
             ?? throw new JsonException("The stored principal revocation marker is missing its payload.");
-        return marker.ExpiresAt > _timeProvider.GetUtcNow() && issuedAt <= marker.RevokedAt;
+        return marker.ExpiresAt > query.Now && query.IssuedAt <= marker.RevokedAt;
+    }
+
+    internal sealed record PrincipalRevocationMarkerQuery
+    {
+        public required string PrincipalKey { get; init; }
+
+        public required DateTimeOffset IssuedAt { get; init; }
+
+        public required DateTimeOffset Now { get; init; }
     }
 
     public async Task<string> CreateRefreshTokenAsync(

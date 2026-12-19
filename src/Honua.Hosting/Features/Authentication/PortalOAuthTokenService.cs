@@ -720,14 +720,12 @@ internal sealed partial class PortalOAuthTokenService(
             return false;
         }
 
-        if (string.Equals(method, "plain", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(method) && !string.Equals(method, "S256", StringComparison.Ordinal))
         {
-            return CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(challenge),
-                Encoding.UTF8.GetBytes(verifier));
+            return false;
         }
 
-        // Default to S256 per RFC 7636.
+        // Enforce S256 only (OAuth 2.1 / RFC 9700 §4.8.2); plain PKCE is rejected.
         var computed = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         return CryptographicOperations.FixedTimeEquals(
             Encoding.UTF8.GetBytes(challenge),
