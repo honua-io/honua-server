@@ -319,9 +319,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var useNativeGeoJson = string.Equals(outputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) ||
                                    string.Equals(outputFormat, MediaTypes.Json, StringComparison.OrdinalIgnoreCase);
+            var baseUrl = cacheBaseUrl ?? BaseUrlResolver.GetBaseUrl(context);
             var includeFeatureLinks = _ogcFeaturesOptions.IncludeFeatureLinks;
             var linkTemplate = includeFeatureLinks
-                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl)
+                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), baseUrl)
                 : null;
             QueryResult<GmlFeature>? gmlResult = null;
             QueryResult<Feature>? featureResult = null;
@@ -454,7 +455,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             OgcFeaturesLog.ItemsQueryCompleted(_logger, collectionId, numberReturned, queryTotalCount, stopwatch.Elapsed.TotalMilliseconds);
             HonuaTelemetry.SetSuccess(featureActivity, numberReturned);
 
-            var baseUrl = cacheBaseUrl ?? BaseUrlResolver.GetBaseUrl(context);
             var collectionSegment = Uri.EscapeDataString(collectionId);
             var basePath = $"{baseUrl}/ogc/features/collections/{collectionSegment}/items";
 
