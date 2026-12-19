@@ -23,20 +23,35 @@ internal static class SamlSignatureVerifier
 
     public static VerificationResult Verify(XElement assertion, X509Certificate2 certificate)
     {
-        var signature = assertion.Element(XName.Get("Signature", DsigNs));
+        var (signature, signatureError) = FindSingleChild(assertion, "Signature");
+        if (signatureError is not null)
+        {
+            return VerificationResult.Fail(signatureError);
+        }
+
         if (signature is null)
         {
             // No enveloped signature on the assertion => treat as unsigned and reject.
             return VerificationResult.Fail("SAML assertion is not signed.");
         }
 
-        var signedInfo = signature.Element(XName.Get("SignedInfo", DsigNs));
+        var (signedInfo, signedInfoError) = FindSingleChild(signature, "SignedInfo");
+        if (signedInfoError is not null)
+        {
+            return VerificationResult.Fail(signedInfoError);
+        }
+
         if (signedInfo is null)
         {
             return VerificationResult.Fail("Signature is missing SignedInfo.");
         }
 
-        var reference = signedInfo.Element(XName.Get("Reference", DsigNs));
+        var (reference, referenceError) = FindSingleChild(signedInfo, "Reference");
+        if (referenceError is not null)
+        {
+            return VerificationResult.Fail(referenceError);
+        }
+
         if (reference is null)
         {
             return VerificationResult.Fail("SignedInfo is missing a Reference.");
@@ -217,6 +232,17 @@ internal static class SamlSignatureVerifier
         }
 
         return prefixes;
+    }
+
+    private static (XElement? Element, string? Error) FindSingleChild(XElement parent, string localName)
+    {
+        var matches = parent.Elements(XName.Get(localName, DsigNs)).Take(2).ToArray();
+        return matches.Length switch
+        {
+            0 => (null, null),
+            1 => (matches[0], null),
+            _ => (null, $"Signature contains multiple {localName} elements."),
+        };
     }
 
     private static bool FixedTimeEqualsBase64(string expectedBase64, byte[] actual)

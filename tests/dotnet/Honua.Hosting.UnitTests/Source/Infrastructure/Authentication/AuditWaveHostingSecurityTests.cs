@@ -548,6 +548,52 @@ public sealed class AuditWaveHostingSecurityTests
         subHolder.HolderId.Should().Be("bob-sub-456");
     }
 
+    [UnitTest]
+    public async Task PortalJwtAccessTokenService_BlankConfiguredIssuer_StillEnforcesDefaultIssuerOnValidation()
+    {
+        const string signingKey = "test-signing-key-that-is-at-least-32-bytes-long";
+        var tokenOptions = Options.Create(new PortalTokenAuthenticationOptions
+        {
+            OAuth2 = new PortalOAuth2Options
+            {
+                Jwt = new PortalOAuthJwtOptions
+                {
+                    EnableJwtAccessTokens = true,
+                    SigningKey = signingKey,
+                    Issuer = "   ",
+                },
+            },
+        });
+        var tokenIssuer = new PortalTokenIssuer(
+            new InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
+        var jwtService = new PortalJwtAccessTokenService(tokenIssuer, tokenOptions);
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
+        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
+
+        var foreignJwt = handler.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "https://other-service.example/issuer",
+            Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Jti, "ref-1")]),
+            NotBefore = DateTime.UtcNow.AddMinutes(-1),
+            IssuedAt = DateTime.UtcNow.AddMinutes(-1),
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = credentials,
+        });
+        var defaultIssuerJwt = handler.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = PortalOAuthJwtOptions.DefaultIssuer,
+            Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Jti, "ref-2")]),
+            NotBefore = DateTime.UtcNow.AddMinutes(-1),
+            IssuedAt = DateTime.UtcNow.AddMinutes(-1),
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = credentials,
+        });
+
+        (await jwtService.TryReadReferenceAsync(foreignJwt)).Should().BeNull();
+        (await jwtService.TryReadReferenceAsync(defaultIssuerJwt)).Should().Be("ref-2");
+    }
+
     private sealed class TestTimeProvider(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _now = start;
