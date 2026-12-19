@@ -90,44 +90,34 @@ public static partial class LasPointCloudReader
         return BuildHeader(source, publicHeader, pointCount);
     }
 
+    private readonly record struct AxisTriple(double X, double Y, double Z);
+
     private static LasHeader BuildHeader(
         ReadOnlySpan<byte> source,
         LasPublicHeader publicHeader,
         ulong pointCount)
     {
-        var pointRecordLength = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(105, 2));
-        var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
-        var scaleX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(131, 8));
-        var scaleY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(139, 8));
-        var scaleZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(147, 8));
-        var offsetX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(155, 8));
-        var offsetY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(163, 8));
-        var offsetZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(171, 8));
-        var maxX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(179, 8));
-        var minX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(187, 8));
-        var maxY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(195, 8));
-        var minY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(203, 8));
-        var maxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8));
-        var minZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8));
-
-        EnsureFiniteHeaderMetrics(
-            [scaleX, scaleY, scaleZ, offsetX, offsetY, offsetZ, minX, minY, minZ, maxX, maxY, maxZ]);
+        var scale = ReadFiniteTriple(source, 131);
+        var offset = ReadFiniteTriple(source, 155);
+        var (minX, maxX) = ReadFiniteRange(source, 179);
+        var (minY, maxY) = ReadFiniteRange(source, 195);
+        var (minZ, maxZ) = ReadFiniteRange(source, 211);
 
         return new LasHeader
         {
             VersionMajor = publicHeader.VersionMajor,
             VersionMinor = publicHeader.VersionMinor,
             PointDataRecordFormat = publicHeader.PointFormat,
-            PointRecordLength = pointRecordLength,
-            OffsetToPointData = offsetToPointData,
+            PointRecordLength = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(105, 2)),
+            OffsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4)),
             PointCount = pointCount,
             HeaderSize = publicHeader.HeaderSize,
-            ScaleX = scaleX,
-            ScaleY = scaleY,
-            ScaleZ = scaleZ,
-            OffsetXValue = offsetX,
-            OffsetYValue = offsetY,
-            OffsetZValue = offsetZ,
+            ScaleX = scale.X,
+            ScaleY = scale.Y,
+            ScaleZ = scale.Z,
+            OffsetXValue = offset.X,
+            OffsetYValue = offset.Y,
+            OffsetZValue = offset.Z,
             MinX = minX,
             MinY = minY,
             MinZ = minZ,
@@ -135,6 +125,23 @@ public static partial class LasPointCloudReader
             MaxY = maxY,
             MaxZ = maxZ
         };
+    }
+
+    private static AxisTriple ReadFiniteTriple(ReadOnlySpan<byte> source, int offset)
+    {
+        var x = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(offset, 8));
+        var y = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(offset + 8, 8));
+        var z = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(offset + 16, 8));
+        EnsureFiniteHeaderMetrics([x, y, z]);
+        return new AxisTriple(x, y, z);
+    }
+
+    private static (double Min, double Max) ReadFiniteRange(ReadOnlySpan<byte> source, int maxOffset)
+    {
+        var max = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(maxOffset, 8));
+        var min = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(maxOffset + 8, 8));
+        EnsureFiniteHeaderMetrics([min, max]);
+        return (min, max);
     }
 
     private static void EnsureFiniteHeaderMetrics(ReadOnlySpan<double> values)

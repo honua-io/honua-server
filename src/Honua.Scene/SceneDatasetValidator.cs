@@ -207,17 +207,10 @@ public static partial class SceneDatasetValidator
         return true;
     }
 
-    public static bool TryValidateExtent(SceneExtent? extent, [NotNullWhen(false)] out string? error)
-    {
-        if (extent is null)
-        {
-            error = null;
-            return true;
-        }
-
-        error = ValidateHorizontalBounds(extent) ?? ValidateVerticalBounds(extent);
-        return error is null;
-    }
+    public static string? ValidateExtent(SceneExtent? extent)
+        => extent is null
+            ? null
+            : ValidateHorizontalBounds(extent) ?? ValidateVerticalBounds(extent);
 
     private static string? ValidateHorizontalBounds(SceneExtent extent)
     {

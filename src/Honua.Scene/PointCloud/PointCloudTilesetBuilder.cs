@@ -105,18 +105,36 @@ public static class PointCloudTilesetBuilder
         public required bool EightBitColor { get; init; }
     }
 
+    private sealed class CloudBounds
+    {
+        public required double[] BoundsDegrees { get; init; }
+        public required double MinHeight { get; init; }
+        public required double MaxHeight { get; init; }
+    }
+
     private static ProjectedCloud ProjectPoints(
         IReadOnlyList<LasPoint> points,
         PointCloudGeoTransform transform)
     {
         var projected = new ProjectedPoint[points.Count];
-        var west = double.PositiveInfinity;
-        var south = double.PositiveInfinity;
-        var east = double.NegativeInfinity;
-        var north = double.NegativeInfinity;
-        var minHeight = double.PositiveInfinity;
-        var maxHeight = double.NegativeInfinity;
+        for (var i = 0; i < points.Count; i++)
+        {
+            projected[i] = ProjectPoint(points[i], transform);
+        }
 
+        var bounds = ComputeCloudBounds(projected);
+        return new ProjectedCloud
+        {
+            Projected = projected,
+            BoundsDegrees = bounds.BoundsDegrees,
+            MinHeight = bounds.MinHeight,
+            MaxHeight = bounds.MaxHeight,
+            EightBitColor = IsEightBitColorCloud(points)
+        };
+    }
+
+    private static bool IsEightBitColorCloud(IReadOnlyList<LasPoint> points)
+    {
         // Decide the colour depth ONCE for the whole cloud. LAS stores colour in
         // 16-bit fields, but many producers stuff unscaled 8-bit values there; a
         // blind >>8 would map those to black. Scan every coloured point: if EVERY
@@ -125,35 +143,42 @@ public static class PointCloudTilesetBuilder
         // and every tile >>8-scales. Deciding per-cloud (not per-tile) keeps the
         // encoding identical across leaves and interior coarse-LOD samples, so no
         // colour seam appears at tile boundaries.
-        var eightBitColor = true;
-
         for (var i = 0; i < points.Count; i++)
         {
             var p = points[i];
-            var projectedPoint = ProjectPoint(p, transform);
-            var (lon, lat, height) = (projectedPoint.Lon, projectedPoint.Lat, projectedPoint.Height);
-            projected[i] = projectedPoint;
-
             if (p.HasColor && (p.Red > 255 || p.Green > 255 || p.Blue > 255))
             {
-                eightBitColor = false;
+                return false;
             }
-
-            if (lon < west) west = lon;
-            if (lat < south) south = lat;
-            if (lon > east) east = lon;
-            if (lat > north) north = lat;
-            if (height < minHeight) minHeight = height;
-            if (height > maxHeight) maxHeight = height;
         }
 
-        return new ProjectedCloud
+        return true;
+    }
+
+    private static CloudBounds ComputeCloudBounds(ProjectedPoint[] projected)
+    {
+        var west = double.PositiveInfinity;
+        var south = double.PositiveInfinity;
+        var east = double.NegativeInfinity;
+        var north = double.NegativeInfinity;
+        var minHeight = double.PositiveInfinity;
+        var maxHeight = double.NegativeInfinity;
+
+        foreach (var point in projected)
         {
-            Projected = projected,
+            if (point.Lon < west) west = point.Lon;
+            if (point.Lat < south) south = point.Lat;
+            if (point.Lon > east) east = point.Lon;
+            if (point.Lat > north) north = point.Lat;
+            if (point.Height < minHeight) minHeight = point.Height;
+            if (point.Height > maxHeight) maxHeight = point.Height;
+        }
+
+        return new CloudBounds
+        {
             BoundsDegrees = [west, south, east, north],
             MinHeight = minHeight,
-            MaxHeight = maxHeight,
-            EightBitColor = eightBitColor
+            MaxHeight = maxHeight
         };
     }
 
