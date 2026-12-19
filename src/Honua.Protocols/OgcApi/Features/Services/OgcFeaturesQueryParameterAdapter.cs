@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Linq;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
@@ -55,6 +56,10 @@ internal sealed class OgcFeaturesQueryInput
     public OgcFeaturesQueryParameters Parameters { get; }
     public MetadataV2Object Resource { get; }
     public MetadataV2Object CallerResource { get; }
+
+    public static OgcFeaturesQueryInput FromRegisteredQuery(
+        OgcFeaturesQueryParameters parameters, FeatureProviderQueryRouter.RegisteredQuery query)
+        => new(parameters, query.Resource, query.CallerResource);
 
     public static async ValueTask<OgcFeaturesQueryInput> ResolveAsync(
         OgcFeaturesQueryParameters parameters,

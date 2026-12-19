@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Buffers;
 using System.Linq;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Caching;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -109,23 +110,25 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemsRequested(_logger, collectionId, limit, offset);
 
-            var input = await OgcFeaturesQueryInput.ResolveAsync(
-                new OgcFeaturesQueryParameters
-                {
-                    Request = request,
-                    Filter = filter,
-                    Limit = limit,
-                    Offset = offset,
-                    Bbox = bbox,
-                    Datetime = datetime,
-                    Ids = ids,
-                    Properties = properties,
-                    Sortby = sortby,
-                    Crs = crs,
-                    F = f
-                },
-                resource,
-                cancellationToken).ConfigureAwait(false);
+            var registeredQuery = await TryPrepareRegisteredQueryAsync(layerValidation, context, cancellationToken)
+                .ConfigureAwait(false);
+            var parameters = new OgcFeaturesQueryParameters
+            {
+                Request = request,
+                Filter = filter,
+                Limit = limit,
+                Offset = offset,
+                Bbox = bbox,
+                Datetime = datetime,
+                Ids = ids,
+                Properties = properties,
+                Sortby = sortby,
+                Crs = crs,
+                F = f
+            };
+            var input = registeredQuery is null
+                ? await OgcFeaturesQueryInput.ResolveAsync(parameters, resource, cancellationToken).ConfigureAwait(false)
+                : OgcFeaturesQueryInput.FromRegisteredQuery(parameters, registeredQuery);
             var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, input.CallerResource);
             if (validationError is not null)
             {
@@ -155,14 +158,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
             }
 
             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
-            var featureReader = await ResolveReaderAsync(
-                snapshot,
-                service,
-                resource,
-                publication,
-                layerId,
-                FeatureProviderReadOperation.Query,
-                cancellationToken).ConfigureAwait(false);
+            var featureReader = registeredQuery is null
+                ? await ResolveReaderAsync(snapshot, service, resource, publication, layerId,
+                    FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false)
+                : await registeredQuery.ResolveReaderAsync(cancellationToken).ConfigureAwait(false);
             var resolvedStreamingFeatureStore = featureReader as IStreamingFeatureStore;
             var streamingFeatureStore = resolvedStreamingFeatureStore ?? _streamingFeatureStore;
 
@@ -1062,6 +1061,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
     }
 
     private static string FormatContentCrs(string crsUri) => $"<{crsUri}>";
+
+    private ValueTask<FeatureProviderQueryRouter.RegisteredQuery?> TryPrepareRegisteredQueryAsync(
+        LayerValidationHelpers.MetadataV2ValidationResult validation, HttpContext context, CancellationToken cancellationToken)
+        => _providerQueryRouter is not null && _queryParameterAdapter is OgcFeaturesQueryParameterAdapter
+            && validation.ToServiceLayer() is { } layer && ShouldRouteProviderReader(layer.Publication)
+            && context.RequestServices.GetService<IFieldMaskSource>() is IRegisteredLayerMaskSource masks
+                ? _providerQueryRouter.TryPrepareRegisteredQueryAsync(layer, masks, cancellationToken)
+                : default;
 
     private async Task<IFeatureReader> ResolveReaderAsync(
         MetadataV2GraphSnapshot snapshot,
