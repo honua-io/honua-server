@@ -105,6 +105,26 @@ public sealed class DagSourceReaderTests
             .Which.Should().Contain("last_edited_date");
     }
 
+    [UnitTest]
+    public async Task GeoServicesFeatureServer_WatermarkFieldThatIsNotAFieldName_FailsClosedBeforeQuerying()
+    {
+        var capturedUrls = new List<string>();
+        using var handler = new SequencedJsonHandler(capturedUrls, """{"features":[],"exceededTransferLimit":false}""");
+        var reader = new GeoServicesFeatureServerDagSource(
+            BuildGeoServicesClient(handler),
+            NullLogger<GeoServicesFeatureServerDagSource>.Instance);
+
+        var act = async () => await CollectAsync(reader.ReadAsync(new DagSourceRequest
+        {
+            ServiceUrl = "https://example.com/rest/services/Sample/FeatureServer",
+            Since = "2026-01-01T00:00:00Z",
+            WatermarkField = "1=1 OR last_edited_date",
+        }));
+
+        await act.Should().ThrowAsync<DagSourceSelectionException>().WithMessage("*watermarkField*");
+        capturedUrls.Should().BeEmpty();
+    }
+
     // -------------------------------------------------------------------------
     // source.ogc-features — link-based pagination + bbox/filter query build
     // -------------------------------------------------------------------------

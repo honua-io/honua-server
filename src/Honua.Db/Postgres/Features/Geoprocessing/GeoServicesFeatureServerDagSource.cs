@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -112,6 +113,11 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
         // incremental-extract orchestration; the reader only applies it.
         if (!string.IsNullOrWhiteSpace(request.Since) && !string.IsNullOrWhiteSpace(request.WatermarkField))
         {
+            if (!WatermarkFieldPattern().IsMatch(request.WatermarkField!))
+            {
+                throw new DagSourceSelectionException("'watermarkField' must name a single layer field.");
+            }
+
             clauses.Add($"{request.WatermarkField} >= TIMESTAMP '{EscapeSqlLiteral(request.Since)}'");
         }
 
@@ -128,6 +134,9 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
     }
 
     private static string EscapeSqlLiteral(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WatermarkFieldPattern();
 
     private static DagSourceFeature ProjectFeature(GeoServicesSourceFeature feature, int? responseSrid)
     {

@@ -80,6 +80,7 @@ internal sealed class ShapefileDbfRowWriter(ExportField[] fields, Dictionary<str
         ExportFieldType.Date or ExportFieldType.DateTime => ToDbfDate(field.Name, value),
         // An exact decimal arrives as canonical text; the DBF numeric column takes the double.
         ExportFieldType.Double when value is string text && ExactAttributeValues.ToFiniteDouble(text) is { } number => number,
+        ExportFieldType.Binary when value is byte[] bytes => ToDbfText(field.Name, Convert.ToBase64String(bytes)),
         ExportFieldType.String
             or ExportFieldType.Time
             or ExportFieldType.Json

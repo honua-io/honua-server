@@ -77,7 +77,7 @@ internal sealed class ManagedBufferAggregateExecutor(
                 bufferedGeometry.SRID = declared;
             }
 
-            buffered.Add(new BufferedInput(feature, bufferedGeometry, BuildGroupKey(feature, groupByFields)));
+            buffered.Add(new BufferedInput(feature, bufferedGeometry, StatisticsSupport.GroupKey(feature, groupByFields)));
         }
 
         if (!dissolve)
@@ -135,28 +135,6 @@ internal sealed class ManagedBufferAggregateExecutor(
 
         merged.Add(CountAttribute, 1L);
         return new Feature(entry.Geometry, merged);
-    }
-
-    private static string BuildGroupKey(IFeature feature, List<string> groupByFields)
-    {
-        if (groupByFields.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var attributes = feature.Attributes;
-        var parts = new string[groupByFields.Count];
-        for (var i = 0; i < groupByFields.Count; i++)
-        {
-            object? value = attributes is not null && attributes.Exists(groupByFields[i])
-                ? attributes.GetOptionalValue(groupByFields[i])
-                : null;
-            parts[i] = value is null
-                ? "\u0000"
-                : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "\u0000";
-        }
-
-        return string.Join("\u001f", parts);
     }
 
     private static Func<NtsGeometry, NtsGeometry> SelectBuffer(BufferPlan plan, CancellationToken cancellationToken)
@@ -340,11 +318,11 @@ internal sealed class ManagedBufferAggregateExecutor(
                     object? value = _firstFeature.Attributes.Exists(field)
                         ? _firstFeature.Attributes.GetOptionalValue(field)
                         : null;
-                    attributes.Add(field, value);
+                    OverlayExecutorSupport.Upsert(attributes, field, value);
                 }
             }
 
-            attributes.Add(CountAttribute, (long)_geometries.Count);
+            OverlayExecutorSupport.Upsert(attributes, CountAttribute, (long)_geometries.Count);
             return new Feature(unioned, attributes);
         }
     }

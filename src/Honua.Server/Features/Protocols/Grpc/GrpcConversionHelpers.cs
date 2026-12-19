@@ -898,7 +898,9 @@ internal static partial class GrpcConversionHelpers
         bool hasM,
         double m)
     {
-        if (!double.IsFinite(x) || !double.IsFinite(y))
+        if (!double.IsFinite(x) || !double.IsFinite(y)
+            || (hasZ && double.IsInfinity(z))
+            || (hasM && double.IsInfinity(m)))
         {
             throw InvalidArgument("Geometry coordinates must be finite numbers.");
         }

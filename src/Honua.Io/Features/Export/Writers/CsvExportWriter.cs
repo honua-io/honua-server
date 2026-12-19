@@ -94,6 +94,7 @@ internal static class CsvExportWriter
             float f => f.ToString("G", CultureInfo.InvariantCulture),
             decimal dec => dec.ToString("G", CultureInfo.InvariantCulture),
             bool b => b ? "true" : "false",
+            byte[] bytes => EscapeCsvField(Convert.ToBase64String(bytes)),
             _ => EscapeCsvField(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty)
         };
     }

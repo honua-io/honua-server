@@ -91,6 +91,35 @@ public partial class SecureConnectionEndpointsTests
     }
 
     [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/connections/{id}")]
+    public async Task UpdateDatabaseConnection_SecretReferencePortZero_PreservesExternalSecretState()
+    {
+        await InitializeDefaultApplicationAsync();
+        var connection = DataConnection.CreateWithSecretReference(
+            name: $"port-zero-{Guid.NewGuid():N}",
+            host: "localhost",
+            port: 0,
+            databaseName: "testdb",
+            username: "testuser",
+            secretRef: "env:HONUA_TEST_DB_CONNECTION",
+            secretType: "environment",
+            createdBy: "test-user");
+        var created = await _registry.CreateConnectionAsync(connection);
+
+        using var response = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/connections/{created.ConnectionId}",
+            new { description = "updated description", isActive = false });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var stored = await _registry.GetConnectionAsync(created.ConnectionId);
+        Assert.NotNull(stored);
+        Assert.Equal(0, stored!.Port);
+        Assert.False(stored.IsEncrypted);
+        Assert.Equal("updated description", stored.Description);
+        Assert.False(stored.IsActive);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/connections")]
     public async Task CreateConnection_ConcurrentSameName_OneCreatedOthersBadRequest()
     {
