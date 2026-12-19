@@ -641,7 +641,7 @@ internal sealed class CapabilityManifestService(
         [
             Capability("ops.findings", "operate", context, requiresAuthentication: true),
             // The governed proposal/approval control plane (honua_admin_* approval-gated tools,
-            // /api/v1/admin/proposals, Studio drafts) persists in the system database. The tools
+            // /api/v1/admin/proposals) persists in the system database. The tools
             // advertise on every topology; this entry is what tells an agent, before it calls one,
             // that a host without the proposal store refuses with a dependency-unavailable receipt.
             Capability(OperationsProposalsCapabilityId, "operate", context,

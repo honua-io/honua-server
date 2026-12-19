@@ -47,9 +47,8 @@ internal static class AuditContextResolver
             }
 
             // OIDC/JWT principals are valid with a stable subject claim even when
-            // their token carries no display-name claim. Prefer the same stable
-            // identifiers used by the Studio authorization service before falling
-            // back to Identity.Name.
+            // their token carries no display-name claim. Prefer stable subject
+            // identifiers before falling back to Identity.Name.
             var userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (string.IsNullOrWhiteSpace(userId))
             {
@@ -86,8 +85,8 @@ internal static class AuditContextResolver
         return actorType == AuditActorType.Anonymous ? null : actor;
     }
 
-    // Studio authorization audits use the actor tenant resolution stamps, even when it has not run
-    // yet or does not stamp (multi-tenant API keys), so their policy and handler records agree.
+    // Authorization audits use the actor tenant resolution stamps, even when resolution has not run
+    // yet or does not stamp (multi-tenant API keys), so policy and handler records agree.
     public static (string Actor, AuditActorType ActorType) ResolveCanonicalActor(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Honua.Core.Features.Validation.Contracts;
 
-// Severity values match the Studio package diagnostic so the shared contract serializes the same shape.
+// Severity values for shared validation diagnostic contracts.
 [JsonConverter(typeof(JsonStringEnumConverter<ValidationSeverity>))]
 public enum ValidationSeverity
 {
