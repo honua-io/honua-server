@@ -196,7 +196,8 @@ public static class I3sNodePageProjector
         }
 
         var ratio = ServingScreenSpaceErrorPixels / effectiveError;
-        return Math.PI * radiusSquared * ratio * ratio;
+        var threshold = Math.PI * radiusSquared * ratio * ratio;
+        return double.IsFinite(threshold) ? threshold : double.MaxValue;
     }
 
     public static double[] ComputeEnuToEcefQuaternion(double longitudeRadians, double latitudeRadians)
