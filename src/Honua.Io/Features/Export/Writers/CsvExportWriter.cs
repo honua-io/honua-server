@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
@@ -31,13 +32,16 @@ internal static class CsvExportWriter
         await using var writer = new StreamWriter(output, Encoding.UTF8, bufferSize: 8192, leaveOpen: true);
 
         // Header row
+        var usedNames = fields.Select(static field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var geometryHeader = ColumnNameReservation.Reserve("WKT", usedNames);
         var sb = new StringBuilder();
         for (var i = 0; i < fields.Length; i++)
         {
             if (i > 0) sb.Append(',');
             sb.Append(EscapeCsvField(fields[i].Name));
         }
-        sb.Append(",WKT");
+        sb.Append(',');
+        sb.Append(EscapeCsvField(geometryHeader));
         await writer.WriteLineAsync(sb.ToString()).ConfigureAwait(false);
 
         var rowCount = 0;
