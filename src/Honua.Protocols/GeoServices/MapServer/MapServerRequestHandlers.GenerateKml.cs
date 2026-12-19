@@ -8,6 +8,7 @@ using System.Text;
 using System.Xml;
 using System.Collections.Immutable;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -213,35 +214,28 @@ internal static partial class MapServerEndpoints
                     cancellationToken.ThrowIfCancellationRequested();
 
                     var resource = renderLayer.Resource;
-                    layerDefs.TryGetValue(renderLayer.PublicLayerId, out var layerDef);
-                    var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
-
-                    var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
+                    var filterResult = await ResolveCallerLayerFilterAsync(
+                        new CallerLayerFilterRequest
+                        {
+                            Context = context,
+                            FilterExpressionService = filterExpressionService,
+                            Resource = resource,
+                            LayerDefs = layerDefs,
+                            LayerId = renderLayer.Id,
+                            PublicLayerId = renderLayer.PublicLayerId,
+                            DefinitionExpression = renderLayer.DefinitionExpression,
+                            TimeValue = timeValue,
+                            TimeRelationValue = timeRelationValue,
+                            LayerTimeOptions = layerTimeOptions
+                        },
+                        cancellationToken).ConfigureAwait(false);
+                    if (filterResult.Error is { } layerFilterError)
                     {
-                        GlobalTime = timeValue,
-                        GlobalTimeRelation = timeRelationValue,
-                        Target = new LayerTimeTarget(renderLayer.Id, renderLayer.PublicLayerId),
-                        LayerTimeOptions = layerTimeOptions
-                    });
-                    if (!timeResolution.IsValid)
-                    {
-                        return StandardErrorHelpers.CreateBadRequest(context, timeResolution.Error ?? "Invalid time parameter.");
+                        return StandardErrorHelpers.CreateBadRequest(context, layerFilterError);
                     }
 
-                    var effectiveTime = timeResolution.EffectiveTime;
-                    var effectiveTimeRelation = timeResolution.EffectiveTimeRelation;
-
-                    if (!TryBuildLayerSqlFilter(
-                            filterExpressionService,
-                            resource,
-                            combinedDefinition,
-                            effectiveTime,
-                            effectiveTimeRelation,
-                            out var sqlFilter,
-                            out var filterError))
-                    {
-                        return StandardErrorHelpers.CreateBadRequest(context, filterError ?? "Invalid filter parameter.");
-                    }
+                    var callerResource = filterResult.CallerResource!;
+                    var sqlFilter = filterResult.SqlFilter;
 
                     var featureQuery = new FeatureQuery
                     {
@@ -252,8 +246,8 @@ internal static partial class MapServerEndpoints
                     };
 
                     var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-                    var displayField = ResolveDisplayField(resource, objectIdField);
-                    var hiddenFields = resource.HiddenSchemaFieldNames();
+                    var displayField = ResolveDisplayField(callerResource, objectIdField);
+                    var hiddenFields = callerResource.HiddenSchemaFieldNames();
 
                     var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, renderLayer.Source, cancellationToken);
 
@@ -327,6 +321,10 @@ internal static partial class MapServerEndpoints
             }
 
             return Results.Bytes(kmlBytes, KmlContentType);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (ArgumentException ex)
         {

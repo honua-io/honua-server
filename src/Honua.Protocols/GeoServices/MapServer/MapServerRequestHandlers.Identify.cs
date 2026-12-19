@@ -354,7 +354,7 @@ internal static partial class MapServerEndpoints
                 var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
                 var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
                     context, layer.Resource, cancellationToken).ConfigureAwait(false);
-                if (FindWithheldFieldError(filterExpressionService, callerResource, layerDef) is { } withheldFieldError)
+                if (FindWithheldFieldError(filterExpressionService, callerResource, combinedDefinition) is { } withheldFieldError)
                 {
                     return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
                 }
@@ -428,10 +428,12 @@ internal static partial class MapServerEndpoints
                         return StandardErrorHelpers.CreateBadRequest(context, joinError ?? "Invalid join source.");
                     }
 
-                    // A join keyed on a publisher-hidden field would turn row matching into a
-                    // value oracle for that field, so hidden keys are refused.
-                    if (layer.Resource.IsHiddenSchemaField(join.LeftKey) ||
-                        rightLayer!.Resource.IsHiddenSchemaField(join.RightKey))
+                    // A join keyed on a hidden or masked field would turn row matching into a
+                    // value oracle for that field, so withheld keys are refused.
+                    var rightCallerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+                        context, rightLayer!.Resource, cancellationToken).ConfigureAwait(false);
+                    if (callerResource.IsHiddenSchemaField(join.LeftKey) ||
+                        rightCallerResource.IsHiddenSchemaField(join.RightKey))
                     {
                         return StandardErrorHelpers.CreateBadRequest(context, "dynamicLayers join references an unavailable key field.");
                     }
@@ -444,7 +446,7 @@ internal static partial class MapServerEndpoints
                     joinLookup = await DynamicJoinLookup.BuildAsync(
                         await LayerFeatureReaders.ResolveAsync(context.RequestServices, rightLayer!.Source, cancellationToken),
                         rightLayer!.StorageLayerId,
-                        rightLayer.Resource.HiddenSchemaFieldNames(),
+                        rightCallerResource.HiddenSchemaFieldNames(),
                         join.RightKey,
                         ExtractJoinKeyValues(queryResult.Items, join.LeftKey),
                         maxIdentifyResults,

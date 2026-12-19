@@ -395,37 +395,27 @@ internal static partial class MapServerEndpoints
                     continue;
                 }
 
-                layerDefs.TryGetValue(layer.PublicLayerId, out var layerDef);
-                var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
-
-                var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
+                var filterResult = await ResolveCallerLayerFilterAsync(
+                    new CallerLayerFilterRequest
+                    {
+                        Context = context,
+                        FilterExpressionService = filterExpressionService,
+                        Resource = resource,
+                        LayerDefs = layerDefs,
+                        LayerId = renderLayer.Id,
+                        PublicLayerId = layer.PublicLayerId,
+                        DefinitionExpression = renderLayer.DefinitionExpression,
+                        TimeValue = timeValue,
+                        TimeRelationValue = timeRelationValue,
+                        LayerTimeOptions = layerTimeOptions
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (filterResult.Error is { } layerFilterError)
                 {
-                    GlobalTime = timeValue,
-                    GlobalTimeRelation = timeRelationValue,
-                    Target = new LayerTimeTarget(renderLayer.Id, renderLayer.Layer.PublicLayerId),
-                    LayerTimeOptions = layerTimeOptions
-                });
-                if (!timeResolution.IsValid)
-                {
-                    return CreateExportBadRequest(context, responseFormat,
-                        timeResolution.Error ?? "Invalid time parameter.");
+                    return CreateExportBadRequest(context, responseFormat, layerFilterError);
                 }
 
-                var effectiveTime = timeResolution.EffectiveTime;
-                var effectiveTimeRelation = timeResolution.EffectiveTimeRelation;
-
-                if (!TryBuildLayerSqlFilter(
-                        filterExpressionService,
-                        resource,
-                        combinedDefinition,
-                        effectiveTime,
-                        effectiveTimeRelation,
-                        out var sqlFilter,
-                        out var filterError))
-                {
-                    return CreateExportBadRequest(context, responseFormat,
-                        filterError ?? "Invalid filter parameter.");
-                }
+                var sqlFilter = filterResult.SqlFilter;
 
                 RasterStylePlan stylePlan;
                 if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
@@ -508,6 +498,10 @@ internal static partial class MapServerEndpoints
                 imageSrid.Value,
                 context,
                 cancellationToken);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (ArgumentException ex)
         {
@@ -873,6 +867,61 @@ internal static partial class MapServerEndpoints
         out Dictionary<int, string?> layerDefs,
         out string? error)
         => LayerDefsParser.TryParse(layerDefsValue, queryValidator, out layerDefs, out error);
+
+    private sealed class CallerLayerFilterRequest
+    {
+        public required HttpContext Context { get; init; }
+        public required IFilterExpressionService FilterExpressionService { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required Dictionary<int, string?> LayerDefs { get; init; }
+        public required int LayerId { get; init; }
+        public required int PublicLayerId { get; init; }
+        public string? DefinitionExpression { get; init; }
+        public string? TimeValue { get; init; }
+        public string? TimeRelationValue { get; init; }
+        public required IReadOnlyDictionary<int, LayerTimeOptions> LayerTimeOptions { get; init; }
+    }
+
+    private readonly record struct CallerLayerFilterResult(
+        MetadataV2Object? CallerResource,
+        SqlFragment? SqlFilter,
+        string? Error);
+
+    private static async Task<CallerLayerFilterResult> ResolveCallerLayerFilterAsync(
+        CallerLayerFilterRequest request,
+        CancellationToken cancellationToken)
+    {
+        request.LayerDefs.TryGetValue(request.PublicLayerId, out var layerDef);
+        var combinedDefinition = CombineDefinitionExpressions(request.DefinitionExpression, layerDef);
+        var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+            request.Context, request.Resource, cancellationToken).ConfigureAwait(false);
+        if (FindWithheldFieldError(request.FilterExpressionService, callerResource, combinedDefinition) is { } withheldError)
+        {
+            return new CallerLayerFilterResult(null, null, withheldError);
+        }
+
+        var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
+        {
+            GlobalTime = request.TimeValue,
+            GlobalTimeRelation = request.TimeRelationValue,
+            Target = new LayerTimeTarget(request.LayerId, request.PublicLayerId),
+            LayerTimeOptions = request.LayerTimeOptions
+        });
+        if (!timeResolution.IsValid)
+        {
+            return new CallerLayerFilterResult(null, null, timeResolution.Error ?? "Invalid time parameter.");
+        }
+
+        if (!TryBuildLayerSqlFilter(
+                request.FilterExpressionService, request.Resource, combinedDefinition,
+                timeResolution.EffectiveTime, timeResolution.EffectiveTimeRelation,
+                out var sqlFilter, out var filterError))
+        {
+            return new CallerLayerFilterResult(null, null, filterError ?? "Invalid filter parameter.");
+        }
+
+        return new CallerLayerFilterResult(callerResource, sqlFilter, null);
+    }
 
     private static bool TryParseLayerTimeOptions(
         string? layerTimeOptionsValue,
