@@ -281,14 +281,13 @@ public sealed class OgcMapsErrorHandlingTests(WebAppFixture fixture) : IClassFix
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{NonExistentLayerId}/map?f=png");
 
-        if (response.StatusCode != HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().NotContain("Exception");
-            content.Should().NotContain("StackTrace");
-            content.Should().NotContain("ConnectionString");
-            content.Should().NotContain("NpgsqlConnection");
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var content = await response.Content.ReadAsStringAsync();
+        content.Should().NotBeNullOrWhiteSpace();
+        content.Should().NotContain("Exception");
+        content.Should().NotContain("StackTrace");
+        content.Should().NotContain("ConnectionString");
+        content.Should().NotContain("NpgsqlConnection");
     }
 
     [IntegrationTest]
@@ -297,11 +296,15 @@ public sealed class OgcMapsErrorHandlingTests(WebAppFixture fixture) : IClassFix
     public async Task GetDatasetMap_ErrorResponse_DoesNotExposeInternalDetails()
     {
         var response = await _fixture.Client.GetAsync(
-            "/ogc/maps/map?f=png");
+            "/ogc/maps/map?bbox=-180,-90,180,90&bbox-crs=EPSG:notvalid&f=png");
 
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var content = await response.Content.ReadAsStringAsync();
+        content.Should().NotBeNullOrWhiteSpace();
+        content.Should().NotContain("Exception");
         content.Should().NotContain("StackTrace");
         content.Should().NotContain("ConnectionString");
+        content.Should().NotContain("NpgsqlConnection");
     }
 
     #endregion
