@@ -266,13 +266,14 @@ internal static class GeoPackageExportWriter
             {
                 var isEmptyGeometry = false;
                 if (feature.Geometry is { Length: > 0 } geometryWkb &&
-                    TryDetectGeometryDimensions(wkbReader, geometryWkb, out var hasZ, out var hasM, out isEmptyGeometry))
+                    TryDetectGeometryDimensions(wkbReader, geometryWkb) is { } dimensions)
                 {
                     anyGeometry = true;
-                    anyGeometryHasZ |= hasZ;
-                    anyGeometryHasM |= hasM;
-                    anyGeometryWithoutZ |= !hasZ;
-                    anyGeometryWithoutM |= !hasM;
+                    anyGeometryHasZ |= dimensions.HasZ;
+                    anyGeometryHasM |= dimensions.HasM;
+                    anyGeometryWithoutZ |= !dimensions.HasZ;
+                    anyGeometryWithoutM |= !dimensions.HasM;
+                    isEmptyGeometry = dimensions.IsEmpty;
                 }
 
                 // Geometry as GeoPackage binary
@@ -488,14 +489,15 @@ internal static class GeoPackageExportWriter
         }
     }
 
-    private static bool TryDetectGeometryDimensions(WkbReader reader, byte[] wkb, out bool hasZ, out bool hasM, out bool isEmpty)
+    private readonly record struct GeometryDimensions(bool HasZ, bool HasM, bool IsEmpty);
+
+    private static GeometryDimensions? TryDetectGeometryDimensions(WkbReader reader, byte[] wkb)
     {
         try
         {
             var geometry = reader.Read(wkb);
-            (hasZ, hasM) = InfrastructureGeometryService.DetectZMFromGeometry(geometry);
-            isEmpty = geometry.IsEmpty;
-            return true;
+            var (hasZ, hasM) = InfrastructureGeometryService.DetectZMFromGeometry(geometry);
+            return new GeometryDimensions(hasZ, hasM, geometry.IsEmpty);
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {
@@ -504,10 +506,7 @@ internal static class GeoPackageExportWriter
             // not the feature's own geometry write (ToGpkgBinary always writes the raw WKB
             // unconditionally). No ILogger is threaded through this static writer, and logging
             // per-feature here would be noisy for what is, at worst, an imprecise dimension flag.
-            hasZ = false;
-            hasM = false;
-            isEmpty = false;
-            return false;
+            return null;
         }
     }
 

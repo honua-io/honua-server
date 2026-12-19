@@ -26,9 +26,7 @@ namespace Honua.Core.Features.FileImport.Services;
 internal static partial class CsvFormatReader
 {
     internal const int MaxRecordSizeBytes = 10 * 1024 * 1024;
-    private const int DelimiterProbeRecordCount = 5;
     private const int WorldGeodeticSrid = 4326;
-    private static readonly char[] _candidateDelimiters = [',', '\t', ';', '|'];
     private static readonly FrozenSet<string> _wktColumnNames = new[]
         {
             "wkt",
@@ -94,24 +92,26 @@ internal static partial class CsvFormatReader
             leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, MaxRecordSizeBytes);
 
-        List<string> sampleLines;
+        char delimiter;
+        List<string> sampleRecords;
         try
         {
-            sampleLines = await ReadSamplePhysicalLinesAsync(lineReader, cancellationToken).ConfigureAwait(false);
+            var sampleReader = await CsvRecordSampler.ReadSampleLinesAsync(lineReader, cancellationToken).ConfigureAwait(false);
+            if (sampleReader.PrefetchedCount < 2)
+            {
+                return null;
+            }
+
+            delimiter = CsvRecordSampler.TakeDeclaredDelimiter(sampleReader)
+                ?? await CsvRecordSampler.DetectDelimiterAsync(sampleReader, cancellationToken).ConfigureAwait(false);
+            sampleRecords = await CsvRecordSampler.ReadBufferedRecordsAsync(sampleReader, delimiter, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
         {
             return null;
         }
 
-        if (sampleLines.Count < 2)
-        {
-            return null;
-        }
-
-        var delimiter = TakeDeclaredDelimiter(sampleLines) ?? DetectDelimiter(sampleLines);
-        var bufferedReader = new BufferedTextLineReader(lineReader, sampleLines);
-        var sampleRecords = await ReadBufferedRecordsAsync(bufferedReader, delimiter, cancellationToken).ConfigureAwait(false);
         if (sampleRecords.Count < 2)
         {
             return null;
@@ -164,10 +164,9 @@ internal static partial class CsvFormatReader
         var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), WorldGeodeticSrid);
         var wktReader = new WKTReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
-        var sampleLines = await ReadSamplePhysicalLinesAsync(lineReader, cancellationToken);
-        var declaredDelimiter = TakeDeclaredDelimiter(sampleLines);
-        var delimiter = delimiterOverride ?? declaredDelimiter ?? DetectDelimiter(sampleLines);
-        var bufferedReader = new BufferedTextLineReader(lineReader, sampleLines);
+        var sampleReader = await CsvRecordSampler.ReadSampleLinesAsync(lineReader, cancellationToken);
+        var declaredDelimiter = CsvRecordSampler.TakeDeclaredDelimiter(sampleReader);
+        var delimiter = delimiterOverride ?? declaredDelimiter ?? await CsvRecordSampler.DetectDelimiterAsync(sampleReader, cancellationToken);
         var dataRowNumber = 0;
         var geocodedRows = 0;
 
@@ -253,7 +252,7 @@ internal static partial class CsvFormatReader
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var record = await ReadCsvRecordAsync(bufferedReader, delimiter, cancellationToken);
+            var record = await CsvRecordSampler.ReadCsvRecordAsync(sampleReader, delimiter, cancellationToken);
             if (record == null)
             {
                 break;
@@ -614,153 +613,7 @@ internal static partial class CsvFormatReader
         return headers;
     }
 
-    private static async Task<List<string>> ReadSamplePhysicalLinesAsync(
-        BoundedTextLineReader lineReader,
-        CancellationToken cancellationToken)
-    {
-        var maxRecordSizeBytes = lineReader.MaxRecordBytes > 0 ? lineReader.MaxRecordBytes : MaxRecordSizeBytes;
-        var sampleLines = new List<string>(DelimiterProbeRecordCount + 1);
-        var targetCount = DelimiterProbeRecordCount;
-
-        while (sampleLines.Count < targetCount)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (line, exceededLimit) = await lineReader.ReadLineAsync(maxRecordSizeBytes, cancellationToken)
-                .ConfigureAwait(false);
-            if (exceededLimit)
-            {
-                throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-            }
-
-            if (line == null)
-            {
-                break;
-            }
-
-            if (sampleLines.Count == 0 && string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            if (sampleLines.Count == 0 && IsDeclaredDelimiterLine(line))
-            {
-                targetCount++;
-            }
-
-            sampleLines.Add(line);
-        }
-
-        return sampleLines;
-    }
-
-    private static async Task<List<string>> ReadBufferedRecordsAsync(
-        BufferedTextLineReader reader,
-        char delimiter,
-        CancellationToken cancellationToken)
-    {
-        var records = new List<string>(DelimiterProbeRecordCount);
-        while (records.Count < DelimiterProbeRecordCount)
-        {
-            var record = await ReadCsvRecordAsync(reader, delimiter, cancellationToken).ConfigureAwait(false);
-            if (record == null)
-            {
-                break;
-            }
-
-            if (!string.IsNullOrEmpty(record))
-            {
-                records.Add(record);
-            }
-        }
-
-        return records;
-    }
-
-    private static bool IsDeclaredDelimiterLine(string line)
-        => line.TrimStart('\uFEFF').TrimEnd('\r', '\n') is { Length: 5 } first
-            && first.StartsWith("sep=", StringComparison.OrdinalIgnoreCase);
-
-    // Excel writes "sep=;" as the first line when the list separator is not a comma; it is not a header.
-    private static char? TakeDeclaredDelimiter(List<string> sampleRecords)
-    {
-        if (sampleRecords.Count == 0 || !IsDeclaredDelimiterLine(sampleRecords[0]))
-        {
-            return null;
-        }
-
-        var first = sampleRecords[0].TrimStart('\uFEFF').TrimEnd('\r', '\n');
-        sampleRecords.RemoveAt(0);
-        return first[4];
-    }
-
-    private sealed class BufferedTextLineReader(BoundedTextLineReader inner, IReadOnlyList<string> prefetched)
-    {
-        private int _index;
-
-        public long MaxRecordBytes => inner.MaxRecordBytes;
-
-        public Task<(string? Line, bool ExceededLimit)> ReadLineAsync(long maxBytes, CancellationToken cancellationToken)
-        {
-            if (_index < prefetched.Count)
-            {
-                var next = prefetched[_index++];
-                return Encoding.UTF8.GetByteCount(next) > maxBytes
-                    ? Task.FromResult<(string?, bool)>((null, true))
-                    : Task.FromResult<(string?, bool)>((next, false));
-            }
-
-            return inner.ReadLineAsync(maxBytes, cancellationToken);
-        }
-    }
-
-    private static char DetectDelimiter(List<string> sampleRecords)
-    {
-        if (sampleRecords.Count == 0)
-        {
-            return ',';
-        }
-
-        var bestDelimiter = ',';
-        var bestScore = int.MinValue;
-        var header = sampleRecords[0];
-
-        foreach (var candidate in _candidateDelimiters)
-        {
-            var fieldCounts = new int[sampleRecords.Count];
-            for (var i = 0; i < sampleRecords.Count; i++)
-            {
-                fieldCounts[i] = ParseCsvRecord(sampleRecords[i], candidate).Count;
-            }
-
-            var headerFieldCount = fieldCounts[0];
-            var matchingRows = 0;
-            for (var i = 0; i < fieldCounts.Length; i++)
-            {
-                if (fieldCounts[i] == headerFieldCount)
-                {
-                    matchingRows++;
-                }
-            }
-
-            var delimiterOccurrences = CountOccurrences(header, candidate);
-            var score = (headerFieldCount > 1 ? 1_000_000 : 0)
-                + (matchingRows * 10_000)
-                + (headerFieldCount * 100)
-                + delimiterOccurrences;
-
-            if (score > bestScore)
-            {
-                bestDelimiter = candidate;
-                bestScore = score;
-            }
-        }
-
-        return bestDelimiter;
-    }
-
-    private static int CountOccurrences(string value, char candidate) => value.Count(ch => ch == candidate);
-
-    private static List<string> ParseCsvRecord(string record, char delimiter, HashSet<int>? quotedFields = null)
+    internal static List<string> ParseCsvRecord(string record, char delimiter, HashSet<int>? quotedFields = null)
     {
         var fields = new List<string>();
         var current = new StringBuilder(record.Length);
@@ -818,132 +671,6 @@ internal static partial class CsvFormatReader
 
         fields.Add(current.ToString());
         return fields;
-    }
-
-    private static async Task<string?> ReadCsvRecordAsync(
-        BufferedTextLineReader lineReader,
-        char delimiter,
-        CancellationToken cancellationToken)
-    {
-        var maxRecordSizeBytes = lineReader.MaxRecordBytes > 0 ? lineReader.MaxRecordBytes : MaxRecordSizeBytes;
-        var (line, exceededLimit) = await lineReader.ReadLineAsync(maxRecordSizeBytes, cancellationToken)
-            .ConfigureAwait(false);
-        if (exceededLimit)
-        {
-            throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-        }
-
-        if (line == null)
-        {
-            return null;
-        }
-
-        // Quote state advances once per physical line. Rescanning the accumulated
-        // record made one multi-line field quadratic in its length.
-        var cursor = CsvQuoteCursor.Start.Advance(line, delimiter);
-        if (!cursor.InQuotes)
-        {
-            return line;
-        }
-
-        var builder = new StringBuilder(line);
-        long currentSize = Encoding.UTF8.GetByteCount(line);
-
-        while (cursor.InQuotes)
-        {
-            var remainingBytes = maxRecordSizeBytes - currentSize - 1;
-            var (nextLine, nextExceededLimit) = await lineReader.ReadLineAsync(remainingBytes, cancellationToken)
-                .ConfigureAwait(false);
-            if (nextExceededLimit)
-            {
-                throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-            }
-
-            if (nextLine == null)
-            {
-                // EOF reached with an open quote — the CSV is malformed and any
-                // downstream parse would yield a silently truncated record.
-                throw new InvalidDataException(
-                    "CSV file ended while still inside a quoted field. "
-                    + "The last record contains an unbalanced double-quote.");
-            }
-
-            builder.Append('\n');
-            builder.Append(nextLine);
-            currentSize += Encoding.UTF8.GetByteCount(nextLine) + 1;
-            cursor = cursor.Advance(nextLine, delimiter);
-        }
-
-        return builder.ToString();
-    }
-
-    private static InvalidOperationException CreateRecordSizeLimitException(long maxRecordSizeBytes)
-        => new(
-            $"CSV record exceeds maximum size limit of {maxRecordSizeBytes:N0} bytes. "
-            + "This may indicate malformed CSV with unbalanced quotes or an exceptionally large record.");
-
-    private readonly struct CsvQuoteCursor
-    {
-        public bool InQuotes { get; private init; }
-
-        public bool AtFieldStart { get; private init; }
-
-        public static CsvQuoteCursor Start => new() { AtFieldStart = true };
-
-        public CsvQuoteCursor Advance(ReadOnlySpan<char> text, char? delimiter)
-        {
-            var inQuotes = InQuotes;
-            var atFieldStart = AtFieldStart;
-            for (var i = 0; i < text.Length; i++)
-            {
-                var ch = text[i];
-                if (inQuotes)
-                {
-                    if (ch == '"')
-                    {
-                        var hasEscapedQuote = i + 1 < text.Length && text[i + 1] == '"';
-                        if (hasEscapedQuote)
-                        {
-                            i++;
-                        }
-                        else
-                        {
-                            inQuotes = false;
-                        }
-                    }
-
-                    atFieldStart = false;
-                    continue;
-                }
-
-                if (IsFieldDelimiter(ch, delimiter))
-                {
-                    atFieldStart = true;
-                    continue;
-                }
-
-                if (ch == '"' && atFieldStart)
-                {
-                    inQuotes = true;
-                    atFieldStart = false;
-                    continue;
-                }
-
-                atFieldStart = false;
-            }
-
-            return new CsvQuoteCursor { InQuotes = inQuotes, AtFieldStart = atFieldStart };
-        }
-    }
-
-    private static bool IsFieldDelimiter(char ch, char? delimiter)
-    {
-        if (delimiter.HasValue)
-        {
-            return ch == delimiter.Value;
-        }
-
-        return ch is ',' or '\t' or ';' or '|';
     }
 
     private static string NormalizeColumnName(string value)

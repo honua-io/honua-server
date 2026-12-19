@@ -54,6 +54,29 @@ public sealed class RoundTripFidelityRegressionTests
     }
 
     [Fact]
+    public async Task CsvFormatReader_MultilineQuotedFieldWithSemicolons_DetectsCommaDelimiter()
+    {
+        var csv = "name,note;unit,WKT\nfirst,\"hello\nx;y\na;b\nc;d\nend\",POINT (1 2)\n";
+        var rows = await ReadCsvAsync(Encoding.UTF8.GetBytes(csv));
+
+        Assert.Single(rows);
+        Assert.Equal("first", rows[0].Attributes["name"]);
+        Assert.Equal("hello\nx;y\na;b\nc;d\nend", rows[0].Attributes["note;unit"]);
+        Assert.Equal(new Point(1, 2), rows[0].Geometry);
+    }
+
+    [Fact]
+    public async Task CsvFormatReader_TryDetectGeometrySrid_TruncatedQuotedField_ReturnsNull()
+    {
+        var csv = "name,note,WKT\nfirst,\"hello\nworld\nstill open";
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+
+        var srid = await CsvFormatReader.TryDetectGeometrySridAsync(stream, CancellationToken.None);
+
+        Assert.Null(srid);
+    }
+
+    [Fact]
     public async Task CsvExportWriter_FieldNamedWkt_ReservesUniqueGeometryHeaderForRoundTrip()
     {
         var point = new WKTReader().Read("POINT (10 20)");

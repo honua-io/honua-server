@@ -125,7 +125,9 @@ internal static class GpxFormatReader
             switch (reader.NodeType)
             {
                 case XmlNodeType.Element:
-                    CommitPendingAttribute(attributes, ref pendingName, ref pendingText);
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
                     if (reader.IsEmptyElement)
                     {
                         // A self-closing leaf (e.g. <name/>). The <extensions> wrapper carries no
@@ -156,24 +158,23 @@ internal static class GpxFormatReader
                     break;
 
                 case XmlNodeType.EndElement:
-                    CommitPendingAttribute(attributes, ref pendingName, ref pendingText);
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
                     break;
             }
         }
     }
 
-    private static void CommitPendingAttribute(
+    private static void AddPendingAttribute(
         AttributesTable attributes,
-        ref string? pendingName,
-        ref StringBuilder? pendingText)
+        string? pendingName,
+        StringBuilder? pendingText)
     {
         if (pendingName != null && pendingText != null && !attributes.Exists(pendingName))
         {
             attributes.Add(pendingName, pendingText.ToString());
         }
-
-        pendingName = null;
-        pendingText = null;
     }
 
     private static (double Longitude, double Latitude)? ReadLatLon(XmlReader reader)
@@ -223,7 +224,9 @@ internal static class GpxFormatReader
             switch (subtree.NodeType)
             {
                 case XmlNodeType.Element:
-                    CommitPendingAttribute(attributes, ref pendingName, ref pendingText);
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
                     if (isTrack && subtree.Depth == 1 && subtree.NamespaceURI == gpxNamespace && subtree.LocalName == "trkseg")
                     {
                         AddSegment();
@@ -262,7 +265,9 @@ internal static class GpxFormatReader
                         AddSegment();
                     }
 
-                    CommitPendingAttribute(attributes, ref pendingName, ref pendingText);
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
                     break;
             }
         }
