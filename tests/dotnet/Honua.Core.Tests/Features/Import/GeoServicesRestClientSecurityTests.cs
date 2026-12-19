@@ -124,8 +124,8 @@ public sealed class GeoServicesRestClientSecurityTests
     {
         using var handler = new DelegateHandler((request, _) =>
         {
-            var body = request.RequestUri!.ToString().EndsWith("/arcgis/tokens/generateToken", StringComparison.Ordinal)
-                ? """{"token":"minted-arcgis-token","expires":99999999999999999}"""
+            var body = request.RequestUri!.ToString().EndsWith("/gis/tokens/generateToken", StringComparison.Ordinal)
+                ? """{"token":"minted-token","expires":99999999999999999}"""
                 : """{"serviceDescription":"Secured Service","layers":[]}""";
             return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
             {
@@ -142,7 +142,7 @@ public sealed class GeoServicesRestClientSecurityTests
         };
 
         var result = await client.DiscoverServiceAsync(
-            "https://example.com/arcgis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
+            "https://example.com/gis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
 
         result.ServiceName.Should().Be("Secured Service");
     }

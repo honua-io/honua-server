@@ -695,7 +695,7 @@ internal sealed class GeoArrowQueryFormatter
             DateOnly dateOnly => new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
             JsonElement element when element.ValueKind == JsonValueKind.String => TryConvertDateTimeOffset(element.GetString()),
             JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var milliseconds) =>
-                FromUnixTimeMillisecondsOrNull(milliseconds),
+                ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
             string stringValue when DateTimeOffset.TryParse(
                 stringValue,
                 CultureInfo.InvariantCulture,
@@ -706,22 +706,11 @@ internal sealed class GeoArrowQueryFormatter
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AllowWhiteSpaces,
                 out var parsedDateTime) => new DateTimeOffset(parsedDateTime, TimeSpan.Zero),
-            long milliseconds => FromUnixTimeMillisecondsOrNull(milliseconds),
-            double milliseconds => FromUnixTimeMillisecondsOrNull(milliseconds),
+            long milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
+            double milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
             _ => null
         };
     }
-
-    private static DateTimeOffset? FromUnixTimeMillisecondsOrNull(long milliseconds)
-        => milliseconds is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
-            ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)
-            : null;
-
-    private static DateTimeOffset? FromUnixTimeMillisecondsOrNull(double milliseconds)
-        => double.IsFinite(milliseconds)
-            && milliseconds is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
-            ? FromUnixTimeMillisecondsOrNull(Convert.ToInt64(milliseconds, CultureInfo.InvariantCulture))
-            : null;
 
     private static TimeOnly? TryConvertTimeOnly(object? value)
     {
