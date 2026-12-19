@@ -6,43 +6,23 @@ using System.Text;
 
 namespace Honua.Core.Queries.Filters;
 
-/// <summary>
-/// Supported source parameter token syntaxes when rebasing SQL placeholders.
-/// </summary>
 internal enum SqlParameterSyntax
 {
-    /// <summary>Positional <c>$N</c> placeholder syntax.</summary>
     Positional,
-
-    /// <summary>Named <c>@pN</c> placeholder syntax.</summary>
     Named,
 }
 
-/// <summary>
-/// Dialect configuration for scanning and rewriting SQL parameter tokens outside quoted literals and identifiers.
-/// </summary>
 internal readonly record struct SqlParameterDialect(
     char IdentifierQuote,
     SqlParameterSyntax Syntax,
     string OutputPrefix);
 
-/// <summary>
-/// Result of rebasing SQL parameter tokens to a contiguous index range.
-/// </summary>
 internal readonly record struct SqlParameterRebaseResult(string Sql, int NextParamIndex);
 
-/// <summary>
-/// Densely rebases SQL parameter placeholders while leaving tokens inside single-quoted literals
-/// and dialect-quoted identifiers untouched.
-/// </summary>
 internal static class SqlParameterTokenRebaser
 {
     private readonly record struct ParameterToken(int Number, int EndIndex);
 
-    /// <summary>
-    /// Collects unique parameter indices matching <paramref name="dialect"/> outside quoted tokens
-    /// and rewrites them densely starting at <paramref name="startIndex"/>.
-    /// </summary>
     internal static SqlParameterRebaseResult Rebase(string sql, int startIndex, SqlParameterDialect dialect)
     {
         var sortedIndices = CollectIndices(sql, dialect);
