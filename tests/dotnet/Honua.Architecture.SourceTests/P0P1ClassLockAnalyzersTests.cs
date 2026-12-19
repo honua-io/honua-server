@@ -195,7 +195,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0002_UnsafeCommandTextInterpolationAnalyzer_FlagsUnsafeHolesAndAllowsSafeOnes()
     {
-        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest(Hn0002SampleSource, new UnsafeCommandTextInterpolationAnalyzer()));
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(5, hn0002.Length);
@@ -209,7 +209,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0003_InitOnlyCollectionDefaultAnalyzer_FlagsUnsafeAutoInitCollectionsAndAllowsSafeOnes()
     {
-        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest(Hn0003SampleSource, new InitOnlyCollectionDefaultAnalyzer()));
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0003SampleSource, Analyzer = new InitOnlyCollectionDefaultAnalyzer() });
         var hn0003 = diagnostics.Where(d => d.Id == InitOnlyCollectionDefaultAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(5, hn0003.Length);
@@ -225,7 +225,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0004_PostCommitLiveTokenReuseAnalyzer_FlagsSequentialReuseAndIgnoresBranches()
     {
-        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest(Hn0004SampleSource, new PostCommitLiveTokenReuseAnalyzer()));
+        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0004SampleSource, Analyzer = new PostCommitLiveTokenReuseAnalyzer() });
         var hn0004 = diagnostics.Where(d => d.Id == PostCommitLiveTokenReuseAnalyzer.DiagnosticId).ToArray();
 
         Assert.Equal(2, hn0004.Length);
@@ -238,35 +238,29 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0005_ReflectionJsonSerializerAnalyzer_ErrorsOnReflectionGenericOverloadsAndAllowsTypeInfo()
     {
-        var prodDiagnostics = await RunAnalyzerAsync(
-            new AnalyzerRunRequest(Hn0005SampleSource, new ReflectionJsonSerializerAnalyzer(), AssemblyName: "Honua.Server"));
+        var prodDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0005SampleSource, Analyzer = new ReflectionJsonSerializerAnalyzer(), AssemblyName = "Honua.Server" });
         var hn0005 = prodDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId).ToArray();
         Assert.Equal(2, hn0005.Length);
         Assert.All(hn0005, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
 
         // Excluded test/CLI assemblies and /tests/ file paths must not fire.
-        var testAsmDiagnostics = await RunAnalyzerAsync(
-            new AnalyzerRunRequest(Hn0005SampleSource, new ReflectionJsonSerializerAnalyzer(), AssemblyName: "Honua.Server.Tests"));
+        var testAsmDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0005SampleSource, Analyzer = new ReflectionJsonSerializerAnalyzer(), AssemblyName = "Honua.Server.Tests" });
         Assert.Empty(testAsmDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId));
 
-        var cliAsmDiagnostics = await RunAnalyzerAsync(
-            new AnalyzerRunRequest(Hn0005SampleSource, new ReflectionJsonSerializerAnalyzer(), AssemblyName: "honua-gp"));
+        var cliAsmDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0005SampleSource, Analyzer = new ReflectionJsonSerializerAnalyzer(), AssemblyName = "honua-gp" });
         Assert.Empty(cliAsmDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId));
 
-        var testPathDiagnostics = await RunAnalyzerAsync(
-            new AnalyzerRunRequest(
-                Hn0005SampleSource,
-                new ReflectionJsonSerializerAnalyzer(),
-                AssemblyName: "Honua.CustomHelper",
-                FilePath: "/repo/tests/dotnet/Sample.cs"));
+        var testPathDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0005SampleSource, Analyzer = new ReflectionJsonSerializerAnalyzer(), AssemblyName = "Honua.CustomHelper", FilePath = "/repo/tests/dotnet/Sample.cs" });
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId));
     }
 
-    private sealed record AnalyzerRunRequest(
-        string Source,
-        DiagnosticAnalyzer Analyzer,
-        string AssemblyName = "Honua.AnalyzerUnitTest",
-        string FilePath = "/repo/src/Sample.cs");
+    private sealed record AnalyzerRunRequest
+    {
+        public required string Source { get; init; }
+        public required DiagnosticAnalyzer Analyzer { get; init; }
+        public string AssemblyName { get; init; } = "Honua.AnalyzerUnitTest";
+        public string FilePath { get; init; } = "/repo/src/Sample.cs";
+    }
 
     private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(AnalyzerRunRequest request)
     {
