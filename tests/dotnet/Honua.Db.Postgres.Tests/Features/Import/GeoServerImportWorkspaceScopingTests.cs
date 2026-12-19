@@ -177,14 +177,13 @@ public sealed class GeoServerImportWorkspaceScopingTests
             RequestTimeoutSeconds = 5
         };
 
-        await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher, catalogWriter, logger)
             .ImportConfigurationAsync(request);
 
+        result.Success.Should().BeTrue();
+        catalogWriter.Requests.Select(r => r.ServiceName).Should().Contain("ops");
         // The filter excludes 'team-b' before the apply loop runs, so the guard does
-        // not fire on the happy path. The log channel must still exist (verified by
-        // the LoggerMessage source generator at build time) and the apply outcome
-        // must not contain any 'applied' write for 'team-b' — which is the
-        // operationally meaningful evidence of the defense-in-depth scoping.
+        // not fire on the happy path. Verify 'ops' was applied while 'team-b' was never written.
         catalogWriter.Requests.Should().NotContain(r =>
             r.ServiceName.Contains("team-b", StringComparison.OrdinalIgnoreCase));
     }

@@ -247,8 +247,10 @@ public class OgcMapsBasicTests : IAsyncLifetime
     {
         var response = await _fixture.Client.GetAsync(
             "/ogc/maps/map?bbox=-122.6,37.4,-122.4,37.6&bbox-crs=http://www.opengis.net/def/crs/OGC/1.3/CRS84&f=png");
-        ((int)response.StatusCode).Should().NotBe((int)HttpStatusCode.InternalServerError);
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadAsByteArrayAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "valid explicit bbox must render a PNG map");
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        body.Should().NotBeEmpty();
     }
 
     [IntegrationTest]

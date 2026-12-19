@@ -16,7 +16,9 @@ internal sealed class RestErrorEnvelopeMiddleware(RequestDelegate next)
 
         // Only re-shape GeoServices REST surfaces; leave OGC/STAC/OData/admin and
         // non-/rest routes to their own contracts.
-        if (!ProtocolRequestClassifier.IsGeoServices(context.Request.Path))
+        if (!ProtocolRequestClassifier.IsGeoServices(context.Request.Path)
+            || ProtocolRequestClassifier.IsWmsAlias(context.Request.Path)
+            || ProtocolRequestClassifier.IsWmtsAlias(context.Request.Path))
         {
             return;
         }

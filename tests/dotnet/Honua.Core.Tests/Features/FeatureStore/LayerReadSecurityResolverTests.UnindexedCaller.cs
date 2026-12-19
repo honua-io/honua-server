@@ -48,6 +48,8 @@ public sealed partial class LayerReadSecurityResolverTests
         var read = await resolver.ApplyAsync(LayerId, new FeatureQuery(), CancellationToken.None);
 
         read.EnforcedSqlFilter.Should().NotBeNull();
+        read.EnforcedSqlFilter!.Sql.Should().Be("region = @p0");
+        read.EnforcedSqlFilter.Parameters.Should().Equal("north");
     }
 
     [Fact]
