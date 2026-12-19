@@ -111,7 +111,34 @@ internal sealed class PostgresGeometryOperationService(
             throw new ArgumentException("Buffer distance places the geometry outside the projection domain.", nameof(distance), ex);
         }
 
-        return result as byte[] ?? throw new InvalidOperationException("PostGIS buffer returned null.");
+        var wkbResult = result as byte[] ?? throw new InvalidOperationException("PostGIS buffer returned null.");
+        // PostGIS 3.6 rejects out-of-domain spheroid buffer distances with XX000, whereas
+        // PostGIS 3.4 silently returns NaN coordinates for excessive distances (for example 1e308).
+        if (HasNonFiniteCoordinate(wkbResult))
+        {
+            throw new ArgumentException("Buffer distance places the geometry outside the projection domain.", nameof(distance));
+        }
+
+        return wkbResult;
+    }
+
+    private static bool HasNonFiniteCoordinate(byte[] wkb)
+    {
+        if (wkb.Length == 0)
+        {
+            return false;
+        }
+
+        var geometry = new WKBReader().Read(wkb);
+        foreach (var coordinate in geometry.Coordinates)
+        {
+            if (!double.IsFinite(coordinate.X) || !double.IsFinite(coordinate.Y))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static (string CommandText, double Distance) ResolvePlanarBufferCommand(CrsMetrics crsMetrics, double distance)
