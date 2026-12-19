@@ -35,6 +35,14 @@ public static partial class OgcMapsEndpoints
         var group = app.MapGroup("/ogc/maps")
             .WithTags("OGC API - Maps");
 
+        MapMetadataEndpoints(group);
+        MapCollectionEndpoints(group);
+        MapCollectionMapEndpoints(group);
+        MapDatasetMapEndpoint(group);
+    }
+
+    private static void MapMetadataEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet(string.Empty, GetLandingPage)
             .WithDisplayName("Maps API Landing Page")
             .WithName("GetMapsLandingPage")
@@ -65,7 +73,10 @@ public static partial class OgcMapsEndpoints
             .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
             .Produces(StatusCodes.Status404NotFound)
             .CacheOutput("OgcMapsOpenApi");
+    }
 
+    private static void MapCollectionEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet("/collections", GetCollections)
             .WithDisplayName("Get Maps Collections")
             .WithName("GetMapsCollections")
@@ -86,6 +97,26 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
 
+        // Map TileSets - integration with OGC API - Tiles
+        group.MapGet("/collections/{collectionId}/map/tiles", GetCollectionMapTileSets)
+            .WithDisplayName("Get Collection Map TileSets")
+            .WithName("GetCollectionMapTileSets")
+            .WithSummary("Get available map tile sets for a collection")
+            .WithDescription("Returns the tile set metadata for maps generated from the specified collection")
+            .Produces<TileSetsList>()
+            .Produces(404);
+
+        group.MapGet("/collections/{collectionId}/map/tiles/{tileMatrixSetId}", GetCollectionMapTileSet)
+            .WithDisplayName("Get Collection Map TileSet")
+            .WithName("GetCollectionMapTileSet")
+            .WithSummary("Get map tile set metadata for a collection and tile matrix set")
+            .WithDescription("Returns the tile set metadata for maps generated from the specified collection and tile matrix set")
+            .Produces<TileSet>()
+            .Produces(404);
+    }
+
+    private static void MapCollectionMapEndpoints(RouteGroupBuilder group)
+    {
         // Collection maps - single collection rendering
         group.MapGet("/collections/{collectionId}/map", GetCollectionMap)
             .WithDisplayName("Get Collection Map")
@@ -115,24 +146,10 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(404)
             .Produces(501);
+    }
 
-        // Map TileSets - integration with OGC API - Tiles
-        group.MapGet("/collections/{collectionId}/map/tiles", GetCollectionMapTileSets)
-            .WithDisplayName("Get Collection Map TileSets")
-            .WithName("GetCollectionMapTileSets")
-            .WithSummary("Get available map tile sets for a collection")
-            .WithDescription("Returns the tile set metadata for maps generated from the specified collection")
-            .Produces<TileSetsList>()
-            .Produces(404);
-
-        group.MapGet("/collections/{collectionId}/map/tiles/{tileMatrixSetId}", GetCollectionMapTileSet)
-            .WithDisplayName("Get Collection Map TileSet")
-            .WithName("GetCollectionMapTileSet")
-            .WithSummary("Get map tile set metadata for a collection and tile matrix set")
-            .WithDescription("Returns the tile set metadata for maps generated from the specified collection and tile matrix set")
-            .Produces<TileSet>()
-            .Produces(404);
-
+    private static void MapDatasetMapEndpoint(RouteGroupBuilder group)
+    {
         // Dataset-wide maps - multiple collections
         group.MapGet("/map", GetDatasetMap)
             .WithDisplayName("Get Dataset Map")
@@ -147,7 +164,6 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status402PaymentRequired)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
-
     }
 
     private static async Task<IResult> GetLandingPage(HttpContext context, string? f)
