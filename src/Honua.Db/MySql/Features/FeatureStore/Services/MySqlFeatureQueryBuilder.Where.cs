@@ -36,8 +36,9 @@ internal sealed partial class MySqlFeatureQueryBuilder
         {
             EnsureMySqlDialect(enforcedFilter, nameof(FeatureQuery.EnforcedSqlFilter));
             // Enforced row-visibility predicate — applied first, cannot be overridden by callers.
-            var renumbered = ConvertNamedParameters(enforcedFilter.Sql, ref paramIndex);
-            sb.Append(CultureInfo.InvariantCulture, $" AND ({renumbered})");
+            var rebased = SqlParameterTokenRebaser.Rebase(enforcedFilter.Sql, paramIndex, NamedParameterDialect);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
             foreach (var p in enforcedFilter.Parameters)
             {
                 parameters.Add(p ?? DBNull.Value);
@@ -49,8 +50,9 @@ internal sealed partial class MySqlFeatureQueryBuilder
             EnsureMySqlDialect(sqlFilter, nameof(FeatureQuery.SqlFilter));
             // Pre-translated SQL — re-number the embedded `@pN` placeholders so they
             // do not collide with the local sequence and append the filter parameters.
-            var renumbered = ConvertNamedParameters(sqlFilter.Sql, ref paramIndex);
-            sb.Append(CultureInfo.InvariantCulture, $" AND ({renumbered})");
+            var rebased = SqlParameterTokenRebaser.Rebase(sqlFilter.Sql, paramIndex, NamedParameterDialect);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
 
             foreach (var p in sqlFilter.Parameters)
             {
@@ -195,126 +197,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         }
     }
 
-    private static string ConvertNamedParameters(string sql, ref int paramIndex)
-    {
-        var sortedIndices = CollectNamedParameterIndices(sql);
-        if (sortedIndices.Count == 0)
-        {
-            return sql;
-        }
-
-        var current = paramIndex;
-        var indexMap = new Dictionary<int, int>(sortedIndices.Count);
-        var rank = 0;
-        foreach (var paramN in sortedIndices)
-        {
-            indexMap[paramN] = current + rank++;
-        }
-
-        paramIndex = current + sortedIndices.Count;
-        return RewriteNamedParametersOutsideQuotes(sql, indexMap);
-    }
-
-    private readonly record struct NamedParameterToken(int Number, int EndIndex);
-
-    private static SortedSet<int> CollectNamedParameterIndices(string sql)
-    {
-        var indices = new SortedSet<int>();
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var skippedEnd = SkipQuotedToken(sql, i);
-            if (skippedEnd >= 0)
-            {
-                i = skippedEnd;
-                continue;
-            }
-
-            if (ParseNamedParameter(sql, i) is { } token)
-            {
-                indices.Add(token.Number);
-                i = token.EndIndex - 1;
-            }
-        }
-
-        return indices;
-    }
-
-    private static string RewriteNamedParametersOutsideQuotes(string sql, Dictionary<int, int> indexMap)
-    {
-        var sb = new StringBuilder(sql.Length + 16);
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var skippedEnd = SkipQuotedToken(sql, i);
-            if (skippedEnd >= 0)
-            {
-                sb.Append(sql, i, skippedEnd - i + 1);
-                i = skippedEnd;
-                continue;
-            }
-
-            if (ParseNamedParameter(sql, i) is { } token && indexMap.TryGetValue(token.Number, out var mapped))
-            {
-                sb.Append("@p").Append(mapped.ToString(CultureInfo.InvariantCulture));
-                i = token.EndIndex - 1;
-                continue;
-            }
-
-            sb.Append(sql[i]);
-        }
-
-        return sb.ToString();
-    }
-
-    private static int SkipQuotedToken(string sql, int start)
-    {
-        var quote = sql[start];
-        if (quote is not ('`' or '\''))
-        {
-            return -1;
-        }
-
-        var index = start + 1;
-        for (; index < sql.Length; index++)
-        {
-            if (sql[index] != quote)
-            {
-                continue;
-            }
-
-            if (index + 1 < sql.Length && sql[index + 1] == quote)
-            {
-                index++;
-                continue;
-            }
-
-            return index;
-        }
-
-        return sql.Length - 1;
-    }
-
-    private static NamedParameterToken? ParseNamedParameter(string sql, int start)
-    {
-        if (sql[start] != '@' || start + 2 >= sql.Length || sql[start + 1] != 'p' || !char.IsAsciiDigit(sql[start + 2]))
-        {
-            return null;
-        }
-
-        var cursor = start + 2;
-        while (cursor < sql.Length && char.IsAsciiDigit(sql[cursor]))
-        {
-            cursor++;
-        }
-
-        if (cursor < sql.Length && (char.IsLetterOrDigit(sql[cursor]) || sql[cursor] == '_'))
-        {
-            return null;
-        }
-
-        return int.TryParse(sql.AsSpan(start + 2, cursor - start - 2), NumberStyles.None, CultureInfo.InvariantCulture, out var paramNumber)
-            ? new NamedParameterToken(paramNumber, cursor)
-            : null;
-    }
+    private static readonly SqlParameterDialect NamedParameterDialect = new('`', SqlParameterSyntax.Named, "@p");
 
     private static string ParseAndParameterizeWhereClause(
         MySqlLayerMapping mapping,

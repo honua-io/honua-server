@@ -933,8 +933,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         // cannot be overridden by caller-supplied filters.
         if (query.EnforcedSqlFilter != null)
         {
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND ({ConvertNamedParametersToPositional(query.EnforcedSqlFilter.Sql, ref paramIndex)})");
+            var rebased = ConvertNamedParametersToPositional(query.EnforcedSqlFilter.Sql, paramIndex);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
             foreach (var param in query.EnforcedSqlFilter.Parameters)
             {
                 parameters.Add(param ?? DBNull.Value);
@@ -943,8 +944,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
         if (query.SqlFilter != null)
         {
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND ({ConvertNamedParametersToPositional(query.SqlFilter.Sql, ref paramIndex)})");
+            var rebased = ConvertNamedParametersToPositional(query.SqlFilter.Sql, paramIndex);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
 
             foreach (var param in query.SqlFilter.Parameters)
             {
@@ -1302,158 +1304,20 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             _ => throw new ArgumentException($"Unsupported calendar unit: {unit}")
         };
 
-    private static string ConvertNamedParametersToPositional(string sql, ref int paramIndex)
+    private static readonly SqlParameterDialect PositionalParameterDialect = new('"', SqlParameterSyntax.Positional, "$");
+    private static readonly SqlParameterDialect NamedParameterDialect = new('"', SqlParameterSyntax.Named, "$");
+
+    private static SqlParameterRebaseResult ConvertNamedParametersToPositional(string sql, int paramIndex)
     {
         // DuckDB's native translator emits 1-based $N placeholders. Rebase them to the
         // builder's current position so enforced filters, caller filters, object IDs, and
         // temporal predicates cannot reuse the same parameter slots. Scan outside quoted
         // literals and identifiers so tokens such as 'cost is $100' or "col@p0" stay intact.
-        sql = RebaseParameterTokens(sql, ParameterSyntax.Positional, ref paramIndex);
+        var positional = SqlParameterTokenRebaser.Rebase(sql, paramIndex, PositionalParameterDialect);
 
         // Collect unique @pN indices in ascending order and map densely so sparse filters
         // (@p0, @p3 with only 2 entries) do not advance paramIndex past the bound count.
-        return RebaseParameterTokens(sql, ParameterSyntax.Named, ref paramIndex);
-    }
-
-    private enum ParameterSyntax
-    {
-        Positional,
-        Named,
-    }
-
-    private readonly record struct ParameterToken(int Number, int EndIndex);
-
-    private static string RebaseParameterTokens(string sql, ParameterSyntax syntax, ref int paramIndex)
-    {
-        var sortedIndices = CollectParameterIndices(sql, syntax);
-        if (sortedIndices.Count == 0)
-        {
-            return sql;
-        }
-
-        var current = paramIndex;
-        var indexMap = new Dictionary<int, int>(sortedIndices.Count);
-        var rank = 0;
-        foreach (var sourceIndex in sortedIndices)
-        {
-            indexMap[sourceIndex] = current + rank++;
-        }
-
-        paramIndex = current + sortedIndices.Count;
-        return RewriteParameterTokens(sql, syntax, indexMap);
-    }
-
-    private static SortedSet<int> CollectParameterIndices(string sql, ParameterSyntax syntax)
-    {
-        var sortedIndices = new SortedSet<int>();
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var skippedEnd = SkipQuotedToken(sql, i);
-            if (skippedEnd >= 0)
-            {
-                i = skippedEnd;
-                continue;
-            }
-
-            if (TryParseParameterToken(sql, i, syntax) is { } token)
-            {
-                sortedIndices.Add(token.Number);
-                i = token.EndIndex - 1;
-            }
-        }
-
-        return sortedIndices;
-    }
-
-    private static string RewriteParameterTokens(string sql, ParameterSyntax syntax, Dictionary<int, int> indexMap)
-    {
-        var sb = new StringBuilder(sql.Length + 16);
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var skippedEnd = SkipQuotedToken(sql, i);
-            if (skippedEnd >= 0)
-            {
-                sb.Append(sql, i, skippedEnd - i + 1);
-                i = skippedEnd;
-                continue;
-            }
-
-            if (TryParseParameterToken(sql, i, syntax) is { } token && indexMap.TryGetValue(token.Number, out var mapped))
-            {
-                sb.Append('$').Append(mapped.ToString(CultureInfo.InvariantCulture));
-                i = token.EndIndex - 1;
-                continue;
-            }
-
-            sb.Append(sql[i]);
-        }
-
-        return sb.ToString();
-    }
-
-    private static int SkipQuotedToken(string sql, int start)
-    {
-        var quote = sql[start];
-        if (quote is not ('"' or '\''))
-        {
-            return -1;
-        }
-
-        for (var index = start + 1; index < sql.Length; index++)
-        {
-            if (sql[index] != quote)
-            {
-                continue;
-            }
-
-            if (index + 1 < sql.Length && sql[index + 1] == quote)
-            {
-                index++;
-                continue;
-            }
-
-            return index;
-        }
-
-        return sql.Length - 1;
-    }
-
-    private static ParameterToken? TryParseParameterToken(string sql, int start, ParameterSyntax syntax)
-    {
-        var digitStart = GetParameterDigitStart(sql, start, syntax);
-        if (digitStart < 0)
-        {
-            return null;
-        }
-
-        var cursor = digitStart;
-        while (cursor < sql.Length && char.IsAsciiDigit(sql[cursor]))
-        {
-            cursor++;
-        }
-
-        if (cursor < sql.Length && (char.IsLetterOrDigit(sql[cursor]) || sql[cursor] == '_'))
-        {
-            return null;
-        }
-
-        return int.TryParse(sql.AsSpan(digitStart, cursor - digitStart), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-            ? new ParameterToken(number, cursor)
-            : null;
-    }
-
-    private static int GetParameterDigitStart(string sql, int start, ParameterSyntax syntax)
-    {
-        if (syntax == ParameterSyntax.Positional)
-        {
-            return sql[start] == '$' && start + 1 < sql.Length && char.IsAsciiDigit(sql[start + 1])
-                ? start + 1
-                : -1;
-        }
-
-        return sql[start] == '@' && start + 2 < sql.Length && sql[start + 1] == 'p' && char.IsAsciiDigit(sql[start + 2])
-            ? start + 2
-            : -1;
+        return SqlParameterTokenRebaser.Rebase(positional.Sql, positional.NextParamIndex, NamedParameterDialect);
     }
 
     private static string ParseAndParameterizeWhereClause(
