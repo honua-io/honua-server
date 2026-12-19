@@ -1287,7 +1287,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
         catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            RecordQueryFailure(serviceId, layerId, featureActivity, ex);
+            RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1297,7 +1297,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
         catch (ResourceAccessDeniedException ex)
         {
-            RecordQueryFailure(serviceId, layerId, featureActivity, ex);
+            RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1310,7 +1310,7 @@ internal sealed partial class FeatureServerQueryHandler(
         // streaming result) rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            RecordQueryFailure(serviceId, layerId, featureActivity, ex);
+            RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1324,10 +1324,12 @@ internal sealed partial class FeatureServerQueryHandler(
         }
     }
 
-    private void RecordQueryFailure(string serviceId, int layerId, Activity? featureActivity, Exception ex)
+    private readonly record struct QueryFailureContext(string ServiceId, int LayerId, Activity? Activity);
+
+    private void RecordQueryFailure(QueryFailureContext failure, Exception ex)
     {
-        FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-        HonuaTelemetry.RecordException(featureActivity, ex);
+        FeatureServerLog.QueryFailed(_logger, failure.ServiceId, failure.LayerId, ex.Message, ex);
+        HonuaTelemetry.RecordException(failure.Activity, ex);
     }
 
     private FeatureQuery ApplyResponseGeometryProjection(FeatureQuery query, QueryParameters parameters)
