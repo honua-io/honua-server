@@ -123,7 +123,8 @@ internal static class GPServerEsriInputTranslation
 
                     var feature = featuresProp[0];
                     var setSr = ReadSpatialReference(root);
-                    if (!feature.TryGetProperty("geometry", out var featureGeometry) ||
+                    if (feature.ValueKind != JsonValueKind.Object ||
+                        !feature.TryGetProperty("geometry", out var featureGeometry) ||
                         featureGeometry.ValueKind != JsonValueKind.Object)
                     {
                         return new GeoServicesInputTranslationResult(
