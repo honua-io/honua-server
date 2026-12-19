@@ -938,10 +938,7 @@ internal static class McpEndpointExtensions
         sessionId.Length <= 8 ? sessionId : sessionId[..8];
 
     private static bool IsInitialize(JsonElement message) =>
-        message.ValueKind == JsonValueKind.Object
-        && message.TryGetProperty("method", out var methodElement)
-        && methodElement.ValueKind == JsonValueKind.String
-        && string.Equals(methodElement.GetString(), "initialize", StringComparison.Ordinal);
+        string.Equals(McpModernProtocol.ReadString(message, "method"), "initialize", StringComparison.Ordinal);
 
     private static bool BatchContainsInitialize(JsonElement batch)
         => batch.EnumerateArray().Any(IsInitialize);

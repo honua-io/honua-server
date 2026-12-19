@@ -597,16 +597,28 @@ public static class Fes20Parser
         var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(srid);
 
         var totalVertices = 0;
-        Geometry geometry = element.Name.LocalName switch
+        Geometry geometry;
+        try
         {
-            "Point" => geometryFactory.CreatePoint(ParseSingleCoordinate(element, axisOrder)),
-            "LineString" or "Curve" => geometryFactory.CreateLineString(ParseCoordinateSequence(element, axisOrder, ref totalVertices)),
-            "Polygon" or "Surface" => ParsePolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
-            "MultiPoint" => ParseMultiPointGeometry(element, geometryFactory, axisOrder, ref totalVertices),
-            "MultiLineString" or "MultiCurve" => ParseMultiLineStringGeometry(element, geometryFactory, axisOrder, ref totalVertices),
-            "MultiPolygon" or "MultiSurface" => ParseMultiPolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
-            _ => throw Fes20ParseException.Reportable($"GML geometry parsing is not yet implemented for {DescribeElementName(element.Name)}")
-        };
+            geometry = element.Name.LocalName switch
+            {
+                "Point" => geometryFactory.CreatePoint(ParseSingleCoordinate(element, axisOrder)),
+                "LineString" or "Curve" => geometryFactory.CreateLineString(ParseCoordinateSequence(element, axisOrder, ref totalVertices)),
+                "Polygon" or "Surface" => ParsePolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+                "MultiPoint" => ParseMultiPointGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+                "MultiLineString" or "MultiCurve" => ParseMultiLineStringGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+                "MultiPolygon" or "MultiSurface" => ParseMultiPolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+                _ => throw Fes20ParseException.Reportable($"GML geometry parsing is not yet implemented for {DescribeElementName(element.Name)}")
+            };
+        }
+        catch (ArgumentException ex)
+        {
+            var elementName = DescribeElementName(element.Name);
+            throw new Fes20ParseException(
+                $"Invalid GML geometry {elementName}: {ex.Message}",
+                $"Invalid GML geometry {elementName}.",
+                ex);
+        }
 
         return new GeometryLiteral(
             new WKBWriter(ByteOrder.LittleEndian, handleSRID: false).Write(geometry),
@@ -1023,7 +1035,7 @@ public static class Fes20Parser
                 {
                     "string" or "xs:string" => new Literal(value, LiteralType.Text),
                     "int" or "integer" or "xs:int" or "xs:integer" => new Literal(int.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
-                    "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(double.Parse(value, CultureInfo.InvariantCulture), LiteralType.Number),
+                    "double" or "xs:double" or "decimal" or "xs:decimal" => new Literal(ParseFiniteDouble(value, typeHint), LiteralType.Number),
                     "boolean" or "xs:boolean" => new Literal(bool.Parse(value), LiteralType.Boolean),
                     "date" or "xs:date" or "datetime" or "xs:datetime" => new Literal(
                         DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
@@ -1044,6 +1056,19 @@ public static class Fes20Parser
         // An untyped FES literal takes its type from the property schema during
         // normalization. Preserve its lexical form here (including leading zeroes).
         return new Literal(value, LiteralType.Text);
+    }
+
+    private static double ParseFiniteDouble(string value, string typeHint)
+    {
+        var parsed = double.Parse(value, CultureInfo.InvariantCulture);
+        if (!double.IsFinite(parsed))
+        {
+            throw new Fes20ParseException(
+                $"Literal value '{value}' is not a finite {typeHint} number.",
+                $"Literal value must be a finite {typeHint} number.");
+        }
+
+        return parsed;
     }
 
     private static string ConvertFesPatternToSql(string pattern, string wildCard, string singleChar, string escapeChar)
