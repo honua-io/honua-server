@@ -71,10 +71,12 @@ internal static class VersionOverlayRlsSql
 
     internal readonly record struct OverlayRlsPredicate(SqlFragment Filter, OverlayImageKind Image);
 
-    internal readonly record struct OverlayRlsCheck(
-        NpgsqlConnection Connection,
-        NpgsqlTransaction Transaction,
-        Guid VersionId,
-        int LayerId,
-        long ObjectId);
+    internal readonly record struct OverlayRlsCheck
+    {
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required Guid VersionId { get; init; }
+        public required int LayerId { get; init; }
+        public required long ObjectId { get; init; }
+    }
 }

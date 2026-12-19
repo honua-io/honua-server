@@ -214,15 +214,7 @@ public static partial class VersionManagementServerEndpoints
                 "Branch versioning is not supported by the service's accessible publications.");
         }
 
-        var versionManager = context.RequestServices.GetService<IVersionManager>();
-        var info = new VersionManagementServiceInfo
-        {
-            DefaultVersionGuid = ToWireGuid(DefaultVersionId),
-            Capabilities = versionManager?.SupportsVersioning == true
-                ? BuildSupportedCapabilities()
-                : BuildUnsupportedCapabilities(),
-        };
-        return Results.Json(info,
+        return Results.Json(BuildServiceInfo(context),
             VersionManagementJsonContext.Default.VersionManagementServiceInfo,
             contentType: "application/json");
     }
@@ -379,15 +371,14 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "versionName parameter is required.");
         }
 
-        return await ExecuteCreateVersionAsync(context, new CreateVersionArgs(service!.Metadata.Id, versionName, values!, versionManager), cancellationToken)
-            .ConfigureAwait(false);
+        return await ExecuteCreateVersionAsync(context, new CreateVersionArgs
+        {
+            ServiceId = service!.Metadata.Id,
+            VersionName = versionName,
+            Values = values!,
+            VersionManager = versionManager,
+        }, cancellationToken).ConfigureAwait(false);
     }
-
-    private readonly record struct CreateVersionArgs(
-        string ServiceId,
-        string VersionName,
-        IReadOnlyDictionary<string, StringValues> Values,
-        IVersionManager VersionManager);
 
     private static async Task<IResult> ExecuteCreateVersionAsync(
         HttpContext context,
@@ -453,7 +444,7 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         var (gate, _, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -477,53 +468,13 @@ public static partial class VersionManagementServerEndpoints
         }
 
         var canonicalServiceId = service!.Metadata.Id;
-        var versionName = GeoServicesRequestValueHelpers.GetValueString(values!, "versionName")?.Trim();
-        if (string.IsNullOrWhiteSpace(versionName) || versionName.StartsWith('.') || versionName.EndsWith('.'))
+        var (versionId, versionName, targetError) = await ResolveDeleteByNameTargetAsync(
+            (context, canonicalServiceId), (values!, versionManager), cancellationToken).ConfigureAwait(false);
+        if (targetError is not null)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, "versionName parameter is required and must identify a version.");
+            return targetError;
         }
 
-        if (versionName.Equals("DEFAULT", StringComparison.OrdinalIgnoreCase) ||
-            versionName.Equals("sde.DEFAULT", StringComparison.OrdinalIgnoreCase))
-        {
-            return StandardErrorHelpers.CreateConflict(context, "The DEFAULT version cannot be deleted.");
-        }
-
-        // A bare name is scoped to the actual caller, even for administrators. Only an explicit
-        // owner-qualified name may select another owner's branch.
-        if (!versionName.Contains('.'))
-        {
-            var (owner, ownerError) = TryResolveOwner(context);
-            if (ownerError is not null)
-            {
-                return ownerError;
-            }
-
-            versionName = owner! + "." + versionName;
-        }
-
-        // Match the exact served identity rather than a bare name: different owners may use the
-        // same branch name, and storage can hold either a bare or already-qualified create input.
-        // Hidden private versions are left out before counting, so neither the not-found answer
-        // nor the ambiguity conflict reveals another owner's private version.
-        var callerName = context.User?.Identity?.Name;
-        var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
-        var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
-        var matches = versions.Where(version =>
-            IsVersionInService(version, canonicalServiceId)
-            && ToWireVersionName(version).Equals(versionName, StringComparison.OrdinalIgnoreCase)
-            && VersionAccessPolicy.IsVersionVisible(version, callerName, isAdmin)).ToArray();
-        if (matches.Length == 0)
-        {
-            return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionName}' was not found.");
-        }
-
-        if (matches.Length != 1)
-        {
-            return StandardErrorHelpers.CreateConflict(context, "versionName identifies more than one branch version.");
-        }
-
-        var versionId = matches[0].VersionId;
         var ownershipGate = await RequireVersionOwnerOrAdminAsync(new VersionOwnerCheck
         {
             Context = context,
@@ -577,7 +528,7 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -698,7 +649,7 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -737,19 +688,18 @@ public static partial class VersionManagementServerEndpoints
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
 
-        var withPost = ParseFlag(values!, "withPost");
-        return await ExecuteReconcileAndPostAsync(
-            new RouteVersionCall(serviceId, versionGuid, context),
-            new ReconcileExecution(versionManager, versionId, policy, detection, withPost),
-            cancellationToken).ConfigureAwait(false);
+        var call = new RouteVersionCall(serviceId, versionGuid, context);
+        var execution = new ReconcileExecution
+        {
+            VersionManager = versionManager,
+            VersionId = versionId,
+            Policy = policy,
+            Detection = detection,
+        };
+        return ParseFlag(values!, "withPost")
+            ? await ExecuteReconcileAndPostAsync(call, execution, cancellationToken).ConfigureAwait(false)
+            : await ExecuteReconcileOnlyAsync(call, execution, cancellationToken).ConfigureAwait(false);
     }
-
-    private readonly record struct ReconcileExecution(
-        IVersionManager VersionManager,
-        Guid VersionId,
-        VersionReconcilePolicy Policy,
-        VersionConflictDetection Detection,
-        bool WithPost);
 
     private static (VersionAccess? Access, IResult? Error) ParseOptionalAccess(HttpContext context, string? accessRaw)
     {
@@ -762,55 +712,74 @@ public static partial class VersionManagementServerEndpoints
         return accessError is not null ? (null, accessError) : (parsedAccess, null);
     }
 
-    private static async Task<IResult> ExecuteReconcileAndPostAsync(
+    private static Task<IResult> ExecuteReconcileOnlyAsync(
         RouteVersionCall call,
         ReconcileExecution execution,
+        CancellationToken cancellationToken)
+        => RunReconcileCoreAsync((call, execution), BuildReconcileResponseAsync, cancellationToken);
+
+    private static Task<IResult> ExecuteReconcileAndPostAsync(
+        RouteVersionCall call,
+        ReconcileExecution execution,
+        CancellationToken cancellationToken)
+        => RunReconcileCoreAsync((call, execution), BuildReconcileAndPostResponseAsync, cancellationToken);
+
+    private static async Task<IResult> RunReconcileCoreAsync(
+        (RouteVersionCall Call, ReconcileExecution Execution) target,
+        Func<RouteVersionCall, (ReconcileExecution Execution, VersionReconcileResult Result), CancellationToken, Task<ReconcileResponse>> buildResponse,
         CancellationToken cancellationToken)
     {
         try
         {
-            var result = await execution.VersionManager.ReconcileAsync(
-                execution.VersionId, execution.Policy, execution.Detection, cancellationToken)
+            var result = await target.Execution.VersionManager.ReconcileAsync(
+                target.Execution.VersionId, target.Execution.Policy, target.Execution.Detection, cancellationToken)
                 .ConfigureAwait(false);
-            var response = await BuildReconcileResponseAsync(call, (execution, result), cancellationToken)
+            var response = await buildResponse(target.Call, (target.Execution, result), cancellationToken)
                 .ConfigureAwait(false);
-            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(call.Context).ConfigureAwait(false);
+            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(target.Call.Context).ConfigureAwait(false);
             return Results.Json(response, VersionManagementJsonContext.Default.ReconcileResponse,
                 contentType: "application/json");
         }
         catch (AgentFeatureWriteApprovalRequiredException ex)
         {
-            return StandardErrorHelpers.CreateForbidden(call.Context, ex.Message);
+            return StandardErrorHelpers.CreateForbidden(target.Call.Context, ex.Message);
         }
         catch (VersionLockedException ex)
         {
-            return InProgress(call.Context, ex);
+            return InProgress(target.Call.Context, ex);
         }
     }
 
-    private static async Task<ReconcileResponse> BuildReconcileResponseAsync(
+    private static Task<ReconcileResponse> BuildReconcileResponseAsync(
+        RouteVersionCall call,
+        (ReconcileExecution Execution, VersionReconcileResult Result) outcome,
+        CancellationToken cancellationToken)
+        => BuildReconcilePayloadAsync(call, (outcome.Result, (false, 0, 0L, outcome.Result.CanPost)), cancellationToken);
+
+    private static async Task<ReconcileResponse> BuildReconcileAndPostResponseAsync(
         RouteVersionCall call,
         (ReconcileExecution Execution, VersionReconcileResult Result) outcome,
         CancellationToken cancellationToken)
     {
         var (execution, result) = outcome;
         var hasConflicts = !result.Conflicts.IsDefaultOrEmpty && result.Conflicts.Length > 0;
-        var posted = false;
-        var appliedChanges = 0;
-        long serverGeneration = 0;
-        var canPost = result.CanPost;
-        if (execution.WithPost && result.CanPost && !hasConflicts)
+        var postState = (Posted: false, AppliedChanges: 0, ServerGeneration: 0L, CanPost: result.CanPost);
+        if (result.CanPost && !hasConflicts)
         {
             var post = await execution.VersionManager.PostAsync(execution.VersionId, cancellationToken).ConfigureAwait(false);
-            posted = post.Posted;
-            appliedChanges = post.AppliedChanges;
-            serverGeneration = post.ServerGeneration;
-            if (post.BlockedByConflicts || !post.Posted)
-            {
-                canPost = false;
-            }
+            postState = (post.Posted, post.AppliedChanges, post.ServerGeneration, !post.BlockedByConflicts && post.Posted);
         }
 
+        return await BuildReconcilePayloadAsync(call, (result, postState), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ReconcileResponse> BuildReconcilePayloadAsync(
+        RouteVersionCall call,
+        (VersionReconcileResult Result, (bool Posted, int AppliedChanges, long ServerGeneration, bool CanPost) PostState) payload,
+        CancellationToken cancellationToken)
+    {
+        var (result, postState) = payload;
+        var hasConflicts = !result.Conflicts.IsDefaultOrEmpty && result.Conflicts.Length > 0;
         var visibleConflicts = result.Conflicts.IsDefaultOrEmpty
             ? []
             : await ScopeAndRedactConflictsAsync(
@@ -819,11 +788,11 @@ public static partial class VersionManagementServerEndpoints
         return new ReconcileResponse
         {
             HasConflicts = hasConflicts,
-            CanPost = canPost,
+            CanPost = postState.CanPost,
             AutoResolvedCount = result.AutoResolvedCount,
-            Posted = posted,
-            AppliedChanges = appliedChanges,
-            ServerGeneration = serverGeneration,
+            Posted = postState.Posted,
+            AppliedChanges = postState.AppliedChanges,
+            ServerGeneration = postState.ServerGeneration,
             Conflicts = visibleConflicts,
         };
     }
@@ -908,7 +877,7 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -966,7 +935,7 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -1051,42 +1020,19 @@ public static partial class VersionManagementServerEndpoints
                 ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]);
         }
 
-        if (!Guid.TryParse(versionGuid, out var versionId))
+        var route = new JobStatusRoute
         {
-            return StandardErrorHelpers.CreateBadRequest(context, "versionGuid is not a valid GUID.");
-        }
-
-        if (!Guid.TryParse(jobId, out var jobGuid))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "jobId is not a valid GUID.");
-        }
-
-        var job = await jobRunner.GetJobAsync(jobGuid, cancellationToken).ConfigureAwait(false);
-        if (job is null)
-        {
-            return StandardErrorHelpers.CreateNotFound(context, $"Version job '{jobId}' was not found.");
-        }
-
-        // Reject jobs that do not belong to the route's service/version (mirrors GPServer's
-        // ValidateJobBinding) so a caller authorized on one service cannot poll another
-        // service's reconcile/post jobs by GUID, and jobs of a version the caller may not see.
-        if ((!string.Equals(job.Service, canonicalServiceId, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(job.Service, serviceId, StringComparison.OrdinalIgnoreCase)) ||
-            job.VersionId != versionId ||
-            await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, canonicalServiceId))
-                .ConfigureAwait(false) is not { } jobVersion)
-        {
-            return StandardErrorHelpers.CreateNotFound(context, $"Version job '{jobId}' was not found.");
-        }
-
-        if (jobVersion.Access is VersionAccess.Private or VersionAccess.Protected &&
-            !VersionAccessPolicy.CanManageVersion(jobVersion, context.User?.Identity?.Name,
-                ServiceDataEditorAuthorization.IsAdminPrincipal(context)))
-        {
-            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
-        }
-
-        return Results.Json(ToJobResponse(context, serviceId, versionGuid, job),
+            ServiceId = serviceId,
+            VersionGuid = versionGuid,
+            JobId = jobId,
+            Context = context,
+            ResourceValidator = resourceValidator,
+            VersionManager = versionManager,
+            JobRunner = jobRunner,
+        };
+        var (job, jobError) = await ResolveAuthorizedJobAsync(route, canonicalServiceId, cancellationToken)
+            .ConfigureAwait(false);
+        return jobError ?? Results.Json(ToJobResponse(context, serviceId, versionGuid, job!),
             VersionManagementJsonContext.Default.VersionJobResponse, contentType: "application/json");
     }
 
@@ -1405,17 +1351,6 @@ public static partial class VersionManagementServerEndpoints
         }
     }
 
-    private static async Task<(IResult? Gate, IReadOnlyDictionary<string, StringValues>? Values)> AuthorizeAndReadAsync(
-        string serviceId,
-        HttpContext context,
-        IVersionManager versionManager,
-        CancellationToken cancellationToken)
-    {
-        var (gate, _, values) = await AuthorizeWriteAndReadAsync(serviceId, context, versionManager, cancellationToken)
-            .ConfigureAwait(false);
-        return (gate, values);
-    }
-
     private static async Task<(IResult? Gate, MetadataV2Service? Service, IReadOnlyDictionary<string, StringValues>? Values)> AuthorizeWriteAndReadAsync(
         string serviceId,
         HttpContext context,
@@ -1462,14 +1397,12 @@ public static partial class VersionManagementServerEndpoints
 
     private static async Task<(IResult? Gate, IReadOnlyDictionary<string, StringValues>? Values, Guid VersionId)>
         AuthorizeReadAndResolveVersionAsync(
-            string serviceId,
-            string versionGuid,
-            HttpContext context,
+            RouteVersionCall call,
             IVersionManager versionManager,
             CancellationToken cancellationToken)
     {
         var (gate, _, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
-            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+            call.ServiceId, call.VersionGuid, call.Context, versionManager, cancellationToken).ConfigureAwait(false);
         return (gate, values, versionId);
     }
 

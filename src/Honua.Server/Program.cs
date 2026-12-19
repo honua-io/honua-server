@@ -977,10 +977,13 @@ if (replicaProvider != DataProviderNames.DuckDb &&
     builder.Services.AddScoped<Honua.Core.Features.FeatureStore.Abstractions.IVersionManager>(sp =>
         new Honua.Db.Postgres.Features.FeatureStore.Services.PostgresVersionManager(
             sp.GetRequiredService<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>(),
-            schemaName: sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext>()?.CurrentSchema
-                ?? builder.Configuration["Database:Schema"],
-            versionLock: sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IVersionLock>(),
-            readSecurity: Honua.Core.Features.FeatureStore.Services.LayerReadSecurityResolver.FromServices(sp)));
+            new Honua.Db.Postgres.Features.FeatureStore.Services.PostgresVersionManagerOptions
+            {
+                SchemaName = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext>()?.CurrentSchema
+                    ?? builder.Configuration["Database:Schema"],
+                VersionLock = sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IVersionLock>(),
+                ReadSecurity = Honua.Core.Features.FeatureStore.Services.LayerReadSecurityResolver.FromServices(sp),
+            }));
 }
 
 // The version lock serializes reconcile, post and resolve per (service, version) across nodes on a

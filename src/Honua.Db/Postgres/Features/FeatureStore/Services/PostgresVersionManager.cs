@@ -12,6 +12,13 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
+internal sealed record PostgresVersionManagerOptions
+{
+    public string? SchemaName { get; init; }
+    public IVersionLock? VersionLock { get; init; }
+    public LayerReadSecurityResolver? ReadSecurity { get; init; }
+}
+
 internal sealed partial class PostgresVersionManager : IVersionManager
 {
     private const string DefaultVersionSentinel = "sde.default";
@@ -30,16 +37,23 @@ internal sealed partial class PostgresVersionManager : IVersionManager
     public PostgresVersionManager(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string? schemaName = null,
-        IVersionLock? versionLock = null,
-        LayerReadSecurityResolver? readSecurity = null)
+        IVersionLock? versionLock = null)
+        : this(connectionProvider, new PostgresVersionManagerOptions { SchemaName = schemaName, VersionLock = versionLock })
     {
+    }
+
+    public PostgresVersionManager(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        PostgresVersionManagerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
-        _schemaName = schemaName;
-        _versionLock = versionLock ?? new InProcessVersionLock();
-        _readSecurity = readSecurity;
+        _schemaName = options.SchemaName;
+        _versionLock = options.VersionLock ?? new InProcessVersionLock();
+        _readSecurity = options.ReadSecurity;
         // The version registry is scoped to the schema, so the schema name is the natural lock service
         // scope; the version id makes the key globally unique within it.
-        _lockScope = string.IsNullOrWhiteSpace(schemaName) ? "honua.versioning" : schemaName!;
+        _lockScope = string.IsNullOrWhiteSpace(options.SchemaName) ? "honua.versioning" : options.SchemaName!;
     }
 
     public bool SupportsVersioning => true;

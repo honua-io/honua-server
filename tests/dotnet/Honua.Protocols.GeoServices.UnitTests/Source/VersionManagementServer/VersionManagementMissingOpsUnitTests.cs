@@ -32,7 +32,7 @@ using NSubstitute;
 
 namespace Honua.Protocols.GeoServices.UnitTests.Source.VersionManagementServer;
 
-public sealed class VersionManagementMissingOpsUnitTests
+public sealed partial class VersionManagementMissingOpsUnitTests
 {
     private const BindingFlags PrivateStatic = BindingFlags.NonPublic | BindingFlags.Static;
 
@@ -208,9 +208,9 @@ public sealed class VersionManagementMissingOpsUnitTests
         var manager = Substitute.For<IVersionManager>();
         manager.SupportsVersioning.Returns(true);
         manager.CreateAsync(Arg.Do<CreateVersionRequest>(captured.Add), Arg.Any<CancellationToken>())
-            .Returns(call => MakeVersion(versionId, "alice", VersionAccess.Public, call.Arg<CreateVersionRequest>().ServiceId));
+            .Returns(call => MakeVersion(versionId, "alice", VersionAccess.Public) with { ServiceId = call.Arg<CreateVersionRequest>().ServiceId });
         manager.ListAsync(Arg.Any<CancellationToken>())
-            .Returns(_ => captured.Select(r => MakeVersion(versionId, "alice", VersionAccess.Public, r.ServiceId)).ToArray());
+            .Returns(_ => captured.Select(r => MakeVersion(versionId, "alice", VersionAccess.Public) with { ServiceId = r.ServiceId }).ToArray());
 
         var createCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "versionName=b1", ServiceId = "svc-id-1", ServiceName = "Parcels" });
         var create = typeof(VersionManagementServerEndpoints).GetMethod("HandleCreate", PrivateStatic)!;
@@ -251,172 +251,5 @@ public sealed class VersionManagementMissingOpsUnitTests
         var item = doc.RootElement.GetProperty("differences")[0];
         item.GetProperty("layerId").GetInt32().Should().Be(0);
         item.GetProperty("objectId").GetInt64().Should().Be(5001);
-    }
-
-    private static VersionDifferencesResult SampleCustomDifferenceResult() => new()
-    {
-        FromMoment = 1,
-        ToMoment = 2,
-        TotalCount = 1,
-        ExceededTransferLimit = false,
-        Differences =
-        [
-            new VersionDifferenceFeature
-            {
-                LayerId = 99,
-                ObjectId = 7,
-                DifferenceType = VersionDifferenceType.Insert,
-                AttributesJson = "{\"parcel_id\":5001,\"name\":\"a\"}",
-                BranchGeneration = 2,
-            },
-        ],
-    };
-
-    [UnitTest]
-    public async Task HandleRestoreRows_TranslatesIds_AndMapsRlsDenialTo403()
-    {
-        var versionId = Guid.NewGuid();
-        VersionRestoreRowsRequest? seen = null;
-        var manager = Substitute.For<IVersionManager>();
-        manager.SupportsVersioning.Returns(true);
-        manager.ListAsync(Arg.Any<CancellationToken>()).Returns([MakeVersion(versionId, "alice", VersionAccess.Private)]);
-        manager.RestoreRowsAsync(Arg.Do<VersionRestoreRowsRequest>(r => seen = r), Arg.Any<CancellationToken>())
-            .Returns(new VersionRestoreRowsResult(1, 5, [new VersionRestoreRowOutcome { LayerId = 99, ObjectId = 5001, Restored = true, Reason = "removed_branch_insert" }]));
-
-        var okCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "rows=[{\"layerId\":0,\"objectId\":5001}]", IncludeCustomLayer = true });
-        var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleRestoreRows", PrivateStatic)!;
-        var callType = typeof(VersionManagementServerEndpoints).GetNestedType("RouteVersionCall", BindingFlags.NonPublic)!;
-        var okRes = await (Task<IResult>)method.Invoke(null, [Activator.CreateInstance(callType, ["svc", versionId.ToString(), okCtx])!, CancellationToken.None])!;
-        var okBody = await ExecuteResultAsync(okCtx, okRes);
-        okCtx.Response.StatusCode.Should().Be(StatusCodes.Status200OK, okBody);
-        using var okDoc = JsonDocument.Parse(okBody);
-        seen!.Value.Rows.Single().LayerId.Should().Be(99);
-        seen.Value.PublicObjectIdFieldsByLayer![99].Should().Be("parcel_id");
-        okDoc.RootElement.GetProperty("outcomes")[0].GetProperty("layerId").GetInt32().Should().Be(0);
-
-        manager.RestoreRowsAsync(Arg.Any<VersionRestoreRowsRequest>(), Arg.Any<CancellationToken>())
-            .Returns<VersionRestoreRowsResult>(_ => throw new ResourceAccessDeniedException());
-        var denyCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "rows=[{\"layerId\":0,\"objectId\":5001}]", IncludeCustomLayer = true });
-        var denyRes = await (Task<IResult>)method.Invoke(null, [Activator.CreateInstance(callType, ["svc", versionId.ToString(), denyCtx])!, CancellationToken.None])!;
-        (denyRes as IStatusCodeHttpResult)?.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
-    }
-
-    private sealed class TestRequest
-    {
-        public required string User { get; init; }
-        public required IVersionManager Manager { get; init; }
-        public string FormBody { get; init; } = "";
-        public IAuditLog? AuditLog { get; init; }
-        public string Role { get; init; } = "editor";
-        public string ServiceId { get; init; } = "svc";
-        public string ServiceName { get; init; } = "svc";
-        public bool IncludeCustomLayer { get; init; }
-    }
-
-    private static DefaultHttpContext CreateContext(TestRequest req)
-    {
-        var svc = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = req.ServiceId, Name = req.ServiceName },
-            Protocols = [ServiceProtocols.FeatureServer],
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true, AllowAnonymousWrite = true },
-        };
-        var validator = Substitute.For<IResourceValidator>();
-        validator.ValidateServiceV2Async(req.ServiceId, ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
-            .Returns(ResourceValidationResult.Success(svc));
-        validator.ValidateServiceV2Async(req.ServiceName, ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
-            .Returns(ResourceValidationResult.Success(svc));
-
-        var graph = req.IncludeCustomLayer ? BuildCustomLayerGraph(svc) : new MetadataV2Graph { Services = [svc] };
-        var license = Substitute.For<ILicenseEntitlementService>();
-        license.CheckEntitlement(Arg.Any<string>()).Returns(call =>
-            new LicenseEntitlementDecision(call.Arg<string>(), true, HonuaEdition.Enterprise, LicenseValidationState.Valid, HonuaEdition.Pro, "test"));
-
-        var services = new ServiceCollection();
-        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
-        services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new RbacOptions()));
-        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
-        services.AddSingleton(req.Manager);
-        services.AddSingleton(validator);
-        services.AddSingleton(license);
-        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
-        if (req.AuditLog is not null)
-        {
-            services.AddSingleton(req.AuditLog);
-        }
-
-        return new DefaultHttpContext
-        {
-            RequestServices = services.BuildServiceProvider(),
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, req.User), new Claim(ClaimTypes.Role, req.Role)], "Test")),
-            Response = { Body = new MemoryStream() },
-        };
-    }
-
-    private static MetadataV2Graph BuildCustomLayerGraph(MetadataV2Service svc)
-    {
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "parcels" },
-            SchemaFields =
-            [
-                new MetadataV2Field
-                {
-                    Name = "parcel_id",
-                    Type = MetadataV2FieldType.BigInteger,
-                    SemanticRoles = ["id.primary"],
-                },
-            ],
-        };
-        var binding = new MetadataV2StorageBinding
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "bind-1", Name = "bind-1" },
-            ResourceId = "res-1",
-            StorageType = MetadataV2StorageType.RelationalTable,
-            StorageLayerId = 99,
-        };
-        var pub = new MetadataV2Layer
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "pub-1", Name = "parcels" },
-            ServiceId = svc.Metadata.Id,
-            ResourceId = "res-1",
-            LayerIndex = 0,
-            PublicationType = MetadataV2LayerType.EsriFeatureLayer,
-        };
-        return new MetadataV2Graph { Services = [svc], Resources = [resource], StorageBindings = [binding], Publications = [pub] };
-    }
-
-    private static DefaultHttpContext CreateFormContext(TestRequest req)
-    {
-        var context = CreateContext(req);
-        context.Request.Method = HttpMethods.Post;
-        context.Request.ContentType = "application/x-www-form-urlencoded";
-        context.Request.Form = new FormCollection(
-            string.IsNullOrEmpty(req.FormBody)
-                ? new Dictionary<string, StringValues>()
-                : req.FormBody.Split('&').Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => new StringValues(p[1])));
-        return context;
-    }
-
-    private static GdbVersion MakeVersion(Guid id, string owner, VersionAccess access, string? serviceId = null) => new()
-    {
-        VersionId = id,
-        VersionName = "branch",
-        Owner = owner,
-        Access = access,
-        State = VersionState.Active,
-        CommonAncestorGeneration = 1,
-        BranchGeneration = 3,
-        CreatedAt = DateTimeOffset.UtcNow,
-        ModifiedAt = DateTimeOffset.UtcNow,
-        ServiceId = serviceId,
-    };
-
-    private static async Task<string> ExecuteResultAsync(DefaultHttpContext context, IResult result)
-    {
-        await result.ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        using var reader = new StreamReader(context.Response.Body);
-        return await reader.ReadToEndAsync();
     }
 }

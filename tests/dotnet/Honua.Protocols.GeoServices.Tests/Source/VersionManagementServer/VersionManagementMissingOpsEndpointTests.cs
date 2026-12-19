@@ -41,8 +41,8 @@ public sealed class VersionManagementMissingOpsEndpointTests
     public async Task Differences_ReturnsFilteredPagedChanges_AndRejectsNegativeMoment()
     {
         var versionGuid = await CreateVersionGuidAsync($"diff_{Guid.NewGuid():N}");
-        await InsertOverlayEditAsync(new OverlayEditSeed(Guid.Parse(versionGuid), 0, 1001, "{\"name\":\"one\"}"));
-        await InsertOverlayEditAsync(new OverlayEditSeed(Guid.Parse(versionGuid), 0, 1002, "{\"name\":\"two\"}"));
+        await InsertOverlayEditAsync(new OverlayEditSeed { VersionId = Guid.Parse(versionGuid), LayerId = 0, ObjectId = 1001, AttributesJson = "{\"name\":\"one\"}" });
+        await InsertOverlayEditAsync(new OverlayEditSeed { VersionId = Guid.Parse(versionGuid), LayerId = 0, ObjectId = 1002, AttributesJson = "{\"name\":\"two\"}" });
 
         using var bad = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/differences", ("moment", "-1"), ("f", "json"));
         await bad.AssertGeoServicesErrorAsync(400);
@@ -73,7 +73,7 @@ public sealed class VersionManagementMissingOpsEndpointTests
     public async Task RestoreRows_RemovesBranchInsert_AndValidatesPayload()
     {
         var versionGuid = await CreateVersionGuidAsync($"restore_{Guid.NewGuid():N}");
-        await InsertOverlayEditAsync(new OverlayEditSeed(Guid.Parse(versionGuid), 0, 2001, "{\"name\":\"inserted\"}"));
+        await InsertOverlayEditAsync(new OverlayEditSeed { VersionId = Guid.Parse(versionGuid), LayerId = 0, ObjectId = 2001, AttributesJson = "{\"name\":\"inserted\"}" });
 
         using var invalid = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/restoreRows", ("rows", "not-json"), ("f", "json"));
         await invalid.AssertGeoServicesErrorAsync(400);
@@ -176,7 +176,13 @@ public sealed class VersionManagementMissingOpsEndpointTests
         return doc.RootElement.GetProperty("versionInfo").GetProperty("versionGuid").GetString()!;
     }
 
-    private readonly record struct OverlayEditSeed(Guid VersionId, int LayerId, long ObjectId, string AttributesJson);
+    private readonly record struct OverlayEditSeed
+    {
+        public required Guid VersionId { get; init; }
+        public required int LayerId { get; init; }
+        public required long ObjectId { get; init; }
+        public required string AttributesJson { get; init; }
+    }
 
     private async Task InsertOverlayEditAsync(OverlayEditSeed seed)
     {

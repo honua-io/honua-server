@@ -115,9 +115,18 @@ public static partial class VersionManagementServerEndpoints
             return EmptyDifferencesJson(request.FromMoment ?? 0);
         }
 
+        return await RunDifferencesQueryAsync(request with { LayerIds = scopedLayerIds }, layerMap, execution)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> RunDifferencesQueryAsync(
+        VersionDifferencesRequest scopedRequest,
+        VmsLayerMap layerMap,
+        DifferencesExecution execution)
+    {
+        var contextToken = new ContextToken(execution.Context, execution.CancellationToken);
         try
         {
-            var scopedRequest = request with { LayerIds = scopedLayerIds };
             var result = await execution.VersionManager.GetDifferencesAsync(scopedRequest, execution.CancellationToken)
                 .ConfigureAwait(false);
             var projected = await ProjectDifferencesAsync(result.Differences, layerMap, contextToken)

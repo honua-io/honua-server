@@ -295,8 +295,7 @@ public sealed partial class BranchVersioningMissingOpsTests
         var resolver = new LayerReadSecurityResolver(graph, filterExpressionService: null, rls, fieldMaskSource: null);
         return new PostgresVersionManager(
             new Honua.Server.Tests.Infrastructure.TestDatabaseConnectionProvider(_fixture.DataSource, () => _schema),
-            _schema,
-            readSecurity: resolver);
+            new PostgresVersionManagerOptions { SchemaName = _schema, ReadSecurity = resolver });
     }
 
     private static Feature BuildRegionFeature((string Name, string Region) attrs, (double X, double Y) coords, long id = 0)

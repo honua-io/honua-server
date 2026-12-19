@@ -49,17 +49,28 @@ internal sealed partial class PostgresVersionManager
         return request.Rows.Distinct().ToArray();
     }
 
-    private readonly record struct RestoreContext(
-        SessionTx Tx,
-        string FeaturesTable,
-        IReadOnlyDictionary<int, SqlFragment> WriteFilters,
-        IReadOnlyDictionary<int, string>? PublicObjectIdFields);
+    private readonly record struct RestoreContext
+    {
+        public required SessionTx Tx { get; init; }
+        public required string FeaturesTable { get; init; }
+        public required Dictionary<int, SqlFragment> WriteFilters { get; init; }
+        public IReadOnlyDictionary<int, string>? PublicObjectIdFields { get; init; }
+    }
 
-    private readonly record struct DeleteOverlayTarget(
-        VersionRowTarget Target,
-        string Reason,
-        short PriorOperation,
-        bool HasBase);
+    private readonly record struct DeleteOverlayTarget
+    {
+        public required VersionRowTarget Target { get; init; }
+        public required string Reason { get; init; }
+        public required short InverseOperation { get; init; }
+    }
+
+    private static short ResolveInverseOperation(short priorOperation, bool hasBase) => priorOperation switch
+    {
+        1 => 3,
+        2 => 2,
+        3 when hasBase => 1,
+        _ => 3,
+    };
 
     private async Task<VersionRestoreRowsResult> RestoreRowsUnderLockAsync(
         VersionRestoreRowsRequest request,
@@ -78,7 +89,13 @@ internal sealed partial class PostgresVersionManager
 
         var ctx = new SessionTx(connection, transaction, request.VersionId);
         var version = await PrepareRestoreTransactionAsync(ctx, request, cancellationToken).ConfigureAwait(false);
-        var restore = new RestoreContext(ctx, featuresTable, writeFilters, request.PublicObjectIdFieldsByLayer);
+        var restore = new RestoreContext
+        {
+            Tx = ctx,
+            FeaturesTable = featuresTable,
+            WriteFilters = writeFilters,
+            PublicObjectIdFields = request.PublicObjectIdFieldsByLayer,
+        };
         var (restored, outcomes) = await RestoreTargetsAsync(restore, targets, cancellationToken).ConfigureAwait(false);
 
         var branchGen = restored > 0
@@ -150,51 +167,6 @@ internal sealed partial class PostgresVersionManager
         return (restored, outcomes.ToImmutable());
     }
 
-    private static async Task<(long CommonAncestorGeneration, long BranchGeneration)> LockVersionForRestoreAsync(
-        SessionTx ctx,
-        long? requestedMoment,
-        CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand("""
-            SELECT state, common_ancestor_gen, branch_gen
-            FROM honua.gdb_versions
-            WHERE version_id = @id AND state <> 3
-            FOR UPDATE
-            """, ctx.Connection, ctx.Transaction);
-        command.Parameters.AddWithValue("id", ctx.VersionId);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            throw new InvalidOperationException($"Version {ctx.VersionId} does not exist.");
-        }
-
-        var state = (VersionState)reader.GetInt16(0);
-        if (state is VersionState.Reconciling or VersionState.Posting)
-        {
-            throw new VersionLockedException(ctx.VersionId);
-        }
-
-        var commonAncestorGen = reader.GetInt64(1);
-        if (requestedMoment is { } moment && moment != commonAncestorGen)
-        {
-            throw new NotSupportedException(
-                "Restoring rows from an arbitrary historical moment is not supported; omit moment or supply the version's common ancestor moment.");
-        }
-
-        return (commonAncestorGen, reader.GetInt64(2));
-    }
-
-    private static async Task SetRestoreVersionGucAsync(SessionTx ctx, CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand(
-            "SELECT set_config('honua.gdb_version', $1, true)",
-            ctx.Connection,
-            ctx.Transaction);
-        command.Parameters.AddWithValue(ctx.VersionId.ToString());
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
     private static async Task<VersionRestoreRowOutcome> RestoreSingleRowAsync(
         RestoreContext restore,
         VersionRowTarget target,
@@ -221,23 +193,31 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         var (target, row) = item;
+        var inverseOp = ResolveInverseOperation(row.Operation, row.HasBase);
         return row.Operation switch
         {
-            1 => DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "removed_branch_insert", 1, row.HasBase), cancellationToken),
+            1 => DeleteOverlayRowAsync(ctx, NewDeleteTarget(target, "removed_branch_insert", inverseOp), cancellationToken),
             3 when row.DefaultExists && row.DefaultMatchesBase
-                => DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "restored_delete", 3, row.HasBase), cancellationToken),
+                => DeleteOverlayRowAsync(ctx, NewDeleteTarget(target, "restored_delete", inverseOp), cancellationToken),
             3 when row.DefaultExists && row.HasBase
                 => RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 2, "restored_update"), cancellationToken),
             3 when row.HasBase
                 => RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 1, "restored_insert"), cancellationToken),
-            3 => DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "removed_branch_delete", 3, row.HasBase), cancellationToken),
+            3 => DeleteOverlayRowAsync(ctx, NewDeleteTarget(target, "removed_branch_delete", inverseOp), cancellationToken),
             2 when row.DefaultExists && row.DefaultMatchesBase
-                => DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "restored_update", 2, row.HasBase), cancellationToken),
+                => DeleteOverlayRowAsync(ctx, NewDeleteTarget(target, "restored_update", inverseOp), cancellationToken),
             2 when !row.DefaultExists && row.HasBase
                 => RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 1, "restored_insert"), cancellationToken),
             _ => RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 2, "restored_update"), cancellationToken),
         };
     }
+
+    private static DeleteOverlayTarget NewDeleteTarget(VersionRowTarget target, string reason, short inverseOperation) => new()
+    {
+        Target = target,
+        Reason = reason,
+        InverseOperation = inverseOperation,
+    };
 
     private static async Task EnsureRestoreRowWriteAllowedAsync(
         RestoreContext restore,
@@ -249,8 +229,14 @@ internal sealed partial class PostgresVersionManager
             return;
         }
 
-        var check = new VersionOverlayRlsSql.OverlayRlsCheck(
-            restore.Tx.Connection, restore.Tx.Transaction, restore.Tx.VersionId, row.LayerId, row.StorageObjectId);
+        var check = new VersionOverlayRlsSql.OverlayRlsCheck
+        {
+            Connection = restore.Tx.Connection,
+            Transaction = restore.Tx.Transaction,
+            VersionId = restore.Tx.VersionId,
+            LayerId = row.LayerId,
+            ObjectId = row.StorageObjectId,
+        };
         var checkCurrent = row.Operation is 1 or 2;
         var checkBase = row.Operation == 2 || (row.Operation == 3 && row.HasBase);
         if (checkCurrent && !await VersionOverlayRlsSql.MatchesImageAsync(
@@ -264,190 +250,6 @@ internal sealed partial class PostgresVersionManager
         {
             throw new ResourceAccessDeniedException();
         }
-    }
-
-    private static async Task<OverlayRestoreState?> ReadOverlayStateAsync(
-        RestoreContext restore,
-        VersionRowTarget target,
-        CancellationToken cancellationToken)
-    {
-        var storageObjectId = await ResolveRestoreStorageObjectIdAsync(restore, target, cancellationToken)
-            .ConfigureAwait(false);
-        if (storageObjectId is null)
-        {
-            return null;
-        }
-
-        var sql = $"""
-            SELECT ve.operation, (f.objectid IS NOT NULL) AS default_exists,
-                   ({DefaultMatchesBaseSql}) AS default_matches_base,
-                   (ve.base_geometry IS NOT NULL OR ve.base_attributes IS NOT NULL) AS has_base
-            FROM honua.version_edits ve
-            LEFT JOIN {restore.FeaturesTable} f ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-            WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-            FOR UPDATE OF ve
-            """;
-        await using var command = new NpgsqlCommand(sql, restore.Tx.Connection, restore.Tx.Transaction);
-        command.Parameters.AddWithValue("version", restore.Tx.VersionId);
-        command.Parameters.AddWithValue("layer", target.LayerId);
-        command.Parameters.AddWithValue("objectid", storageObjectId.Value);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        return new OverlayRestoreState
-        {
-            LayerId = target.LayerId,
-            StorageObjectId = storageObjectId.Value,
-            Operation = reader.GetInt16(0),
-            DefaultExists = reader.GetBoolean(1),
-            DefaultMatchesBase = reader.GetBoolean(2),
-            HasBase = reader.GetBoolean(3),
-        };
-    }
-
-    private static async Task<long?> ResolveRestoreStorageObjectIdAsync(
-        RestoreContext restore,
-        VersionRowTarget target,
-        CancellationToken cancellationToken)
-    {
-        if (restore.PublicObjectIdFields is null
-            || !restore.PublicObjectIdFields.TryGetValue(target.LayerId, out var oidField)
-            || string.IsNullOrWhiteSpace(oidField))
-        {
-            return target.ObjectId;
-        }
-
-        const string sql = """
-            SELECT ve.objectid
-            FROM honua.version_edits ve
-            WHERE ve.version_id = @version AND ve.layer_id = @layer
-              AND (
-                CASE
-                    WHEN COALESCE(ve.attributes, ve.base_attributes) ->> @field ~ '^[+-]?[0-9]+$'
-                        THEN (COALESCE(ve.attributes, ve.base_attributes) ->> @field)::BIGINT
-                    WHEN (SELECT value FROM jsonb_each_text(COALESCE(ve.attributes, ve.base_attributes, '{}'::jsonb))
-                          WHERE lower(key) = lower(@field) LIMIT 1) ~ '^[+-]?[0-9]+$'
-                        THEN (SELECT value FROM jsonb_each_text(COALESCE(ve.attributes, ve.base_attributes, '{}'::jsonb))
-                              WHERE lower(key) = lower(@field) LIMIT 1)::BIGINT
-                    ELSE honua.resolve_feature_public_objectid(
-                        ve.layer_id, ve.objectid, COALESCE(ve.attributes, ve.base_attributes))
-                END
-              ) = @publicOid
-            LIMIT 1
-            """;
-
-        await using var command = new NpgsqlCommand(sql, restore.Tx.Connection, restore.Tx.Transaction);
-        command.Parameters.AddWithValue("version", restore.Tx.VersionId);
-        command.Parameters.AddWithValue("layer", target.LayerId);
-        command.Parameters.AddWithValue("field", oidField);
-        command.Parameters.AddWithValue("publicOid", target.ObjectId);
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return result is long id ? id : null;
-    }
-
-    private static async Task<string> DeleteOverlayRowAsync(
-        SessionTx ctx,
-        DeleteOverlayTarget delete,
-        CancellationToken cancellationToken)
-    {
-        await RecordInverseOverlayChangeAsync(ctx, delete, cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(
-            "DELETE FROM honua.version_edits WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid",
-            ctx.Connection,
-            ctx.Transaction);
-        command.Parameters.AddWithValue("version", ctx.VersionId);
-        command.Parameters.AddWithValue("layer", delete.Target.LayerId);
-        command.Parameters.AddWithValue("objectid", delete.Target.ObjectId);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        return delete.Reason;
-    }
-
-    private static async Task RecordInverseOverlayChangeAsync(
-        SessionTx ctx,
-        DeleteOverlayTarget delete,
-        CancellationToken cancellationToken)
-    {
-        var inverseOp = delete.PriorOperation switch
-        {
-            1 => (short)3,
-            2 => (short)2,
-            3 when delete.HasBase => (short)1,
-            _ => (short)3,
-        };
-        const string sql = """
-            SELECT pg_current_xact_id(), pg_advisory_xact_lock_shared(144047712, 0);
-            INSERT INTO honua.feature_changes
-                (generation, layer_id, objectid, public_objectid, operation, version_id,
-                 actor, source, operation_name, source_id,
-                 committed_geometry, committed_attributes, committed_created_at, committed_updated_at)
-            SELECT nextval('honua.sync_generation'),
-                   ve.layer_id,
-                   ve.objectid,
-                   honua.resolve_feature_public_objectid(
-                       ve.layer_id, ve.objectid, COALESCE(ve.base_attributes, ve.attributes)),
-                   @inverseOp,
-                   ve.version_id,
-                   NULLIF(current_setting('honua.temporal_actor', true), ''),
-                   NULLIF(current_setting('honua.temporal_source', true), '')::SMALLINT,
-                   NULLIF(current_setting('honua.temporal_operation', true), ''),
-                   NULLIF(current_setting('honua.temporal_source_id', true), ''),
-                   CASE WHEN @inverseOp = 3 THEN NULL ELSE ve.base_geometry END,
-                   CASE WHEN @inverseOp = 3 THEN NULL ELSE COALESCE(ve.base_attributes, '{}'::jsonb) END,
-                   CASE WHEN @inverseOp = 3 THEN NULL ELSE ve.created_at END,
-                   CASE WHEN @inverseOp = 3 THEN NULL ELSE now() END
-            FROM honua.version_edits ve
-            WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-            """;
-
-        await using var command = new NpgsqlCommand(sql, ctx.Connection, ctx.Transaction);
-        command.Parameters.AddWithValue("inverseOp", inverseOp);
-        command.Parameters.AddWithValue("version", ctx.VersionId);
-        command.Parameters.AddWithValue("layer", delete.Target.LayerId);
-        command.Parameters.AddWithValue("objectid", delete.Target.ObjectId);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<string> RewriteOverlayFromBaseAsync(
-        SessionTx ctx,
-        RestoreRewrite rewrite,
-        CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand("""
-            UPDATE honua.version_edits
-            SET operation = @op,
-                geometry = base_geometry,
-                attributes = base_attributes,
-                modified_at = now()
-            WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid
-            """, ctx.Connection, ctx.Transaction);
-        command.Parameters.AddWithValue("op", rewrite.Operation);
-        command.Parameters.AddWithValue("version", ctx.VersionId);
-        command.Parameters.AddWithValue("layer", rewrite.Target.LayerId);
-        command.Parameters.AddWithValue("objectid", rewrite.Target.ObjectId);
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        return rewrite.Reason;
-    }
-
-    private static async Task<long> SyncBranchGenerationAsync(
-        SessionTx ctx,
-        long currentBranchGeneration,
-        CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand("""
-            UPDATE honua.gdb_versions
-            SET branch_gen = GREATEST(
-                    @current,
-                    COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = @version), 0)),
-                modified_at = now()
-            WHERE version_id = @version
-            RETURNING branch_gen
-            """, ctx.Connection, ctx.Transaction);
-        command.Parameters.AddWithValue("current", currentBranchGeneration);
-        command.Parameters.AddWithValue("version", ctx.VersionId);
-        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private static VersionRestoreRowOutcome RestoredOutcome(VersionRowTarget target, string reason) => new()
