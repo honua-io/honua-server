@@ -112,11 +112,53 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [IntegrationTheory]
+    [InlineData("id")]
+    [InlineData("-object_id")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_ManagedKeyAliases_RespectPhysicalKeyMask(string sort)
+    {
+        _masks.Names = ["objectid"];
+        using var client = _fixture.CreateClient();
+        using var response = await client.GetAsync("/ogc/features/collections/0/items?f=json&limit=1&sortby=" + sort);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData("public_key")]
+    [InlineData("objectid")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_MappedDistinctPublicAndPhysicalIds_CheckTheirOwnMasks(string? mask)
+    {
+        _masks.Names = mask is null ? [] : [mask];
+        BindSource(new MetadataV2Field
+        {
+            Name = "public_key", SourceColumn = "id", Type = MetadataV2FieldType.BigInteger,
+            Nullable = false, SemanticRoles = ["id.primary"]
+        });
+        using var client = _fixture.CreateClient();
+        using var published = await client.GetAsync(Page + "id");
+        using var physical = await client.GetAsync(Page + "object_id");
+        published.StatusCode.Should().Be(mask == "public_key" ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
+        physical.StatusCode.Should().Be(mask == "objectid" ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
+        if (mask is null)
+        {
+            (await FirstNameAsync(client, "id")).Should().Be("second");
+            (await FirstNameAsync(client, "object_id")).Should().Be("first");
+        }
+    }
+
     private void BindSource(params MetadataV2Field[] extraFields)
     {
         var schema = _fixture.CurrentSchema!;
         var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
         var resource = graph.Resources.Single();
+        var fields = resource.SchemaFields;
+        if (extraFields.Any(field => field.SemanticRoles.Contains("id.primary")))
+        {
+            fields = fields.Select(field => field.Name == "objectid" ? field with { SemanticRoles = [] } : field).ToArray();
+        }
         var binding = graph.StorageBindings.Single();
         var options = new Dictionary<string, JsonElement>(binding.Options)
         {
@@ -126,7 +168,7 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         };
         _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>().SetGraph(graph with
         {
-            Resources = [resource with { SchemaFields = [.. resource.SchemaFields, .. extraFields] }],
+            Resources = [resource with { SchemaFields = [.. fields, .. extraFields] }],
             StorageBindings = [binding with { Options = options }]
         }, schema: schema);
     }
