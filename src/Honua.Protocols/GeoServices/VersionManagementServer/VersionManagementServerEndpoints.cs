@@ -538,6 +538,13 @@ public static class VersionManagementServerEndpoints
         {
             altered = await versionManager.AlterAsync(request, cancellationToken).ConfigureAwait(false);
         }
+        catch (DuplicateVersionNameException ex)
+        {
+            return StandardErrorHelpers.CreateConflict(
+                context,
+                ex.Message,
+                [$"Version '{ex.VersionName}' already exists. Choose a different name or delete the existing version first."]);
+        }
         catch (ArgumentException)
         {
             return StandardErrorHelpers.CreateBadRequest(context, "versionName is not a valid branch name.");
@@ -1108,7 +1115,7 @@ public static class VersionManagementServerEndpoints
         var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
         if (graphProvider is null)
         {
-            return conflicts.Select(ToConflictInfo).ToArray();
+            return [];
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -1220,7 +1227,7 @@ public static class VersionManagementServerEndpoints
         var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
         if (graphProvider is null)
         {
-            return null;
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
