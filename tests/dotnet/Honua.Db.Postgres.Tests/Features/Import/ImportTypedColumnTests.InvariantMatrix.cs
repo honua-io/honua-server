@@ -4,12 +4,8 @@
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
-using Honua.Core.Features.Infrastructure.Crs;
-using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Honua.TestKit.Infrastructure;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -80,7 +76,7 @@ public sealed partial class ImportTypedColumnTests
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
-        var service = CreateMatrixService(schema, ImportLimits.Default with { ContinueOnError = true });
+        var service = CreateSinglePassImportService(schema, ImportLimits.Default with { ContinueOnError = true });
 
         const string goodJson = """
             {"type":"FeatureCollection","features":[
@@ -122,7 +118,7 @@ public sealed partial class ImportTypedColumnTests
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
-        var service = CreateMatrixService(schema, ImportLimits.Default with { ContinueOnError = true });
+        var service = CreateSinglePassImportService(schema, ImportLimits.Default with { ContinueOnError = true });
 
         const string badGeoJson = """
             {"type":"FeatureCollection","features":[
@@ -185,7 +181,7 @@ public sealed partial class ImportTypedColumnTests
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportTypedColumnTests));
         await InstallImportFunctionsAsync();
-        var service = CreateMatrixService(schema, ImportLimits.Default);
+        var service = CreateSinglePassImportService(schema, ImportLimits.Default);
         var bytes = Encoding.UTF8.GetBytes(content);
         await using var inner = new MemoryStream(bytes);
         await using var stream = new NonSeekableTrackingStream(inner);
@@ -203,19 +199,6 @@ public sealed partial class ImportTypedColumnTests
         result.Success.Should().BeTrue(result.ErrorMessage);
         result.FeatureCount.Should().Be(2);
         stream.WasDisposed.Should().BeFalse();
-    }
-
-    private StreamingFileImportService CreateMatrixService(string schema, ImportLimits limits)
-    {
-        var provider = new TestConnectionProvider(fixture.DataSource, schema);
-        return new StreamingFileImportService(
-            provider,
-            new CrsDetectionService(provider, NullLogger<CrsDetectionService>.Instance),
-            new FileFormatDetectionService(NullLogger<FileFormatDetectionService>.Instance),
-            new NoopPerformanceMonitor(),
-            NullLogger<StreamingFileImportService>.Instance,
-            limits: limits,
-            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
     }
 
     private sealed class NonSeekableTrackingStream(MemoryStream inner) : Stream
