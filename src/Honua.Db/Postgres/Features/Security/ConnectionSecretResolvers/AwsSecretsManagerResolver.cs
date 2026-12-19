@@ -916,43 +916,48 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
             return null;
         }
 
-        using var listRequest = new HttpRequestMessage(HttpMethod.Get, "http://169.254.169.254/latest/meta-data/iam/security-credentials/");
-        listRequest.Headers.TryAddWithoutValidation("X-aws-ec2-metadata-token", token);
-
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_metadataTimeout);
 
         try
         {
-            using var listResponse = await _metadataClient.SendAsync(listRequest, timeout.Token).ConfigureAwait(false);
-            if (!listResponse.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            var roleName = (await listResponse.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false)).Trim();
+            var roleName = (await GetImdsMetadataAsync(
+                "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+                token,
+                timeout.Token).ConfigureAwait(false))?.Trim();
             if (string.IsNullOrWhiteSpace(roleName))
             {
                 return null;
             }
 
-            using var credsRequest = new HttpRequestMessage(HttpMethod.Get, $"http://169.254.169.254/latest/meta-data/iam/security-credentials/{roleName}");
-            credsRequest.Headers.TryAddWithoutValidation("X-aws-ec2-metadata-token", token);
-
-            using var credsResponse = await _metadataClient.SendAsync(credsRequest, timeout.Token).ConfigureAwait(false);
-            if (!credsResponse.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            var content = await credsResponse.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            return ParseCredentials(content);
+            var content = await GetImdsMetadataAsync(
+                $"http://169.254.169.254/latest/meta-data/iam/security-credentials/{roleName}",
+                token,
+                timeout.Token).ConfigureAwait(false);
+            return content is null ? null : ParseCredentials(content);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logImdsTokenFailed(_logger, ex);
             return null;
         }
+    }
+
+    private async Task<string?> GetImdsMetadataAsync(
+        string url,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.TryAddWithoutValidation("X-aws-ec2-metadata-token", token);
+
+        using var response = await _metadataClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<string?> GetImdsTokenAsync(CancellationToken cancellationToken)
