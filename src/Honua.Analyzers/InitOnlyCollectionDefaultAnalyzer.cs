@@ -35,6 +35,13 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
             "System.Collections.Immutable.ImmutableHashSet`1",
             "System.Collections.Immutable.ImmutableDictionary`2");
 
+    private static readonly ImmutableHashSet<string> ImmutableCollectionTypeMetadataNames =
+        ImmutableHashSet.Create(
+            StringComparer.Ordinal,
+            "System.Collections.Immutable.ImmutableList`1",
+            "System.Collections.Immutable.ImmutableHashSet`1",
+            "System.Collections.Immutable.ImmutableDictionary`2");
+
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
         title: "Init-only collection property with default initializer does not coalesce null",
@@ -60,7 +67,7 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeProperty(SyntaxNodeAnalysisContext context)
     {
         var declaration = (PropertyDeclarationSyntax)context.Node;
-        if (!HasAutoInitWithEmptyCollectionInitializer(declaration))
+        if (!HasAutoInitWithEmptyCollectionInitializer(declaration, context))
         {
             return;
         }
@@ -75,7 +82,9 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
             Diagnostic.Create(Rule, declaration.Identifier.GetLocation(), property!.Name));
     }
 
-    private static bool HasAutoInitWithEmptyCollectionInitializer(PropertyDeclarationSyntax declaration)
+    private static bool HasAutoInitWithEmptyCollectionInitializer(
+        PropertyDeclarationSyntax declaration,
+        SyntaxNodeAnalysisContext context)
     {
         if (declaration.Initializer is null || declaration.AccessorList is null)
         {
@@ -90,7 +99,7 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
-        return IsEmptyCollectionInitializer(declaration.Initializer.Value);
+        return IsEmptyCollectionInitializer(declaration.Initializer.Value, context);
     }
 
     private static bool IsFlaggedCollectionProperty(IPropertySymbol? property)
@@ -108,7 +117,9 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
         return IsNonNullableReferenceCollection(property.Type) && !HasAlwaysJsonIgnore(property);
     }
 
-    private static bool IsEmptyCollectionInitializer(ExpressionSyntax initializer)
+    private static bool IsEmptyCollectionInitializer(
+        ExpressionSyntax initializer,
+        SyntaxNodeAnalysisContext context)
         => initializer switch
         {
             CollectionExpressionSyntax collection => collection.Elements.Count == 0,
@@ -116,8 +127,28 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
             ObjectCreationExpressionSyntax => true,
             InvocationExpressionSyntax invocation when invocation.Expression is MemberAccessExpressionSyntax memberAccess
                 => string.Equals(memberAccess.Name.Identifier.Text, "Empty", StringComparison.Ordinal),
+            MemberAccessExpressionSyntax memberAccess => IsImmutableEmptyMember(memberAccess, context),
             _ => false,
         };
+
+    private static bool IsImmutableEmptyMember(
+        MemberAccessExpressionSyntax memberAccess,
+        SyntaxNodeAnalysisContext context)
+    {
+        if (!string.Equals(memberAccess.Name.Identifier.Text, "Empty", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var symbol = context.SemanticModel.GetSymbolInfo(memberAccess, context.CancellationToken).Symbol;
+        if (symbol is not (IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true })
+            || symbol.ContainingType is not INamedTypeSymbol containingType)
+        {
+            return false;
+        }
+
+        return ImmutableCollectionTypeMetadataNames.Contains(GetGenericMetadataName(containingType));
+    }
 
     private static bool IsNonNullableReferenceCollection(ITypeSymbol type)
     {
@@ -136,6 +167,11 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
             return false;
         }
 
+        return ReferenceCollectionTypeMetadataNames.Contains(GetGenericMetadataName(namedType));
+    }
+
+    private static string GetGenericMetadataName(INamedTypeSymbol namedType)
+    {
         var metadataName = namedType.ConstructedFrom.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         // Strip leading "global::" and generic argument list for exact metadata lookup.
         const string globalPrefix = "global::";
@@ -145,13 +181,9 @@ public sealed class InitOnlyCollectionDefaultAnalyzer : DiagnosticAnalyzer
         }
 
         var angleIndex = metadataName.IndexOf('<');
-        if (angleIndex >= 0)
-        {
-            var arity = namedType.Arity;
-            metadataName = metadataName.Substring(0, angleIndex) + "`" + arity;
-        }
-
-        return ReferenceCollectionTypeMetadataNames.Contains(metadataName);
+        return angleIndex >= 0
+            ? metadataName.Substring(0, angleIndex) + "`" + namedType.Arity
+            : metadataName;
     }
 
     private static bool HasAlwaysJsonIgnore(IPropertySymbol property)

@@ -68,11 +68,13 @@ public sealed class P0P1ClassLockAnalyzersTests
 
             public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
             {
-                // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor.
+                // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor, concatenation.
                 cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
                 cmd.CommandText += $" WHERE {rawWhere}";
                 cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
+                cmd.CommandText = $"SELECT 2 FROM {tableName}" + " ORDER BY 1";
                 _ = new FakeCommand($"SELECT * FROM {tableName}");
+                _ = new FakeCommand($"SELECT 3 FROM {tableName}" + " ORDER BY 1");
 
                 // Safe: const, readonly field, QuoteIdentifier, Table(const), RasterBlockSql, QualifiedTable.
                 cmd.CommandText = $"SELECT {RasterBlockSql.All("r")} FROM {FixedTable}";
@@ -92,13 +94,16 @@ public sealed class P0P1ClassLockAnalyzersTests
 
         public sealed record Dto
         {
-            // Flagged (5)
+            // Flagged (8)
             public string[] Items { get; init; } = [];
             public List<string> Names { get; init; } = new();
             public IReadOnlyList<int> Ids { get; init; } = Array.Empty<int>();
             public Dictionary<string, string> Map { get; init; } = new(StringComparer.Ordinal);
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public HashSet<string> Tags { get; init; } = [];
+            public ImmutableList<string> ImmList { get; init; } = ImmutableList<string>.Empty;
+            public ImmutableHashSet<string> ImmSet { get; init; } = ImmutableHashSet<string>.Empty;
+            public ImmutableDictionary<string, string> ImmMap { get; init; } = ImmutableDictionary<string, string>.Empty;
 
             // Safe (not flagged)
             public string[] SafeItems { get; init => field = value ?? []; } = [];
@@ -157,6 +162,14 @@ public sealed class P0P1ClassLockAnalyzersTests
                 await ReadBackAsync(ct);
             }
 
+            public Task SafeUnbracedEarlyReturn(DbTransaction tx, CancellationToken ct, bool early)
+            {
+                if (early)
+                    return tx.CommitSafelyAsync(ct);
+
+                return ReadBackAsync(ct);
+            }
+
             public async Task SafeRollbackInCatch(DbTransaction tx, CancellationToken ct)
             {
                 try
@@ -174,6 +187,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     private const string Hn0005SampleSource = """
         using System.Text.Json;
         using System.Text.Json.Serialization.Metadata;
+        using static System.Text.Json.JsonSerializer;
 
         public sealed record Payload(string Name);
 
@@ -181,13 +195,15 @@ public sealed class P0P1ClassLockAnalyzersTests
         {
             public void Run(string json, Payload value, JsonSerializerOptions options, JsonTypeInfo<Payload> typeInfo)
             {
-                // Unsafe reflection generic overloads (2)
+                // Unsafe reflection generic overloads (3)
                 _ = JsonSerializer.Deserialize<Payload>(json, options);
                 _ = JsonSerializer.Serialize<Payload>(value, options);
+                _ = Deserialize<Payload>(json, options);
 
                 // Safe source-generated JsonTypeInfo<T> overloads (0)
                 _ = JsonSerializer.Deserialize<Payload>(json, typeInfo);
                 _ = JsonSerializer.Serialize<Payload>(value, typeInfo);
+                _ = Deserialize<Payload>(json, typeInfo);
             }
         }
         """;
@@ -198,10 +214,10 @@ public sealed class P0P1ClassLockAnalyzersTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(5, hn0002.Length);
+        Assert.Equal(7, hn0002.Length);
         Assert.All(hn0002, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0002.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
-        Assert.Equal(3, messages.Count(m => m.Contains("'tableName'", StringComparison.Ordinal)));
+        Assert.Equal(5, messages.Count(m => m.Contains("'tableName'", StringComparison.Ordinal)));
         Assert.Single(messages, m => m.Contains("'limit'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'rawWhere'", StringComparison.Ordinal));
     }
@@ -212,7 +228,7 @@ public sealed class P0P1ClassLockAnalyzersTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0003SampleSource, Analyzer = new InitOnlyCollectionDefaultAnalyzer() });
         var hn0003 = diagnostics.Where(d => d.Id == InitOnlyCollectionDefaultAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(5, hn0003.Length);
+        Assert.Equal(8, hn0003.Length);
         Assert.All(hn0003, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0003.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'Items'", StringComparison.Ordinal));
@@ -220,6 +236,9 @@ public sealed class P0P1ClassLockAnalyzersTests
         Assert.Contains(messages, m => m.Contains("'Ids'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'Map'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'Tags'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ImmList'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ImmSet'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ImmMap'", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -240,7 +259,7 @@ public sealed class P0P1ClassLockAnalyzersTests
     {
         var prodDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0005SampleSource, Analyzer = new ReflectionJsonSerializerAnalyzer(), AssemblyName = "Honua.Server" });
         var hn0005 = prodDiagnostics.Where(d => d.Id == ReflectionJsonSerializerAnalyzer.DiagnosticId).ToArray();
-        Assert.Equal(2, hn0005.Length);
+        Assert.Equal(3, hn0005.Length);
         Assert.All(hn0005, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
 
         // Excluded test/CLI assemblies and /tests/ file paths must not fire.

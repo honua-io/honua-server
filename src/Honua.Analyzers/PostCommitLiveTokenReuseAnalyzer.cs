@@ -81,11 +81,9 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
         SemanticModel semanticModel,
         System.Threading.CancellationToken cancellationToken)
     {
-        // Do not descend into nested blocks/lambdas/local functions for the commit statement itself.
-        foreach (var node in statement.DescendantNodesAndSelf(n =>
-            n is not BlockSyntax
-            and not AnonymousFunctionExpressionSyntax
-            and not LocalFunctionStatementSyntax))
+        // Do not descend into nested blocks, branches, exception handlers, loops, lambdas, or
+        // local functions so mutually exclusive commits never taint subsequent sibling statements.
+        foreach (var node in statement.DescendantNodesAndSelf(IsUnconditionalCommitNode))
         {
             if (node is InvocationExpressionSyntax invocation
                 && TryGetCommitLiveToken(invocation, semanticModel, cancellationToken) is { } token)
@@ -96,6 +94,23 @@ public sealed class PostCommitLiveTokenReuseAnalyzer : DiagnosticAnalyzer
 
         return null;
     }
+
+    private static bool IsUnconditionalCommitNode(SyntaxNode node)
+        => node is not BlockSyntax
+            and not IfStatementSyntax
+            and not ElseClauseSyntax
+            and not SwitchStatementSyntax
+            and not SwitchExpressionSyntax
+            and not ConditionalExpressionSyntax
+            and not TryStatementSyntax
+            and not CatchClauseSyntax
+            and not FinallyClauseSyntax
+            and not ForStatementSyntax
+            and not ForEachStatementSyntax
+            and not WhileStatementSyntax
+            and not DoStatementSyntax
+            and not AnonymousFunctionExpressionSyntax
+            and not LocalFunctionStatementSyntax;
 
     private static ISymbol? TryGetCommitLiveToken(
         InvocationExpressionSyntax invocation,

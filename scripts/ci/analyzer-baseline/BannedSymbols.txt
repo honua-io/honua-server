@@ -5,7 +5,7 @@ M:System.IO.Path.Combine(System.String,System.String,System.String,System.String
 M:System.IO.Path.Combine(System.String[]);Use Path.Join instead.
 M:System.IO.Path.Combine(System.ReadOnlySpan{System.String});Use Path.Join instead.
 
-// Audit notes (Refs #11245):
-// - IIdentity.Name: 66 hits in src/ + 4 in tests/ (includes display/audit callers); do not ban globally without a scoped principal helper migration.
-// - AccessPolicyHelpers.EvaluateAccess: only 1 overload exists (tenant-blind) with 6 src/ + 2 tests/ callers (ServiceDataEditorAuthorization, AccessPolicyHelpers.RequireAccess, Scene*, ObservationStreamEndpoints); ban after introducing and migrating to a tenant-aware overload.
-// - Reflection generic JsonSerializer.(Serialize|Deserialize)*<T>: verified all 3 ODataFeaturePayloadParser.cs calls pass JsonTypeInfo<T>. Tests (479+ calls) and non-AOT GP CLI/Testing tools (3 calls) cannot be globally banned here; AOT-eligible src/ assemblies are enforced at Error severity by HN0005 (ReflectionJsonSerializerAnalyzer).
+// Symbols intentionally excluded from global banning here:
+// - IIdentity.Name: used legitimately by display and audit callers; scope enforcement to a principal helper instead.
+// - AccessPolicyHelpers.EvaluateAccess: current sole overload is used across authorization helpers; ban only once a tenant-aware replacement exists.
+// - Reflection generic JsonSerializer.(Serialize|Deserialize)*<T>: tests and non-AOT tool assemblies still call these overloads; AOT-eligible src/ assemblies are enforced at Error severity by HN0005 (ReflectionJsonSerializerAnalyzer).

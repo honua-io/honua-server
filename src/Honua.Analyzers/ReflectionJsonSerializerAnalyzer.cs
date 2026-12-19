@@ -129,7 +129,7 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
         {
             MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.Text,
             MemberBindingExpressionSyntax memberBinding => memberBinding.Name.Identifier.Text,
-            IdentifierNameSyntax identifier => identifier.Identifier.Text,
+            SimpleNameSyntax simpleName => simpleName.Identifier.Text,
             _ => null,
         };
 

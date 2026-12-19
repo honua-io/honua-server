@@ -125,40 +125,42 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     private static void InspectSqlExpression(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
     {
         expression = UnwrapParentheses(expression);
-
         switch (expression)
         {
             case InterpolatedStringExpressionSyntax interpolated:
-                foreach (var content in interpolated.Contents)
-                {
-                    if (content is not InterpolationSyntax interpolation)
-                    {
-                        continue;
-                    }
-
-                    if (IsSafeHole(interpolation.Expression, context.SemanticModel, context.CancellationToken))
-                    {
-                        continue;
-                    }
-
-                    context.ReportDiagnostic(
-                        Diagnostic.Create(Rule, interpolation.Expression.GetLocation(), interpolation.Expression.ToString()));
-                }
-
+                InspectInterpolatedSql(interpolated, context);
                 break;
-
             case ConditionalExpressionSyntax conditional:
                 InspectSqlExpression(conditional.WhenTrue, context);
                 InspectSqlExpression(conditional.WhenFalse, context);
                 break;
-
             case SwitchExpressionSyntax switchExpression:
                 foreach (var arm in switchExpression.Arms)
                 {
                     InspectSqlExpression(arm.Expression, context);
                 }
-
                 break;
+            case BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AddExpression):
+                InspectSqlExpression(binary.Left, context);
+                InspectSqlExpression(binary.Right, context);
+                break;
+        }
+    }
+
+    private static void InspectInterpolatedSql(
+        InterpolatedStringExpressionSyntax interpolated,
+        SyntaxNodeAnalysisContext context)
+    {
+        foreach (var content in interpolated.Contents)
+        {
+            if (content is not InterpolationSyntax interpolation
+                || IsSafeHole(interpolation.Expression, context.SemanticModel, context.CancellationToken))
+            {
+                continue;
+            }
+
+            context.ReportDiagnostic(
+                Diagnostic.Create(Rule, interpolation.Expression.GetLocation(), interpolation.Expression.ToString()));
         }
     }
 
@@ -170,6 +172,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
             InterpolatedStringExpressionSyntax => true,
             ConditionalExpressionSyntax conditional =>
                 ContainsInterpolatedString(conditional.WhenTrue) || ContainsInterpolatedString(conditional.WhenFalse),
+            BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AddExpression) =>
+                ContainsInterpolatedString(binary.Left) || ContainsInterpolatedString(binary.Right),
             SwitchExpressionSyntax => true,
             _ => false,
         };
