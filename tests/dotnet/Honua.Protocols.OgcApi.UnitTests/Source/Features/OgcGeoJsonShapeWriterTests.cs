@@ -44,6 +44,55 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         }
     }
 
+    [UnitTheory]
+    [InlineData("POLYGON ((10 20,10 30,15 30,15 20,10 20),(11 21,13 21,13 23,11 23,11 21))")]
+    [InlineData("POLYGON ((-0 0,1.125 -3.375,2.125000005 1.005,0 0))")]
+    [InlineData("POLYGON ((0.001 0.001,0.001 0.003,0.003 0.003,0.001 0.001))")]
+    [InlineData("POLYGON ((1 1,2 2,3 3,1 1))")]
+    [InlineData("POLYGON EMPTY")]
+    public void WriteGeometry_PlainPolygon_PreservesMaterializedGeoJsonBytes(string wkt)
+    {
+        var shape = new WKTReader().Read(wkt);
+        foreach (var endian in new[] { ByteOrder.BigEndian, ByteOrder.LittleEndian })
+        {
+            var wkb = new WKBWriter(endian, handleSRID: false).Write(shape);
+            foreach (var order in new[] { AxisOrder.EastNorth, AxisOrder.NorthEast })
+            {
+                foreach (var precision in new[] { -1, 2, 8 })
+                {
+                    VerifyShape(wkb, order, new GeometryLimits { MaxCoordinatePrecision = precision });
+                }
+            }
+        }
+    }
+
+    [UnitTheory]
+    [InlineData(-1)]
+    [InlineData(2)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(15)]
+    public void WriteGeometry_FractionalOrdinates_PreserveMaterializedGeoJsonBytes(int precision)
+    {
+        var coordinates = new List<Coordinate>();
+        foreach (var value in new[] { 0.0, 1e-8, 1e-4, 0.00010001, 0.00125, 0.125, 21.75, 157.12345678, 999999.99999999, 1e6 })
+        {
+            coordinates.Add(new Coordinate(value, -value));
+            coordinates.Add(new Coordinate(Math.BitDecrement(value), Math.BitIncrement(value)));
+            coordinates.Add(new Coordinate(Math.BitDecrement(-value), Math.BitIncrement(-value)));
+        }
+
+        var random = new Random(53);
+        for (var i = 0; i < 512; i++)
+        {
+            var value = (random.NextDouble() - 0.5) * (i % 2 == 0 ? 360 : 2e6);
+            coordinates.Add(new Coordinate(Math.Round(value, i % 9), value));
+        }
+
+        var wkb = new WKBWriter().Write(new LineString(coordinates.ToArray()));
+        VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits { MaxCoordinatePrecision = precision });
+    }
+
     [UnitTest]
     public void WriteGeometry_FiniteExtremes_PreservesMaterializedGeoJsonBytes()
     {

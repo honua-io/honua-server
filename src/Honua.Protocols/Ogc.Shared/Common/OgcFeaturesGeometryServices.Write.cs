@@ -142,6 +142,33 @@ internal sealed partial class OgcFeaturesGeometryServices
                 return;
             }
         }
+        else if (Math.Abs(value) is >= 0.0001 and < 1_000_000)
+        {
+            // A decimal step of 1e-8 is wider than a double's spacing throughout
+            // this range. Only use the short fixed form if it round-trips exactly.
+            const double Scale = 100_000_000;
+            var magnitude = Math.Abs(value);
+            var scaled = (ulong)Math.Round(magnitude * Scale);
+            if (BitConverter.DoubleToUInt64Bits(magnitude) == BitConverter.DoubleToUInt64Bits(scaled / Scale))
+            {
+                Span<byte> buffer = stackalloc byte[16];
+                if (scaled.TryFormat(buffer[2..], out var count, "D9", CultureInfo.InvariantCulture))
+                {
+                    var end = 2 + count;
+                    var point = end - 9;
+                    buffer[2..(point + 1)].CopyTo(buffer[1..]);
+                    buffer[point] = (byte)'.';
+                    buffer[0] = (byte)'-';
+                    while (buffer[end - 1] == (byte)'0')
+                    {
+                        end--;
+                    }
+
+                    writer.WriteRawValue(buffer[(value < 0 ? 0 : 1)..end], skipInputValidation: true);
+                    return;
+                }
+            }
+        }
 
         writer.WriteNumberValue(value);
     }
