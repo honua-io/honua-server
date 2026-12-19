@@ -233,6 +233,19 @@ public static partial class SceneDatasetValidator
             return false;
         }
 
+        if ((extent.ZMin is { } zMin && !double.IsFinite(zMin))
+            || (extent.ZMax is { } zMax && !double.IsFinite(zMax)))
+        {
+            error = "Extent vertical bounds must be finite.";
+            return false;
+        }
+
+        if (extent.ZMin is { } minHeight && extent.ZMax is { } maxHeight && minHeight > maxHeight)
+        {
+            error = "Extent min height must be less than or equal to max height.";
+            return false;
+        }
+
         error = null;
         return true;
     }

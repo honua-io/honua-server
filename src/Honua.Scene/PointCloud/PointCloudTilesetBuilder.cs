@@ -73,7 +73,21 @@ public static class PointCloudTilesetBuilder
         {
             var p = points[i];
             var (lon, lat, height) = transform(p.X, p.Y, p.Z);
+            if (!double.IsFinite(lon) || !double.IsFinite(lat) || !double.IsFinite(height))
+            {
+                throw new LasFormatException(
+                    SceneGenerationErrorCodes.ModelAssetInvalid,
+                    "Point cloud contains non-finite projected coordinates.");
+            }
+
             var (ex, ey, ez) = EcefCoordinateTransform.ToEcef(lon, lat, height);
+            if (!double.IsFinite(ex) || !double.IsFinite(ey) || !double.IsFinite(ez))
+            {
+                throw new LasFormatException(
+                    SceneGenerationErrorCodes.ModelAssetInvalid,
+                    "Point cloud contains non-finite ECEF coordinates.");
+            }
+
             projected[i] = new ProjectedPoint(lon, lat, height, ex, ey, ez, p);
 
             if (p.HasColor && (p.Red > 255 || p.Green > 255 || p.Blue > 255))

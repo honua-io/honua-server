@@ -32,6 +32,12 @@ public static partial class LasPointCloudReader
 
         var headerSize = publicHeader.HeaderSize;
         var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
+        if (headerSize < PublicHeaderMinLength || offsetToPointData < headerSize)
+        {
+            throw new LasFormatException(
+                SceneGenerationErrorCodes.ModelAssetInvalid,
+                "LAS header size or point data offset is invalid.");
+        }
 
         // Bit 7 (0x80) of the point data record format byte is the LAZ
         // compression flag set by laszip. The pure-managed reader does not decode
@@ -86,6 +92,16 @@ public static partial class LasPointCloudReader
         var minY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(203, 8));
         var maxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8));
         var minZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8));
+
+        if (!double.IsFinite(scaleX) || !double.IsFinite(scaleY) || !double.IsFinite(scaleZ)
+            || !double.IsFinite(offsetX) || !double.IsFinite(offsetY) || !double.IsFinite(offsetZ)
+            || !double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(minZ)
+            || !double.IsFinite(maxX) || !double.IsFinite(maxY) || !double.IsFinite(maxZ))
+        {
+            throw new LasFormatException(
+                SceneGenerationErrorCodes.ModelAssetInvalid,
+                "LAS header scale, offset, and bounding coordinates must be finite.");
+        }
 
         if (pointRecordLength < MinRecordLength(pointFormat))
         {
