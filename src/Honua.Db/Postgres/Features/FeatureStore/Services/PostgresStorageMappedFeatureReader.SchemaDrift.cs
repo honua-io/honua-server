@@ -141,9 +141,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             connection, new SourceRelationName(_mapping.SchemaName ?? "public", _mapping.TableName), transaction: null);
         var current = (await SourceRelationColumns.ReadAsync(command, cancellationToken).ConfigureAwait(false))
             .ToDictionary(column => column.Name, column => column.DataType, StringComparer.Ordinal);
+        if (_mapping.StoresAttributesAsDocument)
+        {
+            return !current.ContainsKey(_mapping.AttributesColumn!)
+                ? [_mapping.AttributesColumn!]
+                : [];
+        }
+
         return _resource.SchemaFields
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
-            .Where(field => !current.TryGetValue(field.Name, out var dataType)
+            .Where(field => !current.TryGetValue(SourceColumnOf(field), out var dataType)
                 || PublishFieldTypePolicy.ChangesTypeFamily(field.Type, dataType))
             .Select(field => field.Name)
             .ToArray();

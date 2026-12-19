@@ -225,10 +225,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             {
                 GlobalIdField = globalId,
                 SupportsAttachments = request.SupportsAttachments || previousEditing?.SupportsAttachments == true,
-                CreatorField = resolvedTracking?.CreatorField ?? KeepDeclaredField(declared, previousEditing?.CreatorField),
-                CreatedAtField = resolvedTracking?.CreatedAtField ?? KeepDeclaredField(declared, previousEditing?.CreatedAtField),
-                EditorField = resolvedTracking?.EditorField ?? KeepDeclaredField(declared, previousEditing?.EditorField),
-                UpdatedAtField = resolvedTracking?.UpdatedAtField ?? KeepDeclaredField(declared, previousEditing?.UpdatedAtField)
+                CreatorField = resolvedTracking?.CreatorField ?? KeepTypedField(schemaFields, previousEditing?.CreatorField, EditorTrackingUserFieldTypes),
+                CreatedAtField = resolvedTracking?.CreatedAtField ?? KeepTypedField(schemaFields, previousEditing?.CreatedAtField, EditorTrackingTimeFieldTypes),
+                EditorField = resolvedTracking?.EditorField ?? KeepTypedField(schemaFields, previousEditing?.EditorField, EditorTrackingUserFieldTypes),
+                UpdatedAtField = resolvedTracking?.UpdatedAtField ?? KeepTypedField(schemaFields, previousEditing?.UpdatedAtField, EditorTrackingTimeFieldTypes)
             };
 
         return resource with
