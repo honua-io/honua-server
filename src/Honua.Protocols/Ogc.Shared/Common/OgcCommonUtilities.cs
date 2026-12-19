@@ -20,6 +20,62 @@ namespace Honua.Protocols.Ogc.Common;
 
 internal readonly record struct FormatOption(string QueryValue, string MediaType, string Title);
 
+internal readonly struct OgcFormatLinks(HttpRequest request, string basePath, string outputFormat)
+{
+    public void AppendTo(ImmutableArray<Link>.Builder links, ImmutableArray<FormatOption> formats, string title)
+    {
+        // The self link retains the raw query, including its original escaping and format key.
+        links.Add(Link.Create(
+            href: $"{basePath}{request.QueryString}",
+            rel: RelationTypes.Self,
+            type: outputFormat,
+            title: title));
+        AppendAlternates(links, formats);
+    }
+
+    public void AppendAlternates(ImmutableArray<Link>.Builder links, ImmutableArray<FormatOption> formats)
+    {
+        string? query = null;
+        foreach (var format in formats)
+        {
+            if (string.Equals(format.MediaType, outputFormat, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            query ??= BuildAlternateQuery(request.Query);
+            var href = string.IsNullOrWhiteSpace(format.QueryValue)
+                ? string.Concat(basePath, query)
+                : string.Concat(basePath, query, query.Length == 0 ? "?f=" : "&f=", Uri.EscapeDataString(format.QueryValue));
+            links.Add(Link.Create(href, RelationTypes.Alternate, format.MediaType, format.Title));
+        }
+    }
+
+    private static string BuildAlternateQuery(IQueryCollection parameters)
+    {
+        StringBuilder? query = null;
+        foreach (var param in parameters)
+        {
+            if (string.Equals(param.Key, "f", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var value = param.Value.ToString();
+            if (value.Length == 0)
+            {
+                continue;
+            }
+
+            query ??= new StringBuilder();
+            query.Append(query.Length == 0 ? '?' : '&')
+                .Append(param.Key).Append('=').Append(Uri.EscapeDataString(value));
+        }
+
+        return query?.ToString() ?? string.Empty;
+    }
+}
+
 internal static class OgcCommonUtilities
 {
     private static readonly IReadOnlyDictionary<string, string> _featureFormatParameters =
@@ -179,31 +235,6 @@ internal static class OgcCommonUtilities
         return trim ? value.Trim() : value;
     }
 
-    public static string BuildUrlWithFormat(HttpRequest request, string basePath, string? formatValue)
-    {
-        var queryBuilder = new List<string>();
-
-        foreach (var param in request.Query)
-        {
-            if (string.Equals(param.Key, "f", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!string.IsNullOrEmpty(param.Value))
-            {
-                queryBuilder.Add($"{param.Key}={Uri.EscapeDataString(param.Value.ToString())}");
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(formatValue))
-        {
-            queryBuilder.Add($"f={Uri.EscapeDataString(formatValue)}");
-        }
-
-        return queryBuilder.Count > 0 ? $"{basePath}?{string.Join("&", queryBuilder)}" : basePath;
-    }
-
     public static ImmutableArray<Link> BuildFormatLinks(
         HttpRequest request,
         string basePath,
@@ -211,30 +242,9 @@ internal static class OgcCommonUtilities
         ImmutableArray<FormatOption> formats,
         string title)
     {
-        var links = new List<Link>
-        {
-            Link.Create(
-                href: $"{basePath}{request.QueryString}",
-                rel: RelationTypes.Self,
-                type: outputFormat,
-                title: title)
-        };
-
-        foreach (var format in formats)
-        {
-            if (string.Equals(format.MediaType, outputFormat, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            links.Add(Link.Create(
-                href: BuildUrlWithFormat(request, basePath, format.QueryValue),
-                rel: RelationTypes.Alternate,
-                type: format.MediaType,
-                title: format.Title));
-        }
-
-        return links.ToImmutableArray();
+        var links = ImmutableArray.CreateBuilder<Link>(formats.Length);
+        new OgcFormatLinks(request, basePath, outputFormat).AppendTo(links, formats, title);
+        return links.DrainToImmutable();
     }
 
     public static ImmutableArray<Link> AddAlternateLinks(
@@ -244,23 +254,10 @@ internal static class OgcCommonUtilities
         string outputFormat,
         ImmutableArray<FormatOption> formats)
     {
-        var builder = existing.ToBuilder();
-
-        foreach (var format in formats)
-        {
-            if (string.Equals(format.MediaType, outputFormat, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            builder.Add(Link.Create(
-                href: BuildUrlWithFormat(request, basePath, format.QueryValue),
-                rel: RelationTypes.Alternate,
-                type: format.MediaType,
-                title: format.Title));
-        }
-
-        return builder.ToImmutableArray();
+        var links = ImmutableArray.CreateBuilder<Link>(existing.Length + Math.Max(0, formats.Length - 1));
+        links.AddRange(existing);
+        new OgcFormatLinks(request, basePath, outputFormat).AppendAlternates(links, formats);
+        return links.DrainToImmutable();
     }
 
     public static IResult FormatMetadataResponse<T>(

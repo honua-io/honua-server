@@ -973,16 +973,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
         int maxOffset,
         bool hasMoreResults)
     {
-        var links = OgcCommonUtilities.BuildFormatLinks(
-            request,
-            basePath,
-            outputFormat,
-            OgcFeaturesUtilities.FeatureFormats,
-            "Items").ToBuilder();
+        var currentOffset = offset.GetValueOrDefault();
+        var nextOffset = (long)currentOffset + limit;
+        var hasNextPage = hasMoreResults && nextOffset <= maxOffset;
+        var pageLinks = (currentOffset > 0 ? 1 : 0) + (hasNextPage ? 1 : 0);
+        var formats = OgcFeaturesUtilities.FeatureFormats;
+        var links = ImmutableArray.CreateBuilder<Link>(formats.Length + pageLinks + 1);
+        new OgcFormatLinks(request, basePath, outputFormat).AppendTo(links, formats, "Items");
 
-        if (offset.HasValue && offset.Value > 0)
+        if (currentOffset > 0)
         {
-            var prevOffset = Math.Max(0, offset.Value - limit);
+            var prevOffset = Math.Max(0, currentOffset - limit);
             links.Add(Link.Create(
                 href: BuildPagedUrl(request, basePath, outputFormat, limit, prevOffset),
                 rel: RelationTypes.Prev,
@@ -990,8 +991,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 title: "Previous page"));
         }
 
-        var nextOffset = (long)(offset ?? 0) + limit;
-        if (hasMoreResults && nextOffset <= maxOffset)
+        if (hasNextPage)
         {
             links.Add(Link.Create(
                 href: BuildPagedUrl(request, basePath, outputFormat, limit, (int)nextOffset),
@@ -1007,7 +1007,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             type: MediaTypes.SchemaJson,
             title: "Queryables schema"));
 
-        return links.ToImmutable();
+        return links.DrainToImmutable();
     }
 
     private static string BuildPagedUrl(
