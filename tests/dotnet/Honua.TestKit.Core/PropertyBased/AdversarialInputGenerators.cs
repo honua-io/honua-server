@@ -6,6 +6,8 @@ using System.Text;
 
 namespace Honua.TestKit.PropertyBased;
 
+public sealed record NestedXmlOptions(string Root, string Namespace, string Child, int Depth);
+
 public static class AdversarialInputGenerators
 {
     public const int DefaultSeed = 20261219;
@@ -52,30 +54,30 @@ public static class AdversarialInputGenerators
         "<!DOCTYPE x [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><r>&xxe;</r>",
         "<!DOCTYPE lolz [<!ENTITY l0 \"lol\"><!ENTITY l1 \"&l0;&l0;&l0;&l0;\"><!ENTITY l2 \"&l1;&l1;&l1;&l1;\">]><r>&l2;</r>",
         "<?xml version=\"1.0\"?><!DOCTYPE foo SYSTEM \"http://127.0.0.1/x.dtd\"><foo/>",
-        BuildNestedXml("Filter", "http://www.opengis.net/fes/2.0", "Not", 200),
-        BuildNestedXml("Envelope", "http://schemas.xmlsoap.org/soap/envelope/", "x", 200),
+        BuildNestedXml(new NestedXmlOptions("Filter", "http://www.opengis.net/fes/2.0", "Not", 200)),
+        BuildNestedXml(new NestedXmlOptions("Envelope", "http://schemas.xmlsoap.org/soap/envelope/", "x", 200)),
         "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\"><fes:PropertyIsEqualTo><fes:ValueReference>a</fes:ValueReference><fes:Literal>"
             + new string('A', 200_000) + "</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>",
         "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\"><fes:PropertyIsEqualTo><fes:ValueReference>"
             + new string('a', 300) + "</fes:ValueReference><fes:Literal>1</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>"
     ];
 
-    public static string BuildNestedXml(string root, string ns, string child, int depth)
+    public static string BuildNestedXml(NestedXmlOptions options)
     {
         var sb = new StringBuilder();
-        sb.Append('<').Append(root).Append(" xmlns=\"").Append(ns).Append("\">");
-        for (var i = 0; i < depth; i++)
+        sb.Append('<').Append(options.Root).Append(" xmlns=\"").Append(options.Namespace).Append("\">");
+        for (var i = 0; i < options.Depth; i++)
         {
-            sb.Append('<').Append(child).Append('>');
+            sb.Append('<').Append(options.Child).Append('>');
         }
 
         sb.Append("leaf");
-        for (var i = 0; i < depth; i++)
+        for (var i = 0; i < options.Depth; i++)
         {
-            sb.Append("</").Append(child).Append('>');
+            sb.Append("</").Append(options.Child).Append('>');
         }
 
-        sb.Append("</").Append(root).Append('>');
+        sb.Append("</").Append(options.Root).Append('>');
         return sb.ToString();
     }
 
