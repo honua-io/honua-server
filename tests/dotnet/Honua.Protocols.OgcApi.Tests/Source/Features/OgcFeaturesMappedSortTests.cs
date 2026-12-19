@@ -73,6 +73,18 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         (await FirstNameAsync(client, "objectid")).Should().Be("first");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_MappedImplicitObjectId_PreservesStorageKeyAliases()
+    {
+        var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
+        SetSource(graph, graph.Resources.Single().SchemaFields.Where(field => field.Name != "objectid").ToArray());
+        using var client = _fixture.CreateClient();
+        (await FirstNameAsync(client, "objectid")).Should().Be("first");
+        (await FirstNameAsync(client, "-object_id")).Should().Be("second");
+        (await FirstNameAsync(client, "id")).Should().Be("first");
+    }
+
     [IntegrationTheory]
     [InlineData("created_at")]
     [InlineData("name,-UPDATED_AT")]
@@ -151,14 +163,19 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
 
     private void BindSource(params MetadataV2Field[] extraFields)
     {
-        var schema = _fixture.CurrentSchema!;
         var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
-        var resource = graph.Resources.Single();
-        var fields = resource.SchemaFields;
+        var fields = graph.Resources.Single().SchemaFields;
         if (extraFields.Any(field => field.SemanticRoles.Contains("id.primary")))
         {
             fields = fields.Select(field => field.Name == "objectid" ? field with { SemanticRoles = [] } : field).ToArray();
         }
+
+        SetSource(graph, [.. fields, .. extraFields]);
+    }
+
+    private void SetSource(MetadataV2Graph graph, IReadOnlyList<MetadataV2Field> fields)
+    {
+        var schema = _fixture.CurrentSchema!;
         var binding = graph.StorageBindings.Single();
         var options = new Dictionary<string, JsonElement>(binding.Options)
         {
@@ -168,7 +185,7 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         };
         _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>().SetGraph(graph with
         {
-            Resources = [resource with { SchemaFields = [.. fields, .. extraFields] }],
+            Resources = [graph.Resources.Single() with { SchemaFields = fields }],
             StorageBindings = [binding with { Options = options }]
         }, schema: schema);
     }
