@@ -39,25 +39,29 @@ internal sealed class ClientCertificateExtractor(
         }
 
         var forwarded = options.ForwardedCertificate;
-        if (!TryGetForwardedHeaderValues(context, forwarded, out var values))
+        var values = GetForwardedHeaderValues(context, forwarded);
+        if (values is null)
         {
             return ClientCertificateExtractionResult.NotPresent();
         }
 
-        return ExtractForwardedCertificate(context, forwarded, values);
+        return ExtractForwardedCertificate(context, forwarded, values.Value);
     }
 
-    private static bool TryGetForwardedHeaderValues(
+    private static Microsoft.Extensions.Primitives.StringValues? GetForwardedHeaderValues(
         HttpContext context,
-        ForwardedClientCertificateOptions forwarded,
-        out Microsoft.Extensions.Primitives.StringValues values)
+        ForwardedClientCertificateOptions forwarded)
     {
-        values = default;
-        return forwarded.Enabled &&
-            !string.IsNullOrWhiteSpace(forwarded.HeaderName) &&
-            context.Request.Headers.TryGetValue(forwarded.HeaderName, out values) &&
-            values.Count > 0 &&
-            !values.All(static value => string.IsNullOrWhiteSpace(value));
+        if (!forwarded.Enabled ||
+            string.IsNullOrWhiteSpace(forwarded.HeaderName) ||
+            !context.Request.Headers.TryGetValue(forwarded.HeaderName, out var values) ||
+            values.Count == 0 ||
+            values.All(static value => string.IsNullOrWhiteSpace(value)))
+        {
+            return null;
+        }
+
+        return values;
     }
 
     private static ClientCertificateExtractionResult ExtractForwardedCertificate(
