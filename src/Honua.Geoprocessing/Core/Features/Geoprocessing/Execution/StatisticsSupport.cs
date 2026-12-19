@@ -227,19 +227,24 @@ internal static class StatisticsSupport
             return string.Empty;
         }
 
-        // Use a delimiter unlikely to appear in attribute values; key is internal only.
-        return string.Join('', caseFields.Select(f => ReadKeyComponent(feature, f)));
+        return string.Join(KeySeparator, caseFields.Select(f => ReadKeyComponent(feature, f)));
     }
+
+    // Unit-separator boundary; escape prefix + NUL is unreachable from EscapeKeyComponent.
+    private const char KeySeparator = '\u001f';
+    private const string NullKeyMarker = "\u001e\u0000";
 
     public static string ReadKeyComponent(IFeature feature, string field)
     {
         if (feature.Attributes is null || !feature.Attributes.Exists(field))
         {
-            return "\0NULL";
+            return NullKeyMarker;
         }
 
         var value = feature.Attributes.GetOptionalValue(field);
-        return value is null ? "\0NULL" : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "\0NULL";
+        return value is null
+            ? NullKeyMarker
+            : EscapeKeyComponent(Convert.ToString(value, CultureInfo.InvariantCulture) ?? NullKeyMarker);
     }
 
     // U+001E and U+001F inside a component are escaped so a single unescaped U+001F always means a field boundary.

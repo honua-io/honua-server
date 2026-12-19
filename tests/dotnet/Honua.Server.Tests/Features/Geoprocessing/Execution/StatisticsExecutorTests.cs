@@ -194,4 +194,43 @@ public sealed class StatisticsExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Failed);
     }
+
+    [UnitTest]
+    public async Task Summarize_CaseFieldsWithSeparatorAndNullSentinel_KeepsDistinctGroupsSeparate()
+    {
+        var input = Uri(
+            Feature(Point(0, 0), ("a", "x\u001fy"), ("b", "z"), ("v", 1)),
+            Feature(Point(1, 1), ("a", "x"), ("b", "y\u001fz"), ("v", 2)),
+            Feature(Point(2, 2), ("a", "\0NULL"), ("b", "n"), ("v", 3)),
+            Feature(Point(3, 3), ("a", null!), ("b", "n"), ("v", 4)));
+
+        var (status, uri) = await RunAsync(
+            new StatisticsSummarizeExecutor(Options()),
+            StatisticsSummarizeExecutor.HandledProcessId,
+            ("input", input),
+            ("caseFields", "a,b"),
+            ("statistics", "v:sum"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().HaveCount(4, "neither the field separator nor a literal null sentinel may collapse distinct groups");
+    }
+
+    [UnitTest]
+    public async Task Frequency_FieldsWithSeparatorAndNullSentinel_KeepsDistinctGroupsSeparate()
+    {
+        var input = Uri(
+            Feature(Point(0, 0), ("a", "x\u001fy"), ("b", "z")),
+            Feature(Point(1, 1), ("a", "x"), ("b", "y\u001fz")),
+            Feature(Point(2, 2), ("a", "\0NULL"), ("b", "n")),
+            Feature(Point(3, 3), ("a", null!), ("b", "n")));
+
+        var (status, uri) = await RunAsync(
+            new StatisticsFrequencyExecutor(Options()),
+            StatisticsFrequencyExecutor.HandledProcessId,
+            ("input", input),
+            ("frequencyFields", "a,b"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().HaveCount(4, "neither the field separator nor a literal null sentinel may collapse distinct groups");
+    }
 }
