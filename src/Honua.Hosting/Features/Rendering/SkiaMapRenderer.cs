@@ -363,7 +363,7 @@ internal sealed class SkiaMapRenderer : IDisposable
     internal static byte[] EncodeInteractiveSurface(
         SKSurface surface,
         string format,
-        SKPngEncoderFilterFlags pngFilter = SKPngEncoderFilterFlags.Sub)
+        SKPngEncoderFilterFlags? pngFilter = SKPngEncoderFilterFlags.Sub)
     {
         if (string.Equals(format, "png", StringComparison.OrdinalIgnoreCase))
         {
@@ -373,10 +373,13 @@ internal sealed class SkiaMapRenderer : IDisposable
                 return sparse;
             }
 
-            using var data = pixels?.Encode(new SKPngEncoderOptions(pngFilter, zLibLevel: 1));
-            if (data is not null)
+            if (pngFilter is { } filter)
             {
-                return data.ToArray();
+                using var data = pixels?.Encode(new SKPngEncoderOptions(filter, zLibLevel: 1));
+                if (data is not null)
+                {
+                    return data.ToArray();
+                }
             }
         }
 

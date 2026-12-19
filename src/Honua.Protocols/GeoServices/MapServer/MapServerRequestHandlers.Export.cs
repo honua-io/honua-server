@@ -497,7 +497,10 @@ internal static partial class MapServerEndpoints
             HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
             activity?.SetTag("honua.mapserver.layer_count", renderLayers.Length);
 
-            var imageBytes = SkiaMapRenderer.EncodeSurface(surface, parameters.Format);
+            // Keep full compression for dense exports, including large images sent as base64.
+            var imageBytes = parameters.Transparent
+                ? SkiaMapRenderer.EncodeInteractiveSurface(surface, parameters.Format, pngFilter: null)
+                : SkiaMapRenderer.EncodeSurface(surface, parameters.Format);
             return await ReturnImageResultAsync(
                 imageBytes,
                 parameters,

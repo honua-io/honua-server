@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using SkiaSharp;
@@ -60,12 +61,57 @@ public sealed class MapServerExportDrawOrderTests : MapServerEndpointTestBase
         center.Blue.Should().BeLessThan(50);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_SparseTransparentPng_UsesInteractiveEncodingAndPreservesPixels()
+    {
+        var serviceName = await SeedGenerateKmlGeometryServiceAsync();
+        var styles = Fixture.GetService<ILayerStyleCatalog>();
+        await styles.SetMapLibreStyleAsync(
+            PointLayerId,
+            """{"version":8,"layers":[{"id":"point","type":"circle","paint":{"circle-color":"#ff0000","circle-radius":3}}]}""");
+        var query = $"bbox=-157.9,21.2,-157.7,21.4&bboxSR=4326&imageSR=4326&size=256,256&layers=show:{PointLayerId}&transparent=true&f=image";
+
+        using var reference = await ExportAsync(serviceName, $"{query}&format=png32");
+        var png = await ExportPngAsync(serviceName, $"{query}&format=png");
+        using var actual = SKBitmap.Decode(png);
+        actual.GetPixel(128, 128).Should().Be(SKColors.Red);
+        actual.GetPixel(0, 0).Alpha.Should().Be(0);
+        actual.GetPixelSpan().SequenceEqual(reference.GetPixelSpan()).Should().BeTrue();
+
+        using var surface = SKSurface.Create(new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul));
+        surface.Canvas.Clear(SKColors.Transparent);
+        surface.Canvas.DrawBitmap(reference, 0, 0);
+        png.Should().Equal(SkiaMapRenderer.EncodeInteractiveSurface(surface, "png"));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_DenseTransparentPng_KeepsFullCompression()
+    {
+        var serviceName = await SeedGenerateKmlGeometryServiceAsync();
+        var styles = Fixture.GetService<ILayerStyleCatalog>();
+        await styles.SetMapLibreStyleAsync(
+            PointLayerId,
+            """{"version":8,"layers":[{"id":"point","type":"circle","paint":{"circle-color":"#ff0000","circle-radius":48}}]}""");
+        var query = $"{PointOverPolygonExtent}&layers=show:{PointLayerId}&transparent=true&f=image";
+        var png = await ExportPngAsync(serviceName, $"{query}&format=png");
+        var reference = await ExportPngAsync(serviceName, $"{query}&format=png32");
+
+        png.Should().Equal(reference);
+    }
+
     private async Task<SKBitmap> ExportAsync(string serviceName, string query)
+        => SKBitmap.Decode(await ExportPngAsync(serviceName, query));
+
+    private async Task<byte[]> ExportPngAsync(string serviceName, string query)
     {
         using var response = await Fixture.Client.GetAsync($"/rest/services/{serviceName}/MapServer/export?{query}");
         var bytes = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes));
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        return SKBitmap.Decode(bytes);
+        return bytes;
     }
 }

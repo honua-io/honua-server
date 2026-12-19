@@ -10,6 +10,8 @@ namespace Honua.Infrastructure.Rendering;
 internal static class SparsePngEncoder
 {
     private static readonly Lazy<byte[]?> StraightChannels = new(BuildChannelTable);
+    private sealed record TransparentPng(SKSizeI Size, byte[] Bytes);
+    private static TransparentPng? _lastTransparent;
 
     internal static byte[]? TryEncode(SKPixmap pixels)
     {
@@ -25,9 +27,17 @@ internal static class SparsePngEncoder
         // At higher densities a repeating dot pattern can compress better with Skia's predictor.
         Span<int> offsets = stackalloc int[Math.Min(1024, rgba.Length / 128)];
         var count = FindSparsePixels(rgba, offsets);
-        if (count < 0 || StraightChannels.Value is not { } channels)
+        if (count < 0)
         {
             return null;
+        }
+
+        // Only an entirely zeroed pixmap can reuse this single template. Never
+        // retain feature pixels or expose shared storage to a response writer.
+        var size = new SKSizeI(info.Width, info.Height);
+        if (count == 0 && Volatile.Read(ref _lastTransparent) is { } blank && blank.Size == size)
+        {
+            return (byte[])blank.Bytes.Clone();
         }
 
         // Unfiltered rows keep both the zero filter byte and transparent pixels in the same run.
@@ -35,13 +45,25 @@ internal static class SparsePngEncoder
         using var buffer = new PooledByteBuffer(length);
         var rows = buffer.GetSpan(length)[..length];
         rows.Clear();
+        if (count == 0)
+        {
+            var bytes = Encode(rows, size);
+            Volatile.Write(ref _lastTransparent, new TransparentPng(size, (byte[])bytes.Clone()));
+            return bytes;
+        }
+
+        if (StraightChannels.Value is not { } channels)
+        {
+            return null;
+        }
+
         foreach (var index in offsets[..count])
         {
             var offset = index * 4 + index / info.Width + 1;
             WriteStraightRgba(rows.Slice(offset, 4), rgba[index], channels);
         }
 
-        return Encode(rows, new SKSizeI(info.Width, info.Height));
+        return Encode(rows, size);
     }
 
     private static int FindSparsePixels(ReadOnlySpan<uint> pixels, Span<int> offsets)

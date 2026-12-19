@@ -14,6 +14,43 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 public class SparsePngEncoderTests
 {
     [UnitTest]
+    public void TryEncode_RepeatedTransparentMaps_OnlyCopiesTheOutput()
+    {
+        var info = new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var pixels = surface.PeekPixels();
+        var first = SparsePngEncoder.TryEncode(pixels)!;
+        first[0] = 0;
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var second = SparsePngEncoder.TryEncode(pixels)!;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        second[0].Should().Be(0x89, "the caller owns its response buffer");
+        allocated.Should().BeLessThan(second.Length + 256, "a blank map of the same size needs no compressor");
+    }
+
+    [UnitTest]
+    public void TryEncode_BlankMapsOfDifferentSizes_RechecksTheWholeSurface()
+    {
+        AssertBlankThenLastPixel(257, 253);
+        AssertBlankThenLastPixel(253, 257);
+        AssertBlankThenLastPixel(257, 253);
+    }
+
+    private static void AssertBlankThenLastPixel(int width, int height)
+    {
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        AssertSparsePng(surface, info);
+        using var paint = new SKPaint();
+        paint.Color = SKColors.Red;
+        surface.Canvas.DrawRect(width - 1, height - 1, 1, 1, paint);
+        AssertSparsePng(surface, info);
+    }
+
+    [UnitTest]
     public void EncodeInteractiveSurface_SparseAntialiasedPoints_PreservesStraightRgba()
     {
         var info = new SKImageInfo(257, 253, SKColorType.Rgba8888, SKAlphaType.Premul);
