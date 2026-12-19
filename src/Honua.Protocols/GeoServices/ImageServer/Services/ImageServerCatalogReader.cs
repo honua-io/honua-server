@@ -266,7 +266,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
             }
         }
 
-        var exceeded = Math.Max(0, query.Offset) + window.Count < page.TotalCount;
+        var exceeded = (long)Math.Max(0, query.Offset) + window.Count < page.TotalCount;
 
         return new ImageServerCatalogPage
         {
@@ -361,7 +361,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
         {
             var offset = Math.Max(0, query.Offset);
             var limit = query.Limit > 0 ? query.Limit : totalMatched;
-            var pageEnd = Math.Min(totalMatched, offset + limit);
+            var pageEnd = (int)Math.Min(totalMatched, (long)offset + limit);
             var window = offset < pageEnd
                 ? projected.GetRange(offset, pageEnd - offset).Select(p => p.Item).ToList()
                 : new List<ImageServerCatalogItem>();

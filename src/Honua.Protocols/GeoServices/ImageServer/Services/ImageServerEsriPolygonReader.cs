@@ -80,7 +80,14 @@ internal static class ImageServerEsriPolygonReader
                 return false;
             }
 
-            coordinates.Add(new Coordinate(pair[0].GetDouble(), pair[1].GetDouble()));
+            if (!pair[0].TryGetDouble(out var x) || !pair[1].TryGetDouble(out var y) ||
+                !double.IsFinite(x) || !double.IsFinite(y))
+            {
+                error = "each polygon vertex must be a finite [x, y] number pair.";
+                return false;
+            }
+
+            coordinates.Add(new Coordinate(x, y));
         }
 
         // GSR rings are closed; defensively close an open ring so NTS accepts it.
