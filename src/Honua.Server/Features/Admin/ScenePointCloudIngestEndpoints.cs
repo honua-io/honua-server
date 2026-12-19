@@ -334,16 +334,22 @@ internal static partial class ScenePointCloudIngestEndpoints
             RequiresAuth: requiresAuth,
             CreatedBy: context.User.Identity?.Name);
 
-        return await ExecuteDirectCopcIngestAsync(context, request, logger, cancellationToken)
+        return await ExecuteDirectCopcIngestAsync(
+            context,
+            new DirectCopcIngestInvocation(request, logger, cancellationToken))
             .ConfigureAwait(false);
     }
 
+    private readonly record struct DirectCopcIngestInvocation(
+        CopcSceneIngestRequest Request,
+        ILogger Logger,
+        CancellationToken CancellationToken);
+
     private static async Task<IResult> ExecuteDirectCopcIngestAsync(
         HttpContext context,
-        CopcSceneIngestRequest request,
-        ILogger logger,
-        CancellationToken cancellationToken)
+        DirectCopcIngestInvocation invocation)
     {
+        var (request, logger, cancellationToken) = invocation;
         var executor = context.RequestServices.GetRequiredService<CopcScenePublishExecutor>();
         try
         {

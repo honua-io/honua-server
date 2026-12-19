@@ -63,7 +63,7 @@ public sealed partial class I3sSceneServerEndpointTests
         SceneDatasetRecord? registered = null;
         try
         {
-            registered = await RegisterTemporaryTilesetAsync(registration, tempDir, sceneId, InvertedVerticalTilesetJson);
+            registered = await RegisterTemporaryTilesetAsync(registration, tempDir, sceneId);
 
             using var response = await _enterpriseFixture.Client.GetAsync($"/scenes/{sceneId}/SceneServer/layers/0");
             response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -81,10 +81,9 @@ public sealed partial class I3sSceneServerEndpointTests
     private static async Task<SceneDatasetRecord> RegisterTemporaryTilesetAsync(
         ISceneRegistrationService registration,
         string tempDir,
-        string sceneId,
-        string tilesetJson)
+        string sceneId)
     {
-        await File.WriteAllTextAsync(Path.Join(tempDir, "tileset.json"), tilesetJson);
+        await File.WriteAllTextAsync(Path.Join(tempDir, "tileset.json"), InvertedVerticalTilesetJson);
         return await registration.RegisterAsync(new SceneDatasetRecord
         {
             DatasetId = Guid.NewGuid(),

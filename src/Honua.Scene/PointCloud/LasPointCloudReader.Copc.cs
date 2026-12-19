@@ -46,7 +46,16 @@ public static partial class LasPointCloudReader
             return false;
         }
 
-        return TryParseCopcPayload(source, publicHeader, payload, out info, out error);
+        var (parsedInfo, parseError) = ParseCopcPayload(source, publicHeader, payload);
+        if (parsedInfo is null)
+        {
+            error = parseError ?? "COPC info VLR payload is invalid.";
+            return false;
+        }
+
+        info = parsedInfo;
+        error = null;
+        return true;
     }
 
     private static bool TryValidateCopcPublicHeader(
@@ -140,22 +149,54 @@ public static partial class LasPointCloudReader
         return true;
     }
 
-    private static bool TryParseCopcPayload(
+    private static (CopcInfo? Info, string? Error) ParseCopcPayload(
         ReadOnlySpan<byte> source,
         LasPublicHeader publicHeader,
-        ReadOnlySpan<byte> payload,
-        [NotNullWhen(true)] out CopcInfo? info,
-        [NotNullWhen(false)] out string? error)
+        ReadOnlySpan<byte> payload)
     {
-        info = null;
-        var copcVlrEnd = (long)publicHeader.HeaderSize + VlrHeaderLength + payload.Length;
-        if (!TryReadCopcOctreeMetadata(payload, out var octree, out error)
-            || !TryValidateCopcPointDataOffset(source, copcVlrEnd, out var offsetToPointData, out error)
-            || !TryReadCopcHeaderBounds(source, out var bounds, out error))
+        var (octree, octreeError) = ReadCopcOctreeMetadata(payload);
+        if (octree is null)
         {
-            return false;
+            return (null, octreeError);
         }
 
+        var copcVlrEnd = (long)publicHeader.HeaderSize + VlrHeaderLength + payload.Length;
+        var (offsetToPointData, offsetError) = ValidateCopcPointDataOffset(source, copcVlrEnd);
+        if (offsetError is not null)
+        {
+            return (null, offsetError);
+        }
+
+        var (bounds, boundsError) = ReadCopcHeaderBounds(source);
+        if (bounds is null)
+        {
+            return (null, boundsError);
+        }
+
+        var info = BuildCopcInfo(
+            publicHeader,
+            source,
+            new CopcInfoParts
+            {
+                OffsetToPointData = offsetToPointData,
+                Octree = octree,
+                Bounds = bounds
+            });
+        return (info, null);
+    }
+
+    private sealed class CopcInfoParts
+    {
+        public required CopcOctreeMetadata Octree { get; init; }
+        public required CopcHeaderBounds Bounds { get; init; }
+        public required uint OffsetToPointData { get; init; }
+    }
+
+    private static CopcInfo BuildCopcInfo(
+        LasPublicHeader publicHeader,
+        ReadOnlySpan<byte> source,
+        CopcInfoParts parts)
+    {
         ulong pointCount = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(107, 4));
         var extendedPointCount = BinaryPrimitives.ReadUInt64LittleEndian(source.Slice(247, 8));
         if (extendedPointCount != 0)
@@ -163,49 +204,46 @@ public static partial class LasPointCloudReader
             pointCount = extendedPointCount;
         }
 
-        info = new CopcInfo
+        return new CopcInfo
         {
             VersionMajor = publicHeader.VersionMajor,
             VersionMinor = publicHeader.VersionMinor,
             PointDataRecordFormat = publicHeader.PointFormat,
             PointCount = pointCount,
             HeaderSize = publicHeader.HeaderSize,
-            OffsetToPointData = offsetToPointData,
-            MaxX = bounds.MaxX,
-            MinX = bounds.MinX,
-            MaxY = bounds.MaxY,
-            MinY = bounds.MinY,
-            MaxZ = bounds.MaxZ,
-            MinZ = bounds.MinZ,
-            CenterX = octree.CenterX,
-            CenterY = octree.CenterY,
-            CenterZ = octree.CenterZ,
-            HalfSize = octree.HalfSize,
-            Spacing = octree.Spacing,
-            RootHierarchyOffset = octree.RootHierarchyOffset,
-            RootHierarchySize = octree.RootHierarchySize,
-            GpsTimeMinimum = octree.GpsTimeMinimum,
-            GpsTimeMaximum = octree.GpsTimeMaximum
+            OffsetToPointData = parts.OffsetToPointData,
+            MaxX = parts.Bounds.MaxX,
+            MinX = parts.Bounds.MinX,
+            MaxY = parts.Bounds.MaxY,
+            MinY = parts.Bounds.MinY,
+            MaxZ = parts.Bounds.MaxZ,
+            MinZ = parts.Bounds.MinZ,
+            CenterX = parts.Octree.CenterX,
+            CenterY = parts.Octree.CenterY,
+            CenterZ = parts.Octree.CenterZ,
+            HalfSize = parts.Octree.HalfSize,
+            Spacing = parts.Octree.Spacing,
+            RootHierarchyOffset = parts.Octree.RootHierarchyOffset,
+            RootHierarchySize = parts.Octree.RootHierarchySize,
+            GpsTimeMinimum = parts.Octree.GpsTimeMinimum,
+            GpsTimeMaximum = parts.Octree.GpsTimeMaximum
         };
-        error = null;
-        return true;
     }
 
-    private readonly record struct CopcOctreeMetadata(
-        double CenterX,
-        double CenterY,
-        double CenterZ,
-        double HalfSize,
-        double Spacing,
-        ulong RootHierarchyOffset,
-        ulong RootHierarchySize,
-        double GpsTimeMinimum,
-        double GpsTimeMaximum);
+    private sealed class CopcOctreeMetadata
+    {
+        public required double CenterX { get; init; }
+        public required double CenterY { get; init; }
+        public required double CenterZ { get; init; }
+        public required double HalfSize { get; init; }
+        public required double Spacing { get; init; }
+        public required ulong RootHierarchyOffset { get; init; }
+        public required ulong RootHierarchySize { get; init; }
+        public required double GpsTimeMinimum { get; init; }
+        public required double GpsTimeMaximum { get; init; }
+    }
 
-    private static bool TryReadCopcOctreeMetadata(
-        ReadOnlySpan<byte> payload,
-        out CopcOctreeMetadata metadata,
-        [NotNullWhen(false)] out string? error)
+    private static (CopcOctreeMetadata? Metadata, string? Error) ReadCopcOctreeMetadata(ReadOnlySpan<byte> payload)
     {
         var centerX = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(0, 8));
         var centerY = BinaryPrimitives.ReadDoubleLittleEndian(payload.Slice(8, 8));
@@ -222,46 +260,47 @@ public static partial class LasPointCloudReader
             || !double.IsFinite(spacing) || spacing <= 0
             || rootHierSize == 0)
         {
-            metadata = default;
-            error = "COPC info VLR contains invalid spatial octree bounds or root hierarchy metadata.";
-            return false;
+            return (null, "COPC info VLR contains invalid spatial octree bounds or root hierarchy metadata.");
         }
 
-        metadata = new CopcOctreeMetadata(
-            centerX, centerY, centerZ, halfSize, spacing, rootHierOffset, rootHierSize, gpsTimeMin, gpsTimeMax);
-        error = null;
-        return true;
+        return (new CopcOctreeMetadata
+        {
+            CenterX = centerX,
+            CenterY = centerY,
+            CenterZ = centerZ,
+            HalfSize = halfSize,
+            Spacing = spacing,
+            RootHierarchyOffset = rootHierOffset,
+            RootHierarchySize = rootHierSize,
+            GpsTimeMinimum = gpsTimeMin,
+            GpsTimeMaximum = gpsTimeMax
+        }, null);
     }
 
-    private static bool TryValidateCopcPointDataOffset(
+    private static (uint OffsetToPointData, string? Error) ValidateCopcPointDataOffset(
         ReadOnlySpan<byte> source,
-        long copcVlrEnd,
-        out uint offsetToPointData,
-        [NotNullWhen(false)] out string? error)
+        long copcVlrEnd)
     {
-        offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
+        var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
         if (offsetToPointData < copcVlrEnd)
         {
-            error = "COPC point data offset overlaps the copc_info VLR payload.";
-            return false;
+            return (0, "COPC point data offset overlaps the copc_info VLR payload.");
         }
 
-        error = null;
-        return true;
+        return (offsetToPointData, null);
     }
 
-    private readonly record struct CopcHeaderBounds(
-        double MinX,
-        double MaxX,
-        double MinY,
-        double MaxY,
-        double MinZ,
-        double MaxZ);
+    private sealed class CopcHeaderBounds
+    {
+        public required double MinX { get; init; }
+        public required double MaxX { get; init; }
+        public required double MinY { get; init; }
+        public required double MaxY { get; init; }
+        public required double MinZ { get; init; }
+        public required double MaxZ { get; init; }
+    }
 
-    private static bool TryReadCopcHeaderBounds(
-        ReadOnlySpan<byte> source,
-        out CopcHeaderBounds bounds,
-        [NotNullWhen(false)] out string? error)
+    private static (CopcHeaderBounds? Bounds, string? Error) ReadCopcHeaderBounds(ReadOnlySpan<byte> source)
     {
         var maxX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(179, 8));
         var minX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(187, 8));
@@ -273,14 +312,18 @@ public static partial class LasPointCloudReader
             || !double.IsFinite(minY) || !double.IsFinite(maxY) || minY > maxY
             || !double.IsFinite(minZ) || !double.IsFinite(maxZ) || minZ > maxZ)
         {
-            bounds = default;
-            error = "COPC header contains invalid or non-finite spatial bounds.";
-            return false;
+            return (null, "COPC header contains invalid or non-finite spatial bounds.");
         }
 
-        bounds = new CopcHeaderBounds(minX, maxX, minY, maxY, minZ, maxZ);
-        error = null;
-        return true;
+        return (new CopcHeaderBounds
+        {
+            MinX = minX,
+            MaxX = maxX,
+            MinY = minY,
+            MaxY = maxY,
+            MinZ = minZ,
+            MaxZ = maxZ
+        }, null);
     }
 
     private static bool IsCopcUserId(ReadOnlySpan<byte> userId)
