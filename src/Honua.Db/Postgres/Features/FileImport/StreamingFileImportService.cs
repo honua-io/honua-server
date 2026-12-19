@@ -27,8 +27,7 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService : IFileImportService
 {
-    // Local ActivitySource named "Honua" for TracerProvider correlation,
-    // matching the convention already used by PostgresAnomalyAnalyzer in this project.
+    // Local ActivitySource named "Honua" for TracerProvider correlation.
     private static readonly ActivitySource _activitySource = new("Honua", "1.0.0");
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;

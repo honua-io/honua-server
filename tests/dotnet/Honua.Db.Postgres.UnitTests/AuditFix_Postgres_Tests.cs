@@ -5,22 +5,18 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Data;
 using System.Data.Common;
-using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
-using Honua.Core.Features.AnomalyDetection.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Db.Postgres.Features.AnomalyDetection;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.GeometryService;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.Scene;
 using Honua.Db.Postgres.Features.Share;
 using Honua.Db.Postgres.Features.Styling;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.ObjectPool;
 using NSubstitute;
 using FeatureStoreStringBuilderPooledObjectPolicy = Honua.Db.Postgres.Features.FeatureStore.Services.StringBuilderPooledObjectPolicy;
@@ -345,37 +341,6 @@ public sealed class AuditFix_Postgres_Tests
         }
     }
 
-    // --- PG-12 & PG-13: PostgresAnomalyAnalyzer filters NaN/Infinity and skips ST_Transform when declaredSrid == 0 ---
-
-    [Fact]
-    public async Task PostgresAnomalyAnalyzer_DeclaredSridZeroAndNumericField_SkipsStTransformAndFiltersNonFinite()
-    {
-        var executedSql = new List<string>();
-        var connectionProvider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
-        connectionProvider
-            .OpenConnectionAsync(Arg.Any<CancellationToken>())
-            .Returns(_ => Task.FromResult<DbConnection>(new RecordingDbConnection(executedSql)));
-
-        var analyzer = new PostgresAnomalyAnalyzer(connectionProvider, NullLogger<PostgresAnomalyAnalyzer>.Instance);
-        var request = new AnomalyAnalysisRequest(
-            TableName: "parcels",
-            LayerName: "parcels",
-            GeometryColumn: "geom",
-            DeclaredSrid: 0,
-            AttributeColumns: [new AnomalyFieldDescriptor("metric", AnomalyFieldDataType.Numeric)],
-            ObjectIdColumn: "objectid",
-            MaxSampleFeatures: 5,
-            ScanLimit: 100);
-
-        var report = await analyzer.AnalyzeAsync(request, CancellationToken.None);
-
-        report.Should().NotBeNull();
-        executedSql.Should().NotContain(sql => sql.Contains("ST_Transform(", StringComparison.OrdinalIgnoreCase));
-        executedSql.Should().Contain(sql =>
-            sql.Contains("STDDEV_POP(", StringComparison.OrdinalIgnoreCase) &&
-            sql.Contains("'NaN'::double precision", StringComparison.Ordinal));
-    }
-
     private static FeatureQueryBuilder CreateQueryBuilder()
     {
         var poolProvider = new DefaultObjectPoolProvider();
@@ -402,92 +367,6 @@ public sealed class AuditFix_Postgres_Tests
                 PrimaryGeometryField = "geom"
             }
         };
-
-    private sealed class RecordingDbConnection(List<string> executedSql) : DbConnection
-    {
-        private string _connectionString = string.Empty;
-        [AllowNull]
-        public override string ConnectionString { get => _connectionString; set => _connectionString = value ?? string.Empty; }
-        public override string Database => "test";
-        public override string DataSource => "test";
-        public override string ServerVersion => "16";
-        public override ConnectionState State => ConnectionState.Open;
-        public override void ChangeDatabase(string databaseName) { }
-        public override void Close() { }
-        public override void Open() { }
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
-        protected override DbCommand CreateDbCommand() => new RecordingDbCommand(executedSql);
-    }
-
-    private sealed class RecordingDbCommand(List<string> executedSql) : DbCommand
-    {
-        private readonly RecordingDbParameterCollection _parameters = new();
-        private string _commandText = string.Empty;
-        [AllowNull]
-        public override string CommandText { get => _commandText; set => _commandText = value ?? string.Empty; }
-        public override int CommandTimeout { get; set; }
-        public override CommandType CommandType { get; set; }
-        public override bool DesignTimeVisible { get; set; }
-        public override UpdateRowSource UpdatedRowSource { get; set; }
-        protected override DbConnection? DbConnection { get; set; }
-        protected override DbParameterCollection DbParameterCollection => _parameters;
-        protected override DbTransaction? DbTransaction { get; set; }
-        public override void Cancel() { }
-        public override int ExecuteNonQuery() { executedSql.Add(CommandText); return 0; }
-        public override object? ExecuteScalar()
-        {
-            executedSql.Add(CommandText);
-            return CommandText.StartsWith("SELECT COUNT(*) FROM (SELECT 1 FROM", StringComparison.Ordinal) ? 20L : 0L;
-        }
-        public override void Prepare() { }
-        protected override DbParameter CreateDbParameter() => new RecordingDbParameter();
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
-        {
-            executedSql.Add(CommandText);
-            return new EmptyDbDataReader();
-        }
-    }
-
-    private sealed class RecordingDbParameter : DbParameter
-    {
-        private string _parameterName = string.Empty;
-        private string _sourceColumn = string.Empty;
-        public override DbType DbType { get; set; }
-        public override ParameterDirection Direction { get; set; }
-        public override bool IsNullable { get; set; }
-        [AllowNull]
-        public override string ParameterName { get => _parameterName; set => _parameterName = value ?? string.Empty; }
-        public override int Size { get; set; }
-        [AllowNull]
-        public override string SourceColumn { get => _sourceColumn; set => _sourceColumn = value ?? string.Empty; }
-        public override bool SourceColumnNullMapping { get; set; }
-        public override object? Value { get; set; }
-        public override void ResetDbType() { }
-    }
-
-    private sealed class RecordingDbParameterCollection : DbParameterCollection
-    {
-        private readonly List<object> _items = [];
-        public override int Count => _items.Count;
-        public override object SyncRoot => _items;
-        public override int Add(object value) { _items.Add(value); return _items.Count - 1; }
-        public override void AddRange(Array values) { foreach (var v in values) _items.Add(v); }
-        public override void Clear() => _items.Clear();
-        public override bool Contains(object value) => _items.Contains(value);
-        public override bool Contains(string value) => false;
-        public override void CopyTo(Array array, int index) { }
-        public override System.Collections.IEnumerator GetEnumerator() => _items.GetEnumerator();
-        public override int IndexOf(object value) => _items.IndexOf(value);
-        public override int IndexOf(string parameterName) => -1;
-        public override void Insert(int index, object value) => _items.Insert(index, value);
-        public override void Remove(object value) => _items.Remove(value);
-        public override void RemoveAt(int index) => _items.RemoveAt(index);
-        public override void RemoveAt(string parameterName) { }
-        protected override DbParameter GetParameter(int index) => (DbParameter)_items[index];
-        protected override DbParameter GetParameter(string parameterName) => throw new NotSupportedException();
-        protected override void SetParameter(int index, DbParameter value) => _items[index] = value;
-        protected override void SetParameter(string parameterName, DbParameter value) { }
-    }
 
     private static byte[] CreatePointWkb(double x, double y)
     {
@@ -535,40 +414,5 @@ public sealed class AuditFix_Postgres_Tests
         public override bool IsDBNull(int ordinal) => ordinal == 1 && rows[_index].Wkb is null;
         public override bool NextResult() => false;
         public override bool Read() => ++_index < rows.Count;
-    }
-
-    private sealed class EmptyDbDataReader : DbDataReader
-    {
-        public override int Depth => 0;
-        public override int FieldCount => 0;
-        public override bool HasRows => false;
-        public override bool IsClosed => false;
-        public override int RecordsAffected => 0;
-        public override object this[int ordinal] => throw new NotSupportedException();
-        public override object this[string name] => throw new NotSupportedException();
-        public override bool GetBoolean(int ordinal) => false;
-        public override byte GetByte(int ordinal) => 0;
-        public override long GetBytes(int ordinal, long dataOffset, byte[]? buffer, int bufferOffset, int length) => 0;
-        public override char GetChar(int ordinal) => '\0';
-        public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length) => 0;
-        public override string GetDataTypeName(int ordinal) => string.Empty;
-        public override DateTime GetDateTime(int ordinal) => default;
-        public override decimal GetDecimal(int ordinal) => 0;
-        public override double GetDouble(int ordinal) => 0;
-        public override System.Collections.IEnumerator GetEnumerator() => Array.Empty<object>().GetEnumerator();
-        public override Type GetFieldType(int ordinal) => typeof(object);
-        public override float GetFloat(int ordinal) => 0;
-        public override Guid GetGuid(int ordinal) => Guid.Empty;
-        public override short GetInt16(int ordinal) => 0;
-        public override int GetInt32(int ordinal) => 0;
-        public override long GetInt64(int ordinal) => 0;
-        public override string GetName(int ordinal) => string.Empty;
-        public override int GetOrdinal(string name) => -1;
-        public override string GetString(int ordinal) => string.Empty;
-        public override object GetValue(int ordinal) => DBNull.Value;
-        public override int GetValues(object[] values) => 0;
-        public override bool IsDBNull(int ordinal) => true;
-        public override bool NextResult() => false;
-        public override bool Read() => false;
     }
 }

@@ -163,7 +163,7 @@ internal static class CanonicalSecurityActor
     }
 
     // Normalizes scheme-prefixed subject actor IDs ("{scheme}:subject:{iss}:{sub}") and
-    // Studio caller IDs ("subject:{iss}:{sub}@tenant:{t}") to a scheme-independent key
+    // tenant-scoped caller IDs ("subject:{iss}:{sub}@tenant:{t}") to a scheme-independent key
     // ("subject:{iss}:{sub}") so separation-of-duties checks recognize the same person across channels.
     internal static string? ResolveIdentityKey(string? actorId)
     {

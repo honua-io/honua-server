@@ -985,11 +985,6 @@
         "resolved": "10.0.3",
         "contentHash": "MaGhRfGunmrj/nHjtsi9XkhlYJ/ERGWrbA+BiSKNtGnAjc9XlG5EhAvak6VRcX5LYzPF6pBO8nJ613dTgzabig=="
       },
-      "System.Numerics.Tensors": {
-        "type": "Transitive",
-        "resolved": "10.0.6",
-        "contentHash": "DOZ8Z8CxHVWU8gSo4ZQ8sCAPIQb+agp56ISuMiu39WWZiV+reZwn9NM1tj4lRDfqLaOAinF6zTi0csmFBQes9Q=="
-      },
       "System.Security.Cryptography.ProtectedData": {
         "type": "Transitive",
         "resolved": "9.0.4",
@@ -1013,10 +1008,7 @@
       "honua.ai": {
         "type": "Project",
         "dependencies": {
-          "AWSSDK.BedrockRuntime": "[4.0.21.1, )",
-          "AWSSDK.KeyManagementService": "[4.0.101.5, )",
           "Asp.Versioning.Http": "[8.1.1, )",
-          "BouncyCastle.Cryptography": "[2.7.0, )",
           "Honua.Core": "[2026.1.1, )",
           "Honua.Core.Abstractions": "[2026.1.1, )",
           "Honua.Geocoding": "[2026.1.1, )",
@@ -1024,9 +1016,7 @@
           "Honua.Hosting": "[2026.1.1, )",
           "Honua.Jobs": "[2026.1.1, )",
           "Honua.Routing": "[2026.1.1, )",
-          "Honua.ServiceDefaults": "[2026.1.1, )",
-          "Microsoft.Extensions.AI": "[10.5.2, )",
-          "Microsoft.Extensions.AI.Abstractions": "[10.5.2, )"
+          "Honua.ServiceDefaults": "[2026.1.1, )"
         }
       },
       "honua.aws": {
@@ -1395,15 +1385,6 @@
           "AWSSDK.Core": "[4.0.3.29, 5.0.0)"
         }
       },
-      "AWSSDK.BedrockRuntime": {
-        "type": "CentralTransitive",
-        "requested": "[4.0.21.1, )",
-        "resolved": "4.0.21.1",
-        "contentHash": "ec1uHKBW3JusA4HzBqk9OlDDMlnq0bDUj/JWSrTFV8goQHD4ysx95bIYPwhJmJ1T+Q6IgpWDVsuViRNoR+3KkQ==",
-        "dependencies": {
-          "AWSSDK.Core": "[4.0.9.4, 5.0.0)"
-        }
-      },
       "AWSSDK.CloudFront": {
         "type": "CentralTransitive",
         "requested": "[4.0.12, )",
@@ -1702,22 +1683,6 @@
           "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
           "SQLitePCLRaw.core": "3.0.5"
         }
-      },
-      "Microsoft.Extensions.AI": {
-        "type": "CentralTransitive",
-        "requested": "[10.5.2, )",
-        "resolved": "10.5.2",
-        "contentHash": "nmhzep22lJmDvv15wDlM+bwhr3o4G+hTTrIL9veNmXqtsJdpNkh2JAz1UMy72AqVPuysSDMLajuOLsLqSuyH4A==",
-        "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "10.5.2",
-          "System.Numerics.Tensors": "10.0.6"
-        }
-      },
-      "Microsoft.Extensions.AI.Abstractions": {
-        "type": "CentralTransitive",
-        "requested": "[10.5.2, )",
-        "resolved": "10.5.2",
-        "contentHash": "Ei+YWV9Ybnps7pR1dgjlG29gelXEwZkhLVAcWmKe6HvXS6LNBYgSdWiY3Hk9OZXYtK34rv/NtLWBQYQGOBQYPQ=="
       },
       "Microsoft.Extensions.Http.Polly": {
         "type": "CentralTransitive",

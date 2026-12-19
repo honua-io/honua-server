@@ -43,13 +43,6 @@ internal static class McpToolSchemas
         }
         """;
 
-    private const string EmptyObjectSchemaJson = """
-        {
-          "type": "object",
-          "additionalProperties": false
-        }
-        """;
-
     private const string PublishServiceArgumentSchemaJson = """
         {
           "type": "object",
@@ -368,8 +361,6 @@ internal static class McpToolSchemas
     public static readonly JsonElement IngestJobArtifactArgumentSchema = Parse(IngestJobArtifactArgumentSchemaJson);
 
     public static readonly JsonElement PublishResultArgumentSchema = Parse(PublishResultArgumentSchemaJson);
-
-    public static readonly JsonElement EmptyObjectSchema = Parse(EmptyObjectSchemaJson);
 
     private static string BuildPlanArgumentSchema(bool requireExecutableShape, bool includeIdempotencyKey)
     {

@@ -25,7 +25,7 @@ public interface IOperationDescriptor
 
     OperationApprovalModel ApprovalModel { get; }
 
-    // An internal compatibility descriptor must never be offered through public REST, MCP, CLI, or Studio discovery.
+    // An internal compatibility descriptor must never be offered through public REST, MCP, or CLI discovery.
     bool IsCompatibilityOnly { get; }
 
     OperationPolicyMetadata Policy { get; }

@@ -18,12 +18,12 @@ public sealed record SharedStyleConsumerQuery
 
     public required int Limit { get; init; }
 
-    // Studio rows are filtered like the Studio content lists; null is an unscoped caller.
+    // Rows are filtered by tenant scope; null is an unscoped caller.
     public TenantScopeFilter? Tenant { get; init; }
 }
 
-// Who the impact review is computed for. Consumers are Studio rows filtered like the Studio
-// content lists; associations are layers the request tenant can see in the metadata graph.
+// Who the impact review is computed for. Consumers are filtered by tenant scope;
+// associations are layers the request tenant can see in the metadata graph.
 public sealed record SharedStyleImpactRequest
 {
     public required string StyleId { get; init; }
