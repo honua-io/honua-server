@@ -320,6 +320,63 @@ public sealed class ExternalServiceDiscoveryServiceTests
             => Task.FromResult(false);
     }
 
+    [UnitTest]
+    public async Task DiscoverAsync_OAuthTokenResponseOverCap_IsRejected()
+    {
+        var oversized = "{\"access_token\":\"" + new string('a', (int)ExternalServiceDiscoveryService.MaxJsonResponseBytes + 1024) + "\"}";
+        using var factory = new StubHttpClientFactory(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["https://auth.example.test/oauth/token"] = oversized
+        });
+        var service = new ExternalServiceDiscoveryService(
+            factory,
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var act = () => service.DiscoverAsync(new ExternalServiceDiscoveryRequest
+        {
+            Url = "https://services.example.test/arcgis/rest/services/Planning/FeatureServer",
+            TimeoutSeconds = 5,
+            Credentials = new ExternalServiceCredentials
+            {
+                Mode = "oauth",
+                TokenUrl = "https://auth.example.test/oauth/token",
+                ClientId = "cid",
+                ClientSecret = "csec"
+            }
+        });
+
+        await act.Should().ThrowAsync<HttpRequestException>()
+            .WithMessage("*allowed limit*");
+    }
+
+    [UnitTheory]
+    [InlineData("../admin")]
+    [InlineData("sub/../../admin")]
+    [InlineData("%2e%2e/admin")]
+    public async Task DiscoverAsync_CatalogFolderWithTraversal_IsSkippedWithoutEscaping(string folder)
+    {
+        var responses = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["https://services.example.test/arcgis/rest/services?f=json"] =
+                $$"""{"folders":["{{folder}}"],"services":[]}"""
+        };
+        using var factory = new StubHttpClientFactory(responses);
+        var service = new ExternalServiceDiscoveryService(
+            factory,
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
+        {
+            Url = "https://services.example.test/arcgis/rest/services",
+            TimeoutSeconds = 5
+        });
+
+        response.Warnings.Should().ContainSingle(w => w.Contains(folder, StringComparison.Ordinal));
+        factory.RequestedUrls.Should().Equal("https://services.example.test/arcgis/rest/services?f=json");
+    }
+
     internal sealed class StubHttpClientFactory : IHttpClientFactory, IDisposable
     {
         private readonly StubHttpMessageHandler _handler;

@@ -183,7 +183,7 @@ public sealed class InMemoryEmbedKeyStore : IEmbedKeyStore
             _ => new RateWindow(now, 1),
             (_, current) => current.WindowStart + window <= now
                 ? new RateWindow(now, 1)
-                : current with { Count = current.Count + 1 });
+                : current with { Count = Math.Min(current.Count, 2_147_483_646) + 1 });
 
         return Task.FromResult(updated.Count);
     }

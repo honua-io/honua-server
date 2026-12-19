@@ -792,7 +792,8 @@ internal sealed class ImageServerRasterFunctionPlanner
             foreach (var point in ring.EnumerateArray())
             {
                 if (point.ValueKind != JsonValueKind.Array || point.GetArrayLength() < 2 ||
-                    !point[0].TryGetDouble(out var x) || !point[1].TryGetDouble(out var y))
+                    !point[0].TryGetDouble(out var x) || !point[1].TryGetDouble(out var y) ||
+                    !double.IsFinite(x) || !double.IsFinite(y))
                 {
                     return null;
                 }
@@ -820,7 +821,8 @@ internal sealed class ImageServerRasterFunctionPlanner
         value = 0;
         return element.TryGetProperty(property, out var child) &&
                child.ValueKind == JsonValueKind.Number &&
-               child.TryGetDouble(out value);
+               child.TryGetDouble(out value) &&
+               double.IsFinite(value);
     }
 
     private static RenderingRuleMapping MapColormapArguments(Dictionary<string, object?> arguments)
@@ -876,9 +878,9 @@ internal sealed class ImageServerRasterFunctionPlanner
                 return RenderingRuleMapping.Invalid("Each Colormap stop must be [value, r, g, b] (alpha optional).");
             }
 
-            if (!stop[0].TryGetDouble(out var value))
+            if (!stop[0].TryGetDouble(out var value) || !double.IsFinite(value))
             {
-                return RenderingRuleMapping.Invalid("Colormap stop value must be numeric.");
+                return RenderingRuleMapping.Invalid("Colormap stop value must be a finite number.");
             }
 
             var red = ClampChannel(stop[1]);
@@ -909,7 +911,13 @@ internal sealed class ImageServerRasterFunctionPlanner
     {
         if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out var value))
         {
-            return (byte)Math.Clamp((int)Math.Round(value, MidpointRounding.AwayFromZero), 0, 255);
+            if (double.IsNaN(value))
+            {
+                return 0;
+            }
+
+            // Clamp in double space so +Infinity saturates to 255 instead of wrapping via int.MinValue.
+            return (byte)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0.0, 255.0);
         }
 
         return 0;
@@ -1006,7 +1014,8 @@ internal sealed class ImageServerRasterFunctionPlanner
                 return stretch;
             }
 
-            if (!band[0].TryGetDouble(out var min) || !band[1].TryGetDouble(out var max))
+            if (!band[0].TryGetDouble(out var min) || !band[1].TryGetDouble(out var max) ||
+                !double.IsFinite(min) || !double.IsFinite(max))
             {
                 return stretch;
             }

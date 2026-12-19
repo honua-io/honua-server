@@ -37,7 +37,14 @@ internal sealed class InMemoryTenantUsageMeter : ITenantUsageMeter
     public void RecordGpuCompute(TenantGpuComputeUsage usage)
     {
         var tenantKey = string.IsNullOrWhiteSpace(usage.TenantId) ? "default" : usage.TenantId;
-        var gpuSeconds = System.Math.Max(0.0, usage.WallSeconds) * System.Math.Max(1, usage.GpuCount);
+        var wallSeconds = double.IsFinite(usage.WallSeconds) && usage.WallSeconds > 0.0
+            ? usage.WallSeconds
+            : 0.0;
+        var gpuSeconds = wallSeconds * System.Math.Max(1, usage.GpuCount);
+        if (!double.IsFinite(gpuSeconds))
+        {
+            gpuSeconds = 0.0;
+        }
         _gpuUsage.AddOrUpdate(
             tenantKey,
             (1L, gpuSeconds),

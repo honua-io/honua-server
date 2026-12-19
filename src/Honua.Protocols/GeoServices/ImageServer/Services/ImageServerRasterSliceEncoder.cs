@@ -19,10 +19,13 @@ internal static class ImageServerRasterSliceEncoder
     public static (byte[] Data, string ContentType) EncodeJpeg(byte[] rgba, int width, int height, int? quality)
     {
         ArgumentNullException.ThrowIfNull(rgba);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        var byteCount = checked(width * height * 4);
         var clampedQuality = Math.Clamp(quality ?? DefaultJpegQuality, 1, 100);
 
         using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
-        Marshal.Copy(rgba, 0, bitmap.GetPixels(), Math.Min(rgba.Length, width * height * 4));
+        Marshal.Copy(rgba, 0, bitmap.GetPixels(), Math.Min(rgba.Length, byteCount));
         using var image = SKImage.FromBitmap(bitmap);
         using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, clampedQuality)
             ?? throw new InvalidOperationException("Unable to encode the multidimensional slice as JPEG.");

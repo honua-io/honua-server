@@ -145,7 +145,14 @@ internal sealed class ObservationStreamSessionManager : IAsyncDisposable
             Interlocked.Increment(ref _slowConsumerDrops);
             _observationStreamDrops.Add(1);
             ObservationStreamLog.SlowConsumerDisconnected(_logger, consumer.Id);
-            consumer.Cancellation.Cancel();
+            try
+            {
+                consumer.Cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // RemoveSessionAsync raced between TrySet and Cancel and already disposed the CTS.
+            }
         }
     }
 
