@@ -23,13 +23,11 @@ class ShippedImageTests(unittest.TestCase):
         databases = {image for location, image in found
                      if location.startswith(('docs/get-started/compose.executor.yaml', 'docker/proj-grids/Dockerfile'))
                      and image.startswith('ghcr.io/')}
-        quickstart_base = {image for location, image in found if location.startswith('docs/get-started/quickstart.md')
-                           and not image.startswith('alpine:')}
+        quickstart_base = {image for location, image in found if location.startswith('docs/get-started/quickstart.md')}
         self.assertEqual(1, len(databases | quickstart_base), databases | quickstart_base)
         self.assertLessEqual(databases, images)
-        self.assertTrue(
-            any(location.startswith('docker/proj-grids/Dockerfile:') and image.startswith('alpine:')
-                for location, image in found),
+        self.assertFalse(
+            any(image.startswith('alpine:') for _, image in found),
             found)
 
     def test_lock_variables_and_locally_built_images_are_not_listed(self):

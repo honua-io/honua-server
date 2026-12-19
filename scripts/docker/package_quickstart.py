@@ -18,7 +18,7 @@ README = (
     'Run `python3 quickstart.py` with Docker Compose and OpenSSL installed. '
     'The default database image builds from docker/proj-grids, downloading canonical PROJ grids '
     'during the first build. PostgreSQL uses the baked grids with PROJ network access disabled. '
-    'The build needs access to the image registry, Alpine repositories and cdn.proj.org. '
+    'The build needs access to the image registry, Debian repositories and cdn.proj.org. '
     'Preserve the database volume when rebuilding this PostgreSQL 17 image.\n\n'
     'Configure managed keys before installing. For AWS KMS set Operations__SecretChannel__KeyRingProvider=AwsKms, '
     'Operations__SecretChannel__AwsKmsKeyArn and Operations__SecretChannel__AwsKmsConnectionKeyArn in .env. '
