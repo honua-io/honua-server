@@ -19,7 +19,9 @@ public sealed class RasterPointReadAheadTests
     private const int Layer = 17;
     private const int PageSize = 1024;
     private const int CanvasBytes = 100 * 100 * 4;
-    private const int SpareBytes = 128 * 1024;
+    private const int ProbeWidth = 256;
+    private const int ProbeHeight = 192;
+    private const int SpareBytes = ProbeWidth * ProbeHeight * 4;
     private static readonly ImmutableArray<ProjectedPoint> Full = Enumerable.Range(0, PageSize)
         .Select(i => new ProjectedPoint(2 + i % 90, 5 + i / 90)).ToImmutableArray();
 
@@ -68,7 +70,7 @@ public sealed class RasterPointReadAheadTests
         serial.Should().Equal("read 0", "paint 0", "read 1024", "paint 1024", "read 2048", "paint 2048");
         actual.Bytes.Should().Equal(expected.Bytes);
         actual.GetPixel(95, 5).Alpha.Should().BePositive();
-        using var probe = await limiter.TryAcquireAsync(256, 128, CancellationToken.None);
+        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
         probe.Should().NotBeNull();
     }
 
@@ -103,6 +105,20 @@ public sealed class RasterPointReadAheadTests
         var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
         count.Should().Be(2 * PageSize + 1);
         return log;
+    }
+
+    [UnitTest]
+    public async Task TryReservePointPage_MaximumCanvas_PreservesCapacityForOtherRenderers()
+    {
+        // Dimensions alone reserve admission. No image buffers are allocated.
+        using var limiter = new RasterRenderCapacityLimiter(2, 2L * 4096 * 4096 * 4, TimeSpan.Zero);
+        using var current = await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
+        using var page = current!.TryReservePointPage(PageSize);
+
+        using var peer = await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
+
+        peer.Should().NotBeNull();
+        page.Should().BeNull();
     }
 
     [UnitTest]
@@ -150,7 +166,7 @@ public sealed class RasterPointReadAheadTests
         var act = () => RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Paint failed");
         drained.Should().BeTrue();
-        using var probe = await limiter.TryAcquireAsync(256, 128, CancellationToken.None);
+        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
         probe.Should().NotBeNull();
     }
 
@@ -167,7 +183,7 @@ public sealed class RasterPointReadAheadTests
         var act = () => RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
 
         await act.Should().ThrowAsync<IOException>().WithMessage("Read failed");
-        using var probe = await limiter.TryAcquireAsync(256, 128, CancellationToken.None);
+        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
         probe.Should().NotBeNull();
     }
 
@@ -253,7 +269,7 @@ public sealed class RasterPointReadAheadTests
             }
             try
             {
-                using var probe = await limiter.TryAcquireAsync(256, 128, token);
+                using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, token);
                 memoryReserved = probe is null;
                 await Task.Delay(TimeSpan.FromSeconds(3), token);
                 return Full;
@@ -276,7 +292,7 @@ public sealed class RasterPointReadAheadTests
         await act.Should().ThrowAsync<OperationCanceledException>();
         drained.Should().BeTrue();
         memoryReserved.Should().BeTrue();
-        using var capacity = await limiter.TryAcquireAsync(256, 128, CancellationToken.None);
+        using var capacity = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
         capacity.Should().NotBeNull();
     }
 

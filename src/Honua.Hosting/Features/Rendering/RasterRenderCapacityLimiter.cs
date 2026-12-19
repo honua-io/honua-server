@@ -14,6 +14,7 @@ internal class RasterRenderCapacityLimiter : IDisposable
 
     private readonly SemaphoreSlim _concurrencyGate;
     private readonly long _maxReservedBytes;
+    private readonly long _bytesPerRenderer;
     private readonly TimeSpan _acquireTimeout;
     private long _reservedBytes;
 
@@ -36,6 +37,7 @@ internal class RasterRenderCapacityLimiter : IDisposable
 
         _concurrencyGate = new SemaphoreSlim(maxConcurrentRenders, maxConcurrentRenders);
         _maxReservedBytes = maxReservedBytes;
+        _bytesPerRenderer = maxReservedBytes / maxConcurrentRenders;
         _acquireTimeout = acquireTimeout ?? DefaultAcquireTimeout;
     }
 
@@ -146,7 +148,9 @@ internal class RasterRenderCapacityLimiter : IDisposable
 
             // Two doubles per point, including slack for builder growth and the immutable copy.
             var bytes = pageSize * 64L + 1024;
-            return _owner.TryReserve(bytes) ? new BufferLease(_owner, bytes) : null;
+            // Optional reads must leave an equal canvas allowance for the other slots.
+            return bytes <= _owner._bytesPerRenderer - _estimatedBytes && _owner.TryReserve(bytes)
+                ? new BufferLease(_owner, bytes) : null;
         }
 
         public void Dispose()
