@@ -13,86 +13,70 @@ namespace Honua.Db.Postgres.Tests.Features.Admin;
 [Trait("Tier", "Fast")]
 public sealed class PostgreSqlLayerPublishingServiceFieldReferencesTests
 {
-    [Theory]
-    [InlineData(MetadataV2FieldType.Uuid, true)]
-    [InlineData(MetadataV2FieldType.String, false)]
-    [InlineData(MetadataV2FieldType.Integer, false)]
-    public void WithFieldReferencesReconciled_GlobalIdField_IsKeptOnlyWhenUuid(
-        MetadataV2FieldType fieldType, bool expectedKept)
+    [UnitTest]
+    public void WithFieldReferencesReconciled_GlobalIdFieldWithUuidType_IsKept()
     {
-        var resource = ResourceWith(
-            fields: [new MetadataV2Field { Name = "global_id", Type = fieldType }],
-            editing: new MetadataV2ObjectEditing
-            {
-                GlobalIdField = "global_id",
-                CanModify = true,
-                SupportsRelatedRecords = false
-            });
+        var reconciled = ReconcileGlobalIdField(MetadataV2FieldType.Uuid);
 
-        var reconciled = PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(resource);
-
-        reconciled.Editing!.GlobalIdField.Should().Be(expectedKept ? "global_id" : null);
+        reconciled.Editing!.GlobalIdField.Should().Be("global_id");
     }
 
     [Theory]
-    [InlineData(MetadataV2FieldType.String, true)]
-    [InlineData(MetadataV2FieldType.Integer, false)]
-    [InlineData(MetadataV2FieldType.Boolean, false)]
-    [InlineData(MetadataV2FieldType.Uuid, false)]
-    public void WithFieldReferencesReconciled_CreatorAndEditorFields_AreKeptOnlyWhenString(
-        MetadataV2FieldType fieldType, bool expectedKept)
+    [InlineData(MetadataV2FieldType.String)]
+    [InlineData(MetadataV2FieldType.Integer)]
+    public void WithFieldReferencesReconciled_GlobalIdFieldWithNonUuidType_IsDropped(MetadataV2FieldType fieldType)
     {
-        var resource = ResourceWith(
-            fields:
-            [
-                new MetadataV2Field { Name = "creator", Type = fieldType },
-                new MetadataV2Field { Name = "editor", Type = fieldType }
-            ],
-            editing: new MetadataV2ObjectEditing
-            {
-                CreatorField = "creator",
-                EditorField = "editor",
-                CanModify = true,
-                SupportsRelatedRecords = false
-            });
+        var reconciled = ReconcileGlobalIdField(fieldType);
 
-        var reconciled = PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(resource);
+        reconciled.Editing!.GlobalIdField.Should().BeNull();
+    }
 
-        reconciled.Editing!.CreatorField.Should().Be(expectedKept ? "creator" : null);
-        reconciled.Editing.EditorField.Should().Be(expectedKept ? "editor" : null);
+    [UnitTest]
+    public void WithFieldReferencesReconciled_CreatorAndEditorFieldsWithStringType_AreKept()
+    {
+        var reconciled = ReconcileCreatorAndEditorFields(MetadataV2FieldType.String);
+
+        reconciled.Editing!.CreatorField.Should().Be("creator");
+        reconciled.Editing.EditorField.Should().Be("editor");
     }
 
     [Theory]
-    [InlineData(MetadataV2FieldType.Date, true)]
-    [InlineData(MetadataV2FieldType.DateTime, true)]
-    [InlineData(MetadataV2FieldType.TimestampOffset, true)]
-    [InlineData(MetadataV2FieldType.String, true)]
-    [InlineData(MetadataV2FieldType.BigInteger, true)]
-    [InlineData(MetadataV2FieldType.Double, true)]
-    [InlineData(MetadataV2FieldType.Integer, false)]
-    [InlineData(MetadataV2FieldType.Boolean, false)]
-    [InlineData(MetadataV2FieldType.Uuid, false)]
-    public void WithFieldReferencesReconciled_CreatedAndUpdatedAtFields_AreKeptOnlyForAllowedTimeTypes(
-        MetadataV2FieldType fieldType, bool expectedKept)
+    [InlineData(MetadataV2FieldType.Integer)]
+    [InlineData(MetadataV2FieldType.Boolean)]
+    [InlineData(MetadataV2FieldType.Uuid)]
+    public void WithFieldReferencesReconciled_CreatorAndEditorFieldsWithNonStringType_AreDropped(MetadataV2FieldType fieldType)
     {
-        var resource = ResourceWith(
-            fields:
-            [
-                new MetadataV2Field { Name = "created_at", Type = fieldType },
-                new MetadataV2Field { Name = "updated_at", Type = fieldType }
-            ],
-            editing: new MetadataV2ObjectEditing
-            {
-                CreatedAtField = "created_at",
-                UpdatedAtField = "updated_at",
-                CanModify = true,
-                SupportsRelatedRecords = false
-            });
+        var reconciled = ReconcileCreatorAndEditorFields(fieldType);
 
-        var reconciled = PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(resource);
+        reconciled.Editing!.CreatorField.Should().BeNull();
+        reconciled.Editing.EditorField.Should().BeNull();
+    }
 
-        reconciled.Editing!.CreatedAtField.Should().Be(expectedKept ? "created_at" : null);
-        reconciled.Editing.UpdatedAtField.Should().Be(expectedKept ? "updated_at" : null);
+    [Theory]
+    [InlineData(MetadataV2FieldType.Date)]
+    [InlineData(MetadataV2FieldType.DateTime)]
+    [InlineData(MetadataV2FieldType.TimestampOffset)]
+    [InlineData(MetadataV2FieldType.String)]
+    [InlineData(MetadataV2FieldType.BigInteger)]
+    [InlineData(MetadataV2FieldType.Double)]
+    public void WithFieldReferencesReconciled_CreatedAndUpdatedAtFieldsWithAllowedTimeType_AreKept(MetadataV2FieldType fieldType)
+    {
+        var reconciled = ReconcileCreatedAndUpdatedAtFields(fieldType);
+
+        reconciled.Editing!.CreatedAtField.Should().Be("created_at");
+        reconciled.Editing.UpdatedAtField.Should().Be("updated_at");
+    }
+
+    [Theory]
+    [InlineData(MetadataV2FieldType.Integer)]
+    [InlineData(MetadataV2FieldType.Boolean)]
+    [InlineData(MetadataV2FieldType.Uuid)]
+    public void WithFieldReferencesReconciled_CreatedAndUpdatedAtFieldsWithDisallowedType_AreDropped(MetadataV2FieldType fieldType)
+    {
+        var reconciled = ReconcileCreatedAndUpdatedAtFields(fieldType);
+
+        reconciled.Editing!.CreatedAtField.Should().BeNull();
+        reconciled.Editing.UpdatedAtField.Should().BeNull();
     }
 
     [UnitTest]
@@ -137,7 +121,43 @@ public sealed class PostgreSqlLayerPublishingServiceFieldReferencesTests
     [UnitTest]
     public void WithFieldReferencesReconciled_RemovedFields_DropDependentMetadataReferences()
     {
-        var resource = new MetadataV2Object
+        var resource = ResourceWithDependentMetadataReferences();
+
+        var reconciled = PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(resource);
+
+        reconciled.Display!.DisplayField.Should().BeNull();
+        reconciled.Temporal.Should().BeNull();
+        reconciled.Subtypes.Should().BeNull();
+        reconciled.AttributeRules.Should().ContainSingle().Which.Name.Should().Be("calc-keep");
+        reconciled.Symbology3D!.Rules.Should().ContainSingle().Which.Attribute.Should().Be("keep_me");
+        reconciled.Extrusion.Should().BeNull();
+    }
+
+    private static MetadataV2Object ReconcileGlobalIdField(MetadataV2FieldType fieldType)
+        => PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(ResourceWith(
+            fields: [new MetadataV2Field { Name = "global_id", Type = fieldType }],
+            editing: new MetadataV2ObjectEditing { GlobalIdField = "global_id", CanModify = true, SupportsRelatedRecords = false }));
+
+    private static MetadataV2Object ReconcileCreatorAndEditorFields(MetadataV2FieldType fieldType)
+        => PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(ResourceWith(
+            fields:
+            [
+                new MetadataV2Field { Name = "creator", Type = fieldType },
+                new MetadataV2Field { Name = "editor", Type = fieldType }
+            ],
+            editing: new MetadataV2ObjectEditing { CreatorField = "creator", EditorField = "editor", CanModify = true, SupportsRelatedRecords = false }));
+
+    private static MetadataV2Object ReconcileCreatedAndUpdatedAtFields(MetadataV2FieldType fieldType)
+        => PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(ResourceWith(
+            fields:
+            [
+                new MetadataV2Field { Name = "created_at", Type = fieldType },
+                new MetadataV2Field { Name = "updated_at", Type = fieldType }
+            ],
+            editing: new MetadataV2ObjectEditing { CreatedAtField = "created_at", UpdatedAtField = "updated_at", CanModify = true, SupportsRelatedRecords = false }));
+
+    private static MetadataV2Object ResourceWithDependentMetadataReferences()
+        => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "parcels" },
             SchemaFields = [new MetadataV2Field { Name = "keep_me", Type = MetadataV2FieldType.String }],
@@ -155,20 +175,8 @@ public sealed class PostgreSqlLayerPublishingServiceFieldReferencesTests
             },
             AttributeRules =
             [
-                new MetadataV2AttributeRule
-                {
-                    Name = "calc-gone",
-                    Type = MetadataV2AttributeRuleType.Calculation,
-                    FieldName = "gone",
-                    ScriptExpression = "1"
-                },
-                new MetadataV2AttributeRule
-                {
-                    Name = "calc-keep",
-                    Type = MetadataV2AttributeRuleType.Calculation,
-                    FieldName = "keep_me",
-                    ScriptExpression = "\"ok\""
-                }
+                new MetadataV2AttributeRule { Name = "calc-gone", Type = MetadataV2AttributeRuleType.Calculation, FieldName = "gone", ScriptExpression = "1" },
+                new MetadataV2AttributeRule { Name = "calc-keep", Type = MetadataV2AttributeRuleType.Calculation, FieldName = "keep_me", ScriptExpression = "\"ok\"" }
             ],
             Symbology3D = new Symbology3D
             {
@@ -180,16 +188,6 @@ public sealed class PostgreSqlLayerPublishingServiceFieldReferencesTests
             },
             Extrusion = new MetadataV2ExtrusionInfo { HeightField = "gone", Unit = "meters" }
         };
-
-        var reconciled = PostgreSqlLayerPublishingService.WithFieldReferencesReconciled(resource);
-
-        reconciled.Display!.DisplayField.Should().BeNull();
-        reconciled.Temporal.Should().BeNull();
-        reconciled.Subtypes.Should().BeNull();
-        reconciled.AttributeRules.Should().ContainSingle().Which.Name.Should().Be("calc-keep");
-        reconciled.Symbology3D!.Rules.Should().ContainSingle().Which.Attribute.Should().Be("keep_me");
-        reconciled.Extrusion.Should().BeNull();
-    }
 
     private static MetadataV2Object ResourceWith(
         IReadOnlyList<MetadataV2Field> fields,

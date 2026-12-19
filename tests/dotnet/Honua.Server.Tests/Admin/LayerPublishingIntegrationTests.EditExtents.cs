@@ -7,6 +7,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Caching.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Caching;
@@ -268,51 +269,14 @@ public sealed partial class LayerPublishingIntegrationTests
         var secondService = $"svc_{Guid.NewGuid():N}";
         _retainedSourceServiceName = secondService;
         var secondTable = $"layer_{Guid.NewGuid():N}";
-        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-            CREATE TABLE public.{secondTable} (
-                id SERIAL PRIMARY KEY,
-                name TEXT NOT NULL,
-                population INTEGER,
-                geom geometry(Point, 4326) NOT NULL
-            );
-            INSERT INTO public.{secondTable} (name, population, geom)
-            VALUES ('TenantBSeed', 100, ST_SetSRID(ST_Point(1, 1), 4326));
-            """);
-        var secondLayer = await PublishLayerAsync(new PublishLayerRequest
-        {
-            Schema = _schema,
-            Table = secondTable,
-            LayerName = $"Collected {secondService}",
-            ServiceName = secondService,
-            GeometryColumn = "geom",
-            GeometryType = "Point",
-            Srid = 4326,
-            PrimaryKey = "id",
-            Fields = _idNamePopulationFields,
-            CreateEditableCopy = true
-        });
+        var secondLayer = await PublishSecondTenantLayerAsync(secondService, secondTable);
         try
         {
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["f"] = "json",
-                ["adds"] = """[{"attributes":{"name":"TenantBFar","population":2},"geometry":{"x":30,"y":40}}]"""
-            });
-            using var addResponse = await _client.PostAsync(
-                $"/rest/services/{secondService}/FeatureServer/{secondLayer.ServiceLayerIndex}/applyEdits", form);
-            addResponse.StatusCode.Should().Be(HttpStatusCode.OK, await addResponse.Content.ReadAsStringAsync());
-
-            var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-            await SaveMetadataGraphAsync(graph with
-            {
-                Revision = graph.Revision + 1,
-                Services = graph.Services.Select(candidate => candidate.Metadata.Name switch
-                {
-                    var name when name == firstService => candidate with { Metadata = candidate.Metadata with { Tenant = "tenant-a" } },
-                    var name when name == secondService => candidate with { Metadata = candidate.Metadata with { Tenant = "tenant-b" } },
-                    _ => candidate
-                }).ToArray()
-            });
+            await AddFeatureToServiceAsync(
+                secondService,
+                secondLayer.ServiceLayerIndex,
+                """[{"attributes":{"name":"TenantBFar","population":2},"geometry":{"x":30,"y":40}}]""");
+            await AssignTenantsAsync(firstService, secondService);
 
             await RunEditedExtentPassAsync();
 
@@ -325,6 +289,60 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{secondTable};");
         }
+    }
+
+    private async Task<PublishedLayerSummary> PublishSecondTenantLayerAsync(string secondService, string secondTable)
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+            CREATE TABLE public.{secondTable} (
+                id SERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                population INTEGER,
+                geom geometry(Point, 4326) NOT NULL
+            );
+            INSERT INTO public.{secondTable} (name, population, geom)
+            VALUES ('TenantBSeed', 100, ST_SetSRID(ST_Point(1, 1), 4326));
+            """);
+        return await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = _schema,
+            Table = secondTable,
+            LayerName = $"Collected {secondService}",
+            ServiceName = secondService,
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            PrimaryKey = "id",
+            Fields = _idNamePopulationFields,
+            CreateEditableCopy = true
+        });
+    }
+
+    private async Task AddFeatureToServiceAsync(string serviceName, int? layerIndex, string addsPayload)
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["f"] = "json",
+            ["adds"] = addsPayload
+        });
+        using var addResponse = await _client.PostAsync(
+            $"/rest/services/{serviceName}/FeatureServer/{layerIndex}/applyEdits", form);
+        addResponse.StatusCode.Should().Be(HttpStatusCode.OK, await addResponse.Content.ReadAsStringAsync());
+    }
+
+    private async Task AssignTenantsAsync(string firstService, string secondService)
+    {
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        await SaveMetadataGraphAsync(graph with
+        {
+            Revision = graph.Revision + 1,
+            Services = graph.Services.Select(candidate => candidate.Metadata.Name switch
+            {
+                var name when name == firstService => candidate with { Metadata = candidate.Metadata with { Tenant = "tenant-a" } },
+                var name when name == secondService => candidate with { Metadata = candidate.Metadata with { Tenant = "tenant-b" } },
+                _ => candidate
+            }).ToArray()
+        });
     }
 
     [IntegrationTest]
