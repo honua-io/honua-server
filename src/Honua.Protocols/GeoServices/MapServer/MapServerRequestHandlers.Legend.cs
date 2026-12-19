@@ -450,13 +450,13 @@ internal static partial class MapServerEndpoints
         try
         {
             using var document = JsonDocument.Parse(drawingInfoJson);
-            if (!TryGetClassifiedRendererInfos(document.RootElement, out var renderer, out var infos))
+            if (GetClassifiedRendererInfos(document.RootElement) is not { } classified)
             {
                 return 0;
             }
 
-            var count = infos.GetArrayLength();
-            if (renderer.TryGetProperty("defaultSymbol", out var defaultSymbol) &&
+            var count = classified.Infos.GetArrayLength();
+            if (classified.Renderer.TryGetProperty("defaultSymbol", out var defaultSymbol) &&
                 defaultSymbol.ValueKind == JsonValueKind.Object)
             {
                 count++;
@@ -470,19 +470,15 @@ internal static partial class MapServerEndpoints
         }
     }
 
-    private static bool TryGetClassifiedRendererInfos(
-        JsonElement root,
-        out JsonElement renderer,
-        out JsonElement infos)
+    private static (JsonElement Renderer, JsonElement Infos)? GetClassifiedRendererInfos(JsonElement root)
     {
-        infos = default;
         // A caller-supplied renderer type that is not a string names no classified renderer.
-        if (!root.TryGetProperty("renderer", out renderer) ||
+        if (!root.TryGetProperty("renderer", out var renderer) ||
             renderer.ValueKind != JsonValueKind.Object ||
             !renderer.TryGetProperty("type", out var typeElement) ||
             typeElement.ValueKind != JsonValueKind.String)
         {
-            return false;
+            return null;
         }
 
         var infosProperty = typeElement.GetString() switch
@@ -492,8 +488,10 @@ internal static partial class MapServerEndpoints
             _ => null
         };
         return infosProperty is not null &&
-               renderer.TryGetProperty(infosProperty, out infos) &&
-               infos.ValueKind == JsonValueKind.Array;
+               renderer.TryGetProperty(infosProperty, out var infos) &&
+               infos.ValueKind == JsonValueKind.Array
+            ? (renderer, infos)
+            : null;
     }
 
     // A request's own dynamic renderer lists the classes the caller supplied; a saved renderer or style
