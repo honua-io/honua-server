@@ -80,11 +80,12 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
         using var document = JsonDocument.Parse(payload);
         document.RootElement.TryGetProperty("openapi", out _).Should().BeTrue();
         var paths = document.RootElement.GetProperty("paths");
-        paths.GetProperty("/ogc/styles/{styleId}")
+        var deleteResponses = paths.GetProperty("/ogc/styles/{styleId}")
             .GetProperty("delete")
-            .GetProperty("responses")
-            .TryGetProperty("403", out _)
-            .Should().BeTrue("the public OpenAPI document must advertise protected default styles");
+            .GetProperty("responses");
+        deleteResponses.TryGetProperty("401", out _).Should().BeTrue();
+        deleteResponses.TryGetProperty("403", out _)
+            .Should().BeTrue("the public OpenAPI document must advertise unauthorized callers and protected default styles");
 
         var createOperation = paths.GetProperty("/ogc/styles").GetProperty("post");
         var createParameters = createOperation.GetProperty("parameters")
@@ -104,6 +105,8 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
             .GetProperty("responses")
             .GetProperty("201");
         createdResponse.GetProperty("headers").TryGetProperty("Location", out _).Should().BeTrue();
+        createOperation.GetProperty("responses").TryGetProperty("401", out _).Should().BeTrue();
+        createOperation.GetProperty("responses").TryGetProperty("403", out _).Should().BeTrue();
         createdResponse
             .GetProperty("content")
             .GetProperty("application/json")
@@ -122,6 +125,8 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
             .EnumerateArray()
             .Select(parameter => parameter.GetProperty("$ref").GetString())
             .Should().Contain(["#/components/parameters/validate", "#/components/parameters/prefer"]);
+        updateOperation.GetProperty("responses").TryGetProperty("401", out _).Should().BeTrue();
+        updateOperation.GetProperty("responses").TryGetProperty("403", out _).Should().BeTrue();
         updateOperation.GetProperty("responses").TryGetProperty("412", out _).Should().BeTrue();
         paths.TryGetProperty("/ogc/styles/{styleId}/impact", out _).Should().BeTrue();
     }

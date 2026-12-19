@@ -81,7 +81,9 @@ public static partial class OgcMapsEndpoints
             .WithDescription("Returns the collection description with its extent and map links, for every collection that serves a map")
             .Produces<CollectionInfo>(StatusCodes.Status200OK, MediaTypes.Json)
             .Produces<string>(StatusCodes.Status200OK, MediaTypes.Html)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(401)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
 
         // Collection maps - single collection rendering
@@ -94,6 +96,9 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
             .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
             .Produces(400)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
 
         group.MapGet("/collections/{collectionId}/styles/{styleId}/map", GetStyledCollectionMap)
@@ -105,6 +110,9 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
             .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
             .Produces(400)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(404)
             .Produces(501);
 
@@ -135,6 +143,9 @@ public static partial class OgcMapsEndpoints
             .Produces(StatusCodes.Status200OK, contentType: "image/jpeg")
             .Produces(StatusCodes.Status200OK, contentType: "image/tiff")
             .Produces(400)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status402PaymentRequired)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(404);
 
     }
