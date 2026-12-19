@@ -279,14 +279,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     throw new FileNotFoundException("Local staged import file was not found.", request.LocalFilePath);
                 }
 
-                localFileStream = new FileStream(request.LocalFilePath!, new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = _limits.StreamBufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
+                localFileStream = OpenSequentialReadStream(request.LocalFilePath!);
                 ownedFileStream = localFileStream;
                 fileStream = localFileStream;
                 totalBytes = fileInfo.Length;
@@ -341,14 +334,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     ownedFileStream = null;
                 }
 
-                geoPackageStream = new FileStream(geoPackageScratch.FilePath, new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = _limits.StreamBufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
+                geoPackageStream = OpenSequentialReadStream(geoPackageScratch.FilePath);
                 fileStream = geoPackageStream;
             }
             else if (format.Value == SupportedFileFormat.Shapefile)
@@ -380,14 +366,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     ownedFileStream = null;
                 }
 
-                kmzStream = new FileStream(kmzScratch.KmlPath, new FileStreamOptions
-                {
-                    Mode = FileMode.Open,
-                    Access = FileAccess.Read,
-                    Share = FileShare.Read,
-                    BufferSize = _limits.StreamBufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                });
+                kmzStream = OpenSequentialReadStream(kmzScratch.KmlPath);
                 fileStream = kmzStream;
                 detectedSrid = 4326;
             }
@@ -865,26 +844,58 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             CleanupGeoParquetScratch(geoParquetScratch);
             if (startedLogged)
             {
-                RecordImportMetrics(formatName, mode, status, stopwatch.Elapsed, bytesRead, importedCount, failedCount);
-
-                if (status == "success")
-                {
-                    ImportLog.ImportCompleted(_logger, jobId, request.TableName, formatName, mode, importedCount, failedCount,
-                        stopwatch.Elapsed.TotalMilliseconds, bytesRead);
-                }
-                else if (status == "cancelled")
-                {
-                    ImportLog.ImportCancelled(_logger, jobId, request.TableName, formatName, mode, importedCount, failedCount,
-                        stopwatch.Elapsed.TotalMilliseconds, bytesRead);
-                }
-                else
-                {
-                    ImportLog.ImportFailed(_logger, jobId, request.TableName, formatName, mode, importedCount, failedCount,
-                        errorMessage ?? "Unknown error", stopwatch.Elapsed.TotalMilliseconds, bytesRead);
-                }
+                RecordImportOutcome(new ImportOutcome(
+                    jobId, request.TableName, formatName, mode, status,
+                    errorMessage, stopwatch.Elapsed, bytesRead, importedCount, failedCount));
             }
         }
     }
+
+    private FileStream OpenSequentialReadStream(string path) =>
+        new(path, new FileStreamOptions
+        {
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.Read,
+            BufferSize = _limits.StreamBufferSize,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+        });
+
+    private void RecordImportOutcome(ImportOutcome outcome)
+    {
+        RecordImportMetrics(
+            outcome.FormatName, outcome.Mode, outcome.Status, outcome.Elapsed,
+            outcome.BytesRead, outcome.ImportedCount, outcome.FailedCount);
+
+        if (outcome.Status == "success")
+        {
+            ImportLog.ImportCompleted(_logger, outcome.JobId, outcome.TableName, outcome.FormatName, outcome.Mode,
+                outcome.ImportedCount, outcome.FailedCount, outcome.Elapsed.TotalMilliseconds, outcome.BytesRead);
+        }
+        else if (outcome.Status == "cancelled")
+        {
+            ImportLog.ImportCancelled(_logger, outcome.JobId, outcome.TableName, outcome.FormatName, outcome.Mode,
+                outcome.ImportedCount, outcome.FailedCount, outcome.Elapsed.TotalMilliseconds, outcome.BytesRead);
+        }
+        else
+        {
+            ImportLog.ImportFailed(_logger, outcome.JobId, outcome.TableName, outcome.FormatName, outcome.Mode,
+                outcome.ImportedCount, outcome.FailedCount, outcome.ErrorMessage ?? "Unknown error",
+                outcome.Elapsed.TotalMilliseconds, outcome.BytesRead);
+        }
+    }
+
+    private readonly record struct ImportOutcome(
+        string JobId,
+        string TableName,
+        string FormatName,
+        string Mode,
+        string Status,
+        string? ErrorMessage,
+        TimeSpan Elapsed,
+        long? BytesRead,
+        int ImportedCount,
+        int FailedCount);
 
     private static string DescribePostgresError(string? sqlState) => sqlState switch
     {

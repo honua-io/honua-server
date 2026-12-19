@@ -84,40 +84,56 @@ public sealed class ImportInvariantMatrixTests
     }
 
     [UnitTheory]
-    [InlineData("id", true)]
-    [InlineData("ID", true)]
-    [InlineData("geometry", true)]
-    [InlineData("GEOMETRY", true)]
-    [InlineData("properties", true)]
-    [InlineData("created_at", true)]
-    [InlineData("xmin", true)]
-    [InlineData("xmax", true)]
-    [InlineData("cmin", true)]
-    [InlineData("cmax", true)]
-    [InlineData("ctid", true)]
-    [InlineData("tableoid", true)]
-    [InlineData("objectid", false)]
-    [InlineData("geom", false)]
+    [InlineData("id")]
+    [InlineData("ID")]
+    [InlineData("geometry")]
+    [InlineData("GEOMETRY")]
+    [InlineData("properties")]
+    [InlineData("created_at")]
+    [InlineData("xmin")]
+    [InlineData("xmax")]
+    [InlineData("cmin")]
+    [InlineData("cmax")]
+    [InlineData("ctid")]
+    [InlineData("tableoid")]
     [Operation(Operations.Import)]
-    public void ReservedNamesMatrix_MatchesImportTableSchemaContract(string columnName, bool expectedReserved)
+    public void ReservedNamesMatrix_SystemAndTableColumns_AreReserved(string columnName)
     {
-        ImportTypedColumnInference.IsReservedName(columnName).Should().Be(expectedReserved);
+        ImportTypedColumnInference.IsReservedName(columnName).Should().BeTrue();
     }
 
     [UnitTheory]
-    [InlineData("Foo", "foo", "Foo", "foo_2", 1)]
-    [InlineData("Site Address", "site_address", "site_address_2", "site_address", 1)]
-    [InlineData("SITE ADDRESS", "Site Address", "site_address", "site_address_2", 2)]
+    [InlineData("objectid")]
+    [InlineData("geom")]
+    [Operation(Operations.Import)]
+    public void ReservedNamesMatrix_OrdinaryFeatureColumns_AreNotReserved(string columnName)
+    {
+        ImportTypedColumnInference.IsReservedName(columnName).Should().BeFalse();
+    }
+
+    /// <summary>Input and expected output for a colliding column-name test case.</summary>
+    public sealed record ColumnCollisionCase(
+        string First,
+        string Second,
+        string ExpectedFirst,
+        string ExpectedSecond,
+        int ExpectedRenamedCount);
+
+    public static TheoryData<ColumnCollisionCase> ColumnCollisionCases =>
+    [
+        new("Foo", "foo", "Foo", "foo_2", 1),
+        new("Site Address", "site_address", "site_address_2", "site_address", 1),
+        new("SITE ADDRESS", "Site Address", "site_address", "site_address_2", 2)
+    ];
+
+    [UnitTheory]
+    [MemberData(nameof(ColumnCollisionCases))]
     [Operation(Operations.Import)]
     public async Task ColumnNamesMatrix_CaseAndDerivedCollisions_PreserveEveryFieldSeparately(
-        string first,
-        string second,
-        string expectedFirst,
-        string expectedSecond,
-        int expectedRenamedCount)
+        ColumnCollisionCase testCase)
     {
         var point = new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(1, 2));
-        var feature = new Feature(point, new AttributesTable { { first, "a" }, { second, "b" } });
+        var feature = new Feature(point, new AttributesTable { { testCase.First, "a" }, { testCase.Second, "b" } });
         var names = new ImportColumnNames();
 
         var published = new List<IFeature>();
@@ -127,10 +143,10 @@ public sealed class ImportInvariantMatrixTests
         }
 
         published.Should().ContainSingle();
-        published[0].Attributes.GetNames().Should().Equal(expectedFirst, expectedSecond);
-        published[0].Attributes[expectedFirst].Should().Be("a");
-        published[0].Attributes[expectedSecond].Should().Be("b");
-        names.RenamedProperties.Should().HaveCount(expectedRenamedCount);
+        published[0].Attributes.GetNames().Should().Equal(testCase.ExpectedFirst, testCase.ExpectedSecond);
+        published[0].Attributes[testCase.ExpectedFirst].Should().Be("a");
+        published[0].Attributes[testCase.ExpectedSecond].Should().Be("b");
+        names.RenamedProperties.Should().HaveCount(testCase.ExpectedRenamedCount);
     }
 
     [UnitTest]

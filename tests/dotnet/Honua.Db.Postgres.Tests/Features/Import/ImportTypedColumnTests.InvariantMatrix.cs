@@ -187,7 +187,8 @@ public sealed partial class ImportTypedColumnTests
         await InstallImportFunctionsAsync();
         var service = CreateMatrixService(schema, ImportLimits.Default);
         var bytes = Encoding.UTF8.GetBytes(content);
-        await using var stream = new NonSeekableTrackingStream(bytes);
+        await using var inner = new MemoryStream(bytes);
+        await using var stream = new NonSeekableTrackingStream(inner);
 
         var result = await service.ImportFileAsync(new ImportRequest
         {
@@ -217,10 +218,8 @@ public sealed partial class ImportTypedColumnTests
             schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(schema));
     }
 
-    private sealed class NonSeekableTrackingStream(byte[] data) : Stream
+    private sealed class NonSeekableTrackingStream(MemoryStream inner) : Stream
     {
-        private readonly MemoryStream _inner = new(data);
-
         public bool WasDisposed { get; private set; }
 
         public override bool CanRead => true;
@@ -229,27 +228,28 @@ public sealed partial class ImportTypedColumnTests
         public override long Length => throw new NotSupportedException();
         public override long Position
         {
-            get => _inner.Position;
+            get => inner.Position;
             set => throw new NotSupportedException();
         }
 
-        public override void Flush() => _inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-            => _inner.ReadAsync(buffer, cancellationToken);
+            => inner.ReadAsync(buffer, cancellationToken);
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-        protected override void Dispose(bool disposing)
+        public override void Close()
         {
-            if (disposing)
-            {
-                WasDisposed = true;
-                _inner.Dispose();
-            }
+            WasDisposed = true;
+            base.Close();
+        }
 
-            base.Dispose(disposing);
+        public override ValueTask DisposeAsync()
+        {
+            WasDisposed = true;
+            return base.DisposeAsync();
         }
     }
 }
