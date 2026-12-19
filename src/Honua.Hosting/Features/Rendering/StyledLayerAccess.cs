@@ -79,7 +79,9 @@ internal static class StyledLayerAccess
 
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             context, resource, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
-        return decision.IsAllowed;
+        return decision.IsAllowed
+            && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken)
+                .ConfigureAwait(false) is not null;
     }
 
     private static async Task<MetadataV2GraphSnapshot?> CurrentSnapshotAsync(HttpContext context, CancellationToken cancellationToken)

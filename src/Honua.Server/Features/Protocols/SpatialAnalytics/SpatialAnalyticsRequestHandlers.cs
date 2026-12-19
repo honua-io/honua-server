@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Logging;
@@ -525,6 +526,11 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 context,
                 $"Spatial analytics {operation} failed",
                 [LogValueRedactor.SanitizeForLog(exception.Message)]);
+        }
+
+        if (exception is ResourceAccessDeniedException or MaskedFieldReferenceException)
+        {
+            return StandardErrorHelpers.CreateFromException(context, exception);
         }
 
         return StandardErrorHelpers.CreateInternalServerError(

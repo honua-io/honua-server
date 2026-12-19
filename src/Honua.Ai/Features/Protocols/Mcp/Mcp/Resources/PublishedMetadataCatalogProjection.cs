@@ -206,7 +206,9 @@ internal static class PublishedMetadataCatalogProjection
 
             var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
                 context, resource!, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
-            if (decision.IsAllowed)
+            if (decision.IsAllowed
+                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, resource!, cancellationToken).ConfigureAwait(false) is not null)
             {
                 allowed.Add(publication);
             }

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
@@ -491,6 +492,12 @@ internal sealed partial class FeatureServerEditsHandler(
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
+            scope.RecordException(ex);
+            return StandardErrorHelpers.CreateFromException(httpContext, ex);
+        }
         // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
         // 500 rather than letting an unmapped provider/store exception crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -901,7 +908,8 @@ internal sealed partial class FeatureServerEditsHandler(
             }
             // Intentional catch-all: one update-slot's unexpected failure must not abort the whole
             // batch; it is logged and reported as a per-slot GeoServices edit failure.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            // A refused layer applies to the whole request and must propagate as 403.
+            catch (Exception ex) when (ex is not OutOfMemoryException and not ResourceAccessDeniedException)
             {
                 FeatureServerLog.FeatureUpdateFailed(logger, i, ex.Message, ex);
                 context.HasValidationErrors = true;

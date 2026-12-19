@@ -746,13 +746,20 @@ internal static class GeoservicesCatalogEndpoints
             {
                 var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
                     context, resource, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
-                if (decision.IsAllowed)
+                if (!decision.IsAllowed)
                 {
-                    visibleResources.Add(resource);
+                    deniedDecisions.Add(decision);
+                    continue;
+                }
+
+                if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken)
+                        .ConfigureAwait(false) is { } callerResource)
+                {
+                    visibleResources.Add(callerResource);
                 }
                 else
                 {
-                    deniedDecisions.Add(decision);
+                    deniedDecisions.Add(AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage));
                 }
             }
 

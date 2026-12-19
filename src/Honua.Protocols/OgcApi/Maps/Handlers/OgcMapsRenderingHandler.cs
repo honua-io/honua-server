@@ -223,9 +223,11 @@ internal sealed class OgcMapsRenderingHandler
                             AuthorizationOperation.Query,
                             cancellationToken).ConfigureAwait(false);
 
-                        if (decision.IsAllowed)
+                        if (decision.IsAllowed
+                            && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                                context, entry.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
                         {
-                            entries.Add(entry);
+                            entries.Add(entry with { Resource = callerResource });
                             if (entries.Count > OgcMapsLimits.MaxCollectionsPerDatasetMapRequest)
                             {
                                 return CreateBadRequestResult(
