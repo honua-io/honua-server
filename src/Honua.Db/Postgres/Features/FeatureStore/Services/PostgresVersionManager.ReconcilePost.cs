@@ -160,7 +160,7 @@ internal sealed partial class PostgresVersionManager
         finally
         {
             await ResetVersionStateIfOwnedAsync(
-                new VersionStateResetTarget(versionId, VersionState.Reconciling, stateWrittenAt, lockLostToken))
+                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Reconciling, OwnedAt = stateWrittenAt, LockLostToken = lockLostToken })
                 .ConfigureAwait(false);
         }
     }
@@ -301,7 +301,7 @@ internal sealed partial class PostgresVersionManager
         finally
         {
             await ResetVersionStateIfOwnedAsync(
-                new VersionStateResetTarget(versionId, VersionState.Posting, stateWrittenAt, lockLostToken))
+                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Posting, OwnedAt = stateWrittenAt, LockLostToken = lockLostToken })
                 .ConfigureAwait(false);
         }
     }

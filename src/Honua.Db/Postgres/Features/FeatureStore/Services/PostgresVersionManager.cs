@@ -174,7 +174,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         }
 
         var version = await FindByIdentityAsync(
-                new VersionIdentityLookup(gdbVersion.Trim(), callerOwner, IncludePrivate: true),
+                new VersionIdentityLookup(gdbVersion.Trim(), callerOwner, VersionVisibilityScope.IncludePrivate),
                 cancellationToken)
             .ConfigureAwait(false);
         return version is null ? null : VersionContext.ForVersion(version.Value);
@@ -191,7 +191,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         }
 
         return FindByIdentityAsync(
-            new VersionIdentityLookup(lookup.GdbVersion.Trim(), lookup.CallerOwner, lookup.IncludePrivate),
+            new VersionIdentityLookup(lookup.GdbVersion.Trim(), lookup.CallerOwner, lookup.Visibility),
             cancellationToken);
     }
 
@@ -251,7 +251,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
 
     private static void AddVisibilityParameters(NpgsqlCommand command, VersionIdentityLookup lookup)
     {
-        command.Parameters.AddWithValue("include_private", lookup.IncludePrivate);
+        command.Parameters.AddWithValue("include_private", lookup.Visibility == VersionVisibilityScope.IncludePrivate);
         command.Parameters.AddWithValue("private_access", (short)VersionAccess.Private);
         command.Parameters.AddWithValue("caller", NpgsqlDbType.Text, (object?)lookup.CallerOwner ?? DBNull.Value);
     }

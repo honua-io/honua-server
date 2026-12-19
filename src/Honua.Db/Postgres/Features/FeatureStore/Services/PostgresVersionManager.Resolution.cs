@@ -16,11 +16,13 @@ internal sealed partial class PostgresVersionManager
         NpgsqlTransaction? Transaction,
         CancellationToken CancellationToken);
 
-    private readonly record struct VersionStateResetTarget(
-        Guid VersionId,
-        VersionState ExpectedState,
-        DateTimeOffset? OwnedAt,
-        CancellationToken LockLostToken);
+    private readonly record struct VersionStateResetTarget
+    {
+        public required Guid VersionId { get; init; }
+        public required VersionState ExpectedState { get; init; }
+        public DateTimeOffset? OwnedAt { get; init; }
+        public CancellationToken LockLostToken { get; init; }
+    }
 
     private sealed class OverlayResolutionTarget
     {

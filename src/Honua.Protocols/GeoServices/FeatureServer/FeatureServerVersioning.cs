@@ -83,10 +83,10 @@ internal static class FeatureServerVersioning
 
         // Delegate identity matching and private-version visibility to the shared resolver so a
         // hidden private version cannot shadow a visible one and adapter/store ordering cannot drift.
-        var lookup = new VersionIdentityLookup(
-            gdbVersion,
-            context.User?.Identity?.Name,
-            ServiceDataEditorAuthorization.IsAdminPrincipal(context));
+        var visibility = ServiceDataEditorAuthorization.IsAdminPrincipal(context)
+            ? VersionVisibilityScope.IncludePrivate
+            : VersionVisibilityScope.CallerVisible;
+        var lookup = new VersionIdentityLookup(gdbVersion, context.User?.Identity?.Name, visibility);
         var version = await versionManager.ResolveVisibleAsync(lookup, cancellationToken).ConfigureAwait(false);
         if (version is null)
         {

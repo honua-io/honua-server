@@ -3,7 +3,13 @@
 
 namespace Honua.Core.Features.FeatureStore.Domain;
 
+public enum VersionVisibilityScope
+{
+    CallerVisible,
+    IncludePrivate,
+}
+
 public readonly record struct VersionIdentityLookup(
     string? GdbVersion,
     string? CallerOwner,
-    bool IncludePrivate);
+    VersionVisibilityScope Visibility = VersionVisibilityScope.CallerVisible);

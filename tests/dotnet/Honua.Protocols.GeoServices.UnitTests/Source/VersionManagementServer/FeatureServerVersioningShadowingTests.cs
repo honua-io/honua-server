@@ -22,7 +22,7 @@ public sealed class FeatureServerVersioningShadowingTests
     {
         var (_, publicVersion) = CreateShadowedVersions();
         var manager = CreateVisibleResolverMock(lookup =>
-            lookup.GdbVersion == "sprint1" && lookup.CallerOwner == "charlie" && !lookup.IncludePrivate
+            lookup.GdbVersion == "sprint1" && lookup.CallerOwner == "charlie" && lookup.Visibility == VersionVisibilityScope.CallerVisible
                 ? publicVersion
                 : null);
 
