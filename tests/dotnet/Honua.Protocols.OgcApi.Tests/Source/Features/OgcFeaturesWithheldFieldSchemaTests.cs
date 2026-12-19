@@ -18,9 +18,17 @@ public sealed class OgcFeaturesWithheldFieldSchemaTestsFixture : IAsyncLifetime
 {
     public const string MaskedField = "notes";
 
-    public WebAppFixture App { get; } = new WebAppFixture()
-        .WithTestLicense(HonuaEdition.Pro)
-        .ReplaceService<IFieldMaskSource>(new NotesFieldMaskSource());
+    private readonly NotesFieldMaskSource _masks = new();
+
+    public OgcFeaturesWithheldFieldSchemaTestsFixture()
+    {
+        App = new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .ReplaceService<IFieldMaskSource>(_masks);
+    }
+
+    public WebAppFixture App { get; }
+    public int OriginMaskResolutions => _masks.OriginResolutions;
 
     public async Task InitializeAsync()
     {
@@ -40,8 +48,18 @@ public sealed class OgcFeaturesWithheldFieldSchemaTestsFixture : IAsyncLifetime
 
     private sealed class NotesFieldMaskSource : IFieldMaskSource
     {
+        private int _originResolutions;
+        public int OriginResolutions => Volatile.Read(ref _originResolutions);
+
         public Task<ImmutableArray<string>> ResolveAsync(MetadataV2Object resource, CancellationToken cancellationToken = default)
-            => Task.FromResult(ImmutableArray.Create(MaskedField));
+        {
+            if (resource.Metadata.Id == "res-layer-0")
+            {
+                Interlocked.Increment(ref _originResolutions);
+            }
+
+            return Task.FromResult(ImmutableArray.Create(MaskedField));
+        }
     }
 }
 
@@ -53,6 +71,19 @@ public sealed class OgcFeaturesWithheldFieldSchemaTests(OgcFeaturesWithheldField
     : IClassFixture<OgcFeaturesWithheldFieldSchemaTestsFixture>
 {
     private const string MaskedField = OgcFeaturesWithheldFieldSchemaTestsFixture.MaskedField;
+
+    [IntegrationTheory]
+    [InlineData("properties=notes")]
+    [InlineData("sortby=notes")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_MaskedFieldRejectedBeforeRead_ResolvesSchemaOncePerRequest(string query)
+    {
+        var before = fixture.OriginMaskResolutions;
+        using var response = await fixture.App.Client.GetAsync($"/ogc/features/collections/0/items?{query}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(1, fixture.OriginMaskResolutions - before);
+    }
 
     [IntegrationTheory]
     [InlineData("items?limit=1&sortby=objectid")]

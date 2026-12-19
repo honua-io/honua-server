@@ -40,6 +40,40 @@ internal readonly record struct OgcFeaturesQueryParameters
     public string? F { get; init; }
 }
 
+internal sealed class OgcFeaturesQueryInput
+{
+    private OgcFeaturesQueryInput(
+        OgcFeaturesQueryParameters parameters,
+        MetadataV2Object resource,
+        MetadataV2Object callerResource)
+    {
+        Parameters = parameters;
+        Resource = resource;
+        CallerResource = callerResource;
+    }
+
+    public OgcFeaturesQueryParameters Parameters { get; }
+    public MetadataV2Object Resource { get; }
+    public MetadataV2Object CallerResource { get; }
+
+    public static async ValueTask<OgcFeaturesQueryInput> ResolveAsync(
+        OgcFeaturesQueryParameters parameters,
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+    {
+        // A refused layer must reach the 403 handler before query validation maps failures to 400.
+        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+            parameters.Request.HttpContext, resource, cancellationToken).ConfigureAwait(false);
+        return new OgcFeaturesQueryInput(parameters, resource, callerResource);
+    }
+
+    public Task<QueryAdapterResult> ConvertAsync(
+        IQueryParameterAdapter<OgcFeaturesQueryParameters> adapter, CancellationToken cancellationToken)
+        => adapter is OgcFeaturesQueryParameterAdapter builtIn
+            ? builtIn.ConvertWithSchemaAsync(this, cancellationToken)
+            : adapter.ConvertAsync(Parameters, Resource, cancellationToken);
+}
+
 internal sealed class OgcFeaturesQueryParameterAdapter(
     OgcFilterProcessor filterProcessor,
     ICommonQueryValidator queryValidator,
@@ -72,10 +106,15 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         MetadataV2Object resource,
         CancellationToken cancellationToken = default)
     {
-        // Fields the caller's masks withhold are left out like hidden fields, so a filter naming one reads as unknown.
-        // Resolved outside the validation boundary so a refused layer answers 403, not a malformed-query 400.
-        var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
-            parameters.Request.HttpContext, resource, cancellationToken).ConfigureAwait(false);
+        var input = await OgcFeaturesQueryInput.ResolveAsync(parameters, resource, cancellationToken).ConfigureAwait(false);
+        return await ConvertWithSchemaAsync(input, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<QueryAdapterResult> ConvertWithSchemaAsync(
+        OgcFeaturesQueryInput input, CancellationToken cancellationToken)
+    {
+        var parameters = input.Parameters;
+        var callerResource = input.CallerResource;
         try
         {
             var allowedCoreFields = SortByCoreFields.Except(callerResource.SchemaFields
@@ -119,7 +158,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
 
             if (!OgcFeatureIdentifierResolver.TryCreateIdsFilter(
                     parameters.Ids,
-                    resource,
+                    input.Resource,
                     _filterExpressionTranslator,
                     out var objectIds,
                     out var idsSqlFilter,

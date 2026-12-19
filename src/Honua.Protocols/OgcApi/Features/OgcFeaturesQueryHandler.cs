@@ -109,20 +109,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemsRequested(_logger, collectionId, limit, offset);
 
-            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
-                .ConfigureAwait(false);
-            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, callerResource);
-            if (validationError is not null)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
-            }
-
-            if (!OgcCommonUtilities.TryGetOutputFormat(f, context, isFeatureContent: true, out var outputFormat, out var formatError))
-            {
-                return OgcCommonUtilities.CreateFormatError(context, formatError);
-            }
-
-            var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
+            var input = await OgcFeaturesQueryInput.ResolveAsync(
                 new OgcFeaturesQueryParameters
                 {
                     Request = request,
@@ -138,7 +125,19 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     F = f
                 },
                 resource,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
+            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, input.CallerResource);
+            if (validationError is not null)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            }
+
+            if (!OgcCommonUtilities.TryGetOutputFormat(f, context, isFeatureContent: true, out var outputFormat, out var formatError))
+            {
+                return OgcCommonUtilities.CreateFormatError(context, formatError);
+            }
+
+            var queryAdapterResult = await input.ConvertAsync(_queryParameterAdapter, cancellationToken).ConfigureAwait(false);
             if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
             {
                 return StandardErrorHelpers.CreateBadRequest(
