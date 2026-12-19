@@ -169,6 +169,27 @@ public static partial class LasPointCloudReader
         }
 
         var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
+        var copcVlrEnd = (long)publicHeader.HeaderSize + VlrHeaderLength + payload.Length;
+        if (offsetToPointData < copcVlrEnd)
+        {
+            error = "COPC point data offset overlaps the copc_info VLR payload.";
+            return false;
+        }
+
+        var maxX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(179, 8));
+        var minX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(187, 8));
+        var maxY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(195, 8));
+        var minY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(203, 8));
+        var maxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8));
+        var minZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8));
+        if (!double.IsFinite(minX) || !double.IsFinite(maxX) || minX > maxX
+            || !double.IsFinite(minY) || !double.IsFinite(maxY) || minY > maxY
+            || !double.IsFinite(minZ) || !double.IsFinite(maxZ) || minZ > maxZ)
+        {
+            error = "COPC header contains invalid or non-finite spatial bounds.";
+            return false;
+        }
+
         ulong pointCount = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(107, 4));
         var extendedPointCount = BinaryPrimitives.ReadUInt64LittleEndian(source.Slice(247, 8));
         if (extendedPointCount != 0)
@@ -184,12 +205,12 @@ public static partial class LasPointCloudReader
             PointCount = pointCount,
             HeaderSize = publicHeader.HeaderSize,
             OffsetToPointData = offsetToPointData,
-            MaxX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(179, 8)),
-            MinX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(187, 8)),
-            MaxY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(195, 8)),
-            MinY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(203, 8)),
-            MaxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8)),
-            MinZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8)),
+            MaxX = maxX,
+            MinX = minX,
+            MaxY = maxY,
+            MinY = minY,
+            MaxZ = maxZ,
+            MinZ = minZ,
             CenterX = centerX,
             CenterY = centerY,
             CenterZ = centerZ,

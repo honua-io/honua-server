@@ -152,6 +152,24 @@ public sealed class I3sNodePageProjectorTests
         pages[1].Nodes[0].Index.Should().Be(I3sNodePageProjector.NodesPerPage);
     }
 
+    [UnitTest]
+    public void BuildPages_NonFiniteRegion_OmitsObb()
+    {
+        var document = new TilesetDocument
+        {
+            Root = new TileNode
+            {
+                BoundingVolume = Region(double.NaN, 0.6, -1.19, 0.61, 0, 40),
+                GeometricError = 10.0,
+            },
+        };
+
+        var pages = I3sNodePageProjector.BuildPages(document);
+
+        pages.Should().ContainSingle();
+        pages[0].Nodes[0].Obb.Should().BeNull();
+    }
+
     private static TilesetDocument BuildThreeNodeTileset() => new()
     {
         GeometricError = 100.0,

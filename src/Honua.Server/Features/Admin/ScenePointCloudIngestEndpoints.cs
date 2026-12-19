@@ -359,10 +359,27 @@ internal static partial class ScenePointCloudIngestEndpoints
                 ScenePointCloudIngestJsonContext.Default.PointCloudIngestResponse,
                 statusCode: StatusCodes.Status201Created);
         }
+        catch (LasFormatException fex)
+        {
+            ScenePointCloudIngestLog.IngestRejected(logger, fex.Code, fex.Message);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
+                $"{fex.Code}: {fex.Message}");
+        }
         catch (ValidationException vex)
         {
             var (status, detail) = ClassifyValidationError(vex.Message);
             return ProblemDetailsHelpers.CreateAdminProblem(context, status, detail);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        // Intentional catch-all: request-handling boundary for direct COPC ingest.
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ScenePointCloudIngestLog.IngestFailed(logger, ex);
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
+                "Failed to ingest COPC point cloud.");
         }
     }
 
