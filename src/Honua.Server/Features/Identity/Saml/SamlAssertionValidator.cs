@@ -77,27 +77,27 @@ internal sealed class SamlAssertionValidator(
             return envelopeFailure;
         }
 
-        if (VerifyAssertionSignature(envelope.Assertion) is { } signatureFailure)
-        {
-            return signatureFailure;
-        }
+        return VerifyAssertionSignature(envelope.Assertion) is { } signatureFailure
+            ? signatureFailure
+            : ValidateAssertionAndReplay(envelope, verifyCorrelation);
+    }
 
+    private SamlValidationResult ValidateAssertionAndReplay(ResponseEnvelope envelope, Func<string?, string?>? verifyCorrelation)
+    {
         var assertionId = envelope.Assertion.Attribute("ID")?.Value?.Trim();
         if (string.IsNullOrEmpty(assertionId))
         {
             return SamlValidationResult.Failure("SAML assertion has no ID attribute.");
         }
 
-        var now = DateTimeOffset.UtcNow;
-        var skew = TimeSpan.FromSeconds(Math.Max(0, _options.AllowedClockSkewSeconds));
-        var (notOnOrAfter, conditionsFailure) = ValidateIssuerAndConditions(envelope.Assertion, now, skew);
+        var window = new InstantWindow(DateTimeOffset.UtcNow, TimeSpan.FromSeconds(Math.Max(0, _options.AllowedClockSkewSeconds)));
+        var (notOnOrAfter, conditionsFailure) = ValidateIssuerAndConditions(envelope.Assertion, window.Now, window.Skew);
         if (conditionsFailure is not null)
         {
             return conditionsFailure;
         }
 
-        var (nameId, subjectExpiry, subjectFailure) = ValidateSubjectAndConfirmation(
-            envelope.Assertion, envelope.InResponseTo, new InstantWindow(now, skew));
+        var (nameId, subjectExpiry, subjectFailure) = ValidateSubjectAndConfirmation(envelope.Assertion, envelope.InResponseTo, window);
         if (subjectFailure is not null)
         {
             return subjectFailure;
@@ -110,7 +110,7 @@ internal sealed class SamlAssertionValidator(
             return SamlValidationResult.Failure(correlationRejection);
         }
 
-        var rememberUntil = (notOnOrAfter > subjectExpiry ? notOnOrAfter : subjectExpiry) + skew;
+        var rememberUntil = (notOnOrAfter > subjectExpiry ? notOnOrAfter : subjectExpiry) + window.Skew;
         if (!_replay.TryRemember(assertionId, rememberUntil) || !_replay.TryRememberResponse(envelope.ResponseId, rememberUntil))
         {
             return SamlValidationResult.Failure("SAML assertion replay was detected.");
