@@ -169,28 +169,7 @@ public sealed class WmtsAccessDeniedMappingTests
 
     private static (MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot) CreateSnapshot()
     {
-        var queryable = JsonSerializer.SerializeToElement(true);
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "parcels", Title = "Parcels" },
-            Type = MetadataV2ObjectType.FeatureDataset,
-            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true },
-            Spatial = new MetadataV2ObjectSpatial
-            {
-                GeometryType = MetadataV2GeometryType.Point,
-                PrimaryGeometryField = "shape",
-                SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
-            },
-            SchemaFields =
-            [
-                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
-                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
-                new MetadataV2Field { Name = SecretFieldName, Type = MetadataV2FieldType.String },
-                new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry }
-            ],
-            Extensions = new Dictionary<string, JsonElement> { ["wmts:queryable"] = queryable }
-        };
+        var resource = CreateResource();
         var service = new MetadataV2Service
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "svc-1", Name = "test-service", Title = "Test Service" },
@@ -212,6 +191,28 @@ public sealed class WmtsAccessDeniedMappingTests
         var graph = new MetadataV2Graph { Services = [service], Resources = [resource], Publications = [layer] };
         return (service, new MetadataV2GraphSnapshot(graph, "\"test\"", DateTimeOffset.UtcNow));
     }
+
+    private static MetadataV2Object CreateResource() => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "parcels", Title = "Parcels" },
+        Type = MetadataV2ObjectType.FeatureDataset,
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
+        AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            GeometryType = MetadataV2GeometryType.Point,
+            PrimaryGeometryField = "shape",
+            SpatialReference = new MetadataV2SpatialReference { Srid = 4326, Crs = "EPSG:4326", IsGeographic = true }
+        },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = SecretFieldName, Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry }
+        ],
+        Extensions = new Dictionary<string, JsonElement> { ["wmts:queryable"] = JsonSerializer.SerializeToElement(true) }
+    };
 
     private sealed class StaticGraphProvider(MetadataV2GraphSnapshot snapshot) : IMetadataV2GraphProvider
     {
