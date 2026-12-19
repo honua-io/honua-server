@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 using NpgsqlTypes;
@@ -51,8 +52,12 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var totalCount = await CountDifferencesAsync(connection, filter, cancellationToken).ConfigureAwait(false);
-        var (items, exceeded) = await ReadDifferencePageAsync(connection, filter, cancellationToken).ConfigureAwait(false);
+        var layerFilters = await ResolveDifferenceLayerFiltersAsync(connection, filter, cancellationToken)
+            .ConfigureAwait(false);
+        var querySpec = new ScopedDifferencesQuery(filter, layerFilters);
+        var totalCount = await CountDifferencesAsync(connection, querySpec, cancellationToken).ConfigureAwait(false);
+        var (items, exceeded) = await ReadDifferencePageAsync(connection, querySpec, cancellationToken)
+            .ConfigureAwait(false);
 
         return new VersionDifferencesResult
         {
@@ -62,6 +67,51 @@ internal sealed partial class PostgresVersionManager
             ExceededTransferLimit = exceeded,
             TotalCount = totalCount,
         };
+    }
+
+    private async Task<Dictionary<int, SqlFragment>> ResolveDifferenceLayerFiltersAsync(
+        NpgsqlConnection connection,
+        DifferencesQueryFilter filter,
+        CancellationToken cancellationToken)
+    {
+        var resolved = new Dictionary<int, SqlFragment>();
+        if (_readSecurity is null)
+        {
+            return resolved;
+        }
+
+        var layerIds = filter.LayerIds is { Count: > 0 }
+            ? filter.LayerIds.Distinct().ToArray()
+            : await LoadOverlayLayerIdsAsync(connection, filter.VersionId, cancellationToken).ConfigureAwait(false);
+        foreach (var layerId in layerIds)
+        {
+            var enforced = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken)
+                .ConfigureAwait(false);
+            if (enforced is not null)
+            {
+                resolved[layerId] = enforced;
+            }
+        }
+
+        return resolved;
+    }
+
+    private static async Task<int[]> LoadOverlayLayerIdsAsync(
+        NpgsqlConnection connection,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT DISTINCT layer_id FROM honua.version_edits WHERE version_id = $1", connection);
+        command.Parameters.AddWithValue(versionId);
+        var ids = new List<int>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            ids.Add(reader.GetInt32(0));
+        }
+
+        return ids.ToArray();
     }
 
     private static void ValidateDifferencesRequest(VersionDifferencesRequest request)
@@ -105,38 +155,51 @@ internal sealed partial class PostgresVersionManager
 
     private static async Task<int> CountDifferencesAsync(
         NpgsqlConnection connection,
-        DifferencesQueryFilter filter,
+        ScopedDifferencesQuery query,
         CancellationToken cancellationToken)
     {
-        var whereSql = BuildDifferencesWhereSql(filter);
-        await using var command = new NpgsqlCommand($"SELECT COUNT(*) FROM honua.version_edits {whereSql}", connection);
-        BindDifferencesParameters(command, filter);
+        var (cteSql, parameters) = BuildScoredDifferencesSql(query.Filter, query.LayerFilters);
+        await using var command = new NpgsqlCommand(
+            $"{cteSql} SELECT COUNT(*) FROM scored WHERE current_visible OR base_visible", connection);
+        BindPositionalParameters(command, parameters);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is long count ? (int)Math.Min(count, int.MaxValue) : 0;
     }
 
     private static async Task<(ImmutableArray<VersionDifferenceFeature> Items, bool Exceeded)> ReadDifferencePageAsync(
         NpgsqlConnection connection,
-        DifferencesQueryFilter filter,
+        ScopedDifferencesQuery query,
         CancellationToken cancellationToken)
     {
-        var whereSql = BuildDifferencesWhereSql(filter);
+        var (cteSql, parameters) = BuildScoredDifferencesSql(query.Filter, query.LayerFilters);
+        var fetchIdx = parameters.Count + 1;
+        var offsetIdx = parameters.Count + 2;
+        parameters.Add(query.Filter.Limit + 1);
+        parameters.Add(query.Filter.Offset);
         var sql = $"""
+            {cteSql}
             SELECT layer_id, objectid, operation,
-                   ST_AsText(geometry), attributes::text,
-                   ST_AsText(base_geometry), base_attributes::text,
+                   CASE WHEN current_visible THEN ST_AsText(geometry) ELSE NULL END,
+                   CASE WHEN current_visible THEN attributes::text ELSE NULL END,
+                   CASE WHEN base_visible THEN ST_AsText(base_geometry) ELSE NULL END,
+                   CASE WHEN base_visible THEN base_attributes::text ELSE NULL END,
                    branch_gen
-            FROM honua.version_edits
-            {whereSql}
+            FROM scored
+            WHERE current_visible OR base_visible
             ORDER BY layer_id, objectid
-            LIMIT @fetch OFFSET @offset
+            LIMIT ${fetchIdx} OFFSET ${offsetIdx}
             """;
 
         await using var command = new NpgsqlCommand(sql, connection);
-        BindDifferencesParameters(command, filter);
-        command.Parameters.AddWithValue("fetch", filter.Limit + 1);
-        command.Parameters.AddWithValue("offset", filter.Offset);
+        BindPositionalParameters(command, parameters);
+        return await ExecuteDifferenceReaderAsync(command, query.Filter.Limit, cancellationToken).ConfigureAwait(false);
+    }
 
+    private static async Task<(ImmutableArray<VersionDifferenceFeature> Items, bool Exceeded)> ExecuteDifferenceReaderAsync(
+        NpgsqlCommand command,
+        int limit,
+        CancellationToken cancellationToken)
+    {
         var builder = ImmutableArray.CreateBuilder<VersionDifferenceFeature>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -144,7 +207,7 @@ internal sealed partial class PostgresVersionManager
             builder.Add(ReadDifferenceFeature(reader));
         }
 
-        var exceeded = builder.Count > filter.Limit;
+        var exceeded = builder.Count > limit;
         if (exceeded)
         {
             builder.RemoveAt(builder.Count - 1);
@@ -153,46 +216,74 @@ internal sealed partial class PostgresVersionManager
         return (builder.ToImmutable(), exceeded);
     }
 
-    private static string BuildDifferencesWhereSql(DifferencesQueryFilter filter)
+    private static (string Sql, List<object> Parameters) BuildScoredDifferencesSql(
+        DifferencesQueryFilter filter,
+        Dictionary<int, SqlFragment> layerFilters)
     {
-        var clauses = new List<string>(3)
-        {
-            "version_id = @version",
-            "operation = ANY(@ops)",
-        };
-
-        if (filter.FromMoment.HasValue)
-        {
-            clauses.Add("branch_gen > @fromMoment");
-        }
-
-        if (filter.LayerIds is { Count: > 0 })
-        {
-            clauses.Add("layer_id = ANY(@layers)");
-        }
-
-        return "WHERE " + string.Join(" AND ", clauses);
-    }
-
-    private static void BindDifferencesParameters(NpgsqlCommand command, DifferencesQueryFilter filter)
-    {
-        command.Parameters.AddWithValue("version", filter.VersionId);
-        command.Parameters.Add(new NpgsqlParameter("ops", NpgsqlDbType.Array | NpgsqlDbType.Smallint)
-        {
-            Value = filter.Operations,
-        });
-
+        var parameters = new List<object> { filter.VersionId, filter.Operations };
+        var clauses = new List<string>(4) { "ve.version_id = $1", "ve.operation = ANY($2)" };
         if (filter.FromMoment is { } moment)
         {
-            command.Parameters.AddWithValue("fromMoment", moment);
+            parameters.Add(moment);
+            clauses.Add($"ve.branch_gen > ${parameters.Count}");
         }
 
         if (filter.LayerIds is { Count: > 0 } layers)
         {
-            command.Parameters.Add(new NpgsqlParameter("layers", NpgsqlDbType.Array | NpgsqlDbType.Integer)
+            parameters.Add(layers as int[] ?? layers.ToArray());
+            clauses.Add($"ve.layer_id = ANY(${parameters.Count})");
+        }
+
+        var currentVisible = BuildImageVisibilitySql(layerFilters, OverlayImageKind.Current, parameters);
+        var baseVisible = BuildImageVisibilitySql(layerFilters, OverlayImageKind.Base, parameters);
+        var sql = $"""
+            WITH scored AS (
+                SELECT ve.layer_id, ve.objectid, ve.operation,
+                       ve.geometry, ve.attributes,
+                       ve.base_geometry, ve.base_attributes,
+                       ve.branch_gen,
+                       (ve.operation IN (1, 2) AND ({currentVisible})) AS current_visible,
+                       (ve.operation IN (2, 3) AND ({baseVisible})) AS base_visible
+                FROM honua.version_edits ve
+                WHERE {string.Join(" AND ", clauses)}
+            )
+            """;
+        return (sql, parameters);
+    }
+
+    private static string BuildImageVisibilitySql(
+        Dictionary<int, SqlFragment> layerFilters,
+        OverlayImageKind image,
+        List<object> parameters)
+    {
+        if (layerFilters.Count == 0)
+        {
+            return "TRUE";
+        }
+
+        var branches = new List<string>(layerFilters.Count + 1);
+        foreach (var (layerId, fragment) in layerFilters)
+        {
+            parameters.Add(layerId);
+            var layerIdx = parameters.Count;
+            var predicate = VersionOverlayRlsSql.BuildPredicateExpression(fragment, image, parameters);
+            branches.Add($"WHEN ve.layer_id = ${layerIdx} THEN ({predicate})");
+        }
+
+        return $"CASE {string.Join(' ', branches)} ELSE TRUE END";
+    }
+
+    private static void BindPositionalParameters(NpgsqlCommand command, List<object> parameters)
+    {
+        foreach (var value in parameters)
+        {
+            var parameter = value switch
             {
-                Value = layers as int[] ?? layers.ToArray(),
-            });
+                short[] ops => new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Smallint, Value = ops },
+                int[] layers => new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer, Value = layers },
+                _ => new NpgsqlParameter { Value = value },
+            };
+            command.Parameters.Add(parameter);
         }
     }
 
@@ -216,6 +307,10 @@ internal sealed partial class PostgresVersionManager
         ExceededTransferLimit = false,
         TotalCount = 0,
     };
+
+    private readonly record struct ScopedDifferencesQuery(
+        DifferencesQueryFilter Filter,
+        Dictionary<int, SqlFragment> LayerFilters);
 
     private readonly record struct DifferencesQueryFilter
     {

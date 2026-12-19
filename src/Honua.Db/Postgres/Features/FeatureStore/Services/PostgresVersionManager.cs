@@ -25,15 +25,18 @@ internal sealed partial class PostgresVersionManager : IVersionManager
     private readonly string? _schemaName;
     private readonly IVersionLock _versionLock;
     private readonly string _lockScope;
+    private readonly LayerReadSecurityResolver? _readSecurity;
 
     public PostgresVersionManager(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string? schemaName = null,
-        IVersionLock? versionLock = null)
+        IVersionLock? versionLock = null,
+        LayerReadSecurityResolver? readSecurity = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _schemaName = schemaName;
         _versionLock = versionLock ?? new InProcessVersionLock();
+        _readSecurity = readSecurity;
         // The version registry is scoped to the schema, so the schema name is the natural lock service
         // scope; the version id makes the key globally unique within it.
         _lockScope = string.IsNullOrWhiteSpace(schemaName) ? "honua.versioning" : schemaName!;

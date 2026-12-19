@@ -286,11 +286,11 @@ public static partial class VersionManagementServerEndpoints
         IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
-        var problem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var validation = await ValidateReadableServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (problem is not null)
+        if (!validation.IsValid)
         {
-            return (problem, []);
+            return (validation.ErrorResult!, []);
         }
 
         var entitlementGate = LicenseGate.RequireEntitlement(
@@ -305,10 +305,11 @@ public static partial class VersionManagementServerEndpoints
         // BH3-002: filter the version set before projecting. Private versions are only
         // visible to their owner and service administrators; Public and Protected versions
         // are visible to any query-access caller.
+        var canonicalServiceId = validation.Service!.Metadata.Id;
         var callerName = context.User?.Identity?.Name;
         var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
         return (null, [.. versions.Where(v =>
-            IsVersionInService(v, serviceId)
+            IsVersionInService(v, canonicalServiceId)
             && VersionAccessPolicy.IsVersionVisible(v, callerName, isAdmin))]);
     }
 
@@ -320,11 +321,11 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
-        var problem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var validation = await ValidateReadableServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (problem is not null)
+        if (!validation.IsValid)
         {
-            return problem;
+            return validation.ErrorResult!;
         }
 
         var entitlementGate = LicenseGate.RequireEntitlement(
@@ -347,7 +348,7 @@ public static partial class VersionManagementServerEndpoints
 
         // A Private version is only visible to its owner and service admins.
         // Return 404 (not 403) so a non-owner cannot confirm the version's existence.
-        if (await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, serviceId))
+        if (await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, validation.Service!.Metadata.Id))
                 .ConfigureAwait(false) is not { } match)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
@@ -365,7 +366,7 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
-        var (gate, values) = await AuthorizeAndReadAsync(serviceId, context, versionManager, cancellationToken)
+        var (gate, service, values) = await AuthorizeWriteAndReadAsync(serviceId, context, versionManager, cancellationToken)
             .ConfigureAwait(false);
         if (gate is not null)
         {
@@ -378,7 +379,7 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "versionName parameter is required.");
         }
 
-        return await ExecuteCreateVersionAsync(context, new CreateVersionArgs(serviceId, versionName, values!, versionManager), cancellationToken)
+        return await ExecuteCreateVersionAsync(context, new CreateVersionArgs(service!.Metadata.Id, versionName, values!, versionManager), cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -468,13 +469,14 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
-        var (gate, values) = await AuthorizeAndReadAsync(serviceId, context, versionManager, cancellationToken)
+        var (gate, service, values) = await AuthorizeWriteAndReadAsync(serviceId, context, versionManager, cancellationToken)
             .ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
         }
 
+        var canonicalServiceId = service!.Metadata.Id;
         var versionName = GeoServicesRequestValueHelpers.GetValueString(values!, "versionName")?.Trim();
         if (string.IsNullOrWhiteSpace(versionName) || versionName.StartsWith('.') || versionName.EndsWith('.'))
         {
@@ -508,7 +510,7 @@ public static partial class VersionManagementServerEndpoints
         var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
         var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
         var matches = versions.Where(version =>
-            IsVersionInService(version, serviceId)
+            IsVersionInService(version, canonicalServiceId)
             && ToWireVersionName(version).Equals(versionName, StringComparison.OrdinalIgnoreCase)
             && VersionAccessPolicy.IsVersionVisible(version, callerName, isAdmin)).ToArray();
         if (matches.Length == 0)
@@ -528,7 +530,7 @@ public static partial class VersionManagementServerEndpoints
             VersionManager = versionManager,
             VersionId = versionId,
             VersionGuidString = versionName,
-            ServiceId = serviceId,
+            ServiceId = canonicalServiceId,
         }).ConfigureAwait(false);
         return ownershipGate ?? await DeleteResolvedVersionAsync(
             versionId, versionName, context, versionManager, cancellationToken).ConfigureAwait(false);
@@ -871,7 +873,7 @@ public static partial class VersionManagementServerEndpoints
         // with authorization to view raw conflict diffs for Protected versions — BH6-001 corrects
         // the conditional so Protected versions are now gated on CanManageVersion, matching the
         // sibling HandleResolveConflicts which checks unconditionally via AuthorizeReadAndResolveVersionAsync.
-        if (await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, serviceId))
+        if (await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, serviceValidation.Service!.Metadata.Id))
                 .ConfigureAwait(false) is not { } conflictVersion)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version '{versionGuid}' was not found.");
@@ -1025,12 +1027,14 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         // Read-only poll: gate on the entitlement + service validation only (no write auth, no body).
-        var problem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var validation = await ValidateReadableServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (problem is not null)
+        if (!validation.IsValid)
         {
-            return problem;
+            return validation.ErrorResult!;
         }
+
+        var canonicalServiceId = validation.Service!.Metadata.Id;
 
         var entitlementGate = LicenseGate.RequireEntitlement(
             context, FeatureCatalog.BranchVersioningKey, "Branch versioning");
@@ -1066,9 +1070,10 @@ public static partial class VersionManagementServerEndpoints
         // Reject jobs that do not belong to the route's service/version (mirrors GPServer's
         // ValidateJobBinding) so a caller authorized on one service cannot poll another
         // service's reconcile/post jobs by GUID, and jobs of a version the caller may not see.
-        if (!string.Equals(job.Service, serviceId, StringComparison.OrdinalIgnoreCase) ||
+        if ((!string.Equals(job.Service, canonicalServiceId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(job.Service, serviceId, StringComparison.OrdinalIgnoreCase)) ||
             job.VersionId != versionId ||
-            await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, serviceId))
+            await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(context, canonicalServiceId))
                 .ConfigureAwait(false) is not { } jobVersion)
         {
             return StandardErrorHelpers.CreateNotFound(context, $"Version job '{jobId}' was not found.");
@@ -1406,11 +1411,22 @@ public static partial class VersionManagementServerEndpoints
         IVersionManager versionManager,
         CancellationToken cancellationToken)
     {
+        var (gate, _, values) = await AuthorizeWriteAndReadAsync(serviceId, context, versionManager, cancellationToken)
+            .ConfigureAwait(false);
+        return (gate, values);
+    }
+
+    private static async Task<(IResult? Gate, MetadataV2Service? Service, IReadOnlyDictionary<string, StringValues>? Values)> AuthorizeWriteAndReadAsync(
+        string serviceId,
+        HttpContext context,
+        IVersionManager versionManager,
+        CancellationToken cancellationToken)
+    {
         var entitlementGate = LicenseGate.RequireEntitlement(
             context, FeatureCatalog.BranchVersioningKey, "Branch versioning");
         if (entitlementGate is not null)
         {
-            return (entitlementGate, null);
+            return (entitlementGate, null, null);
         }
 
         if (!versionManager.SupportsVersioning)
@@ -1418,14 +1434,14 @@ public static partial class VersionManagementServerEndpoints
             return (StandardErrorHelpers.CreateNotImplemented(
                 context,
                 "Branch versioning is not supported by the configured data provider.",
-                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]), null);
+                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]), null, null);
         }
 
-        var writeError = await VersionManagementAuthorization.RequireServiceWriteAccessAsync(
+        var (writeError, service) = await VersionManagementAuthorization.AuthorizeServiceWriteAsync(
             serviceId, context, cancellationToken).ConfigureAwait(false);
         if (writeError is not null)
         {
-            return (writeError, null);
+            return (writeError, null, null);
         }
 
         var (values, readError) = await GeoServicesRequestValueHelpers.TryReadRequestValuesAsync(
@@ -1434,14 +1450,14 @@ public static partial class VersionManagementServerEndpoints
         {
             if (GeoServicesRequestValueHelpers.TryGetUnsupportedMediaType(readError, out var receivedContentType))
             {
-                return (GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(context, receivedContentType), null);
+                return (GeoServicesRequestValueHelpers.CreateUnsupportedRequestContentTypeResult(context, receivedContentType), null, null);
             }
 
             return (StandardErrorHelpers.CreateBadRequest(
-                context, "Invalid request body.", [readError ?? "Invalid request body."]), null);
+                context, "Invalid request body.", [readError ?? "Invalid request body."]), null, null);
         }
 
-        return (null, values);
+        return (null, service, values);
     }
 
     private static async Task<(IResult? Gate, IReadOnlyDictionary<string, StringValues>? Values, Guid VersionId)>
@@ -1452,16 +1468,29 @@ public static partial class VersionManagementServerEndpoints
             IVersionManager versionManager,
             CancellationToken cancellationToken)
     {
-        var (gate, values) = await AuthorizeAndReadAsync(serviceId, context, versionManager, cancellationToken)
+        var (gate, _, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
+            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
+        return (gate, values, versionId);
+    }
+
+    private static async Task<(IResult? Gate, MetadataV2Service? Service, IReadOnlyDictionary<string, StringValues>? Values, Guid VersionId)>
+        AuthorizeReadServiceAndVersionAsync(
+            string serviceId,
+            string versionGuid,
+            HttpContext context,
+            IVersionManager versionManager,
+            CancellationToken cancellationToken)
+    {
+        var (gate, service, values) = await AuthorizeWriteAndReadAsync(serviceId, context, versionManager, cancellationToken)
             .ConfigureAwait(false);
         if (gate is not null)
         {
-            return (gate, null, Guid.Empty);
+            return (gate, null, null, Guid.Empty);
         }
 
         if (!Guid.TryParse(versionGuid, out var versionId))
         {
-            return (StandardErrorHelpers.CreateBadRequest(context, "versionGuid is not a valid GUID."), null, Guid.Empty);
+            return (StandardErrorHelpers.CreateBadRequest(context, "versionGuid is not a valid GUID."), null, null, Guid.Empty);
         }
 
         // BH3-004: lifecycle operations (delete, alter, reconcile, post, resolveConflicts,
@@ -1474,14 +1503,14 @@ public static partial class VersionManagementServerEndpoints
             VersionManager = versionManager,
             VersionId = versionId,
             VersionGuidString = versionGuid,
-            ServiceId = serviceId,
+            ServiceId = service!.Metadata.Id,
         }).ConfigureAwait(false);
         if (ownershipGate is not null)
         {
-            return (ownershipGate, null, Guid.Empty);
+            return (ownershipGate, null, null, Guid.Empty);
         }
 
-        return (null, values, versionId);
+        return (null, service, values, versionId);
     }
 
     private static async Task<IResult?> RequireVersionOwnerOrAdminAsync(VersionOwnerCheck check)

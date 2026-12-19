@@ -65,7 +65,7 @@ public static partial class VersionManagementServerEndpoints
             return new DifferencesGateResult { Error = StandardErrorHelpers.CreateBadRequest(call.Context, "versionGuid is not a valid GUID.") };
         }
 
-        var versionError = await ValidateDifferencesVersionAsync(call, versionId).ConfigureAwait(false);
+        var versionError = await ValidateDifferencesVersionAsync(call, service.Metadata.Id, versionId).ConfigureAwait(false);
         if (versionError is not null)
         {
             return new DifferencesGateResult { Error = versionError };
@@ -86,7 +86,7 @@ public static partial class VersionManagementServerEndpoints
         return new DifferencesGateResult { Service = service, VersionId = versionId, Values = values };
     }
 
-    private static async Task<IResult?> ValidateDifferencesVersionAsync(RouteVersionCall call, Guid versionId)
+    private static async Task<IResult?> ValidateDifferencesVersionAsync(RouteVersionCall call, string canonicalServiceId, Guid versionId)
     {
         if (versionId == DefaultVersionId)
         {
@@ -95,7 +95,7 @@ public static partial class VersionManagementServerEndpoints
 
         var versionManager = call.Context.RequestServices.GetRequiredService<IVersionManager>();
         var version = await FindVisibleVersionAsync(
-            versionManager, versionId, new VersionLookupScope(call.Context, call.ServiceId)).ConfigureAwait(false);
+            versionManager, versionId, new VersionLookupScope(call.Context, canonicalServiceId)).ConfigureAwait(false);
         if (version is null)
         {
             return StandardErrorHelpers.CreateNotFound(call.Context, $"Version '{call.VersionGuid}' was not found.");

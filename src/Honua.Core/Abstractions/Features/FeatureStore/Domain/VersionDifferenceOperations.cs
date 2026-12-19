@@ -92,6 +92,8 @@ public readonly record struct VersionRestoreRowsRequest
     public long? Moment { get; init; }
 
     public string? CallerOwner { get; init; }
+
+    public IReadOnlyDictionary<int, string>? PublicObjectIdFieldsByLayer { get; init; }
 }
 
 public readonly record struct VersionRestoreRowOutcome

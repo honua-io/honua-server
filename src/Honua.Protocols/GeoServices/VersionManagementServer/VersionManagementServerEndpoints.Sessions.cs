@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Security.Claims;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
@@ -15,6 +15,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
+using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.VersionManagementServer.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -116,7 +117,7 @@ public static partial class VersionManagementServerEndpoints
         IVersionManager versionManager,
         (VersionSessionAction Action, CancellationToken CancellationToken) options)
     {
-        var (gate, values) = await AuthorizeAndReadAsync(call.ServiceId, call.Context, versionManager, options.CancellationToken)
+        var (gate, service, values) = await AuthorizeWriteAndReadAsync(call.ServiceId, call.Context, versionManager, options.CancellationToken)
             .ConfigureAwait(false);
         if (gate is not null)
         {
@@ -128,7 +129,7 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(call.Context, "versionGuid is not a valid GUID.");
         }
 
-        var version = await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(call.Context, call.ServiceId))
+        var version = await FindVisibleVersionAsync(versionManager, versionId, new VersionLookupScope(call.Context, service!.Metadata.Id))
             .ConfigureAwait(false);
         if (version is null)
         {
@@ -152,7 +153,7 @@ public static partial class VersionManagementServerEndpoints
     // A read session follows the read rule rather than the lifecycle rule, and a version the caller cannot see is 404 so its existence is not leaked.
     private static async Task<IResult> HandleReadSessionAsync(ReadSessionCall request)
     {
-        var gate = await ValidateReadSessionGateAsync(request).ConfigureAwait(false);
+        var (gate, canonicalServiceId) = await ValidateReadSessionGateAsync(request).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -168,7 +169,7 @@ public static partial class VersionManagementServerEndpoints
             return Moment(true);
         }
 
-        if (await FindVisibleVersionAsync(request.VersionManager, versionId, new VersionLookupScope(request.Context, request.ServiceId))
+        if (await FindVisibleVersionAsync(request.VersionManager, versionId, new VersionLookupScope(request.Context, canonicalServiceId))
                 .ConfigureAwait(false) is null)
         {
             return StandardErrorHelpers.CreateNotFound(request.Context, $"Version '{request.VersionGuid}' was not found.");
@@ -188,118 +189,183 @@ public static partial class VersionManagementServerEndpoints
             : await StopDurableSessionAsync(versionId, VersionSessionMode.Read, sessionCall).ConfigureAwait(false);
     }
 
-    private static async Task<IResult?> ValidateReadSessionGateAsync(ReadSessionCall request)
+    private static async Task<(IResult? Error, string? CanonicalServiceId)> ValidateReadSessionGateAsync(ReadSessionCall request)
     {
-        var problem = await ValidateServiceAsync(
+        var validation = await ValidateReadableServiceAsync(
             request.ServiceId, request.Context, request.ResourceValidator, request.CancellationToken)
             .ConfigureAwait(false);
-        if (problem is not null)
+        if (!validation.IsValid)
         {
-            return problem;
+            return (validation.ErrorResult, null);
         }
 
         var entitlementGate = LicenseGate.RequireEntitlement(
             request.Context, FeatureCatalog.BranchVersioningKey, "Branch versioning");
         if (entitlementGate is not null)
         {
-            return entitlementGate;
+            return (entitlementGate, null);
         }
 
         return request.VersionManager.SupportsVersioning
-            ? null
-            : StandardErrorHelpers.CreateNotImplemented(
+            ? (null, validation.Service!.Metadata.Id)
+            : (StandardErrorHelpers.CreateNotImplemented(
                 request.Context,
                 "Branch versioning is not supported by the configured data provider.",
-                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]);
+                ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]), null);
     }
 
-    private static async Task<IResult?> RequireEditableUnmaskedLayersAsync(
-        string serviceId,
-        IReadOnlyList<VersionRowTarget> rows,
+    private sealed record VmsLayerEntry(int PublicLayerId, int StorageLayerId, MetadataV2Object Resource);
+
+    private sealed record VmsLayerMap(Dictionary<int, VmsLayerEntry> ByPublicId, Dictionary<int, VmsLayerEntry> ByStorageId);
+
+    private static async Task<VmsLayerMap> ResolveAuthorizedLayerMapAsync(
+        MetadataV2Service service,
+        AuthorizationOperation operation,
         ContextToken call)
     {
+        var byPublic = new Dictionary<int, VmsLayerEntry>();
+        var byStorage = new Dictionary<int, VmsLayerEntry>();
         var graphProvider = call.Context.RequestServices.GetService<IMetadataV2GraphProvider>();
         if (graphProvider is null)
         {
-            return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
+            return new VmsLayerMap(byPublic, byStorage);
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
-        var service = snapshot.Graph.Services.FirstOrDefault(s =>
-            string.Equals(s.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(s.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
-        if (service is null)
+        var entries = CollectServiceLayerEntries(service, snapshot, call.Context);
+        if (entries.Count == 0)
         {
-            return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
+            return new VmsLayerMap(byPublic, byStorage);
         }
 
-        var authorized = await ResolveAuthorizedServiceLayersAsync(
-            service, snapshot, call.Context, AuthorizationOperation.Update, call.CancellationToken).ConfigureAwait(false);
-        return await EnsureLayersEditableAndUnmaskedAsync(rows.Select(r => r.LayerId).Distinct(), authorized, call)
-            .ConfigureAwait(false);
+        var (accessible, _) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
+            call.Context, entries, static e => e.Resource, service, operation, call.CancellationToken).ConfigureAwait(false);
+        foreach (var entry in accessible)
+        {
+            byPublic.TryAdd(entry.PublicLayerId, entry);
+            byStorage.TryAdd(entry.StorageLayerId, entry);
+        }
+
+        return new VmsLayerMap(byPublic, byStorage);
     }
 
-    private static async Task<IResult?> EnsureLayersEditableAndUnmaskedAsync(
-        IEnumerable<int> layerIds,
-        Dictionary<int, MetadataV2Object> authorized,
-        ContextToken call)
+    private static List<VmsLayerEntry> CollectServiceLayerEntries(
+        MetadataV2Service service,
+        MetadataV2GraphSnapshot snapshot,
+        HttpContext context)
     {
-        foreach (var layerId in layerIds)
+        var entries = new List<VmsLayerEntry>();
+        foreach (var publication in snapshot.Graph.Publications)
         {
-            if (!authorized.TryGetValue(layerId, out var resource))
+            if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal)
+                || snapshot.ResolveResource(publication) is not { } resource
+                || !TenantScopeHelpers.IsTenantVisible(context, resource, service))
             {
-                return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
+                continue;
             }
 
-            var withheld = await GeoServicesWithheldFields
-                .WithheldFieldNamesAsync(call.Context, resource, call.CancellationToken).ConfigureAwait(false);
-            if (withheld.Count > 0)
+            var storageId = snapshot.ResolveStorageLayerId(publication) ?? snapshot.ResolveStorageLayerId(resource);
+            if (storageId is null)
             {
-                return StandardErrorHelpers.CreateForbidden(
-                    call.Context, "Cannot restore rows on a layer with withheld fields.");
+                continue;
             }
+
+            entries.Add(new VmsLayerEntry(publication.LayerIndex ?? storageId.Value, storageId.Value, resource));
+        }
+
+        return entries;
+    }
+
+    private static int[] IntersectAuthorizedStorageLayerIds(VmsLayerMap map, IReadOnlyList<int>? requestedPublicIds)
+    {
+        if (requestedPublicIds is null)
+        {
+            return [.. map.ByStorageId.Keys];
+        }
+
+        var resolved = new HashSet<int>();
+        foreach (var publicId in requestedPublicIds)
+        {
+            if (map.ByPublicId.TryGetValue(publicId, out var entry))
+            {
+                resolved.Add(entry.StorageLayerId);
+            }
+        }
+
+        return [.. resolved];
+    }
+
+    private static async Task<(VersionRestoreRowsRequest Request, VmsLayerMap? LayerMap, IResult? Error)>
+        TranslateAndCheckRestoreLayersAsync(
+            MetadataV2Service service,
+            VersionRestoreRowsRequest parsed,
+            ContextToken call)
+    {
+        var layerMap = await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Update, call)
+            .ConfigureAwait(false);
+        var translated = new List<VersionRowTarget>(parsed.Rows.Count);
+        var publicOidFields = new Dictionary<int, string>();
+        var checkedStorageIds = new HashSet<int>();
+        foreach (var row in parsed.Rows)
+        {
+            if (!layerMap.ByPublicId.TryGetValue(row.LayerId, out var entry))
+            {
+                return (default, null, StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage));
+            }
+
+            var layerError = await EnsureUnmaskedOnceAsync(entry, checkedStorageIds, (publicOidFields, call)).ConfigureAwait(false);
+            if (layerError is not null)
+            {
+                return (default, null, layerError);
+            }
+
+            translated.Add(new VersionRowTarget(entry.StorageLayerId, row.ObjectId));
+        }
+
+        var request = parsed with
+        {
+            Rows = translated,
+            PublicObjectIdFieldsByLayer = publicOidFields.Count > 0 ? publicOidFields : null,
+        };
+        return (request, layerMap, null);
+    }
+
+    private static async Task<IResult?> EnsureUnmaskedOnceAsync(
+        VmsLayerEntry entry,
+        HashSet<int> checkedStorageIds,
+        (Dictionary<int, string> PublicOidFields, ContextToken Call) state)
+    {
+        if (!checkedStorageIds.Add(entry.StorageLayerId))
+        {
+            return null;
+        }
+
+        var withheld = await GeoServicesWithheldFields
+            .WithheldFieldNamesAsync(state.Call.Context, entry.Resource, state.Call.CancellationToken).ConfigureAwait(false);
+        if (withheld.Count > 0)
+        {
+            return StandardErrorHelpers.CreateForbidden(
+                state.Call.Context, "Cannot restore rows on a layer with withheld fields.");
+        }
+
+        if (GeoServicesObjectIdFieldResolver.ResolveObjectIdField(entry.Resource) is { } oidField)
+        {
+            state.PublicOidFields[entry.StorageLayerId] = oidField.Name;
         }
 
         return null;
     }
 
-    private static async Task<VersionDifferenceItem[]> ScopeAndRedactDifferencesAsync(
-        MetadataV2Service service,
-        IReadOnlyList<VersionDifferenceFeature> differences,
-        ContextToken call)
-    {
-        if (differences.Count == 0)
-        {
-            return [];
-        }
-
-        var graphProvider = call.Context.RequestServices.GetService<IMetadataV2GraphProvider>();
-        if (graphProvider is null)
-        {
-            return [];
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
-        var authorized = await ResolveAuthorizedServiceLayersAsync(
-            service, snapshot, call.Context, AuthorizationOperation.Query, call.CancellationToken).ConfigureAwait(false);
-        if (authorized.Count == 0)
-        {
-            return [];
-        }
-
-        return await ProjectDifferencesAsync(differences, authorized, call).ConfigureAwait(false);
-    }
-
     private static async Task<VersionDifferenceItem[]> ProjectDifferencesAsync(
         IReadOnlyList<VersionDifferenceFeature> differences,
-        Dictionary<int, MetadataV2Object> authorized,
+        VmsLayerMap layerMap,
         ContextToken call)
     {
         var withheldByLayer = new Dictionary<int, IReadOnlySet<string>>();
         var items = new List<VersionDifferenceItem>(differences.Count);
         foreach (var diff in differences)
         {
-            if (!authorized.TryGetValue(diff.LayerId, out var resource))
+            if (!layerMap.ByStorageId.TryGetValue(diff.LayerId, out var entry))
             {
                 continue;
             }
@@ -307,24 +373,75 @@ public static partial class VersionManagementServerEndpoints
             if (!withheldByLayer.TryGetValue(diff.LayerId, out var withheld))
             {
                 withheld = await GeoServicesWithheldFields
-                    .WithheldFieldNamesAsync(call.Context, resource, call.CancellationToken).ConfigureAwait(false);
+                    .WithheldFieldNamesAsync(call.Context, entry.Resource, call.CancellationToken).ConfigureAwait(false);
                 withheldByLayer[diff.LayerId] = withheld;
             }
 
-            items.Add(new VersionDifferenceItem
-            {
-                LayerId = diff.LayerId,
-                ObjectId = diff.ObjectId,
-                DifferenceType = DifferenceTypeToString(diff.DifferenceType),
-                Geometry = diff.GeometryWkt,
-                Attributes = StripWithheldJsonFields(diff.AttributesJson, withheld),
-                BaseGeometry = diff.BaseGeometryWkt,
-                BaseAttributes = StripWithheldJsonFields(diff.BaseAttributesJson, withheld),
-                BranchGeneration = diff.BranchGeneration,
-            });
+            items.Add(BuildDifferenceItem(diff, entry, withheld));
         }
 
         return items.ToArray();
+    }
+
+    private static VersionDifferenceItem BuildDifferenceItem(
+        VersionDifferenceFeature diff,
+        VmsLayerEntry entry,
+        IReadOnlySet<string> withheld) => new()
+        {
+            LayerId = entry.PublicLayerId,
+            ObjectId = ResolvePublicDifferenceObjectId(diff, entry.Resource),
+            DifferenceType = DifferenceTypeToString(diff.DifferenceType),
+            Geometry = diff.GeometryWkt,
+            Attributes = StripWithheldJsonFields(diff.AttributesJson, withheld),
+            BaseGeometry = diff.BaseGeometryWkt,
+            BaseAttributes = StripWithheldJsonFields(diff.BaseAttributesJson, withheld),
+            BranchGeneration = diff.BranchGeneration,
+        };
+
+    private static long ResolvePublicDifferenceObjectId(VersionDifferenceFeature diff, MetadataV2Object resource)
+    {
+        var oidField = GeoServicesObjectIdFieldResolver.ResolveObjectIdField(resource);
+        if (oidField is null)
+        {
+            return diff.ObjectId;
+        }
+
+        return TryReadNumericProperty(diff.AttributesJson, oidField.Name)
+            ?? TryReadNumericProperty(diff.BaseAttributesJson, oidField.Name)
+            ?? diff.ObjectId;
+    }
+
+    private static long? TryReadNumericProperty(string? json, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            foreach (var property in doc.RootElement.EnumerateObject())
+            {
+                if (property.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
+                    && FeatureServerValueParser.TryConvertToLong(property.Value, out var value)
+                    && value > 0)
+                {
+                    return value;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return null;
     }
 
     private static async Task RecordPurgeLockAuditAsync(PurgeLockAuditRecord record, ContextToken call)
@@ -362,25 +479,10 @@ public static partial class VersionManagementServerEndpoints
 
     private static (string? Owner, IResult? Error) TryResolveOwner(HttpContext context)
     {
-        var name = context.User?.Identity?.Name;
-        if (!string.IsNullOrWhiteSpace(name))
-        {
-            return (name.Trim(), null);
-        }
-
-        if (context.User?.Identity?.IsAuthenticated == true)
-        {
-            var subject = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                ?? context.User.FindFirstValue("sub");
-            if (!string.IsNullOrWhiteSpace(subject))
-            {
-                return (subject.Trim(), null);
-            }
-
-            return (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
-        }
-
-        return ("admin", null);
+        var (owner, requiresForbidden) = VersionSessionOwner.TryResolve(context);
+        return requiresForbidden
+            ? (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage))
+            : (owner, null);
     }
 
     private static (VersionAccess Access, IResult? Error) ParseAccess(HttpContext context, string? raw)

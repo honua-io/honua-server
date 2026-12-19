@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -103,12 +105,22 @@ public static partial class VersionManagementServerEndpoints
         VersionDifferencesRequest request,
         DifferencesExecution execution)
     {
+        var contextToken = new ContextToken(execution.Context, execution.CancellationToken);
+        var layerMap = await ResolveAuthorizedLayerMapAsync(
+            service, Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Query, contextToken)
+            .ConfigureAwait(false);
+        var scopedLayerIds = IntersectAuthorizedStorageLayerIds(layerMap, request.LayerIds);
+        if (scopedLayerIds.Length == 0)
+        {
+            return EmptyDifferencesJson(request.FromMoment ?? 0);
+        }
+
         try
         {
-            var result = await execution.VersionManager.GetDifferencesAsync(request, execution.CancellationToken)
+            var scopedRequest = request with { LayerIds = scopedLayerIds };
+            var result = await execution.VersionManager.GetDifferencesAsync(scopedRequest, execution.CancellationToken)
                 .ConfigureAwait(false);
-            var scoped = await ScopeAndRedactDifferencesAsync(
-                service, result.Differences, new ContextToken(execution.Context, execution.CancellationToken))
+            var projected = await ProjectDifferencesAsync(result.Differences, layerMap, contextToken)
                 .ConfigureAwait(false);
             var response = new VersionDifferencesResponse
             {
@@ -116,7 +128,7 @@ public static partial class VersionManagementServerEndpoints
                 ToMoment = result.ToMoment,
                 TotalCount = result.TotalCount,
                 ExceededTransferLimit = result.ExceededTransferLimit,
-                Differences = scoped,
+                Differences = projected,
             };
             return Results.Json(response, VersionManagementJsonContext.Default.VersionDifferencesResponse,
                 contentType: "application/json");
@@ -131,51 +143,58 @@ public static partial class VersionManagementServerEndpoints
         }
     }
 
+    private static IResult EmptyDifferencesJson(long moment)
+        => Results.Json(new VersionDifferencesResponse { FromMoment = moment, ToMoment = moment },
+            VersionManagementJsonContext.Default.VersionDifferencesResponse,
+            contentType: "application/json");
+
     private static async Task<IResult> HandleRestoreRows(
         RouteVersionCall call,
         CancellationToken cancellationToken)
     {
         var versionManager = call.Context.RequestServices.GetRequiredService<IVersionManager>();
         var execution = new DifferencesExecution(call.Context, versionManager, cancellationToken);
-        var (parsed, error) = await AuthorizeAndParseRestoreRowsAsync(call, execution).ConfigureAwait(false);
+        var (parsed, service, error) = await AuthorizeAndParseRestoreRowsAsync(call, execution).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
         }
 
-        var layerError = await RequireEditableUnmaskedLayersAsync(
-            call.ServiceId, parsed.Rows, new ContextToken(call.Context, cancellationToken)).ConfigureAwait(false);
-        return layerError ?? await ExecuteRestoreRowsAsync(parsed, execution).ConfigureAwait(false);
+        var (translated, layerMap, layerError) = await TranslateAndCheckRestoreLayersAsync(
+            service!, parsed, new ContextToken(call.Context, cancellationToken)).ConfigureAwait(false);
+        return layerError ?? await ExecuteRestoreRowsAsync(translated, layerMap!, execution).ConfigureAwait(false);
     }
 
-    private static async Task<(VersionRestoreRowsRequest Request, IResult? Error)> AuthorizeAndParseRestoreRowsAsync(
+    private static async Task<(VersionRestoreRowsRequest Request, MetadataV2Service? Service, IResult? Error)> AuthorizeAndParseRestoreRowsAsync(
         RouteVersionCall call,
         DifferencesExecution execution)
     {
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
+        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
             call.ServiceId, call.VersionGuid, call.Context, execution.VersionManager, execution.CancellationToken)
             .ConfigureAwait(false);
         if (gate is not null)
         {
-            return (default, gate);
+            return (default, null, gate);
         }
 
         if (AgentFeatureWriteGuard.IsBlocked)
         {
-            return (default, StandardErrorHelpers.CreateForbidden(call.Context, AgentFeatureWriteApprovalRequiredException.DefaultMessage));
+            return (default, null, StandardErrorHelpers.CreateForbidden(call.Context, AgentFeatureWriteApprovalRequiredException.DefaultMessage));
         }
 
         var (owner, ownerError) = TryResolveOwner(call.Context);
         if (ownerError is not null)
         {
-            return (default, ownerError);
+            return (default, null, ownerError);
         }
 
-        return ParseRestoreRowsRequest(call.Context, new RestoreParseInput(versionId, owner!, values!));
+        var (request, parseError) = ParseRestoreRowsRequest(call.Context, new RestoreParseInput(versionId, owner!, values!));
+        return (request, service, parseError);
     }
 
     private static async Task<IResult> ExecuteRestoreRowsAsync(
         VersionRestoreRowsRequest request,
+        VmsLayerMap layerMap,
         DifferencesExecution execution)
     {
         try
@@ -183,13 +202,17 @@ public static partial class VersionManagementServerEndpoints
             var result = await execution.VersionManager.RestoreRowsAsync(request, execution.CancellationToken)
                 .ConfigureAwait(false);
             await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(execution.Context).ConfigureAwait(false);
-            var response = MapRestoreRowsResponse(result);
+            var response = MapRestoreRowsResponse(result, layerMap);
             return Results.Json(response, VersionManagementJsonContext.Default.RestoreRowsResponse,
                 contentType: "application/json");
         }
         catch (AgentFeatureWriteApprovalRequiredException ex)
         {
             return StandardErrorHelpers.CreateForbidden(execution.Context, ex.Message);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(execution.Context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (VersionLockedException ex)
         {
@@ -207,7 +230,7 @@ public static partial class VersionManagementServerEndpoints
         }
     }
 
-    private static RestoreRowsResponse MapRestoreRowsResponse(VersionRestoreRowsResult result) => new()
+    private static RestoreRowsResponse MapRestoreRowsResponse(VersionRestoreRowsResult result, VmsLayerMap layerMap) => new()
     {
         RestoredCount = result.RestoredCount,
         BranchGeneration = result.BranchGeneration,
@@ -215,7 +238,7 @@ public static partial class VersionManagementServerEndpoints
             ? []
             : result.Outcomes.Select(o => new RestoreRowOutcomeInfo
             {
-                LayerId = o.LayerId,
+                LayerId = layerMap.ByStorageId.TryGetValue(o.LayerId, out var entry) ? entry.PublicLayerId : o.LayerId,
                 ObjectId = o.ObjectId,
                 Restored = o.Restored,
                 Reason = o.Reason,
@@ -227,7 +250,7 @@ public static partial class VersionManagementServerEndpoints
         CancellationToken cancellationToken)
     {
         var versionManager = call.Context.RequestServices.GetRequiredService<IVersionManager>();
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
+        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
             call.ServiceId, call.VersionGuid, call.Context, versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
@@ -246,7 +269,7 @@ public static partial class VersionManagementServerEndpoints
             new VersionPurgeLockRequest(versionId, owner!, lockOwnerFilter), cancellationToken).ConfigureAwait(false);
         await RecordPurgeLockAuditAsync(new PurgeLockAuditRecord
         {
-            ServiceId = call.ServiceId,
+            ServiceId = service!.Metadata.Id,
             VersionGuid = call.VersionGuid,
             Actor = owner!,
             LockOwnerFilter = lockOwnerFilter,

@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Services;
@@ -199,6 +200,107 @@ public sealed class VersionManagementMissingOpsUnitTests
         Guid.Parse(doc.RootElement.GetProperty("sessionId").GetString()!).Should().Be(sessionId);
     }
 
+    [UnitTest]
+    public async Task HandleCreate_AndList_UseCanonicalServiceIdAcrossNameAndIdRoutes()
+    {
+        var captured = new List<CreateVersionRequest>();
+        var versionId = Guid.NewGuid();
+        var manager = Substitute.For<IVersionManager>();
+        manager.SupportsVersioning.Returns(true);
+        manager.CreateAsync(Arg.Do<CreateVersionRequest>(captured.Add), Arg.Any<CancellationToken>())
+            .Returns(call => MakeVersion(versionId, "alice", VersionAccess.Public, call.Arg<CreateVersionRequest>().ServiceId));
+        manager.ListAsync(Arg.Any<CancellationToken>())
+            .Returns(_ => captured.Select(r => MakeVersion(versionId, "alice", VersionAccess.Public, r.ServiceId)).ToArray());
+
+        var createCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "versionName=b1", ServiceId = "svc-id-1", ServiceName = "Parcels" });
+        var create = typeof(VersionManagementServerEndpoints).GetMethod("HandleCreate", PrivateStatic)!;
+        var createRes = await (Task<IResult>)create.Invoke(null, ["Parcels", createCtx, manager, CancellationToken.None])!;
+        _ = await ExecuteResultAsync(createCtx, createRes);
+        captured.Single().ServiceId.Should().Be("svc-id-1");
+
+        var listCtx = CreateContext(new TestRequest { User = "alice", Manager = manager, ServiceId = "svc-id-1", ServiceName = "Parcels" });
+        var validator = listCtx.RequestServices.GetRequiredService<IResourceValidator>();
+        var list = typeof(VersionManagementServerEndpoints).GetMethod("HandleListVersions", PrivateStatic)!;
+        var listRes = await (Task<IResult>)list.Invoke(null, ["svc-id-1", listCtx, validator, manager, CancellationToken.None])!;
+        using var doc = JsonDocument.Parse(await ExecuteResultAsync(listCtx, listRes));
+        doc.RootElement.GetProperty("versions").GetArrayLength().Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task HandleDifferences_TranslatesPublicLayerAndObjectIds_AndScopesAuthorizedLayers()
+    {
+        var versionId = Guid.NewGuid();
+        VersionDifferencesRequest? seen = null;
+        var manager = Substitute.For<IVersionManager>();
+        manager.SupportsVersioning.Returns(true);
+        manager.ListAsync(Arg.Any<CancellationToken>()).Returns([MakeVersion(versionId, "alice", VersionAccess.Public)]);
+        manager.GetDifferencesAsync(default, default)
+            .ReturnsForAnyArgs(call =>
+            {
+                seen = call.Arg<VersionDifferencesRequest>();
+                return SampleCustomDifferenceResult();
+            });
+
+        var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "layers=0", IncludeCustomLayer = true });
+        var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleDifferences", PrivateStatic)!;
+        var callType = typeof(VersionManagementServerEndpoints).GetNestedType("RouteVersionCall", BindingFlags.NonPublic)!;
+        var result = await (Task<IResult>)method.Invoke(null, [Activator.CreateInstance(callType, ["svc", versionId.ToString(), context])!, CancellationToken.None])!;
+
+        using var doc = JsonDocument.Parse(await ExecuteResultAsync(context, result));
+        seen!.Value.LayerIds.Should().BeEquivalentTo([99]);
+        var item = doc.RootElement.GetProperty("differences")[0];
+        item.GetProperty("layerId").GetInt32().Should().Be(0);
+        item.GetProperty("objectId").GetInt64().Should().Be(5001);
+    }
+
+    private static VersionDifferencesResult SampleCustomDifferenceResult() => new()
+    {
+        FromMoment = 1,
+        ToMoment = 2,
+        TotalCount = 1,
+        ExceededTransferLimit = false,
+        Differences =
+        [
+            new VersionDifferenceFeature
+            {
+                LayerId = 99,
+                ObjectId = 7,
+                DifferenceType = VersionDifferenceType.Insert,
+                AttributesJson = "{\"parcel_id\":5001,\"name\":\"a\"}",
+                BranchGeneration = 2,
+            },
+        ],
+    };
+
+    [UnitTest]
+    public async Task HandleRestoreRows_TranslatesIds_AndMapsRlsDenialTo403()
+    {
+        var versionId = Guid.NewGuid();
+        VersionRestoreRowsRequest? seen = null;
+        var manager = Substitute.For<IVersionManager>();
+        manager.SupportsVersioning.Returns(true);
+        manager.ListAsync(Arg.Any<CancellationToken>()).Returns([MakeVersion(versionId, "alice", VersionAccess.Private)]);
+        manager.RestoreRowsAsync(Arg.Do<VersionRestoreRowsRequest>(r => seen = r), Arg.Any<CancellationToken>())
+            .Returns(new VersionRestoreRowsResult(1, 5, [new VersionRestoreRowOutcome { LayerId = 99, ObjectId = 5001, Restored = true, Reason = "removed_branch_insert" }]));
+
+        var okCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "rows=[{\"layerId\":0,\"objectId\":5001}]", IncludeCustomLayer = true });
+        var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleRestoreRows", PrivateStatic)!;
+        var callType = typeof(VersionManagementServerEndpoints).GetNestedType("RouteVersionCall", BindingFlags.NonPublic)!;
+        var okRes = await (Task<IResult>)method.Invoke(null, [Activator.CreateInstance(callType, ["svc", versionId.ToString(), okCtx])!, CancellationToken.None])!;
+        var okBody = await ExecuteResultAsync(okCtx, okRes);
+        okCtx.Response.StatusCode.Should().Be(StatusCodes.Status200OK, okBody);
+        using var okDoc = JsonDocument.Parse(okBody);
+        seen!.Value.Rows.Single().LayerId.Should().Be(99);
+        seen.Value.PublicObjectIdFieldsByLayer![99].Should().Be("parcel_id");
+        okDoc.RootElement.GetProperty("outcomes")[0].GetProperty("layerId").GetInt32().Should().Be(0);
+
+        manager.RestoreRowsAsync(Arg.Any<VersionRestoreRowsRequest>(), Arg.Any<CancellationToken>())
+            .Returns<VersionRestoreRowsResult>(_ => throw new ResourceAccessDeniedException());
+        var denyCtx = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "rows=[{\"layerId\":0,\"objectId\":5001}]", IncludeCustomLayer = true });
+        var denyRes = await (Task<IResult>)method.Invoke(null, [Activator.CreateInstance(callType, ["svc", versionId.ToString(), denyCtx])!, CancellationToken.None])!;
+        (denyRes as IStatusCodeHttpResult)?.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+    }
+
     private sealed class TestRequest
     {
         public required string User { get; init; }
@@ -206,20 +308,26 @@ public sealed class VersionManagementMissingOpsUnitTests
         public string FormBody { get; init; } = "";
         public IAuditLog? AuditLog { get; init; }
         public string Role { get; init; } = "editor";
+        public string ServiceId { get; init; } = "svc";
+        public string ServiceName { get; init; } = "svc";
+        public bool IncludeCustomLayer { get; init; }
     }
 
     private static DefaultHttpContext CreateContext(TestRequest req)
     {
         var svc = new MetadataV2Service
         {
-            Metadata = new MetadataV2ObjectMetadata { Id = "svc", Name = "svc" },
+            Metadata = new MetadataV2ObjectMetadata { Id = req.ServiceId, Name = req.ServiceName },
             Protocols = [ServiceProtocols.FeatureServer],
             AccessPolicy = new AccessPolicy { AllowAnonymous = true, AllowAnonymousWrite = true },
         };
         var validator = Substitute.For<IResourceValidator>();
-        validator.ValidateServiceV2Async("svc", ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
+        validator.ValidateServiceV2Async(req.ServiceId, ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
+            .Returns(ResourceValidationResult.Success(svc));
+        validator.ValidateServiceV2Async(req.ServiceName, ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
             .Returns(ResourceValidationResult.Success(svc));
 
+        var graph = req.IncludeCustomLayer ? BuildCustomLayerGraph(svc) : new MetadataV2Graph { Services = [svc] };
         var license = Substitute.For<ILicenseEntitlementService>();
         license.CheckEntitlement(Arg.Any<string>()).Returns(call =>
             new LicenseEntitlementDecision(call.Arg<string>(), true, HonuaEdition.Enterprise, LicenseValidationState.Valid, HonuaEdition.Pro, "test"));
@@ -231,7 +339,7 @@ public sealed class VersionManagementMissingOpsUnitTests
         services.AddSingleton(req.Manager);
         services.AddSingleton(validator);
         services.AddSingleton(license);
-        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(new MetadataV2Graph { Services = [svc] }));
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
         if (req.AuditLog is not null)
         {
             services.AddSingleton(req.AuditLog);
@@ -243,6 +351,39 @@ public sealed class VersionManagementMissingOpsUnitTests
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, req.User), new Claim(ClaimTypes.Role, req.Role)], "Test")),
             Response = { Body = new MemoryStream() },
         };
+    }
+
+    private static MetadataV2Graph BuildCustomLayerGraph(MetadataV2Service svc)
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "parcels" },
+            SchemaFields =
+            [
+                new MetadataV2Field
+                {
+                    Name = "parcel_id",
+                    Type = MetadataV2FieldType.BigInteger,
+                    SemanticRoles = ["id.primary"],
+                },
+            ],
+        };
+        var binding = new MetadataV2StorageBinding
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "bind-1", Name = "bind-1" },
+            ResourceId = "res-1",
+            StorageType = MetadataV2StorageType.RelationalTable,
+            StorageLayerId = 99,
+        };
+        var pub = new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "pub-1", Name = "parcels" },
+            ServiceId = svc.Metadata.Id,
+            ResourceId = "res-1",
+            LayerIndex = 0,
+            PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+        };
+        return new MetadataV2Graph { Services = [svc], Resources = [resource], StorageBindings = [binding], Publications = [pub] };
     }
 
     private static DefaultHttpContext CreateFormContext(TestRequest req)
@@ -257,7 +398,7 @@ public sealed class VersionManagementMissingOpsUnitTests
         return context;
     }
 
-    private static GdbVersion MakeVersion(Guid id, string owner, VersionAccess access) => new()
+    private static GdbVersion MakeVersion(Guid id, string owner, VersionAccess access, string? serviceId = null) => new()
     {
         VersionId = id,
         VersionName = "branch",
@@ -268,6 +409,7 @@ public sealed class VersionManagementMissingOpsUnitTests
         BranchGeneration = 3,
         CreatedAt = DateTimeOffset.UtcNow,
         ModifiedAt = DateTimeOffset.UtcNow,
+        ServiceId = serviceId,
     };
 
     private static async Task<string> ExecuteResultAsync(DefaultHttpContext context, IResult result)
