@@ -143,8 +143,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             .ToDictionary(column => column.Name, column => column.DataType, StringComparer.Ordinal);
         if (_mapping.StoresAttributesAsDocument)
         {
-            return !current.ContainsKey(_mapping.AttributesColumn!)
-                ? [_mapping.AttributesColumn!]
+            var attributesColumn = _mapping.AttributesColumn!;
+            return !current.TryGetValue(attributesColumn, out var attributesType)
+                || PublishFieldTypePolicy.ChangesTypeFamily(MetadataV2FieldType.Json, attributesType)
+                ? [attributesColumn]
                 : [];
         }
 

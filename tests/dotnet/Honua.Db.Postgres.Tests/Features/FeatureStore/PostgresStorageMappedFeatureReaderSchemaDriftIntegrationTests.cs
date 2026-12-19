@@ -192,19 +192,41 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
             .And.NotContain("population");
     }
 
-    private async Task<PostgresStorageMappedFeatureReader> CreateEditableCopyReaderWithDroppedColumnAsync(
-        string droppedColumn)
+    [IntegrationTest]
+    public async Task Query_EditableCopyWithRetypedAttributesColumn_ReportsAttributesColumnNotDocumentAttributes()
     {
-        var table = $"doc_{droppedColumn}_{Guid.NewGuid():N}";
+        var reader = await CreateEditableCopyReaderWithSchemaChangeAsync(
+            "retyped_attributes",
+            table => $"ALTER TABLE {_schema}.{table} ALTER COLUMN attributes TYPE text USING attributes::text;");
+
+        var read = () => reader.QueryAsync(1, new FeatureQuery { Limit = 10 });
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Message.Should().Contain("attributes")
+            .And.NotContain("name")
+            .And.NotContain("population");
+    }
+
+    private Task<PostgresStorageMappedFeatureReader> CreateEditableCopyReaderWithDroppedColumnAsync(
+        string droppedColumn)
+        => CreateEditableCopyReaderWithSchemaChangeAsync(
+            droppedColumn,
+            table => $"ALTER TABLE {_schema}.{table} DROP COLUMN {droppedColumn};");
+
+    private async Task<PostgresStorageMappedFeatureReader> CreateEditableCopyReaderWithSchemaChangeAsync(
+        string label,
+        Func<string, string> alterSql)
+    {
+        var table = $"doc_{label}_{Guid.NewGuid():N}";
         await fixture.ExecuteAsync($$"""
             CREATE TABLE {{_schema}}.{{table}} (objectid bigint PRIMARY KEY, layer_id integer NOT NULL, geometry geometry(Point,4326), attributes jsonb);
-            ALTER TABLE {{_schema}}.{{table}} DROP COLUMN {{droppedColumn}};
+            {{alterSql(table)}}
             """);
         return CreateCustomReader(new CustomReaderOptions
         {
             Resource = new MetadataV2Object
             {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"drift-doc-{droppedColumn}", Name = table, Title = "Editable copy" },
+                Metadata = new MetadataV2ObjectMetadata { Id = $"drift-doc-{label}", Name = table, Title = "Editable copy" },
                 Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Point },
                 SchemaFields =
                 [
