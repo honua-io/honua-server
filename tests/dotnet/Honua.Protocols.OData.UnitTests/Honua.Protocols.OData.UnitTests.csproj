@@ -25,8 +25,8 @@
   <ItemGroup>
     <ProjectReference Include="../../../src/Honua.Protocols/OData/Honua.Protocols.OData.csproj" />
     <ProjectReference Include="../Honua.TestKit.Abstractions/Honua.TestKit.Abstractions.csproj" />
+    <ProjectReference Include="../Honua.TestKit.Core/Honua.TestKit.Core.csproj" />
     <!-- Pure test data only; no dependency on the full TestKit assembly. -->
-    <Compile Include="../Honua.TestKit/Infrastructure/TestMetadataV2GraphProvider.cs" Link="Shared/TestMetadataV2GraphProvider.cs" />
     <Compile Include="../Honua.TestKit/OData/ODataProviderTestData.cs" Link="Shared/ODataProviderTestData.cs" />
     <Compile Include="../Shared/OwnerEditUnitSupport/OwnerEditTestFixtures.cs" Link="Shared/OwnerEditTestFixtures.cs" />
     <Compile Include="../Shared/ParquetUnitSupport/ArrowParquetTestReader.cs" Link="Shared/ArrowParquetTestReader.cs" />
