@@ -111,19 +111,20 @@ public sealed class ImportInvariantMatrixTests
         ImportTypedColumnInference.IsReservedName(columnName).Should().BeFalse();
     }
 
-    /// <summary>Input and expected output for a colliding column-name test case.</summary>
-    public sealed record ColumnCollisionCase(
-        string First,
-        string Second,
-        string ExpectedFirst,
-        string ExpectedSecond,
-        int ExpectedRenamedCount);
+    public sealed record ColumnCollisionCase
+    {
+        public required string First { get; init; }
+        public required string Second { get; init; }
+        public required string ExpectedFirst { get; init; }
+        public required string ExpectedSecond { get; init; }
+        public required int ExpectedRenamedCount { get; init; }
+    }
 
     public static TheoryData<ColumnCollisionCase> ColumnCollisionCases =>
     [
-        new("Foo", "foo", "Foo", "foo_2", 1),
-        new("Site Address", "site_address", "site_address_2", "site_address", 1),
-        new("SITE ADDRESS", "Site Address", "site_address", "site_address_2", 2)
+        new() { First = "Foo", Second = "foo", ExpectedFirst = "Foo", ExpectedSecond = "foo_2", ExpectedRenamedCount = 1 },
+        new() { First = "Site Address", Second = "site_address", ExpectedFirst = "site_address_2", ExpectedSecond = "site_address", ExpectedRenamedCount = 1 },
+        new() { First = "SITE ADDRESS", Second = "Site Address", ExpectedFirst = "site_address", ExpectedSecond = "site_address_2", ExpectedRenamedCount = 2 }
     ];
 
     [UnitTheory]

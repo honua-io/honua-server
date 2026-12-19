@@ -768,11 +768,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             // explanation and includes the SQL state code so operators can correlate
             // without leaking provider internals.
             ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
-            errorMessage = ImportTargetDependencies.IsFailure(ex)
-                ? ImportTargetDependencies.Message
-                : ex.SqlState == "HN409"
-                ? $"IMPORT_TARGET_NOT_OWNED: Import target '{request.TableName}' or its staging table is not owned by the importer; it was not modified. Choose a new target or ask the database administrator to adopt a verified legacy import."
-                : $"Import failed: {DescribePostgresError(ex.SqlState)} (SQL state {ex.SqlState}).";
+            errorMessage = FormatPostgresFailureMessage(ex, request.TableName);
             result = ImportResult.CreateFailure(
                 request.TableName,
                 format ?? SupportedFileFormat.GeoJson,
@@ -844,12 +840,29 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             CleanupGeoParquetScratch(geoParquetScratch);
             if (startedLogged)
             {
-                RecordImportOutcome(new ImportOutcome(
-                    jobId, request.TableName, formatName, mode, status,
-                    errorMessage, stopwatch.Elapsed, bytesRead, importedCount, failedCount));
+                RecordImportOutcome(new ImportOutcome
+                {
+                    JobId = jobId,
+                    TableName = request.TableName,
+                    FormatName = formatName,
+                    Mode = mode,
+                    Status = status,
+                    ErrorMessage = errorMessage,
+                    Elapsed = stopwatch.Elapsed,
+                    BytesRead = bytesRead,
+                    ImportedCount = importedCount,
+                    FailedCount = failedCount
+                });
             }
         }
     }
+
+    private static string FormatPostgresFailureMessage(Npgsql.PostgresException ex, string tableName) =>
+        ImportTargetDependencies.IsFailure(ex)
+            ? ImportTargetDependencies.Message
+            : ex.SqlState == "HN409"
+            ? $"IMPORT_TARGET_NOT_OWNED: Import target '{tableName}' or its staging table is not owned by the importer; it was not modified. Choose a new target or ask the database administrator to adopt a verified legacy import."
+            : $"Import failed: {DescribePostgresError(ex.SqlState)} (SQL state {ex.SqlState}).";
 
     private FileStream OpenSequentialReadStream(string path) =>
         new(path, new FileStreamOptions
@@ -885,17 +898,19 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         }
     }
 
-    private readonly record struct ImportOutcome(
-        string JobId,
-        string TableName,
-        string FormatName,
-        string Mode,
-        string Status,
-        string? ErrorMessage,
-        TimeSpan Elapsed,
-        long? BytesRead,
-        int ImportedCount,
-        int FailedCount);
+    private readonly record struct ImportOutcome
+    {
+        public required string JobId { get; init; }
+        public required string TableName { get; init; }
+        public required string FormatName { get; init; }
+        public required string Mode { get; init; }
+        public required string Status { get; init; }
+        public string? ErrorMessage { get; init; }
+        public required TimeSpan Elapsed { get; init; }
+        public long? BytesRead { get; init; }
+        public required int ImportedCount { get; init; }
+        public required int FailedCount { get; init; }
+    }
 
     private static string DescribePostgresError(string? sqlState) => sqlState switch
     {
