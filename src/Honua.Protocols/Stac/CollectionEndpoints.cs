@@ -27,6 +27,13 @@ internal static class CollectionEndpoints
 
     public static IEndpointRouteBuilder MapStacCollectionEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        MapCollectionMetadataRoutes(endpoints);
+        MapQueryablesRoutes(endpoints);
+        return endpoints;
+    }
+
+    private static void MapCollectionMetadataRoutes(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/stac/collections", HandleGetCollections)
             .WithDisplayName("STAC Collections")
             .WithName("StacCollections")
@@ -55,10 +62,13 @@ internal static class CollectionEndpoints
             .Produces(403)
             .Produces(404)
             .Produces(409);
+    }
 
-        // The Filter Extension (https://api.stacspec.org/v1.0.0/item-search#filter) requires both
-        // of these queryables endpoints to be present.  They describe the filterable properties
-        // of the catalog / a specific collection as a JSON Schema document.
+    // The Filter Extension (https://api.stacspec.org/v1.0.0/item-search#filter) requires both
+    // of these queryables endpoints to be present.  They describe the filterable properties
+    // of the catalog / a specific collection as a JSON Schema document.
+    private static void MapQueryablesRoutes(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/stac/queryables", HandleGetCatalogQueryables)
             .WithDisplayName("STAC Catalog Queryables")
             .WithName("StacCatalogQueryables")
@@ -83,8 +93,6 @@ internal static class CollectionEndpoints
             .Produces(403)
             .Produces(404)
             .Produces(409);
-
-        return endpoints;
     }
 
     private static async Task<IResult> HandleGetCollections(

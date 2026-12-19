@@ -14,6 +14,13 @@ internal static class CoreEndpoints
 {
     public static IEndpointRouteBuilder MapCoreEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        MapLandingAndConformance(endpoints);
+        MapOpenApiSpec(endpoints);
+        return endpoints;
+    }
+
+    private static void MapLandingAndConformance(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/ogc/tiles", HandleGetLandingPage)
             .WithDisplayName("OGC API Tiles Landing Page")
             .WithName("OgcTilesLandingPage")
@@ -37,7 +44,10 @@ internal static class CoreEndpoints
             .Produces<string>(200, MediaTypes.Html)
             .Produces(400)
             .Produces(406);
+    }
 
+    private static void MapOpenApiSpec(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/ogc/tiles/openapi.json", HandleGetOpenApiSpec)
             .WithDisplayName("OGC API Tiles OpenAPI Specification")
             .WithName("OgcTilesOpenApiSpec")
@@ -50,8 +60,6 @@ internal static class CoreEndpoints
             .Produces(400)
             .Produces(404)
             .Produces(406);
-
-        return endpoints;
     }
 
     private static IResult HandleGetLandingPage(HttpContext context, string? f)

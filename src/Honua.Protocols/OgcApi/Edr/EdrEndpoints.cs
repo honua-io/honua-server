@@ -19,6 +19,12 @@ public static class EdrEndpoints
             .WithCapabilityGate("serve.ogc-api-edr")
             .WithTags("OGC API - EDR");
 
+        MapMetadataEndpoints(group);
+        MapQueryEndpoints(group);
+    }
+
+    private static void MapMetadataEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet(string.Empty, GetLandingPage)
             .WithDisplayName("EDR API Landing Page")
             .WithName("GetEdrLandingPage")
@@ -51,7 +57,10 @@ public static class EdrEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable);
+    }
 
+    private static void MapQueryEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet("/collections/{collectionId}/position", GetPosition)
             .WithDisplayName("EDR Position Query")
             .WithName("GetEdrPosition")

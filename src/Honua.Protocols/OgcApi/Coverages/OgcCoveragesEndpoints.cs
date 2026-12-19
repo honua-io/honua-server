@@ -19,6 +19,12 @@ public static class OgcCoveragesEndpoints
         var group = app.MapGroup("/ogc/coverages")
             .WithTags("OGC API - Coverages");
 
+        MapMetadataEndpoints(group);
+        MapCollectionEndpoints(group);
+    }
+
+    private static void MapMetadataEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet(string.Empty, GetLandingPage)
             .WithDisplayName("Coverages API Landing Page")
             .WithName("GetCoveragesLandingPage")
@@ -41,6 +47,11 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status406NotAcceptable)
             .CacheOutput("OgcCoveragesConformance");
 
+        MapOpenApiSpecEndpoints(group);
+    }
+
+    private static void MapOpenApiSpecEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet("/api", GetOpenApiSpec)
             .WithDisplayName("Coverages API OpenAPI Specification Alias")
             .WithName("GetCoveragesOpenApiSpecAlias")
@@ -64,7 +75,10 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status406NotAcceptable)
             .CacheOutput("OgcCoveragesOpenApi");
+    }
 
+    private static void MapCollectionEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet("/collections", GetCollections)
             .WithDisplayName("Coverages API Collections")
             .WithName("GetCoverageCollections")
@@ -88,6 +102,11 @@ public static class OgcCoveragesEndpoints
             .Produces(StatusCodes.Status406NotAcceptable)
             .Produces(StatusCodes.Status500InternalServerError);
 
+        MapCoverageDataEndpoints(group);
+    }
+
+    private static void MapCoverageDataEndpoints(RouteGroupBuilder group)
+    {
         group.MapGet("/collections/{collectionId}/schema", GetSchema)
             .WithDisplayName("Coverages API Collection Schema")
             .WithName("GetCoverageCollectionSchema")
