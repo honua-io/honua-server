@@ -323,26 +323,14 @@ internal static class DataEnrichmentRequestHandlers
         }
         catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
         {
-            HonuaTelemetry.RecordException(activity, ex);
-            if (logger is not null)
-            {
-                LogEnrichFailed(logger, dataset.Id, sourceLayerId, ex);
-            }
-
-            return StandardErrorHelpers.CreateFromException(context, ex);
+            return RecordAndMapEnrichFailure(context, activity, logger, dataset.Id, sourceLayerId, ex);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all request-handling boundary: this is the enrichment
             // reader call boundary; the failure is logged and mapped to a safe error
             // response below.
-            HonuaTelemetry.RecordException(activity, ex);
-            if (logger is not null)
-            {
-                LogEnrichFailed(logger, dataset.Id, sourceLayerId, ex);
-            }
-
-            return MapEnrichmentExecutionFailure(context, ex);
+            return RecordAndMapEnrichFailure(context, activity, logger, dataset.Id, sourceLayerId, ex);
         }
 
         // ----- Over-limit guard: point large inputs at the async batch path -----
@@ -390,6 +378,23 @@ internal static class DataEnrichmentRequestHandlers
             response,
             SpatialAnalyticsJsonContext.Default.SpatialAnalyticsFeatureCollection,
             contentType: "application/geo+json");
+    }
+
+    private static IResult RecordAndMapEnrichFailure(
+        HttpContext context,
+        Activity? activity,
+        ILogger? logger,
+        string datasetId,
+        int sourceLayerId,
+        Exception ex)
+    {
+        HonuaTelemetry.RecordException(activity, ex);
+        if (logger is not null)
+        {
+            LogEnrichFailed(logger, datasetId, sourceLayerId, ex);
+        }
+
+        return MapEnrichmentExecutionFailure(context, ex);
     }
 
     internal static IResult MapEnrichmentExecutionFailure(HttpContext context, Exception ex)

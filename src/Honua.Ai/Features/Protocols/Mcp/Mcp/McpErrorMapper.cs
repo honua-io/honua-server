@@ -98,6 +98,16 @@ internal static class McpErrorMapper
             }
         },
 
+        ResourceAccessDeniedException => new McpJsonRpcError
+        {
+            Code = JsonRpcServerError,
+            Message = "The operation is not permitted for this resource.",
+            Data = new McpErrorData
+            {
+                Code = Codes.PermissionDenied
+            }
+        },
+
         GeoprocessingApprovalRequiredException approvalEx => new McpJsonRpcError
         {
             Code = JsonRpcServerError,

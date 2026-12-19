@@ -1287,9 +1287,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
         catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-            HonuaTelemetry.RecordException(featureActivity, ex);
-
+            RecordQueryFailure(serviceId, layerId, featureActivity, ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1299,9 +1297,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
         catch (ResourceAccessDeniedException ex)
         {
-            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-            HonuaTelemetry.RecordException(featureActivity, ex);
-
+            RecordQueryFailure(serviceId, layerId, featureActivity, ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1314,9 +1310,7 @@ internal sealed partial class FeatureServerQueryHandler(
         // streaming result) rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-            HonuaTelemetry.RecordException(featureActivity, ex);
-
+            RecordQueryFailure(serviceId, layerId, featureActivity, ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1328,6 +1322,12 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             DeferredDisposal.Dispose(featureActivity);
         }
+    }
+
+    private void RecordQueryFailure(string serviceId, int layerId, Activity? featureActivity, Exception ex)
+    {
+        FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
+        HonuaTelemetry.RecordException(featureActivity, ex);
     }
 
     private FeatureQuery ApplyResponseGeometryProjection(FeatureQuery query, QueryParameters parameters)
