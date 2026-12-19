@@ -215,51 +215,44 @@ public static partial class SceneDatasetValidator
             return true;
         }
 
-        return TryValidateHorizontalBounds(extent, out error)
-            && TryValidateVerticalBounds(extent, out error);
+        error = ValidateHorizontalBounds(extent) ?? ValidateVerticalBounds(extent);
+        return error is null;
     }
 
-    private static bool TryValidateHorizontalBounds(SceneExtent extent, [NotNullWhen(false)] out string? error)
+    private static string? ValidateHorizontalBounds(SceneExtent extent)
     {
         if (!IsFiniteLongitude(extent.XMin) || !IsFiniteLongitude(extent.XMax))
         {
-            error = "Extent longitude bounds must be between -180 and 180.";
-            return false;
+            return "Extent longitude bounds must be between -180 and 180.";
         }
 
         if (!IsFiniteLatitude(extent.YMin) || !IsFiniteLatitude(extent.YMax))
         {
-            error = "Extent latitude bounds must be between -90 and 90.";
-            return false;
+            return "Extent latitude bounds must be between -90 and 90.";
         }
 
         if (extent.XMin > extent.XMax || extent.YMin > extent.YMax)
         {
-            error = "Extent min bounds must be less than or equal to max bounds.";
-            return false;
+            return "Extent min bounds must be less than or equal to max bounds.";
         }
 
-        error = null;
-        return true;
+        return null;
     }
 
-    private static bool TryValidateVerticalBounds(SceneExtent extent, [NotNullWhen(false)] out string? error)
+    private static string? ValidateVerticalBounds(SceneExtent extent)
     {
         if ((extent.ZMin is { } zMin && !double.IsFinite(zMin))
             || (extent.ZMax is { } zMax && !double.IsFinite(zMax)))
         {
-            error = "Extent vertical bounds must be finite.";
-            return false;
+            return "Extent vertical bounds must be finite.";
         }
 
         if (extent.ZMin is { } minHeight && extent.ZMax is { } maxHeight && minHeight > maxHeight)
         {
-            error = "Extent min height must be less than or equal to max height.";
-            return false;
+            return "Extent min height must be less than or equal to max height.";
         }
 
-        error = null;
-        return true;
+        return null;
     }
 
     public static bool TryValidateAccessFlags(bool isPublic, bool requiresAuth, [NotNullWhen(false)] out string? error)

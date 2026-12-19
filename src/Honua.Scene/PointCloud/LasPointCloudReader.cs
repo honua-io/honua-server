@@ -87,15 +87,15 @@ public static partial class LasPointCloudReader
                 "LAS point record length is smaller than the declared point format requires.");
         }
 
-        return BuildHeader(source, publicHeader, pointRecordLength, pointCount);
+        return BuildHeader(source, publicHeader, pointCount);
     }
 
     private static LasHeader BuildHeader(
         ReadOnlySpan<byte> source,
         LasPublicHeader publicHeader,
-        ushort pointRecordLength,
         ulong pointCount)
     {
+        var pointRecordLength = BinaryPrimitives.ReadUInt16LittleEndian(source.Slice(105, 2));
         var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
         var scaleX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(131, 8));
         var scaleY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(139, 8));

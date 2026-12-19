@@ -96,12 +96,14 @@ public static class PointCloudTilesetBuilder
         return new PointCloudTilesetResult(tilesetBytes, tiles, boundsDegrees, contentNodes.Count, points.Count);
     }
 
-    private readonly record struct ProjectedCloud(
-        ProjectedPoint[] Projected,
-        double[] BoundsDegrees,
-        double MinHeight,
-        double MaxHeight,
-        bool EightBitColor);
+    private sealed class ProjectedCloud
+    {
+        public required ProjectedPoint[] Projected { get; init; }
+        public required double[] BoundsDegrees { get; init; }
+        public required double MinHeight { get; init; }
+        public required double MaxHeight { get; init; }
+        public required bool EightBitColor { get; init; }
+    }
 
     private static ProjectedCloud ProjectPoints(
         IReadOnlyList<LasPoint> points,
@@ -145,7 +147,14 @@ public static class PointCloudTilesetBuilder
             if (height > maxHeight) maxHeight = height;
         }
 
-        return new ProjectedCloud(projected, [west, south, east, north], minHeight, maxHeight, eightBitColor);
+        return new ProjectedCloud
+        {
+            Projected = projected,
+            BoundsDegrees = [west, south, east, north],
+            MinHeight = minHeight,
+            MaxHeight = maxHeight,
+            EightBitColor = eightBitColor
+        };
     }
 
     private static ProjectedPoint ProjectPoint(
