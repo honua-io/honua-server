@@ -1,0 +1,290 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Data;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.FeatureStore.Services;
+
+internal sealed partial class PostgresVersionManager
+{
+    private const int MaxRestoreRows = 1000;
+
+    public Task<VersionRestoreRowsResult> RestoreRowsAsync(
+        VersionRestoreRowsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        AgentFeatureWriteGuard.EnsureAllowed();
+        var targets = ValidateAndDedupeRestoreTargets(request);
+
+        return RunUnderVersionLockAsync(
+            request.VersionId,
+            token => RestoreRowsUnderLockAsync(request, targets, token),
+            cancellationToken);
+    }
+
+    private static VersionRowTarget[] ValidateAndDedupeRestoreTargets(VersionRestoreRowsRequest request)
+    {
+        if (request.Moment is < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), "moment must be non-negative.");
+        }
+
+        if (request.Rows is null || request.Rows.Count == 0)
+        {
+            throw new ArgumentException("At least one row target is required.", nameof(request));
+        }
+
+        if (request.Rows.Count > MaxRestoreRows)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), $"At most {MaxRestoreRows} rows can be restored per request.");
+        }
+
+        return request.Rows.Distinct().ToArray();
+    }
+
+    private async Task<VersionRestoreRowsResult> RestoreRowsUnderLockAsync(
+        VersionRestoreRowsRequest request,
+        VersionRowTarget[] targets,
+        CancellationToken cancellationToken)
+    {
+        var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
+        var (txConnection, dbTransaction) = await _connectionProvider
+            .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+            .ConfigureAwait(false);
+        await using var txScope = txConnection;
+        var connection = txConnection.RequireNpgsqlConnection();
+        var transaction = (NpgsqlTransaction)dbTransaction;
+        await using var transactionScope = transaction;
+
+        var ctx = new SessionTx(connection, transaction, request.VersionId);
+        var version = await LockVersionForRestoreAsync(ctx, request.Moment, cancellationToken).ConfigureAwait(false);
+        await EnsureNoBlockingEditSessionAsync(new SessionGuard
+        {
+            Connection = connection,
+            Transaction = transaction,
+            VersionId = request.VersionId,
+            CallerOwner = request.CallerOwner,
+        }, cancellationToken).ConfigureAwait(false);
+        await SetRestoreVersionGucAsync(ctx, cancellationToken).ConfigureAwait(false);
+
+        var restored = 0;
+        var outcomes = ImmutableArray.CreateBuilder<VersionRestoreRowOutcome>(targets.Length);
+        foreach (var target in targets)
+        {
+            var outcome = await RestoreSingleRowAsync(ctx, featuresTable, target, cancellationToken).ConfigureAwait(false);
+            if (outcome.Restored)
+            {
+                restored++;
+            }
+
+            outcomes.Add(outcome);
+        }
+
+        var branchGen = restored > 0
+            ? await SyncBranchGenerationAsync(ctx, version.BranchGeneration, cancellationToken).ConfigureAwait(false)
+            : version.BranchGeneration;
+
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return new VersionRestoreRowsResult(restored, branchGen, outcomes.ToImmutable());
+    }
+
+    private static async Task<(long CommonAncestorGeneration, long BranchGeneration)> LockVersionForRestoreAsync(
+        SessionTx ctx,
+        long? requestedMoment,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT state, common_ancestor_gen, branch_gen
+            FROM honua.gdb_versions
+            WHERE version_id = @id AND state <> 3
+            FOR UPDATE
+            """, ctx.Connection, ctx.Transaction);
+        command.Parameters.AddWithValue("id", ctx.VersionId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException($"Version {ctx.VersionId} does not exist.");
+        }
+
+        var state = (VersionState)reader.GetInt16(0);
+        if (state is VersionState.Reconciling or VersionState.Posting)
+        {
+            throw new VersionLockedException(ctx.VersionId);
+        }
+
+        var commonAncestorGen = reader.GetInt64(1);
+        if (requestedMoment is { } moment && moment != commonAncestorGen)
+        {
+            throw new NotSupportedException(
+                "Restoring rows from an arbitrary historical moment is not supported; omit moment or supply the version's common ancestor moment.");
+        }
+
+        return (commonAncestorGen, reader.GetInt64(2));
+    }
+
+    private static async Task SetRestoreVersionGucAsync(SessionTx ctx, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT set_config('honua.gdb_version', $1, true)",
+            ctx.Connection,
+            ctx.Transaction);
+        command.Parameters.AddWithValue(ctx.VersionId.ToString());
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<VersionRestoreRowOutcome> RestoreSingleRowAsync(
+        SessionTx ctx,
+        string featuresTable,
+        VersionRowTarget target,
+        CancellationToken cancellationToken)
+    {
+        var state = await ReadOverlayStateAsync(ctx, featuresTable, target, cancellationToken).ConfigureAwait(false);
+        if (state is null)
+        {
+            return SkippedOutcome(target, "not_modified");
+        }
+
+        var row = state.Value;
+        var reason = row.Operation switch
+        {
+            1 => await DeleteOverlayRowAsync(ctx, target, "removed_branch_insert", cancellationToken).ConfigureAwait(false),
+            3 when row.DefaultExists && row.DefaultMatchesBase
+                => await DeleteOverlayRowAsync(ctx, target, "restored_delete", cancellationToken).ConfigureAwait(false),
+            3 when row.HasBase
+                => await RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 1, "restored_insert"), cancellationToken).ConfigureAwait(false),
+            3 => await DeleteOverlayRowAsync(ctx, target, "removed_branch_delete", cancellationToken).ConfigureAwait(false),
+            2 when row.DefaultExists && row.DefaultMatchesBase
+                => await DeleteOverlayRowAsync(ctx, target, "restored_update", cancellationToken).ConfigureAwait(false),
+            2 when !row.DefaultExists && row.HasBase
+                => await RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 1, "restored_insert"), cancellationToken).ConfigureAwait(false),
+            _ => await RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 2, "restored_update"), cancellationToken).ConfigureAwait(false),
+        };
+
+        return RestoredOutcome(target, reason);
+    }
+
+    private static async Task<OverlayRestoreState?> ReadOverlayStateAsync(
+        SessionTx ctx,
+        string featuresTable,
+        VersionRowTarget target,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT ve.operation,
+                   (f.objectid IS NOT NULL) AS default_exists,
+                   ({DefaultMatchesBaseSql}) AS default_matches_base,
+                   (ve.base_geometry IS NOT NULL OR ve.base_attributes IS NOT NULL) AS has_base
+            FROM honua.version_edits ve
+            LEFT JOIN {featuresTable} f ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+            WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+            """;
+
+        await using var command = new NpgsqlCommand(sql, ctx.Connection, ctx.Transaction);
+        command.Parameters.AddWithValue("version", ctx.VersionId);
+        command.Parameters.AddWithValue("layer", target.LayerId);
+        command.Parameters.AddWithValue("objectid", target.ObjectId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return new OverlayRestoreState
+        {
+            Operation = reader.GetInt16(0),
+            DefaultExists = reader.GetBoolean(1),
+            DefaultMatchesBase = reader.GetBoolean(2),
+            HasBase = reader.GetBoolean(3),
+        };
+    }
+
+    private static async Task<string> DeleteOverlayRowAsync(
+        SessionTx ctx,
+        VersionRowTarget target,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "DELETE FROM honua.version_edits WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid",
+            ctx.Connection,
+            ctx.Transaction);
+        command.Parameters.AddWithValue("version", ctx.VersionId);
+        command.Parameters.AddWithValue("layer", target.LayerId);
+        command.Parameters.AddWithValue("objectid", target.ObjectId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return reason;
+    }
+
+    private static async Task<string> RewriteOverlayFromBaseAsync(
+        SessionTx ctx,
+        RestoreRewrite rewrite,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            UPDATE honua.version_edits
+            SET operation = @op,
+                geometry = base_geometry,
+                attributes = base_attributes,
+                modified_at = now()
+            WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid
+            """, ctx.Connection, ctx.Transaction);
+        command.Parameters.AddWithValue("op", rewrite.Operation);
+        command.Parameters.AddWithValue("version", ctx.VersionId);
+        command.Parameters.AddWithValue("layer", rewrite.Target.LayerId);
+        command.Parameters.AddWithValue("objectid", rewrite.Target.ObjectId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return rewrite.Reason;
+    }
+
+    private static async Task<long> SyncBranchGenerationAsync(
+        SessionTx ctx,
+        long currentBranchGeneration,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            UPDATE honua.gdb_versions
+            SET branch_gen = GREATEST(
+                    @current,
+                    COALESCE((SELECT MAX(generation) FROM honua.feature_changes WHERE version_id = @version), 0)),
+                modified_at = now()
+            WHERE version_id = @version
+            RETURNING branch_gen
+            """, ctx.Connection, ctx.Transaction);
+        command.Parameters.AddWithValue("current", currentBranchGeneration);
+        command.Parameters.AddWithValue("version", ctx.VersionId);
+        return (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    private static VersionRestoreRowOutcome RestoredOutcome(VersionRowTarget target, string reason) => new()
+    {
+        LayerId = target.LayerId,
+        ObjectId = target.ObjectId,
+        Restored = true,
+        Reason = reason,
+    };
+
+    private static VersionRestoreRowOutcome SkippedOutcome(VersionRowTarget target, string reason) => new()
+    {
+        LayerId = target.LayerId,
+        ObjectId = target.ObjectId,
+        Restored = false,
+        Reason = reason,
+    };
+
+    private readonly record struct RestoreRewrite(VersionRowTarget Target, short Operation, string Reason);
+
+    private readonly record struct OverlayRestoreState
+    {
+        public required short Operation { get; init; }
+        public required bool DefaultExists { get; init; }
+        public required bool DefaultMatchesBase { get; init; }
+        public required bool HasBase { get; init; }
+    }
+}
