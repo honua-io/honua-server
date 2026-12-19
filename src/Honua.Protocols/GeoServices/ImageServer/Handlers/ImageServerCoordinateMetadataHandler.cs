@@ -649,7 +649,10 @@ internal sealed class ImageServerCoordinateMetadataHandler
 
     private static int? TryReadWkid(JsonElement root)
     {
-        if (!root.TryGetProperty("spatialReference", out var spatialReference) ||
+        // The geometries payload may be a bare array (or any JSON value); only objects carry a
+        // spatialReference, and TryGetProperty throws on non-object elements.
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("spatialReference", out var spatialReference) ||
             spatialReference.ValueKind != JsonValueKind.Object)
         {
             return null;

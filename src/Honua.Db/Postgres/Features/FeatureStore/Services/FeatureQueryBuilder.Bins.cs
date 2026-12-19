@@ -230,7 +230,7 @@ internal sealed partial class FeatureQueryBuilder
             var op = i == boundaries.Length - 2 ? "<=" : "<";
             var upper = boundaries[i + 1].ToString(CultureInfo.InvariantCulture);
             sql.Append(CultureInfo.InvariantCulture,
-                $"WHEN {numericExpr} >= {lower} AND {numericExpr} {op} {upper} THEN {lower}::numeric ");
+                $"WHEN {numericExpr} >= {lower} AND {numericExpr} {op} {upper} THEN {lower}::double precision ");
         }
 
         sql.Append("END AS \"lowerBoundary\", CASE ");
@@ -240,7 +240,7 @@ internal sealed partial class FeatureQueryBuilder
             var op = i == boundaries.Length - 2 ? "<=" : "<";
             var upper = boundaries[i + 1].ToString(CultureInfo.InvariantCulture);
             sql.Append(CultureInfo.InvariantCulture,
-                $"WHEN {numericExpr} >= {lower} AND {numericExpr} {op} {upper} THEN {upper}::numeric ");
+                $"WHEN {numericExpr} >= {lower} AND {numericExpr} {op} {upper} THEN {upper}::double precision ");
         }
 
         sql.Append("END AS \"upperBoundary\"");

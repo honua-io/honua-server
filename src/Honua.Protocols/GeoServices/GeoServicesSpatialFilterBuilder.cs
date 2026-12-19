@@ -55,6 +55,11 @@ internal static class GeoServicesSpatialFilterBuilder
             };
         }
 
+        if (queryParams.Distance.HasValue && !double.IsFinite(queryParams.Distance.Value))
+        {
+            throw new ArgumentException("Distance must be a finite number.");
+        }
+
         // GSR semantics: a `distance` (+ optional `units`) supplied alongside the default
         // intersects relationship buffers the input geometry by that distance before the
         // spatial test, matching every feature within the buffer. Without this, the distance
@@ -161,17 +166,26 @@ internal static class GeoServicesSpatialFilterBuilder
         string? units,
         double? linearMetersPerUnit)
     {
-        if (string.IsNullOrWhiteSpace(units))
+        if (!double.IsFinite(distance))
         {
-            if (linearMetersPerUnit is double factor && factor > 0 && double.IsFinite(factor))
-            {
-                return (distance * factor, DistanceUnit.Meters);
-            }
-
-            return (distance, DistanceUnit.Meters);
+            throw new ArgumentException("Distance must be a finite number.");
         }
 
-        return units.ToLowerInvariant() switch
+        if (string.IsNullOrWhiteSpace(units))
+        {
+            return linearMetersPerUnit is double factor && factor > 0 && double.IsFinite(factor)
+                ? (RequireFiniteMeters(distance * factor), DistanceUnit.Meters)
+                : (distance, DistanceUnit.Meters);
+        }
+
+        var normalized = MapDistanceUnit(distance, units);
+        RequireFiniteMeters(normalized.Distance);
+        RequireFiniteMeters(DistanceConversions.ToMeters(normalized.Distance, normalized.Unit));
+        return normalized;
+    }
+
+    private static (double Distance, DistanceUnit Unit) MapDistanceUnit(double distance, string units)
+        => units.ToLowerInvariant() switch
         {
             "esrisrunit_meter" => (distance, DistanceUnit.Meters),
             "esrisrunit_foot" => (distance, DistanceUnit.Feet),
@@ -187,5 +201,9 @@ internal static class GeoServicesSpatialFilterBuilder
             "nauticalmiles" or "nm" => (distance * MetersPerNauticalMile, DistanceUnit.Meters),
             _ => throw new ArgumentException($"Unsupported distance units: {units}")
         };
-    }
+
+    private static double RequireFiniteMeters(double meters)
+        => double.IsFinite(meters)
+            ? meters
+            : throw new ArgumentException("Distance overflows after unit conversion.");
 }
