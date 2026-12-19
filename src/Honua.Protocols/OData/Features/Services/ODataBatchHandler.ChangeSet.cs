@@ -427,11 +427,7 @@ internal sealed partial class ODataBatchHandler
             catch (ResourceAccessDeniedException)
             {
                 rollback = true;
-                responses.Add(CreateErrorResponse(
-                    request.Id,
-                    StatusCodes.Status403Forbidden,
-                    "Forbidden",
-                    "The operation is not permitted for this resource."));
+                responses.Add(CreateForbiddenResponse(request.Id));
             }
             // Intentional broad catch: a single malformed request within a changeset must not
             // abort the rest of the batch; already logged (Log.BatchRequestParseFailed) and
@@ -668,64 +664,17 @@ internal sealed partial class ODataBatchHandler
 
                         if (createResult.IsSuccess && createResult.ObjectId.HasValue)
                         {
-                            Feature? reloaded = null;
-                            var readbackDenied = false;
-                            try
-                            {
-                                reloaded = await layer.Reader.GetAsync(layer.StorageLayerId, createResult.ObjectId.Value, cancellationToken).ConfigureAwait(false);
-                            }
-                            catch (OperationCanceledException)
-                            {
-                                reloaded = null;
-                            }
-                            catch (ResourceAccessDeniedException)
-                            {
-                                readbackDenied = true;
-                            }
-
-                            // The insert already committed. Acknowledge the new identity only
-                            // when readback is denied so masked or refused attributes are never
-                            // echoed from the submitted payload.
-                            var location = $"{baseUrl}/odata/Features(LayerId={layer.PublicLayerId},ObjectId={createResult.ObjectId})";
-                            var headers = new Dictionary<string, string>
-                            {
-                                ["Location"] = location,
-                                ["OData-EntityId"] = location,
-                                ["EntityId"] = location
-                            };
-                            if (readbackDenied)
-                            {
-                                var acknowledgement = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                            responses.Add(await BuildAtomicCreateResponseAsync(
+                                new AtomicCreateOutcome
                                 {
-                                    ["ObjectId"] = createResult.ObjectId.Value,
-                                    ["LayerId"] = layer.PublicLayerId
-                                };
-                                responses.Add(CreateSuccessResponse(
-                                    requestId,
-                                    201,
-                                    acknowledgement,
-                                    headers,
-                                    storageLayerId: layer.StorageLayerId));
-                                continue;
-                            }
-
-                            var createdFeature = reloaded ?? (submittedFeature with { Id = createResult.ObjectId.Value });
-                            var payload = FeatureToBody(createdFeature, layer, axisOrder, baseUrl, out var etag);
-                            if (reloaded is null)
-                            {
-                                payload.Remove("@odata.etag");
-                            }
-                            else
-                            {
-                                headers["ETag"] = etag;
-                            }
-
-                            responses.Add(CreateSuccessResponse(
-                                requestId,
-                                201,
-                                payload,
-                                headers,
-                                storageLayerId: layer.StorageLayerId));
+                                    RequestId = requestId,
+                                    ObjectId = createResult.ObjectId.Value,
+                                    SubmittedFeature = submittedFeature,
+                                    Layer = layer,
+                                    AxisOrder = axisOrder,
+                                    BaseUrl = baseUrl
+                                },
+                                cancellationToken).ConfigureAwait(false));
                         }
                         else
                         {
@@ -755,39 +704,16 @@ internal sealed partial class ODataBatchHandler
                                     storageLayerId: layer.StorageLayerId));
                                 continue;
                             }
-                            Feature? persistedFeature;
-                            try
-                            {
-                                persistedFeature = await layer.Reader.GetAsync(layer.StorageLayerId, persistedObjectId, cancellationToken).ConfigureAwait(false);
-                            }
-                            catch (ResourceAccessDeniedException)
-                            {
-                                responses.Add(CreateErrorResponse(
-                                    requestId,
-                                    StatusCodes.Status403Forbidden,
-                                    "Forbidden",
-                                    "The operation is not permitted for this resource."));
-                                continue;
-                            }
-                            if (!persistedFeature.HasValue)
-                            {
-                                responses.Add(CreateErrorResponse(
-                                    requestId,
-                                    500,
-                                    "UpdateReadbackFailed",
-                                    $"Updated feature {persistedObjectId} could not be reloaded."));
-                                continue;
-                            }
-
-                            var payload = FeatureToBody(persistedFeature.Value, layer, axisOrder, baseUrl, out var etag);
-                            var headers = new Dictionary<string, string> { ["ETag"] = etag };
-
-                            responses.Add(CreateSuccessResponse(
-                                requestId,
-                                200,
-                                payload,
-                                headers,
-                                storageLayerId: layer.StorageLayerId));
+                            responses.Add(await BuildAtomicUpdateResponseAsync(
+                                new AtomicUpdateOutcome
+                                {
+                                    RequestId = requestId,
+                                    PersistedObjectId = persistedObjectId,
+                                    Layer = layer,
+                                    AxisOrder = axisOrder,
+                                    BaseUrl = baseUrl
+                                },
+                                cancellationToken).ConfigureAwait(false));
                         }
                         else if (updateResult.IsPreconditionFailure)
                         {
@@ -858,14 +784,11 @@ internal sealed partial class ODataBatchHandler
             var ids = createRequests.Values.SelectMany(static list => list.Select(static c => c.requestId))
                 .Concat(updateRequests.Values.SelectMany(static list => list.Select(static u => u.requestId)))
                 .Concat(deleteRequests.Values.SelectMany(static list => list.Select(static d => d.requestId)));
-            foreach (var requestId in ids.Where(id => !responses.Any(r => r.Id == id)))
+            AppendAtomicAccessDeniedResponses(new AtomicGroupAccessDeniedContext
             {
-                responses.Add(CreateErrorResponse(
-                    requestId,
-                    StatusCodes.Status403Forbidden,
-                    "Forbidden",
-                    "The operation is not permitted for this resource."));
-            }
+                RequestIds = ids,
+                Responses = responses
+            });
         }
         // Intentional broad catch: this wraps the whole atomic-group transaction; already
         // logged (Log.BatchAtomicGroupFailed) and every write in the group is mapped to a

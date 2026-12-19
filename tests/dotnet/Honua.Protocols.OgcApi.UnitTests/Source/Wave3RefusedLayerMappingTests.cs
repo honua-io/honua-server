@@ -25,6 +25,7 @@ using Honua.Protocols.Ogc.Api.Maps.Handlers;
 using Honua.Protocols.Ogc.Api.Maps.Models;
 using Honua.Protocols.Ogc.Api.Tiles;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -35,9 +36,12 @@ using NSubstitute;
 
 namespace Honua.Protocols.OgcApi.UnitTests;
 
+[Protocol(TestProtocols.OgcApiFeatures, TestProtocols.OgcApiTiles, TestProtocols.OgcApiMaps)]
 public sealed class Wave3RefusedLayerMappingTests
 {
     [UnitTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}")]
     public async Task OgcFeaturesGetCollection_WithRefusedLayer_Returns403()
     {
         var graph = BuildGraph(ServiceProtocols.OgcFeatures, "items");
@@ -65,6 +69,8 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/queryables")]
     public async Task OgcFeaturesGetQueryables_WithRefusedLayer_Returns403()
     {
         var graph = BuildGraph(ServiceProtocols.OgcFeatures, "items");
@@ -88,6 +94,8 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
     public async Task OgcTilesGetCollectionTile_WithRefusedLayer_Returns403()
     {
         var graph = BuildGraph(ServiceProtocols.OgcApiTiles, "tiles_col");
@@ -120,6 +128,8 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.Render)]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}/map")]
     public async Task OgcMapsRenderCollectionMap_WithRefusedLayer_Returns403()
     {
         var graph = BuildGraph(ServiceProtocols.OgcApiMaps, "maps_col");

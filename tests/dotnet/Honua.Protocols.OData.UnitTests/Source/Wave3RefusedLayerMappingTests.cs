@@ -31,6 +31,7 @@ using Honua.Protocols.OData;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -38,12 +39,17 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using TestProtocols = Honua.TestKit.Constants.ProtocolNames;
 
 namespace Honua.Protocols.OData.UnitTests;
 
+[Protocol(TestProtocols.ODataV4)]
 public sealed class Wave3RefusedLayerMappingTests
 {
     [UnitTest]
+    [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
+    [Endpoint("GET /odata/Features({layerId})/$apply")]
     public async Task ODataAdvancedQueryHandler_ApplyWithRefusedLayer_Returns403()
     {
         var (handler, context) = CreateAdvancedQueryFixture();
@@ -56,6 +62,9 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.ODataSearch)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Search")]
+    [Endpoint("GET /odata/Features({layerId})/$search")]
     public async Task ODataAdvancedQueryHandler_SearchWithRefusedLayer_Returns403()
     {
         var (handler, context) = CreateAdvancedQueryFixture();
@@ -68,6 +77,9 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.ODataBatch)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Batch")]
+    [Endpoint("POST /odata/$batch")]
     public async Task ODataBatchAtomicGroup_CreateWithDeniedReadback_Returns201Acknowledgement()
     {
         var reader = Substitute.For<IFeatureReader>();
@@ -104,6 +116,9 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.ODataBatch)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Batch")]
+    [Endpoint("POST /odata/$batch")]
     public async Task ODataBatchAtomicGroup_PatchWithDeniedSnapshotRead_Returns403()
     {
         var reader = Substitute.For<IFeatureReader>();
@@ -117,6 +132,9 @@ public sealed class Wave3RefusedLayerMappingTests
     }
 
     [UnitTest]
+    [Operation(Operations.ODataBatch)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Batch")]
+    [Endpoint("POST /odata/$batch")]
     public async Task ODataBatchAtomicGroup_PatchWithDeniedReadback_Returns403()
     {
         var existing = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "orig"));

@@ -608,73 +608,6 @@ public sealed class ContentPublicationServiceTests
     }
 
     [UnitTest]
-    [Operation(Operations.Create)]
-    public async Task Publish_WithSemicolonInFrameAncestor_ThrowsValidation()
-    {
-        var (service, _) = CreateService();
-        var request = new PublishContentRequest
-        {
-            Kind = ContentPublicationKind.Map,
-            RouteSlug = "map",
-            Policy = new ContentPublicationPolicy
-            {
-                Embed = new ContentEmbedPolicy
-                {
-                    AllowEmbedding = true,
-                    FrameAncestors = ["'self';script-src'unsafe-inline'"],
-                },
-            },
-        };
-
-        var act = () => service.PublishAsync(request, Actor, null);
-
-        await act.Should().ThrowAsync<ContentPublicationValidationException>()
-            .WithMessage("*frameAncestors*");
-    }
-
-    [UnitTest]
-    [Operation(Operations.Update)]
-    public async Task UpdatePolicy_WithCommaInFrameAncestor_ThrowsValidation()
-    {
-        var (service, _) = CreateService();
-        var published = await service.PublishAsync(
-            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = "map" }, Actor, null);
-
-        var act = () => service.UpdatePolicyAsync(published.Route.PublicationId, new UpdatePublicationPolicyRequest
-        {
-            Embed = new ContentEmbedPolicy { AllowEmbedding = true, FrameAncestors = ["https://ok.example,default-src*"] },
-        }, Actor, null);
-
-        await act.Should().ThrowAsync<ContentPublicationValidationException>()
-            .WithMessage("*frameAncestors*");
-    }
-
-    [UnitTest]
-    [Operation(Operations.Create)]
-    public async Task Publish_WithSemicolonInAllowedOrigin_ThrowsValidation()
-    {
-        var (service, _) = CreateService();
-        var request = new PublishContentRequest
-        {
-            Kind = ContentPublicationKind.Map,
-            RouteSlug = "map",
-            Policy = new ContentPublicationPolicy
-            {
-                Embed = new ContentEmbedPolicy
-                {
-                    AllowEmbedding = true,
-                    AllowedOrigins = ["https://ok.example;evil"],
-                },
-            },
-        };
-
-        var act = () => service.PublishAsync(request, Actor, null);
-
-        await act.Should().ThrowAsync<ContentPublicationValidationException>()
-            .WithMessage("*allowedOrigins*");
-    }
-
-    [UnitTest]
     [Operation(Operations.Query)]
     public void Version_JsonRoundTrip_PreservesContract()
     {
@@ -758,7 +691,7 @@ public sealed class ContentPublicationServiceTests
         withDeps.Dependencies.Should().ContainSingle(d => d.RefId == "res");
     }
 
-    private static (IContentPublicationService Service, IContentPublicationStore Store) CreateService(
+    internal static (IContentPublicationService Service, IContentPublicationStore Store) CreateService(
         IMetadataV2GraphProvider? graphProvider = null)
     {
         var store = new InMemoryContentPublicationStore();

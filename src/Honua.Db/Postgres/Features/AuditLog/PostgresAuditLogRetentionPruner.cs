@@ -142,8 +142,9 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
     private async Task<long?> ReadDeleteThroughAsync(NpgsqlConnection connection, DateTimeOffset cutoff, CancellationToken ct)
     {
         var sql = $"""
-            SELECT MIN(audit_id) FILTER (WHERE timestamp >= @cutoff), MAX(audit_id)
-            FROM {_table}
+            SELECT
+                (SELECT MIN(audit_id) FROM {_table} WHERE timestamp >= @cutoff),
+                (SELECT MAX(audit_id) FROM {_table})
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("cutoff", NpgsqlDbType.TimestampTz, cutoff);
