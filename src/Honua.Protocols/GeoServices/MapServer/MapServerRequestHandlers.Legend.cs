@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -204,6 +205,13 @@ internal static partial class MapServerEndpoints
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            // A layer refused to the caller is left out of the legend, as it is left out of the layer listings.
+            if (await WithheldFieldNamesUnlessRefusedAsync(context, layer.Resource, cancellationToken)
+                    .ConfigureAwait(false) is not { } withheldFields)
+            {
+                continue;
+            }
+
             MapLibreStyleLayer[] styleLayers;
             if (layer.DrawingInfoJson is { } dynamicDrawingInfoJson)
             {
@@ -231,8 +239,6 @@ internal static partial class MapServerEndpoints
                 styleLayers = stylePlan.StyleLayers;
             }
 
-            var withheldFields = await GeoServicesWithheldFields.WithheldFieldNamesAsync(context, layer.Resource, cancellationToken)
-                .ConfigureAwait(false);
             var layerBudget = Math.Min(MaxLegendEntriesPerLayer, remainingEntries);
             var (entries, classifiedError) = BuildLayerLegendEntries(layer, styleLayers, new LegendRenderOptions
             {
@@ -267,6 +273,23 @@ internal static partial class MapServerEndpoints
 
         var response = new LegendResponse { Layers = [.. legendLayers] };
         return Results.Json(response, MapServerJsonContext.Default.LegendResponse, contentType: "application/json");
+    }
+
+    // Null when the caller's field-mask policy refuses the layer.
+    private static async Task<IReadOnlySet<string>?> WithheldFieldNamesUnlessRefusedAsync(
+        HttpContext context,
+        MetadataV2Object resource,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await GeoServicesWithheldFields.WithheldFieldNamesAsync(context, resource, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return null;
+        }
     }
 
     private static LegendLayerDescriptor[] ResolveLegendLayers(
