@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Middleware;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -43,7 +44,9 @@ internal static class WebAppFixtureMetadataV2Mixin
         services.RemoveAll<IMetadataV2GraphProvider>();
         services.RemoveAll<IMetadataV2GraphStore>();
         services.AddSingleton(_ =>
-            new Honua.TestKit.Infrastructure.TestMetadataV2GraphProvider(BuildDefaultTestGraph()));
+            new Honua.TestKit.Infrastructure.TestMetadataV2GraphProvider(
+                BuildDefaultTestGraph(),
+                ambientSchemaAccessor: static () => SchemaContext.AmbientCurrentSchema));
         services.AddSingleton<IMetadataV2GraphProvider>(sp =>
             sp.GetRequiredService<Honua.TestKit.Infrastructure.TestMetadataV2GraphProvider>());
         services.AddSingleton<IMetadataV2GraphStore>(sp =>

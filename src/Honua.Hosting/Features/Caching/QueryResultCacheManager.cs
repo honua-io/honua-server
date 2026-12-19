@@ -483,15 +483,21 @@ internal sealed partial class QueryResultCacheManager : IDisposable
 
     private static bool IsPatternMatch(string value, string pattern)
     {
-        // Simple wildcard matching - in production use a proper pattern matcher
+        if (pattern.Length >= 2 && pattern.StartsWith('*') && pattern.EndsWith('*'))
+        {
+            return value.Contains(pattern[1..^1], StringComparison.OrdinalIgnoreCase);
+        }
+
         if (pattern.EndsWith('*'))
         {
-            return value.StartsWith(pattern[..^1]);
+            return value.StartsWith(pattern[..^1], StringComparison.Ordinal);
         }
+
         if (pattern.StartsWith('*'))
         {
-            return value.EndsWith(pattern[1..]);
+            return value.EndsWith(pattern[1..], StringComparison.Ordinal);
         }
+
         return value.Equals(pattern, StringComparison.OrdinalIgnoreCase);
     }
 

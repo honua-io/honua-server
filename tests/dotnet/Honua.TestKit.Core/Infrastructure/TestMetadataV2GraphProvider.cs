@@ -6,7 +6,6 @@ using System.Text.Json;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
-using Honua.Infrastructure.Middleware;
 
 namespace Honua.TestKit.Infrastructure;
 
@@ -16,14 +15,19 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
 
     private readonly ConcurrentDictionary<string, MetadataV2GraphSnapshot> _bySchema = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, MetadataV2GraphSnapshot> _history = new(StringComparer.Ordinal);
+    private readonly Func<string?>? _ambientSchemaAccessor;
     private MetadataV2GraphSnapshot _baseline;
     private MetadataV2Graph? _activateAfterNextRead;
 
     public bool ValidatesSaves { get; set; }
 
-    public TestMetadataV2GraphProvider(MetadataV2Graph graph, string? etag = null)
+    public TestMetadataV2GraphProvider(
+        MetadataV2Graph graph,
+        string? etag = null,
+        Func<string?>? ambientSchemaAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        _ambientSchemaAccessor = ambientSchemaAccessor;
         _baseline = new MetadataV2GraphSnapshot(
             graph,
             etag ?? $"\"test-{graph.Revision}\"",
@@ -180,9 +184,9 @@ public sealed class TestMetadataV2GraphProvider : IMetadataV2GraphStore
         return _baseline;
     }
 
-    private static string ResolveSchemaKey(string? schema)
+    private string ResolveSchemaKey(string? schema)
     {
-        var resolved = schema ?? SchemaContext.AmbientCurrentSchema;
+        var resolved = schema ?? _ambientSchemaAccessor?.Invoke();
         return string.IsNullOrWhiteSpace(resolved) ? BaselineSchemaKey : resolved;
     }
 }

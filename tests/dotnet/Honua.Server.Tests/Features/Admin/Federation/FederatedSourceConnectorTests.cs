@@ -133,6 +133,32 @@ public sealed class FederatedSourceConnectorTests
     }
 
     [UnitTest]
+    public async Task FetchAsync_OutOfRangeFloatingPointIdentifier_FallsBackToOrdinal()
+    {
+        const string payload = """
+            {
+              "type": "FeatureCollection",
+              "features": [
+                { "type": "Feature", "geometry": null, "properties": { "objectid": 1e20 } },
+                { "type": "Feature", "geometry": null, "properties": { "objectid": 9223372036854775808.0 } },
+                { "type": "Feature", "geometry": null, "properties": { "objectid": -9223372036854777856.0 } },
+                { "type": "Feature", "geometry": null, "properties": { "objectid": 42.0 } }
+              ]
+            }
+            """;
+        using var handler = new CapturingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload),
+        });
+        var connector = new OgcFeaturesFederatedSourceConnector(
+            new StubHttpClientFactory(handler), NullLogger<OgcFeaturesFederatedSourceConnector>.Instance);
+
+        var features = await Fetch(connector, OgcSource(), new FeatureQuery());
+
+        features.Select(static f => f.Id).Should().Equal(0L, 1L, 2L, 42L);
+    }
+
+    [UnitTest]
     public async Task FetchAsync_RemoteErrorStatus_Throws()
     {
         var handler = new CapturingHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
