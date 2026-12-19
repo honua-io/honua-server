@@ -13,6 +13,7 @@ using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -137,8 +138,10 @@ internal sealed class RenderMapTool : IMcpTool
                     + "Render the raster coverage layers and the vector layers in separate honua_render_map calls.");
             }
 
-            var appliedStyle = await ResolveAppliedStyleAsync(styleCatalog, resolved.StorageLayerId, cancellationToken)
-                .ConfigureAwait(false);
+            var appliedStyle = await ResolveVisibleAppliedStyleAsync(
+                httpContext,
+                new AppliedStyleRequest(styleCatalog, resolved.StorageLayerId, resolved.Resource),
+                cancellationToken).ConfigureAwait(false);
             if (appliedStyle is not null)
             {
                 // Forwarded even when the document has no style layers: the renderer then
@@ -331,19 +334,43 @@ internal sealed class RenderMapTool : IMcpTool
         return [minX, minY, maxX, maxY];
     }
 
-    private static async Task<StyleCatalogRecord?> ResolveAppliedStyleAsync(
-        IStyleCatalog? styleCatalog,
-        int storageLayerId,
+    private sealed record AppliedStyleRequest(
+        IStyleCatalog? StyleCatalog,
+        int StorageLayerId,
+        MetadataV2Object Resource);
+
+    private static async Task<StyleCatalogRecord?> ResolveVisibleAppliedStyleAsync(
+        HttpContext httpContext,
+        AppliedStyleRequest request,
         CancellationToken cancellationToken)
     {
-        if (styleCatalog is null)
+        if (request.StyleCatalog is null)
         {
             return null;
         }
 
-        var styles = await styleCatalog.GetStylesForLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
+        var styles = await request.StyleCatalog
+            .GetStylesForLayerAsync(request.StorageLayerId, cancellationToken)
+            .ConfigureAwait(false);
+        if (styles.Count == 0)
+        {
+            return null;
+        }
+
         // Ordinal 0 (first) is the primary/default style by convention.
-        return styles.Count > 0 ? styles[0] : null;
+        var applied = styles[0];
+        var withheld = await StyleDocumentWithheldFields
+            .ResolveAsync(httpContext, request.Resource, cancellationToken)
+            .ConfigureAwait(false);
+        if (withheld.Count == 0)
+        {
+            return applied;
+        }
+
+        var filteredJson = StyleDocumentWithheldFields.WithoutWithheldMapLibre(
+            applied.MapLibreStyleJson ?? string.Empty, withheld)
+            ?? StyleDocumentWithheldFields.EmptyMapLibreStyle;
+        return applied with { MapLibreStyleJson = filteredJson };
     }
 
     private static (string StyleRendering, IReadOnlyList<string>? Unsupported) ClassifyStyleRendering(

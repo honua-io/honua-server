@@ -4,9 +4,7 @@
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.Deployment.Domain;
-using Honua.Core.Features.Operations.Domain;
 using Honua.Geoprocessing;
-using Honua.Infrastructure.Authentication;
 using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
@@ -62,17 +60,9 @@ internal sealed class DeploymentResource : IMcpResource
     {
         McpTelemetry.EnrichActivity("GetDeployment");
         var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        var adminAuthorized = await OperationAdminAuthorization
-            .IsAuthorizedAsync(httpContext, principal, OperationSideEffectClass.ReadOnly, cancellationToken)
+        await DeploymentReadAuthorization
+            .EnsureAuthorizedAsync(httpContext, principal, cancellationToken)
             .ConfigureAwait(false);
-        if (!adminAuthorized)
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller is not authorized to read deployment records.",
-                resourceType: OperatorResourceType.Deployment,
-                operation: OperatorOperation.Read);
-        }
 
         await _jobService.EnsureCallerAuthorizedAsync(
                 principal, OperatorResourceType.Deployment, OperatorOperation.Read, cancellationToken)
