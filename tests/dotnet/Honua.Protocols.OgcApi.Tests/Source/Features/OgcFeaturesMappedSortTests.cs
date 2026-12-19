@@ -1,0 +1,147 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Net;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+using Honua.TestKit.Infrastructure;
+using Honua.TestKit.Providers;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
+
+[Collection("Database")]
+[Protocol(TestProtocols.OgcApiFeatures)]
+[Operation(Operations.Query)]
+public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
+{
+    private const string Page = "/ogc/features/collections/1/items?f=json&limit=1&sortby=";
+    private const string Table = "sort_parcels";
+    private readonly WebAppFixture _fixture = new();
+    private readonly FieldMasks _masks = new();
+
+    public async Task InitializeAsync()
+    {
+        _fixture.ReplaceService<IFieldMaskSource>(_masks);
+        await _fixture.InitializeAsync();
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        // The extra columns sort oppositely to the primary key. Only some publications expose them.
+        command.CommandText = $"""
+            CREATE TABLE {Table} (
+                objectid bigint PRIMARY KEY, geom geometry(Point, 4326) NOT NULL,
+                name text, area double precision, type text, id bigint, created_at timestamptz
+            );
+            INSERT INTO {Table} VALUES
+                (1, ST_SetSRID(ST_MakePoint(-122.39, 37.78), 4326), 'first', 1, 'office', 20, '2025-02-01'),
+                (2, ST_SetSRID(ST_MakePoint(-122.38, 37.79), 4326), 'second', 2, 'office', 10, '2025-01-01');
+            """;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_MappedIdAliases_OrderByPublishedKeyPreservingDirectionAndPrecedence()
+    {
+        BindSource();
+        using var client = _fixture.CreateClient();
+        (await FirstNameAsync(client, "id")).Should().Be("first");
+        (await FirstNameAsync(client, "type,-ID")).Should().Be("second");
+        (await FirstNameAsync(client, "area,-id")).Should().Be("first");
+        (await FirstNameAsync(client, "-object_id")).Should().Be("second");
+        (await FirstNameAsync(client, "objectid")).Should().Be("first");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_MappedPublishedFields_TakePrecedenceOverCoreAliases()
+    {
+        BindSource(new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.BigInteger },
+            new MetadataV2Field { Name = "created_at", Type = MetadataV2FieldType.DateTime });
+        using var client = _fixture.CreateClient();
+        (await FirstNameAsync(client, "ID")).Should().Be("second");
+        (await FirstNameAsync(client, "created_at")).Should().Be("second");
+        (await FirstNameAsync(client, "objectid")).Should().Be("first");
+    }
+
+    [IntegrationTheory]
+    [InlineData("created_at")]
+    [InlineData("name,-UPDATED_AT")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_UnpublishedTimestamps_AllowedOnlyOnManagedStorage(string sort)
+    {
+        using var client = _fixture.CreateClient();
+        using var managed = await client.GetAsync("/ogc/features/collections/0/items?f=json&limit=1&sortby=" + sort);
+        managed.StatusCode.Should().Be(HttpStatusCode.OK);
+        BindSource();
+        using var mapped = await client.GetAsync(Page + sort);
+        mapped.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_HiddenIdField_DoesNotFallBackToVisibleKey()
+    {
+        BindSource(new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.BigInteger, Hidden = true });
+        using var client = _fixture.CreateClient();
+        using var response = await client.GetAsync(Page + "-ID");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await FirstNameAsync(client, "objectid")).Should().Be("first");
+    }
+
+    [IntegrationTheory]
+    [InlineData("-id")]
+    [InlineData("object_id")]
+    [InlineData("objectid")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_MaskedPrimaryKey_RejectsSortThroughEveryAlias(string sort)
+    {
+        _masks.Names = ["objectid"];
+        BindSource();
+        using var client = _fixture.CreateClient();
+        using var response = await client.GetAsync(Page + sort);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    private void BindSource(params MetadataV2Field[] extraFields)
+    {
+        var schema = _fixture.CurrentSchema!;
+        var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
+        var resource = graph.Resources.Single();
+        var binding = graph.StorageBindings.Single();
+        var options = new Dictionary<string, JsonElement>(binding.Options)
+        {
+            ["schemaName"] = JsonSerializer.SerializeToElement(schema),
+            ["tableName"] = JsonSerializer.SerializeToElement(Table),
+            ["sourceBacked"] = JsonSerializer.SerializeToElement(true)
+        };
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>().SetGraph(graph with
+        {
+            Resources = [resource with { SchemaFields = [.. resource.SchemaFields, .. extraFields] }],
+            StorageBindings = [binding with { Options = options }]
+        }, schema: schema);
+    }
+
+    private static async Task<string?> FirstNameAsync(HttpClient client, string sort)
+    {
+        using var json = JsonDocument.Parse(await client.GetStringAsync(Page + sort));
+        return json.RootElement.GetProperty("features")[0].GetProperty("properties").GetProperty("name").GetString();
+    }
+
+    private sealed class FieldMasks : IFieldMaskSource
+    {
+        public ImmutableArray<string> Names { get; set; } = [];
+
+        public Task<ImmutableArray<string>> ResolveAsync(
+            MetadataV2Object resource, CancellationToken cancellationToken = default) => Task.FromResult(Names);
+    }
+}
