@@ -113,15 +113,18 @@ internal sealed class WorkflowPackagePublishClient
         CancellationToken cancellationToken)
     {
         using var content = JsonContent.Create(request, options: GpPublishJson.Options);
-        return await PostAndReadDataAsync<WorkflowPackage>(BasePath, content, "save package", cancellationToken)
+        return await PostAndReadDataAsync<WorkflowPackage>(
+                new PostDataRequest(BasePath, content, "save package"),
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
     private Task<WorkflowPackageVersion> CreateVersionAsync(string packageId, CancellationToken cancellationToken)
         => PostAndReadDataAsync<WorkflowPackageVersion>(
-            $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions",
-            content: null,
-            "create version",
+            new PostDataRequest(
+                $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions",
+                Content: null,
+                "create version"),
             cancellationToken);
 
     private Task<WorkflowPackageValidationResult> ValidateVersionAsync(
@@ -129,9 +132,10 @@ internal sealed class WorkflowPackagePublishClient
         int version,
         CancellationToken cancellationToken)
         => PostAndReadDataAsync<WorkflowPackageValidationResult>(
-            $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/validate",
-            content: null,
-            "validate version",
+            new PostDataRequest(
+                $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/validate",
+                Content: null,
+                "validate version"),
             cancellationToken);
 
     private Task<WorkflowDryRunResult> DryRunVersionAsync(
@@ -139,9 +143,10 @@ internal sealed class WorkflowPackagePublishClient
         int version,
         CancellationToken cancellationToken)
         => PostAndReadDataAsync<WorkflowDryRunResult>(
-            $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/dry-run",
-            content: null,
-            "dry-run version",
+            new PostDataRequest(
+                $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/dry-run",
+                Content: null,
+                "dry-run version"),
             cancellationToken);
 
     private async Task<WorkflowPublication> PublishVersionAsync(
@@ -152,14 +157,16 @@ internal sealed class WorkflowPackagePublishClient
     {
         var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/publish";
         using var content = JsonContent.Create(request, options: GpPublishJson.Options);
-        return await PostAndReadDataAsync<WorkflowPublication>(path, content, "publish version", cancellationToken)
+        return await PostAndReadDataAsync<WorkflowPublication>(
+                new PostDataRequest(path, content, "publish version"),
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
+    private sealed record PostDataRequest(string Path, HttpContent? Content, string Operation);
+
     private async Task<T> PostAndReadDataAsync<T>(
-        string path,
-        HttpContent? content,
-        string operation,
+        PostDataRequest request,
         CancellationToken cancellationToken)
     {
         // ResponseHeadersRead ends HttpClient.Timeout when headers arrive, so keep a
@@ -168,14 +175,14 @@ internal sealed class WorkflowPackagePublishClient
         var effectiveToken = timeoutCts?.Token ?? cancellationToken;
         try
         {
-            using var response = await PostBoundedAsync(path, content, effectiveToken).ConfigureAwait(false);
-            return await ReadDataAsync<T>(response, operation, effectiveToken).ConfigureAwait(false);
+            using var response = await PostBoundedAsync(request.Path, request.Content, effectiveToken).ConfigureAwait(false);
+            return await ReadDataAsync<T>(response, request.Operation, effectiveToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException ex)
             when (timeoutCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
         {
             throw new TaskCanceledException(
-                $"The request timed out while attempting to {operation}.",
+                $"The request timed out while attempting to {request.Operation}.",
                 new TimeoutException(ex.Message, ex),
                 ex.CancellationToken);
         }
