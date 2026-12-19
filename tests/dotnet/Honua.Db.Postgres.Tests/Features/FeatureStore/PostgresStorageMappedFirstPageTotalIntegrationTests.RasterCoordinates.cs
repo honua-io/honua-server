@@ -98,6 +98,51 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertSessionRestoredAsync();
     }
 
+    [IntegrationTheory]
+    [InlineData("auto", 8, 0)]
+    [InlineData("force_generic_plan", 0, 8)]
+    public async Task RasterPoints_FilteredNativeBounds_ReplansOnlyInAutoModeAndPreservesPolicy(
+        string mode, int custom, int generic)
+    {
+        if (mode != "auto")
+        {
+            await using var setup = await _source.OpenConnectionAsync();
+            await using var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup);
+            await force.ExecuteNonQueryAsync();
+        }
+
+        var reader = CreateReader("points", Reads.OnePass);
+        for (var i = 0; i < 8; i++)
+        {
+            var query = Viewport(i % 2 == 0 ? 49 : 2, 4) with
+            {
+                ExcludeAttributes = true,
+                Limit = null,
+                SqlFilter = new SqlFragment("\"name\" = @p0", [i % 3 == 0 ? "point 1" : "point 50"]),
+                EnforcedSqlFilter = new SqlFragment("\"id\" > @p0", [1L])
+            };
+            var points = new List<(double X, double Y)>();
+            var batch = new RasterPointBatch(8, _ => throw new InvalidOperationException(), (x, y) => points.Add((x, y)));
+            await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+            {
+                count.Should().Be(1);
+            }
+
+            points.Should().Equal(i % 2 == 0 && i % 3 != 0 ? [(49d, 0d)] : Array.Empty<(double, double)>());
+        }
+
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT current_setting('plan_cache_mode'), coalesce(sum(custom_plans), 0)::int, coalesce(sum(generic_plans), 0)::int
+            FROM pg_prepared_statements WHERE statement LIKE 'SELECT ALL /* honua:filtered-point-map */%'
+            """, connection);
+        await using var plans = await command.ExecuteReaderAsync();
+        (await plans.ReadAsync()).Should().BeTrue();
+        plans.GetString(0).Should().Be(mode);
+        plans.GetInt32(1).Should().Be(custom);
+        plans.GetInt32(2).Should().Be(generic);
+    }
+
     [IntegrationTest]
     public async Task RasterPoints_AlternatingMercatorZooms_UsesTileBoundsAndRestoresPlannerSettings()
     {

@@ -122,6 +122,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CustomOrderedViewportPlan.Settings + ", pg_catalog.set_config('jit', 'off', true)",
         "SELECT ALL /* honua:projected-grid-points */");
 
+    private static readonly ScopedPlannerStatement FilteredPointMapPlan = new(
+        CustomOrderedViewportPlan.Settings, "SELECT ALL /* honua:filtered-point-map */");
+
     private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
     {
         // Streaming callers can request one extra row to detect the next page.
@@ -145,6 +148,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
         {
             return ResolveSerialSpatialPlan(query, options, sql);
+        }
+
+        // A generic bbox estimate can hide useful intersections of a GiST and an attribute index.
+        if (options.Projection == FeatureSelectProjection.RasterPoints && query.StatementBudget is null &&
+            query.SqlFilter is { Parameters.Count: > 0 } && (query.OutputSrid ?? _advertisedSrid) == _storageSrid &&
+            CanUseScopedPointViewportPlan(query) && CanStreamRasterPoints(query) && CanReadNativeRasterPoints(query))
+        {
+            return FilteredPointMapPlan;
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
