@@ -175,14 +175,14 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         return serviceLayerIndex;
     }
 
-    private async Task<string> FindObjectIdFieldAsync(string serviceName, int serviceLayerIndex)
+    internal async Task<string> FindObjectIdFieldAsync(string serviceName, int serviceLayerIndex)
     {
         using var layerInfo = JsonDocument.Parse(await Client.GetStringAsync(
             $"/rest/services/{serviceName}/FeatureServer/{serviceLayerIndex}?f=json"));
         return layerInfo.RootElement.GetProperty("objectIdField").GetString()!;
     }
 
-    private async Task<string> FindWfsTypeNameAsync(int storageLayerId)
+    internal async Task<string> FindWfsTypeNameAsync(int storageLayerId)
     {
         using var collection = JsonDocument.Parse(await Client.GetStringAsync($"/ogc/features/collections/{storageLayerId}?f=json"));
         var title = collection.RootElement.GetProperty("title").GetString();

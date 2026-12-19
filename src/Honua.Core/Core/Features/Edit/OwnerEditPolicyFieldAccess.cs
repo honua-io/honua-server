@@ -438,11 +438,7 @@ public static class OwnerEditPolicyFieldAccess
         if (editEvent == AttributeRuleEditEvent.Update &&
             !principal.IsAdmin &&
             attributes is not null &&
-            RejectsOwnerReassignment(
-                ownerFieldPresent: TryGetOwner(attributes, policy.OwnerField, out var submitted),
-                replacesAllAttributes: false,
-                submittedOwner: submitted,
-                storedOwner: snapshot?.Owner))
+            HasOwnerReassignment(attributes, policy.OwnerField, snapshot?.Owner))
         {
             return OwnerReassignmentDeniedReason;
         }
@@ -583,17 +579,11 @@ public static class OwnerEditPolicyFieldAccess
     private static Feature SetOwner(Feature feature, string ownerField, object? owner, bool replaceExisting)
     {
         var builder = feature.Attributes.ToBuilder();
-        string? existingKey = null;
-        foreach (var key in builder.Keys)
-        {
-            if (key.Equals(ownerField, StringComparison.OrdinalIgnoreCase))
-            {
-                existingKey = key;
-                break;
-            }
-        }
+        var matchingKeys = builder.Keys
+            .Where(key => key.Equals(ownerField, StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        if (existingKey is null)
+        if (matchingKeys.Count == 0)
         {
             builder.Add(ownerField, owner);
             return feature with { Attributes = builder.ToImmutable() };
@@ -604,8 +594,34 @@ public static class OwnerEditPolicyFieldAccess
             return feature;
         }
 
-        builder[existingKey] = owner;
+        foreach (var key in matchingKeys)
+        {
+            builder.Remove(key);
+        }
+
+        builder[ownerField] = owner;
         return feature with { Attributes = builder.ToImmutable() };
+    }
+
+    private static bool HasOwnerReassignment(
+        ImmutableDictionary<string, object?> attributes,
+        string ownerField,
+        object? storedOwner)
+    {
+        foreach (var pair in attributes)
+        {
+            if (pair.Key.Equals(ownerField, StringComparison.OrdinalIgnoreCase) &&
+                RejectsOwnerReassignment(
+                    ownerFieldPresent: true,
+                    replacesAllAttributes: false,
+                    submittedOwner: pair.Value,
+                    storedOwner: storedOwner))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryGetOwner(
