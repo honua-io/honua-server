@@ -68,9 +68,29 @@ internal sealed class FeatureStoreSchemaScriptProvider(IScriptProvider source) :
         return contents;
     }
 
+    // Migration 018 predates pg_stat_statements 1.8. An extension can lag its server
+    // after an upgrade, so bind to its actual columns and schema inside the existing
+    // conditional EXECUTE while keeping the public slow-query view unchanged.
+    private const string StatementStatisticsSource = """
+        FROM ' || (
+            SELECT pg_catalog.format(
+                '(SELECT query, calls, rows, shared_blks_hit, shared_blks_read, %s FROM %I.pg_stat_statements) AS stats',
+                CASE WHEN a.attname = 'mean_exec_time' THEN
+                    'total_exec_time AS total_time, mean_exec_time AS mean_time, stddev_exec_time AS stddev_time'
+                ELSE 'total_time, mean_time, stddev_time' END,
+                n.nspname)
+            FROM pg_catalog.pg_extension e
+            JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+            JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = 'pg_stat_statements'
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+            WHERE e.extname = 'pg_stat_statements' AND a.attname IN ('mean_time', 'mean_exec_time')
+        ) || '
+        """;
+
     private static string RenderPerformanceIndexes(string contents)
         => contents
             .Replace("ON features ", "ON honua.features ", StringComparison.Ordinal)
+            .Replace("FROM pg_stat_statements", StatementStatisticsSource, StringComparison.Ordinal)
             .Replace("ANALYZE features;", "ANALYZE honua.features;", StringComparison.Ordinal)
             .Replace("COMMENT ON INDEX idx_features_", "COMMENT ON INDEX honua.idx_features_", StringComparison.Ordinal);
 }
