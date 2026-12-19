@@ -125,15 +125,17 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("id")]
-    [InlineData("-object_id")]
+    [InlineData("id", null, HttpStatusCode.OK)]
+    [InlineData("-object_id", null, HttpStatusCode.OK)]
+    [InlineData("id", "objectid", HttpStatusCode.BadRequest)]
+    [InlineData("-object_id", "objectid", HttpStatusCode.BadRequest)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_ManagedKeyAliases_RespectPhysicalKeyMask(string sort)
+    public async Task GetItems_ManagedKeyAliases_RespectPhysicalKeyMask(string sort, string? mask, HttpStatusCode expected)
     {
-        _masks.Names = ["objectid"];
+        _masks.Names = mask is null ? [] : [mask];
         using var client = _fixture.CreateClient();
         using var response = await client.GetAsync("/ogc/features/collections/0/items?f=json&limit=1&sortby=" + sort);
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(expected);
     }
 
     [IntegrationTheory]
@@ -153,7 +155,8 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         using var published = await client.GetAsync(Page + "id");
         using var physical = await client.GetAsync(Page + "object_id");
         published.StatusCode.Should().Be(mask == "public_key" ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
-        physical.StatusCode.Should().Be(mask == "objectid" ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
+        // Even an allowed sort cannot return features with a masked public ID.
+        physical.StatusCode.Should().Be(mask is null ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
         if (mask is null)
         {
             (await FirstNameAsync(client, "id")).Should().Be("second");
