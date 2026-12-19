@@ -1335,7 +1335,7 @@ internal static class ProcessEndpoints
         mediaType = null;
         error = null;
         var separator = uri.IndexOf(',');
-        if (!uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || separator <= 5)
+        if (!uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || separator < 5)
         {
             error = "the value is not a valid data URI.";
             return false;
@@ -1351,7 +1351,7 @@ internal static class ProcessEndpoints
         }
 
         var encodedPayload = Uri.UnescapeDataString(uri[(separator + 1)..]);
-        if (base64 && encodedPayload.Length > ((maxArtifactBytes + 2L) / 3L) * 4L)
+        if (base64 && ExceedsBase64Limit(encodedPayload.Length, maxArtifactBytes))
         {
             error = "the referenced value exceeds the configured input limit.";
             return false;
@@ -1377,6 +1377,22 @@ internal static class ProcessEndpoints
         }
 
         return true;
+    }
+
+    private static bool ExceedsBase64Limit(int encodedLength, long maxArtifactBytes)
+    {
+        if (maxArtifactBytes < 0)
+        {
+            return true;
+        }
+
+        const long maxExactBudget = (long.MaxValue / 4L) * 3L;
+        if (maxArtifactBytes >= maxExactBudget)
+        {
+            return false;
+        }
+
+        return encodedLength > ((maxArtifactBytes + 2L) / 3L) * 4L;
     }
 
     private static async Task<byte[]?> ReadBoundedAsync(
