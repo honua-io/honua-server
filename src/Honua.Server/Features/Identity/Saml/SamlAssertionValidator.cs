@@ -66,6 +66,61 @@ internal sealed class SamlAssertionValidator(
 
     public SamlValidationResult Validate(string responseXml, Func<string?, string?>? verifyCorrelation = null)
     {
+        if (ValidateConfiguration(responseXml) is { } configFailure)
+        {
+            return configFailure;
+        }
+
+        var (envelope, envelopeFailure) = ParseResponseEnvelope(responseXml);
+        if (envelopeFailure is not null)
+        {
+            return envelopeFailure;
+        }
+
+        if (VerifyAssertionSignature(envelope.Assertion) is { } signatureFailure)
+        {
+            return signatureFailure;
+        }
+
+        var assertionId = envelope.Assertion.Attribute("ID")?.Value?.Trim();
+        if (string.IsNullOrEmpty(assertionId))
+        {
+            return SamlValidationResult.Failure("SAML assertion has no ID attribute.");
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var skew = TimeSpan.FromSeconds(Math.Max(0, _options.AllowedClockSkewSeconds));
+        var (notOnOrAfter, conditionsFailure) = ValidateIssuerAndConditions(envelope.Assertion, now, skew);
+        if (conditionsFailure is not null)
+        {
+            return conditionsFailure;
+        }
+
+        var (nameId, subjectExpiry, subjectFailure) = ValidateSubjectAndConfirmation(
+            envelope.Assertion, envelope.InResponseTo, new InstantWindow(now, skew));
+        if (subjectFailure is not null)
+        {
+            return subjectFailure;
+        }
+
+        // Check request correlation before recording replay IDs so an uncorrelated submission
+        // cannot burn a legitimate assertion ID.
+        if (verifyCorrelation?.Invoke(string.IsNullOrEmpty(envelope.InResponseTo) ? null : envelope.InResponseTo) is { } correlationRejection)
+        {
+            return SamlValidationResult.Failure(correlationRejection);
+        }
+
+        var rememberUntil = (notOnOrAfter > subjectExpiry ? notOnOrAfter : subjectExpiry) + skew;
+        if (!_replay.TryRemember(assertionId, rememberUntil) || !_replay.TryRememberResponse(envelope.ResponseId, rememberUntil))
+        {
+            return SamlValidationResult.Failure("SAML assertion replay was detected.");
+        }
+
+        return SamlValidationResult.Success(BuildSubject(envelope.Assertion, nameId), envelope.InResponseTo);
+    }
+
+    private SamlValidationResult? ValidateConfiguration(string responseXml)
+    {
         if (string.IsNullOrWhiteSpace(responseXml))
         {
             return SamlValidationResult.Failure("Empty SAML response.");
@@ -78,11 +133,13 @@ internal sealed class SamlAssertionValidator(
             return SamlValidationResult.Failure("SAML service provider is not fully configured.");
         }
 
-        if (string.IsNullOrWhiteSpace(_options.IdpSigningCertificate))
-        {
-            return SamlValidationResult.Failure("No IdP signing certificate configured.");
-        }
+        return string.IsNullOrWhiteSpace(_options.IdpSigningCertificate)
+            ? SamlValidationResult.Failure("No IdP signing certificate configured.")
+            : null;
+    }
 
+    private (ResponseEnvelope Envelope, SamlValidationResult? Failure) ParseResponseEnvelope(string responseXml)
+    {
         XDocument document;
         try
         {
@@ -90,48 +147,44 @@ internal sealed class SamlAssertionValidator(
         }
         catch (XmlException)
         {
-            return SamlValidationResult.Failure("Malformed SAML XML.");
+            return (default, SamlValidationResult.Failure("Malformed SAML XML."));
         }
 
-        var root = document.Root;
+        return ValidateResponseRoot(document.Root);
+    }
+
+    private (ResponseEnvelope Envelope, SamlValidationResult? Failure) ValidateResponseRoot(XElement? root)
+    {
         if (root is null || root.Name.LocalName != "Response")
         {
-            return SamlValidationResult.Failure("SAML Response is required.");
+            return (default, SamlValidationResult.Failure("SAML Response is required."));
         }
 
-        var destination = root.Attribute("Destination")?.Value?.Trim();
-        if (!string.Equals(destination, _options.AssertionConsumerServiceUrl, StringComparison.Ordinal))
+        if (!string.Equals(root.Attribute("Destination")?.Value?.Trim(), _options.AssertionConsumerServiceUrl, StringComparison.Ordinal))
         {
-            return SamlValidationResult.Failure("SAML Response Destination does not match the assertion consumer service.");
+            return (default, SamlValidationResult.Failure("SAML Response Destination does not match the assertion consumer service."));
         }
 
         var responseId = root.Attribute("ID")?.Value?.Trim();
         if (string.IsNullOrEmpty(responseId))
         {
-            return SamlValidationResult.Failure("SAML Response has no ID attribute.");
+            return (default, SamlValidationResult.Failure("SAML Response has no ID attribute."));
         }
 
-        var responseInResponseTo = root.Attribute("InResponseTo")?.Value?.Trim();
-
-        // Status must be Success (when a protocol Response envelope is present).
-        var statusCode = root
-            .Element(XName.Get("Status", SamlProtocolNs))?
-            .Element(XName.Get("StatusCode", SamlProtocolNs))?
-            .Attribute("Value")?.Value;
+        var statusCode = root.Element(XName.Get("Status", SamlProtocolNs))?.Element(XName.Get("StatusCode", SamlProtocolNs))?.Attribute("Value")?.Value;
         if (statusCode is not null && !statusCode.EndsWith(":status:Success", StringComparison.Ordinal))
         {
-            return SamlValidationResult.Failure("SAML Response status is not Success.");
+            return (default, SamlValidationResult.Failure("SAML Response status is not Success."));
         }
 
-        var assertion = root.Name.LocalName == "Assertion"
-            ? root
-            : root.Element(XName.Get("Assertion", SamlAssertionNs));
-        if (assertion is null)
-        {
-            return SamlValidationResult.Failure("No SAML Assertion element present.");
-        }
+        var assertion = root.Element(XName.Get("Assertion", SamlAssertionNs));
+        return assertion is null
+            ? (default, SamlValidationResult.Failure("No SAML Assertion element present."))
+            : (new ResponseEnvelope(responseId, root.Attribute("InResponseTo")?.Value?.Trim(), assertion), null);
+    }
 
-        // ---- Signature: presence + cryptographic verification (forged/unsigned => reject).
+    private SamlValidationResult? VerifyAssertionSignature(XElement assertion)
+    {
         X509Certificate2 certificate;
         try
         {
@@ -145,49 +198,40 @@ internal sealed class SamlAssertionValidator(
         using (certificate)
         {
             var signatureResult = SamlSignatureVerifier.Verify(assertion, certificate);
-            if (!signatureResult.Verified)
-            {
-                return SamlValidationResult.Failure(signatureResult.Reason ?? "SAML signature verification failed.");
-            }
+            return signatureResult.Verified
+                ? null
+                : SamlValidationResult.Failure(signatureResult.Reason ?? "SAML signature verification failed.");
         }
+    }
 
-        var assertionId = assertion.Attribute("ID")?.Value?.Trim();
-        if (string.IsNullOrEmpty(assertionId))
-        {
-            return SamlValidationResult.Failure("SAML assertion has no ID attribute.");
-        }
-
-        // ---- Issuer.
+    private (DateTimeOffset NotOnOrAfter, SamlValidationResult? Failure) ValidateIssuerAndConditions(
+        XElement assertion, DateTimeOffset now, TimeSpan skew)
+    {
         var issuer = assertion.Element(XName.Get("Issuer", SamlAssertionNs))?.Value?.Trim();
         if (!string.Equals(issuer, _options.IdpEntityId, StringComparison.Ordinal))
         {
-            return SamlValidationResult.Failure("SAML assertion issuer does not match the configured IdP.");
+            return (default, SamlValidationResult.Failure("SAML assertion issuer does not match the configured IdP."));
         }
 
-        var now = DateTimeOffset.UtcNow;
-        var skew = TimeSpan.FromSeconds(Math.Max(0, _options.AllowedClockSkewSeconds));
-
-        // ---- Conditions: NotBefore / NotOnOrAfter + AudienceRestriction are required.
         var conditions = assertion.Element(XName.Get("Conditions", SamlAssertionNs));
         if (conditions is null)
         {
-            return SamlValidationResult.Failure("SAML assertion has no Conditions.");
+            return (default, SamlValidationResult.Failure("SAML assertion has no Conditions."));
         }
 
-        if (TryParseInstant(conditions.Attribute("NotBefore")?.Value, out var notBefore) &&
-            now + skew < notBefore)
+        if (TryParseInstant(conditions.Attribute("NotBefore")?.Value, out var notBefore) && now + skew < notBefore)
         {
-            return SamlValidationResult.Failure("SAML assertion is not yet valid (NotBefore).");
+            return (default, SamlValidationResult.Failure("SAML assertion is not yet valid (NotBefore)."));
         }
 
         if (!TryParseInstant(conditions.Attribute("NotOnOrAfter")?.Value, out var notOnOrAfter))
         {
-            return SamlValidationResult.Failure("SAML assertion Conditions have no NotOnOrAfter.");
+            return (default, SamlValidationResult.Failure("SAML assertion Conditions have no NotOnOrAfter."));
         }
 
         if (now - skew >= notOnOrAfter)
         {
-            return SamlValidationResult.Failure("SAML assertion has expired (NotOnOrAfter).");
+            return (default, SamlValidationResult.Failure("SAML assertion has expired (NotOnOrAfter)."));
         }
 
         var audienceRestrictions = conditions.Elements(XName.Get("AudienceRestriction", SamlAssertionNs)).ToArray();
@@ -195,81 +239,70 @@ internal sealed class SamlAssertionValidator(
             audienceRestrictions.Any(restriction => !restriction.Elements(XName.Get("Audience", SamlAssertionNs))
                 .Any(audience => string.Equals(audience.Value.Trim(), _options.EntityId, StringComparison.Ordinal))))
         {
-            return SamlValidationResult.Failure("SAML assertion audience does not match this SP.");
+            return (default, SamlValidationResult.Failure("SAML assertion audience does not match this SP."));
         }
 
-        // ---- Subject.
-        if (assertion.Element(XName.Get("Subject", SamlAssertionNs)) is not { } subjectElement)
+        return (notOnOrAfter, null);
+    }
+
+    private (string NameId, DateTimeOffset SubjectExpiry, SamlValidationResult? Failure) ValidateSubjectAndConfirmation(
+        XElement assertion, string? responseInResponseTo, InstantWindow window)
+    {
+        var subjectElement = assertion.Element(XName.Get("Subject", SamlAssertionNs));
+        var nameId = subjectElement?.Element(XName.Get("NameID", SamlAssertionNs))?.Value?.Trim();
+        if (subjectElement is null || string.IsNullOrEmpty(nameId))
         {
-            return SamlValidationResult.Failure("SAML assertion has no Subject NameID.");
+            return (string.Empty, default, SamlValidationResult.Failure("SAML assertion has no Subject NameID."));
         }
 
-        var nameId = subjectElement.Element(XName.Get("NameID", SamlAssertionNs))?.Value?.Trim();
-        // The subjectElement is null check is redundant in practice (a null subjectElement
-        // always yields a null/empty nameId above too) but makes subjectElement's non-null
-        // state after this guard provable to the compiler, avoiding a redundant `?.` below.
-        if (string.IsNullOrEmpty(nameId))
-        {
-            return SamlValidationResult.Failure("SAML assertion has no Subject NameID.");
-        }
-
-        // ---- SubjectConfirmation Method + Recipient, InResponseTo, and NotOnOrAfter.
-        var confirmation = subjectElement
-            .Elements(XName.Get("SubjectConfirmation", SamlAssertionNs))
+        var confirmation = subjectElement.Elements(XName.Get("SubjectConfirmation", SamlAssertionNs))
             .FirstOrDefault(element => string.Equals(
-                element.Attribute("Method")?.Value?.Trim(),
-                BearerConfirmationMethod,
-                StringComparison.Ordinal));
+                element.Attribute("Method")?.Value?.Trim(), BearerConfirmationMethod, StringComparison.Ordinal));
         if (confirmation is null)
         {
-            return SamlValidationResult.Failure("SAML SubjectConfirmation Method must be bearer.");
+            return (string.Empty, default, SamlValidationResult.Failure("SAML SubjectConfirmation Method must be bearer."));
         }
 
-        var confirmationData = confirmation.Element(XName.Get("SubjectConfirmationData", SamlAssertionNs));
+        var (subjectExpiry, confirmationFailure) = ValidateConfirmationData(
+            confirmation.Element(XName.Get("SubjectConfirmationData", SamlAssertionNs)), responseInResponseTo, window);
+        return confirmationFailure is not null
+            ? (string.Empty, default, confirmationFailure)
+            : (nameId, subjectExpiry, null);
+    }
+
+    private (DateTimeOffset SubjectExpiry, SamlValidationResult? Failure) ValidateConfirmationData(
+        XElement? confirmationData, string? responseInResponseTo, InstantWindow window)
+    {
         if (confirmationData is null)
         {
-            return SamlValidationResult.Failure("SAML assertion has no SubjectConfirmationData.");
+            return (default, SamlValidationResult.Failure("SAML assertion has no SubjectConfirmationData."));
         }
 
         var recipient = confirmationData.Attribute("Recipient")?.Value?.Trim();
         if (!string.Equals(recipient, _options.AssertionConsumerServiceUrl, StringComparison.Ordinal))
         {
-            return SamlValidationResult.Failure("SAML SubjectConfirmation Recipient does not match the assertion consumer service.");
+            return (default, SamlValidationResult.Failure("SAML SubjectConfirmation Recipient does not match the assertion consumer service."));
         }
 
         var confirmationInResponseTo = confirmationData.Attribute("InResponseTo")?.Value?.Trim();
-        if (!string.IsNullOrEmpty(responseInResponseTo) || !string.IsNullOrEmpty(confirmationInResponseTo))
+        if ((!string.IsNullOrEmpty(responseInResponseTo) || !string.IsNullOrEmpty(confirmationInResponseTo)) &&
+            !string.Equals(responseInResponseTo, confirmationInResponseTo, StringComparison.Ordinal))
         {
-            if (!string.Equals(responseInResponseTo, confirmationInResponseTo, StringComparison.Ordinal))
-            {
-                return SamlValidationResult.Failure("SAML InResponseTo does not match the subject confirmation.");
-            }
+            return (default, SamlValidationResult.Failure("SAML InResponseTo does not match the subject confirmation."));
         }
 
         if (!TryParseInstant(confirmationData.Attribute("NotOnOrAfter")?.Value, out var subjectExpiry))
         {
-            return SamlValidationResult.Failure("SAML subject confirmation has no NotOnOrAfter.");
+            return (default, SamlValidationResult.Failure("SAML subject confirmation has no NotOnOrAfter."));
         }
 
-        if (now - skew >= subjectExpiry)
-        {
-            return SamlValidationResult.Failure("SAML subject confirmation has expired.");
-        }
+        return window.Now - window.Skew >= subjectExpiry
+            ? (default, SamlValidationResult.Failure("SAML subject confirmation has expired."))
+            : (subjectExpiry, null);
+    }
 
-        // Check request correlation before recording replay IDs so an uncorrelated submission
-        // cannot burn a legitimate assertion ID.
-        if (verifyCorrelation?.Invoke(string.IsNullOrEmpty(responseInResponseTo) ? null : responseInResponseTo) is { } correlationRejection)
-        {
-            return SamlValidationResult.Failure(correlationRejection);
-        }
-
-        var rememberUntil = (notOnOrAfter > subjectExpiry ? notOnOrAfter : subjectExpiry) + skew;
-        if (!_replay.TryRemember(assertionId, rememberUntil) || !_replay.TryRememberResponse(responseId, rememberUntil))
-        {
-            return SamlValidationResult.Failure("SAML assertion replay was detected.");
-        }
-
-        // ---- Attributes -> roles / email / display name.
+    private SamlSubject BuildSubject(XElement assertion, string nameId)
+    {
         var attributes = ReadAttributes(assertion);
         var roles = attributes.TryGetValue(_options.RoleAttribute, out var roleValues)
             ? roleValues.Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
@@ -294,7 +327,7 @@ internal sealed class SamlAssertionValidator(
             sessionExpiry = parsedSession;
         }
 
-        return SamlValidationResult.Success(new SamlSubject
+        return new SamlSubject
         {
             NameId = nameId,
             Email = email,
@@ -302,8 +335,12 @@ internal sealed class SamlAssertionValidator(
             Roles = roles,
             SessionNotOnOrAfter = sessionExpiry,
             SessionIndex = NullIfBlank(authnStatement?.Attribute("SessionIndex")?.Value),
-        }, responseInResponseTo);
+        };
     }
+
+    private readonly record struct ResponseEnvelope(string ResponseId, string? InResponseTo, XElement Assertion);
+
+    private readonly record struct InstantWindow(DateTimeOffset Now, TimeSpan Skew);
 
     private static string? NullIfBlank(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

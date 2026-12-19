@@ -247,6 +247,7 @@ internal sealed class AdminOidcSessionRefresher(
                 ? execution.Session.RefreshToken
                 : refreshed.TokenResponse.RefreshToken.Trim(),
             CredentialExpiresAt = nextCredentialExpiresAt,
+            IssuedAt = execution.Session.IssuedAt,
             Claims = refreshed.SessionClaims.ToArray(),
             ExpiresAt = execution.Session.ExpiresAt,
         };

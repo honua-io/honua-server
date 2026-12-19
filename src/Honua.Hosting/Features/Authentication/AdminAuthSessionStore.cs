@@ -210,28 +210,22 @@ internal sealed partial class AdminAuthSessionStore(
             return false;
         }
 
-        StoredSecurityToken? stored;
         try
         {
-            stored = await tokens.FindAsync(
-                new SecurityTokenKey(SecurityTokenKind.PortalPrincipalRevocation, key),
+            return await PortalOAuthStore.IsPrincipalRevokedMarkerActiveAsync(
+                tokens,
+                new PortalOAuthStore.PrincipalRevocationMarkerQuery
+                {
+                    PrincipalKey = key,
+                    IssuedAt = check.IssuedAt,
+                    Now = _timeProvider.GetUtcNow(),
+                },
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
             throw new ServiceUnavailableException("The shared admin session could not be read.", storeFailure);
         }
-
-        if (stored is null)
-        {
-            return false;
-        }
-
-        var marker = JsonSerializer.Deserialize(
-            stored.Payload, PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshRevocation);
-        return marker is not null
-            && marker.ExpiresAt > _timeProvider.GetUtcNow()
-            && check.IssuedAt <= marker.RevokedAt;
     }
 
     private static string? ResolveRevocationKey(PrincipalRevocationCheck check)
