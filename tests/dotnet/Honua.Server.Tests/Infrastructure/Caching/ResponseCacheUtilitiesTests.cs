@@ -70,7 +70,7 @@ public sealed class ResponseCacheUtilitiesTests
         baselineKey.Should().NotBe(trackChangesKey);
     }
 
-    [Fact]
+    [UnitTest]
     public void BuildODataLayerKey_HeaderValuesWithPipeDelimiter_DoNotCollide()
     {
         var first = CreateRequest(
@@ -196,7 +196,7 @@ public sealed class ResponseCacheUtilitiesTests
         result.Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void ShouldBypassAdHocSpatialResponseCache_WithUnspacedBboxOperatorSql_ReturnsTrue()
     {
         var query = new FeatureQuery
