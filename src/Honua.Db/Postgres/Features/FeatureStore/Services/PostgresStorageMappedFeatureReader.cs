@@ -231,8 +231,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var offset = query.Offset.GetValueOrDefault();
-        if (CanReadFirstPageWithTotal(query, connection) &&
-            await TryReadFirstPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false) is { } counted)
+        if ((CanReadFirstPageWithTotal(query, connection) || CanReadUnfilteredPageWithTotal(query, connection)) &&
+            await TryReadPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false) is { } counted)
         {
             return counted;
         }
@@ -336,8 +336,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var sql = new SqlBuilder { IsCount = true };
         if (!query.Distinct)
         {
-            sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
-            AppendFilter(sql, query);
+            AppendFilteredCount(sql, query);
             return sql;
         }
 
@@ -764,9 +763,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         else
         {
             sql.Append(CultureInfo.InvariantCulture, " AS attributes");
-            if (sql.CountsMatchedKeys)
+            if (sql.ProjectsMatchedTotal)
             {
-                sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
+                AppendMatchedTotal(sql, query);
             }
             sql.Append(CultureInfo.InvariantCulture, distanceSelect);
             AppendNativeAttributeSelect(sql);
@@ -786,8 +785,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         => new()
         {
             SmallintComparison = comparison,
-            CountsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal,
-            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.FirstPageWithTotal or
+            ProjectsMatchedTotal = projection == FeatureSelectProjection.PageWithTotal,
+            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.PageWithTotal or
                 FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
         };
 

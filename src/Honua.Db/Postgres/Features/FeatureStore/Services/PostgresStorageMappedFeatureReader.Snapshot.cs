@@ -17,7 +17,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         RasterGeometry,
         RasterPoints,
         ManagedSnapshot,
-        FirstPageWithTotal
+        PageWithTotal
     }
 
     private readonly record struct ManagedSnapshotOrdinals

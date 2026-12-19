@@ -44,7 +44,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public SmallintComparison? SmallintComparison { get; init; }
 
-        public bool CountsMatchedKeys { get; init; }
+        public bool ProjectsMatchedTotal { get; init; }
 
         // One builder per statement. Do not share a projection across requests or field masks.
         public MetadataV2Field[]? AttributeFields { get; set; }

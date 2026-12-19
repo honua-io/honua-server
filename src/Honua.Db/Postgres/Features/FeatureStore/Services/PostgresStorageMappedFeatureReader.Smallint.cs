@@ -91,7 +91,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         Exact,
         ProbeNextPage,
-        FirstPageWithTotal
+        PageWithTotal
     }
 
     private enum FeatureReadPlanMode
@@ -128,7 +128,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var session = new FeatureReadSession(lease, ownership)
         {
             ReadsDistinctRows = query.Distinct,
-            MatchedTotal = sql.CountsMatchedKeys ? 0 : null
+            MatchedTotal = sql.ProjectsMatchedTotal ? 0 : null
         };
         try
         {
@@ -217,7 +217,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && !sql.CountsMatchedKeys && !cancellationToken.IsCancellationRequested &&
+                    attempt == 0 && !sql.ProjectsMatchedTotal && !cancellationToken.IsCancellationRequested &&
                     CanHealStorageMappedSelect(connection, exception))
                 {
                     var retrySpec = new StorageMappedHealRetrySpec { Sql = sql, Query = query, ProbeLimit = probeLimit };

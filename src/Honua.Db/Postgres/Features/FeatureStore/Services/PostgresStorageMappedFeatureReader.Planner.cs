@@ -165,7 +165,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private ScopedPlannerStatement ResolveSerialSpatialPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
     {
-        if (sql.CountsMatchedKeys)
+        if (sql.ProjectsMatchedTotal)
         {
             return FirstPageTotalPlan;
         }
