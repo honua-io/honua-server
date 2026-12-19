@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -175,6 +176,34 @@ public sealed class GrpcSpatialInputValidationTests
         var geometry = new WKBReader().Read(batch.Creates[0].Geometry!);
         geometry.NumPoints.Should().Be(2);
         geometry.Coordinates[1].Should().Be(new Coordinate(11, 21));
+    }
+
+    [UnitTest]
+    public void ToFeatureEditBatch_CustomCulturePositiveSignObjectId_IsRejectedUsingInvariantCulture()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        var custom = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        custom.NumberFormat.PositiveSign = "POS";
+        try
+        {
+            CultureInfo.CurrentCulture = custom;
+            var request = new Proto.ApplyEditsRequest
+            {
+                ServiceId = "test",
+                LayerId = 0
+            };
+            var feature = new Proto.Feature();
+            feature.Attributes["objectid"] = new Proto.AttributeValue { StringValue = "POS42" };
+            request.Updates.Add(feature);
+
+            var act = () => GrpcConversionHelpers.ToFeatureEditBatch(request);
+
+            act.Should().Throw<ArgumentException>();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     private static Geometry PolygonFilterGeometry(Proto.CoordinateSequence ring)

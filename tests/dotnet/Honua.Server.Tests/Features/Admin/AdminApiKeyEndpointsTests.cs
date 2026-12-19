@@ -688,6 +688,25 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("bad\nname")]
+    [InlineData("bad\rname")]
+    [InlineData("bad\0name")]
+    [InlineData("bad\tname")]
+    [Endpoint("POST /api/v1/admin/api-keys")]
+    public async Task CreateApiKey_ControlCharacterInName_ReturnsBadRequest(string name)
+    {
+        var request = new CreateAdminApiKeyRequest
+        {
+            Name = name,
+            Permissions = ["admin:read"],
+        };
+
+        var response = await _client.PostAsJsonAsync("/api/v1/admin/api-keys", request, _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     private async Task<HttpStatusCode> ListWithKeyAsync(string key, string? origin)
     {
         using var client = _fixture.CreateClient();
