@@ -61,6 +61,7 @@ internal static partial class FeaturesEndpoints
             .Produces(400)
             .Produces(404)
             .Produces(409)
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
             .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
@@ -76,6 +77,8 @@ internal static partial class FeaturesEndpoints
             .Produces(404)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .ProducesProblem(StatusCodes.Status423Locked)
             .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
@@ -88,14 +91,14 @@ internal static partial class FeaturesEndpoints
             .WithSummary("Partially update a feature")
             .WithDescription("Apply a partial update to an existing feature")
             .WithTags("OGC API Features", "Transactions")
-            .Accepts<GeoJsonFeature>(MediaTypes.GeoJson)
-            .Accepts<JsonElement>(MediaTypes.Json)
             .Accepts<JsonElement>("application/merge-patch+json")
             .Produces<GeoJsonFeature>(200, MediaTypes.GeoJson)
             .Produces(400)
             .Produces(404)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .ProducesProblem(StatusCodes.Status423Locked)
             .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .AllowAnonymous();
 
@@ -107,6 +110,8 @@ internal static partial class FeaturesEndpoints
             .WithTags("OGC API Features", "Transactions")
             .Produces(204)
             .Produces(404)
+            .ProducesProblem(StatusCodes.Status412PreconditionFailed)
+            .ProducesProblem(StatusCodes.Status423Locked)
             .AllowAnonymous();
 
         // Additional endpoints for advanced features
@@ -122,6 +127,7 @@ internal static partial class FeaturesEndpoints
             .Produces<BatchOperationResponse>(403, MediaTypes.Json)
             .Produces(404)
             .Produces<BatchOperationResponse>(409, MediaTypes.Json)
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
             .Produces<BatchOperationResponse>(422, MediaTypes.Json)
             .Produces<BatchOperationResponse>(500, MediaTypes.Json)
             .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
