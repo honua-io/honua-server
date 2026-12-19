@@ -195,6 +195,65 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
         }
     }
 
+    [IntegrationTest]
+    public async Task PruneAsync_AllRowsInitiallyExpired_ConcurrentBackdatedInsertDoesNotBreakChain()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogRetentionPrunerTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var sink = KeyedSink(schema);
+            var now = DateTimeOffset.UtcNow;
+
+            await sink.RecordAsync(Event("expired-0") with { Timestamp = now.AddDays(-120) });
+            await sink.RecordAsync(Event("expired-1") with { Timestamp = now.AddDays(-100) });
+
+            await using var heldLock = await HoldAuditLogReadLockAsync(schema);
+            var injected = false;
+            var pruner = new PostgresAuditLogRetentionPruner(
+                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema)
+            {
+                LockOptions = new PostgresAuditLogRetentionPruner.LockBackoffOptions
+                {
+                    LockTimeout = TimeSpan.FromMilliseconds(150),
+                    MaxRetries = 1,
+                    BaseDelay = TimeSpan.FromMilliseconds(10),
+                    DelayAsync = async (_, ct) =>
+                    {
+                        if (injected)
+                        {
+                            return;
+                        }
+
+                        injected = true;
+                        await heldLock.ReleaseAsync();
+                        // After ReadKeepFromAsync saw only expired rows, concurrent writes land:
+                        // a retained row, a backdated expired row, and another retained row.
+                        await sink.RecordAsync(Event("live-0") with { Timestamp = now.AddDays(-10) }, ct);
+                        await sink.RecordAsync(Event("live-backdated") with { Timestamp = now.AddDays(-95) }, ct);
+                        await sink.RecordAsync(Event("live-1") with { Timestamp = now.AddDays(-1) }, ct);
+                    },
+                },
+            };
+
+            var removed = await pruner.PruneAsync(
+                new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
+                CancellationToken.None);
+
+            injected.Should().BeTrue("the simulated lock wait should inject concurrent writes before the delete runs");
+            removed.Should().Be(2, "only the rows visible before the prune boundary may be removed");
+            (await ReadCorrelationIdsAsync(schema)).Should().ContainInOrder("live-0", "live-backdated", "live-1");
+
+            var report = await KeyedVerifier(schema).VerifyAsync();
+            report.Verified.Should().BeTrue("concurrent backdated rows must not be deleted out of the live hash chain");
+            report.RowsChecked.Should().Be(3);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
     private PostgresAuditLogRetentionPruner CreateFastBackoffPruner(string schema)
         => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, schema)
         {
