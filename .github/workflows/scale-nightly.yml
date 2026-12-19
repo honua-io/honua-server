@@ -1,0 +1,314 @@
+name: Nightly Scale Tests
+
+on:
+  schedule:
+    # Offset from nightly-slow-tier.yml (04:00) and cloud-integration-harness.yml (05:00).
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Scale suite to run (default: all)'
+        type: choice
+        required: false
+        default: all
+        options:
+          - all
+          - postgres
+          - realtime
+          - multi-instance
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  TESTCONTAINERS_RYUK_CONTAINER_IMAGE: 'mirror.gcr.io/testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770a662f80deb115d95cce3e2daa3d12115b8cd28f0'
+  DOTNET_VERSION: '11.0.x'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_NOLOGO: true
+  HONUA_TEST_CONFIGURATION: Release
+
+concurrency:
+  group: scale-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scale-postgres:
+    name: Scale (Postgres Raster Catalog)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'postgres' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: honua
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: honua_test
+          POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj
+
+      - name: Build
+        timeout-minutes: 20
+        run: dotnet build tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj --no-restore --configuration Release
+
+      - name: Run Postgres scale tests
+        env:
+          HONUA_TEST_DB_URL: 'Host=localhost;Port=5432;Database=honua_test;Username=honua;Password=ci-${{ github.run_id }}-${{ github.run_attempt }}'
+        run: |
+          mkdir -p ./artifacts/test-results
+          dotnet test tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj \
+            --no-build \
+            --no-restore \
+            --configuration Release \
+            --filter "Tier=Slow&Category=Scale" \
+            --logger "trx;LogFileName=scale-postgres.trx" \
+            --logger "console;verbosity=minimal" \
+            --results-directory ./artifacts/test-results
+
+      - name: Verify Postgres scale tests executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Scale (Postgres Raster Catalog)" \
+            --trx artifacts/test-results/scale-postgres.trx \
+            --min-passed 1
+
+      - name: Upload results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-postgres-results
+          path: artifacts/test-results/
+          retention-days: 14
+
+  scale-realtime:
+    name: Scale (Two-Host Realtime)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'realtime' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: honua
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_DB: honua_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj
+
+      - name: Build
+        timeout-minutes: 25
+        run: dotnet build tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj --no-restore --configuration Release
+
+      - name: Run two-host realtime scale test
+        env:
+          HONUA_TEST_DB_URL: 'Host=localhost;Port=5432;Database=honua_test;Username=honua;Password=ci-${{ github.run_id }}-${{ github.run_attempt }}'
+          HONUA_REALTIME_SCALE: '1'
+          # Runner-sized smoke profile exercising the same cross-host LISTEN/NOTIFY,
+          # commit-order, once-only, p95<=1s, and single-listener-per-task assertions
+          # without exceeding GitHub-hosted runner memory/CPU limits.
+          HONUA_REALTIME_SCALE_SUBSCRIBERS: '50'
+          HONUA_REALTIME_SCALE_EDITS_PER_SECOND: '10'
+          HONUA_REALTIME_SCALE_SECONDS: '15'
+        run: |
+          mkdir -p ./artifacts/test-results
+          dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
+            --no-build \
+            --no-restore \
+            --configuration Release \
+            --filter "Tier=Slow&Category=Scale&FullyQualifiedName~TwoHostFeatureScaleTests" \
+            --logger "trx;LogFileName=scale-realtime.trx" \
+            --logger "console;verbosity=minimal" \
+            --results-directory ./artifacts/test-results
+
+      - name: Verify two-host realtime scale test executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Scale (Two-Host Realtime)" \
+            --trx artifacts/test-results/scale-realtime.trx \
+            --min-passed 1
+
+      - name: Upload results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-realtime-results
+          path: artifacts/test-results/
+          retention-days: 14
+
+  scale-multi-instance:
+    name: Scale (Multi-Instance Redis & Replica)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'multi-instance' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Install seed dependencies
+        run: python -m pip install --upgrade pip && python -m pip install pyyaml psycopg[binary]
+
+      - name: Restore test project
+        run: scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj
+
+      - name: Build test project
+        timeout-minutes: 25
+        run: dotnet build tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj --no-restore --configuration Release
+
+      - name: Generate per-run scale credentials and override
+        run: |
+          set -euo pipefail
+          admin_key="Scale-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')-Aa1!"
+          echo "::add-mask::${admin_key}"
+          echo "HONUA_ADMIN_PASSWORD=${admin_key}" >> "$GITHUB_ENV"
+          cat > "${RUNNER_TEMP}/scale-test-override.yml" <<'EOF'
+          services:
+            honua:
+              environment:
+                # FeatureServer createReplica requires the Pro offline-sync entitlement in Test mode.
+                Licensing__DevGrantEdition: "Pro"
+          EOF
+
+      - name: Start multi-instance scale stack
+        env:
+          COMPOSE_FILE: docker/scale-test/compose.yml:${{ runner.temp }}/scale-test-override.yml
+        run: |
+          set -euo pipefail
+          docker compose up -d postgres
+          for _ in $(seq 1 30); do
+            if docker compose exec -T postgres pg_isready -U honua_user -d honua_scale_test >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          # Ensure extensions exist before migrations run (same ordering as load-soak-nightly.yml).
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U honua_user -d honua_scale_test \
+            -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; CREATE EXTENSION IF NOT EXISTS unaccent;"
+          docker compose up -d --build --scale honua=3
+          for _ in $(seq 1 60); do
+            if [ "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz/ready || true)" = "200" ]; then
+              echo "Scale stack ready (pre-seed)."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Scale stack failed to become ready before seeding."
+          docker compose logs --tail=200 honua nginx postgres || true
+          exit 1
+
+      - name: Seed sync-enabled FeatureServer service and refresh instances
+        env:
+          COMPOSE_FILE: docker/scale-test/compose.yml:${{ runner.temp }}/scale-test-override.yml
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          import psycopg
+
+          sys.path.append(str(Path.cwd() / "tests" / "python"))
+          from shared.seed import SeedRunner
+
+          dsn = "host=127.0.0.1 port=5434 dbname=honua_scale_test user=honua_user password=honua_password"
+          with psycopg.connect(dsn) as conn:
+              SeedRunner("tests/seed/server.yaml").apply(conn, schema="honua")
+              with conn.cursor() as cur:
+                  cur.execute(
+                      "UPDATE honua.services SET capabilities = ARRAY['Query', 'Extract', 'Sync'] WHERE service_name = 'test';"
+                  )
+              conn.commit()
+          PY
+          # Restart honua so all instances compile the seeded metadata-v2 snapshot, and
+          # restart nginx so it refreshes resolved upstream container IPs.
+          docker compose restart honua
+          docker compose restart nginx
+          for _ in $(seq 1 60); do
+            if [ "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz/ready || true)" = "200" ]; then
+              echo "Scale stack ready (post-seed)."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Scale stack failed to become ready after seeding."
+          docker compose logs --tail=200 honua nginx postgres || true
+          exit 1
+
+      - name: Run multi-instance scale tests
+        env:
+          HONUA_SCALE_TEST_BASE_URL: 'http://127.0.0.1:8080'
+          HONUA_SCALE_TEST_ADMIN_API_KEY: ${{ env.HONUA_ADMIN_PASSWORD }}
+        run: |
+          mkdir -p ./artifacts/test-results
+          dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
+            --no-build \
+            --no-restore \
+            --configuration Release \
+            --filter "Tier=Slow&Category=Scale&(FullyQualifiedName~RedisScaleOutTests|FullyQualifiedName~FeatureServerReplicaScaleTests)" \
+            --logger "trx;LogFileName=scale-multi-instance.trx" \
+            --logger "console;verbosity=minimal" \
+            --results-directory ./artifacts/test-results
+
+      - name: Verify multi-instance scale tests executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Scale (Multi-Instance Redis & Replica)" \
+            --trx artifacts/test-results/scale-multi-instance.trx \
+            --min-passed 6
+
+      - name: Upload results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-multi-instance-results
+          path: artifacts/test-results/
+          retention-days: 14
+
+      - name: Dump logs on failure and tear down scale stack
+        if: ${{ always() }}
+        env:
+          COMPOSE_FILE: docker/scale-test/compose.yml:${{ runner.temp }}/scale-test-override.yml
+        run: |
+          if [ "${{ job.status }}" = "failure" ]; then
+            docker compose logs --tail=200 honua nginx postgres || true
+          fi
+          docker compose down -v --remove-orphans || true
