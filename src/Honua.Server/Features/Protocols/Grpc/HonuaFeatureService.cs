@@ -1315,6 +1315,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         // Per-operation RBAC grants are consulted first via the shared
         // seam; the coarse AccessPolicy read evaluation is the no-grant fallback.
+        // honua-allow: HN0006b Field-mask refusal is checked below via MaskedFieldNamesAsync, sharing the per-request mask cache.
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             httpContext,
             resource,
@@ -1324,10 +1325,12 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         ThrowIfAccessDenied(decision);
 
-        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
-                httpContext,
-                resource,
-                context.CancellationToken).ConfigureAwait(false) is null)
+        try
+        {
+            await MaskedFieldNamesAsync(resource, httpContext.RequestServices, context.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException)
         {
             ThrowIfAccessDenied(AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage));
         }

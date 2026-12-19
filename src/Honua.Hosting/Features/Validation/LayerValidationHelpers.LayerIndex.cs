@@ -94,7 +94,9 @@ internal static partial class LayerValidationHelpers
             CancellationToken cancellationToken)
     {
         var protocolCandidates = FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
-        if (!HasMultipleDistinctResources(protocolCandidates))
+        // Check accessibility whenever multiple protocol-matched publications exist, even for one resource,
+        // because one service policy may allow access while a preferred publication type does not.
+        if (protocolCandidates.Count <= 1)
         {
             return SelectTripleFromCandidates(lookup.Snapshot, protocolCandidates, lookup.RequiredProtocol);
         }
