@@ -5,8 +5,6 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.Deployment.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
-using Honua.Core.Features.Operations.Domain;
-using Honua.Core.Features.Operations.Services;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Geoprocessing;
@@ -116,7 +114,10 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             return await ReadPublishedServiceIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
         }
 
-        return await ReadDeploymentIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
+        return await ReadDeploymentIndexAsync(
+                new DeploymentIndexRequest { HttpContext = httpContext, Principal = principal, Uri = uri },
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<McpResourcesReadResult> ReadPublishedServiceIndexAsync(
@@ -216,67 +217,53 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         ?? throw new GeoprocessingNotFoundException("Promotion deployment resources are not configured.");
 
     private async Task<McpResourcesReadResult> ReadDeploymentIndexAsync(
-        HttpContext httpContext,
-        System.Security.Claims.ClaimsPrincipal principal,
-        string uri,
+        DeploymentIndexRequest request,
         CancellationToken cancellationToken)
     {
         McpTelemetry.EnrichActivity("ListDeployments");
-        await EnsureDeploymentReadAuthorizedAsync(httpContext, principal, cancellationToken).ConfigureAwait(false);
-        await _jobService.EnsureCallerAuthorizedAsync(
-                principal, OperatorResourceType.Deployment, OperatorOperation.Read, cancellationToken)
+        await DeploymentReadAuthorization
+            .EnsureAuthorizedAsync(request.HttpContext, request.Principal, cancellationToken)
             .ConfigureAwait(false);
-        McpLog.ResourceRead(_logger, McpTelemetry.ResourceFamily.Deployments, uri);
+        await _jobService.EnsureCallerAuthorizedAsync(
+                request.Principal, OperatorResourceType.Deployment, OperatorOperation.Read, cancellationToken)
+            .ConfigureAwait(false);
+        McpLog.ResourceRead(_logger, McpTelemetry.ResourceFamily.Deployments, request.Uri);
 
         var records = await RequireDeploymentStore().ListActiveAsync(cancellationToken).ConfigureAwait(false);
-        var published = DeploymentResource.FilterPublished(records);
-        var orderedPublished = published
+        var orderedPublished = DeploymentResource.FilterPublished(records)
             .OrderBy(deployment => deployment.DeploymentId, StringComparer.Ordinal)
             .ToList();
         var truncated = orderedPublished.Count > _pageSize;
-        var items = orderedPublished
-            .Take(_pageSize)
-            .Select(deployment => new McpDeploymentSummary
-            {
-                DeploymentId = deployment.DeploymentId,
-                ResourceUri = McpResourceUris.DeploymentUri(deployment.DeploymentId),
-                Status = deployment.Status.ToString(),
-                PublicationState = deployment.PublicationState.ToString(),
-                SourceKind = deployment.Source.Kind.ToString(),
-                TargetId = deployment.Target.TargetId,
-                UpdatedAt = deployment.UpdatedAt,
-                Etag = PromotionSurfaceEtag.ForDeployment(deployment)
-            })
-            .ToList();
+        var items = orderedPublished.Take(_pageSize).Select(ToDeploymentSummary).ToList();
 
         McpLog.PromotionListRead(_logger, McpTelemetry.ResourceFamily.Deployments, items.Count, truncated);
 
         var view = new McpDeploymentListView
         {
-            ResourceUri = uri,
+            ResourceUri = request.Uri,
             Count = items.Count,
             Truncated = truncated,
             Items = items
         };
-        return McpResourceHelpers.SingleJsonContent(uri, view, McpJsonContext.Default.McpDeploymentListView);
+        return McpResourceHelpers.SingleJsonContent(request.Uri, view, McpJsonContext.Default.McpDeploymentListView);
     }
 
-    private static async Task EnsureDeploymentReadAuthorizedAsync(
-        HttpContext httpContext,
-        System.Security.Claims.ClaimsPrincipal principal,
-        CancellationToken cancellationToken)
+    private static McpDeploymentSummary ToDeploymentSummary(Deployment deployment) => new()
     {
-        var adminAuthorized = await OperationAdminAuthorization
-            .IsAuthorizedAsync(httpContext, principal, OperationSideEffectClass.ReadOnly, cancellationToken)
-            .ConfigureAwait(false);
-        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
-        if (!adminAuthorized || !PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions))
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "Caller is not authorized to read deployment records.",
-                resourceType: OperatorResourceType.Deployment,
-                operation: OperatorOperation.Read);
-        }
+        DeploymentId = deployment.DeploymentId,
+        ResourceUri = McpResourceUris.DeploymentUri(deployment.DeploymentId),
+        Status = deployment.Status.ToString(),
+        PublicationState = deployment.PublicationState.ToString(),
+        SourceKind = deployment.Source.Kind.ToString(),
+        TargetId = deployment.Target.TargetId,
+        UpdatedAt = deployment.UpdatedAt,
+        Etag = PromotionSurfaceEtag.ForDeployment(deployment)
+    };
+
+    private sealed class DeploymentIndexRequest
+    {
+        public required HttpContext HttpContext { get; init; }
+        public required System.Security.Claims.ClaimsPrincipal Principal { get; init; }
+        public required string Uri { get; init; }
     }
 }
