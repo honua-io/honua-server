@@ -24,10 +24,10 @@ internal sealed class OgcFeatureLinkTemplate
 
     private Link CollectionLink { get; init; } = Link.Create(string.Empty);
 
-    public static OgcFeatureLinkTemplate Create(HttpRequest request, OgcFeatureLinkScope scope)
+    public static OgcFeatureLinkTemplate Create(HttpRequest request, OgcFeatureLinkScope scope, string? baseUrl = null)
     {
         var (collectionId, outputFormat, responseCrsUri) = scope;
-        var baseUrl = BaseUrlResolver.GetBaseUrl(request);
+        baseUrl ??= BaseUrlResolver.GetBaseUrl(request);
         var collectionHref = $"{baseUrl}/ogc/features/collections/{Uri.EscapeDataString(collectionId)}";
         var crsParameter = BuildCrsParameter(request, responseCrsUri);
 

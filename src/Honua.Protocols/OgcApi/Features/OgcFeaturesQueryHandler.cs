@@ -212,15 +212,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var cacheTtl = !useStreaming && cacheableFormat && !adHocSpatial
                 ? GetItemsCacheTtl(context)
                 : TimeSpan.Zero;
-            var canCache = cacheTtl > TimeSpan.Zero;
-
-            var cacheKey = canCache
-                ? ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request)
-                : null;
-
-            if (canCache && cacheKey != null)
+            string? cacheKey = null;
+            string? cacheBaseUrl = null;
+            if (cacheTtl > TimeSpan.Zero)
             {
-                cacheKey = await _responseCache.BindKeyAsync(cacheKey, cancellationToken);
+                // A configuration reload during the feature read must not change the links
+                // rendered under a key already bound to the previous public URL.
+                cacheBaseUrl = BaseUrlResolver.GetBaseUrl(request);
+                cacheKey = await _responseCache.BindKeyAsync(
+                    ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request, cacheBaseUrl),
+                    cancellationToken);
                 var cached = await _responseCache.GetAsync<CachedResponse>(cacheKey, cancellationToken);
                 if (cached != null)
                 {
@@ -320,7 +321,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                                    string.Equals(outputFormat, MediaTypes.Json, StringComparison.OrdinalIgnoreCase);
             var includeFeatureLinks = _ogcFeaturesOptions.IncludeFeatureLinks;
             var linkTemplate = includeFeatureLinks
-                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat))
+                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl)
                 : null;
             QueryResult<GmlFeature>? gmlResult = null;
             QueryResult<Feature>? featureResult = null;
@@ -453,7 +454,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             OgcFeaturesLog.ItemsQueryCompleted(_logger, collectionId, numberReturned, queryTotalCount, stopwatch.Elapsed.TotalMilliseconds);
             HonuaTelemetry.SetSuccess(featureActivity, numberReturned);
 
-            var baseUrl = BaseUrlResolver.GetBaseUrl(context);
+            var baseUrl = cacheBaseUrl ?? BaseUrlResolver.GetBaseUrl(context);
             var collectionSegment = Uri.EscapeDataString(collectionId);
             var basePath = $"{baseUrl}/ogc/features/collections/{collectionSegment}/items";
 
@@ -469,7 +470,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             context.Response.Headers["Content-Crs"] = FormatContentCrs(outputCrsUri);
 
-            var cacheTarget = new CollectionCacheTarget(outputFormat, canCache ? cacheKey : null, cacheTtl);
+            var cacheTarget = new CollectionCacheTarget(outputFormat, cacheKey, cacheTtl);
 
             if (pagedRawPointResult.HasValue)
             {
@@ -609,7 +610,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             // still returns 404 before those parameter errors.
             var parameterError = OgcCommonUtilities.ValidateQueryParameters(
                 request, OgcFeaturesUtilities.AllowedQueryParameters.Item);
-            string? boundItemCacheKey = null;
+            string? cacheKey = null;
+            string? cacheBaseUrl = null;
             if (parameterError is null
                 && OgcCommonUtilities.TryGetOutputFormat(f, context, isFeatureContent: true, out var earlyFormat, out _)
                 && (string.Equals(earlyFormat, MediaTypes.Json, StringComparison.OrdinalIgnoreCase)
@@ -630,18 +632,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         cancellationToken).ConfigureAwait(false);
                     if (earlyCrs.IsSuccess)
                     {
-                        var earlyKey = await _responseCache.BindKeyAsync(
-                            ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request),
+                        cacheBaseUrl = BaseUrlResolver.GetBaseUrl(request);
+                        cacheKey = await _responseCache.BindKeyAsync(
+                            ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request, cacheBaseUrl),
                             cancellationToken).ConfigureAwait(false);
-                        var earlyCached = await _responseCache.GetAsync<CachedResponse>(earlyKey, cancellationToken)
+                        var earlyCached = await _responseCache.GetAsync<CachedResponse>(cacheKey, cancellationToken)
                             .ConfigureAwait(false);
                         if (earlyCached != null)
                         {
                             context.Response.Headers["Content-Crs"] = FormatContentCrs(earlyCrs.Definition.Uri);
                             return ResponseCacheUtilities.CreateResultFromCachedResponse(context, earlyCached, _etagService);
                         }
-
-                        boundItemCacheKey = earlyKey;
                     }
                 }
             }
@@ -705,13 +706,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 canCache = false;
             }
 
-            var cacheKey = boundItemCacheKey ?? (canCache
-                ? ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request)
-                : null);
-
-            if (canCache && cacheKey != null && boundItemCacheKey == null)
+            if (canCache && cacheKey is null)
             {
-                cacheKey = await _responseCache.BindKeyAsync(cacheKey, cancellationToken);
+                cacheBaseUrl = BaseUrlResolver.GetBaseUrl(request);
+                cacheKey = await _responseCache.BindKeyAsync(
+                    ResponseCacheUtilities.BuildOgcCollectionKey(ogcCacheCollectionId, request, cacheBaseUrl),
+                    cancellationToken);
                 var cached = await _responseCache.GetAsync<CachedResponse>(cacheKey, cancellationToken);
                 if (cached != null)
                 {
@@ -810,7 +810,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var responseFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(responseFeature, resource);
             ImmutableArray<Link>? featureLinks = _ogcFeaturesOptions.IncludeFeatureLinks
-                ? OgcFeaturesUtilities.BuildFeatureLinks(request, collectionId, responseFeatureId, outputFormat)
+                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl).Build(responseFeatureId)
                 : null;
             var ogcFeature = ToOgcFeature(responseFeature, resource, crsDefinition.AxisOrder, _geometryServices, null, featureLinks);
 
