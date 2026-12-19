@@ -21,7 +21,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Display = resource.Display is { } display
                 ? display with { DisplayField = KeepDeclaredField(declared, display.DisplayField) }
                 : null,
-            Editing = resource.Editing is { } editing ? ReconcileEditingFields(editing, declared) : null,
+            Editing = resource.Editing is { } editing ? ReconcileEditingFields(editing, fields) : null,
             Subtypes = ReconcileSubtypes(resource.Subtypes, declared),
             AttributeRules = [.. resource.AttributeRules.Where(rule =>
                 rule.Type != MetadataV2AttributeRuleType.Calculation || KeepDeclaredField(declared, rule.FieldName) is not null)],
@@ -46,15 +46,33 @@ internal sealed partial class PostgreSqlLayerPublishingService
             : temporal with { StartTimeField = start, EndTimeField = end, TrackIdField = track };
     }
 
-    private static MetadataV2ObjectEditing ReconcileEditingFields(MetadataV2ObjectEditing editing, HashSet<string> declared)
+    private static readonly MetadataV2FieldType[] GlobalIdFieldTypes = [MetadataV2FieldType.Uuid];
+    private static readonly MetadataV2FieldType[] EditorTrackingUserFieldTypes = [MetadataV2FieldType.String];
+
+    private static MetadataV2ObjectEditing ReconcileEditingFields(MetadataV2ObjectEditing editing, IReadOnlyList<MetadataV2Field> fields)
         => editing with
         {
-            GlobalIdField = KeepDeclaredField(declared, editing.GlobalIdField),
-            CreatorField = KeepDeclaredField(declared, editing.CreatorField),
-            CreatedAtField = KeepDeclaredField(declared, editing.CreatedAtField),
-            EditorField = KeepDeclaredField(declared, editing.EditorField),
-            UpdatedAtField = KeepDeclaredField(declared, editing.UpdatedAtField)
+            GlobalIdField = KeepTypedField(fields, editing.GlobalIdField, GlobalIdFieldTypes),
+            CreatorField = KeepTypedField(fields, editing.CreatorField, EditorTrackingUserFieldTypes),
+            CreatedAtField = KeepTypedField(fields, editing.CreatedAtField, EditorTrackingTimeFieldTypes),
+            EditorField = KeepTypedField(fields, editing.EditorField, EditorTrackingUserFieldTypes),
+            UpdatedAtField = KeepTypedField(fields, editing.UpdatedAtField, EditorTrackingTimeFieldTypes)
         };
+
+    private static string? KeepTypedField(
+        IReadOnlyList<MetadataV2Field> fields,
+        string? fieldName,
+        MetadataV2FieldType[] allowedTypes)
+    {
+        if (string.IsNullOrWhiteSpace(fieldName))
+        {
+            return null;
+        }
+
+        var field = fields.FirstOrDefault(candidate =>
+            candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
+        return field is not null && allowedTypes.Contains(field.Type) ? field.Name : null;
+    }
 
     private static MetadataV2Subtypes? ReconcileSubtypes(MetadataV2Subtypes? subtypes, HashSet<string> declared)
         => subtypes is null || KeepDeclaredField(declared, subtypes.SubtypeField) is null
