@@ -1,0 +1,130 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using Honua.Analyzers;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Honua.Architecture.Tests;
+
+internal static class RefusedLayerAnalyzerTestHarness
+{
+    private static readonly MetadataReference[] CommonReferences = BuildCommonReferences();
+
+    internal const string StubTypesSource = """
+        using System;
+        using System.Threading.Tasks;
+
+        [AttributeUsage(AttributeTargets.Method)]
+        public sealed class MapsResourceAccessDeniedAttribute : Attribute { }
+
+        [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class)]
+        public sealed class ChecksFieldMaskAtCallerAttribute : Attribute { }
+
+        public interface IResult { }
+        public sealed class FakeResult : IResult { }
+        public sealed class ODataBatchResponseItem { }
+        public sealed class RpcException : Exception { public RpcException(string msg) : base(msg) { } }
+        public class ResourceAccessDeniedException : Exception { }
+        public sealed class DerivedRefusalException : ResourceAccessDeniedException { }
+        public sealed class HttpResponse { public int StatusCode { get; set; } }
+        public sealed class HttpContext { public HttpResponse Response { get; } = new(); }
+
+        public static class Results
+        {
+            public static IResult StatusCode(int code) => new FakeResult();
+        }
+
+        public static class StandardErrorHelpers
+        {
+            public static IResult CreateFromException(HttpContext ctx, Exception ex) => new FakeResult();
+            public static IResult CreateQueryFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+            public static IResult CreateReadFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+        }
+
+        public static class ODataUtilityService
+        {
+            public static IResult CreateODataFailure(HttpContext ctx, Exception ex, string msg) => new FakeResult();
+        }
+
+        public static class ExceptionMapper
+        {
+            public static (int StatusCode, string Detail) Map(Exception ex) => (500, "err");
+            public static bool IsLayerSourceRefusal(Exception ex) => false;
+        }
+
+        public interface IFieldMaskSource { Task ResolveAsync(); }
+        public interface IFeatureReader { Task QueryAsync(); }
+        public interface ISpatialAnalyticsReader { Task QueryAsync(); }
+        public static class ProtocolEditGate { public static Task ApplyAsync() => Task.CompletedTask; }
+        public static class OgcFeatureEditGate { public static Task PrepareAsync() => Task.CompletedTask; }
+        public static class PrintingToolsRequestHandlers { public static Task BuildLegendEntriesAsync() => Task.CompletedTask; }
+
+        public static class AccessPolicyHelpers
+        {
+            public static Task EvaluateResourceAccessAsync() => Task.CompletedTask;
+            public static Task<bool> IsResourceAccessibleAsync() => Task.FromResult(true);
+        }
+
+        public static class CallerVisibleSchema
+        {
+            public static Task HideMaskedFieldsAsync() => Task.CompletedTask;
+            public static Task HideMaskedFieldsUnlessRefusedAsync() => Task.CompletedTask;
+        }
+
+        public static class GeoServicesWithheldFields
+        {
+            public static Task HideMaskedFieldsAsync() => Task.CompletedTask;
+        }
+        """;
+
+    internal sealed record AnalyzerRunRequest
+    {
+        public required string Source { get; init; }
+        public string AssemblyName { get; init; } = "Honua.Server";
+        public string FilePath { get; init; } = "/repo/src/Sample.cs";
+        public IReadOnlyList<(string FilePath, string Source)> AdditionalFiles { get; init; } = [];
+    }
+
+    public static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(AnalyzerRunRequest request)
+    {
+        var trees = new List<SyntaxTree>
+        {
+            CSharpSyntaxTree.ParseText(StubTypesSource, path: "/repo/src/Stubs.cs"),
+            CSharpSyntaxTree.ParseText(request.Source, path: request.FilePath),
+        };
+        trees.AddRange(request.AdditionalFiles.Select(file => CSharpSyntaxTree.ParseText(file.Source, path: file.FilePath)));
+
+        var compilation = CSharpCompilation.Create(
+            request.AssemblyName,
+            trees,
+            CommonReferences,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        return await compilation
+            .WithAnalyzers([new RefusedLayerInvariantAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync();
+    }
+
+    private static MetadataReference[] BuildCommonReferences()
+    {
+        var assemblies = new[]
+        {
+            typeof(object).Assembly,
+            typeof(Task).Assembly,
+            typeof(ImmutableArray<>).Assembly,
+            typeof(System.Runtime.AssemblyTargetedPatchBandAttribute).Assembly,
+        };
+
+        var paths = assemblies
+            .Select(a => a.Location)
+            .Append(AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "System.Runtime").Location)
+            .Append(AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "System.Collections").Location)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        return paths.Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToArray();
+    }
+}

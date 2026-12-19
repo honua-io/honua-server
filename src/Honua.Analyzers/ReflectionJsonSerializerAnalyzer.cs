@@ -89,7 +89,7 @@ public sealed class ReflectionJsonSerializerAnalyzer : DiagnosticAnalyzer
             || assemblyName.EndsWith(".Benchmarks", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsExcludedFilePath(string? filePath)
+    internal static bool IsExcludedFilePath(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
