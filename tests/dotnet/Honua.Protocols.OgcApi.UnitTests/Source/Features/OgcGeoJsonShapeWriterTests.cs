@@ -170,24 +170,18 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         document.RootElement.GetProperty("coordinates")[0][0].GetDouble().Should().Be(2.75);
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies(bool clockwise)
+    public enum PolygonWinding
     {
-        var shell = new Coordinate[271];
-        for (var i = 0; i < shell.Length - 1; i++)
-        {
-            var angle = 2 * Math.PI * i / (shell.Length - 1);
-            shell[i] = new Coordinate(-157 + Math.Cos(angle), 21 + Math.Sin(angle));
-        }
+        CounterClockwise,
+        Clockwise
+    }
 
-        shell[^1] = shell[0].Copy();
-        if (clockwise)
-        {
-            Array.Reverse(shell);
-        }
-
+    [UnitTheory]
+    [InlineData(PolygonWinding.CounterClockwise)]
+    [InlineData(PolygonWinding.Clockwise)]
+    public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies(PolygonWinding winding)
+    {
+        var shell = CreatePolygonShell(winding);
         var wkb = new WKBWriter().Write(new Polygon(new LinearRing(shell)));
         VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
         var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
@@ -216,5 +210,23 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         var bytes = (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
         output.WriteLine($"Allocated {bytes} bytes per {shell.Length}-point polygon");
         bytes.Should().BeLessThan(18_000, "writing either winding should require only one coordinate sequence");
+    }
+
+    private static Coordinate[] CreatePolygonShell(PolygonWinding winding)
+    {
+        var shell = new Coordinate[271];
+        for (var i = 0; i < shell.Length - 1; i++)
+        {
+            var angle = 2 * Math.PI * i / (shell.Length - 1);
+            shell[i] = new Coordinate(-157 + Math.Cos(angle), 21 + Math.Sin(angle));
+        }
+
+        shell[^1] = shell[0].Copy();
+        if (winding == PolygonWinding.Clockwise)
+        {
+            Array.Reverse(shell);
+        }
+
+        return shell;
     }
 }

@@ -1494,10 +1494,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return (0, false);
             }
 
-            var payload = CreatePayloadContext(context.Request);
-            var plan = CanUseDirectFeatureWrite(_outputFormat, payload.LinkTemplate)
-                ? BuildDirectFeatureWritePlan(payload)
-                : null;
+            var (payload, plan) = PrepareFeatureWrite(context.Request);
             var numberReturned = 0;
             while (hasFeature && numberReturned < _effectiveLimit)
             {
@@ -1521,6 +1518,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
             }
             return (numberReturned, hasFeature);
+        }
+
+        private (DirectFeaturePayloadContext Payload, DirectFeatureWritePlan? Plan) PrepareFeatureWrite(HttpRequest request)
+        {
+            var payload = CreatePayloadContext(request);
+            var plan = CanUseDirectFeatureWrite(_outputFormat, payload.LinkTemplate)
+                ? BuildDirectFeatureWritePlan(payload)
+                : null;
+            return (payload, plan);
         }
 
         // The buffered writer converts non-finite numbers to null. Preserve the stream

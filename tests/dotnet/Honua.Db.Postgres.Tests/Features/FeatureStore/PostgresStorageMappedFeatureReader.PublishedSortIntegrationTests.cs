@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.ComponentModel;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -16,15 +17,16 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 {
     [IntegrationTheory]
     [Operation(Operations.Query)]
-    [InlineData(true, 2L)]
-    [InlineData(false, 1L)]
-    public async Task QueryPageAsync_ShadowedSortName_OrdersByPublishedField(bool ascending, long firstId)
+    [InlineData(ListSortDirection.Ascending, 2L)]
+    [InlineData(ListSortDirection.Descending, 1L)]
+    public async Task QueryPageAsync_ShadowedSortName_OrdersByPublishedField(
+        ListSortDirection direction, long firstId)
     {
         var reader = await CreateShadowedSortReaderAsync();
         var query = new FeatureQuery
         {
             Limit = 1,
-            OrderBy = [new OrderByClause("priority", ascending, MetadataV2FieldType.Integer)],
+            OrderBy = [new OrderByClause("priority", direction == ListSortDirection.Ascending, MetadataV2FieldType.Integer)],
             EnforcedMaskedFields = ["staff_priority"]
         };
 

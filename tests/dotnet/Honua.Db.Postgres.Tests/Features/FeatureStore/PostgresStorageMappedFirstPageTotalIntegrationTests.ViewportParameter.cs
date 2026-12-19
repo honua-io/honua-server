@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
 using Npgsql;
@@ -14,17 +15,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         _publishedExtent = new MetadataV2Bbox { West = -180, East = 180, South = -90, North = 90 };
         var reader = CreateReader("points", Reads.OnePass);
-        var viewport = Viewport(0, 0);
-        var query = viewport with
-        {
-            SpatialFilter = viewport.SpatialFilter!.Value with
-            {
-                EnvelopeMinX = -0.05,
-                EnvelopeMaxX = 0.05,
-                EnvelopeMinY = -0.05,
-                EnvelopeMaxY = 0.05
-            }
-        };
+        var query = TinyViewport();
 
         var single = await reader.QueryAsync(1, query);
         single.Items.Should().ContainSingle(f => f.Id == 1);
@@ -128,17 +119,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         _publishedExtent = new MetadataV2Bbox { West = -180, East = 180, South = -90, North = 90 };
         var reader = CreateReader("points", Reads.OnePass);
-        var viewport = Viewport(0, 0);
-        var query = viewport with
-        {
-            SpatialFilter = viewport.SpatialFilter!.Value with
-            {
-                EnvelopeMinX = -0.05,
-                EnvelopeMaxX = 0.05,
-                EnvelopeMinY = -0.05,
-                EnvelopeMaxY = 0.05
-            }
-        };
+        var query = TinyViewport();
 
         (await reader.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);
         var shifted = query with
@@ -155,6 +136,21 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         await AssertSessionRestoredAsync();
         await AssertTinyViewportPlansAsync();
+    }
+
+    private static FeatureQuery TinyViewport()
+    {
+        var viewport = Viewport(0, 0);
+        return viewport with
+        {
+            SpatialFilter = viewport.SpatialFilter!.Value with
+            {
+                EnvelopeMinX = -0.05,
+                EnvelopeMaxX = 0.05,
+                EnvelopeMinY = -0.05,
+                EnvelopeMaxY = 0.05
+            }
+        };
     }
 
     private async Task AssertTinyViewportPlansAsync()
@@ -183,17 +179,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             await force.ExecuteNonQueryAsync();
         }
 
-        var viewport = Viewport(0, 0);
-        var query = viewport with
-        {
-            SpatialFilter = viewport.SpatialFilter!.Value with
-            {
-                EnvelopeMinX = -0.05,
-                EnvelopeMaxX = 0.05,
-                EnvelopeMinY = -0.05,
-                EnvelopeMaxY = 0.05
-            }
-        };
+        var query = TinyViewport();
         (await reader.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);
 
         await using var connection = await _source.OpenConnectionAsync();
@@ -222,17 +208,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await reader.QueryPageAsync(1, wide with { Limit = 50 })).Items.Should().HaveCount(50);
         (await reader.QueryPageAsync(1, wide with { ObjectIds = [2L] })).Items.Should().ContainSingle(f => f.Id == 2);
 
-        var tiny = Viewport(0, 0);
-        var exact = await reader.QueryAsync(1, tiny with
-        {
-            SpatialFilter = tiny.SpatialFilter!.Value with
-            {
-                EnvelopeMinX = -0.05,
-                EnvelopeMaxX = 0.05,
-                EnvelopeMinY = -0.05,
-                EnvelopeMaxY = 0.05
-            }
-        });
+        var exact = await reader.QueryAsync(1, TinyViewport());
         exact.Items.Should().ContainSingle(f => f.Id == 1);
         exact.TotalCount.Should().Be(1);
         exact.HasMoreResults.Should().BeFalse();

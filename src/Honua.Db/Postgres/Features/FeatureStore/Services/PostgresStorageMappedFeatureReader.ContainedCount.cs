@@ -40,6 +40,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             EnvelopeMaxY = north
         }, sql).MakeEnvelope(_storageSrid);
 
+        return BuildContainedIntersection(geometry, exact, inner);
+    }
+
+    private string BuildContainedIntersection(string geometry, string exact, string inner)
+    {
         // A nonempty geometry inside the rectangle must intersect it.
         // Both arms support GiST. Keep ST_Intersects as an independent arm:
         // an explicit && prefilter would mask mixed-SRID errors on sequential

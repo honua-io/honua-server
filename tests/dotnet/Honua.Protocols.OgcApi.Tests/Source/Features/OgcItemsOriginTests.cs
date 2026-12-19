@@ -10,6 +10,9 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Memory;
+using NSubstitute;
+using NSubstitute.Extensions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -70,21 +73,21 @@ public sealed class OgcItemsOriginTests : IAsyncLifetime
     }
 
     // Simulate a public URL reload between any two reads without racing a background task.
-    private sealed class ReloadingBaseUrl : ConfigurationProvider, IConfigurationSource
+    private sealed class ReloadingBaseUrl : IConfigurationSource
     {
         private int _revision;
 
-        public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
-
-        public override bool TryGet(string key, out string? value)
+        public IConfigurationProvider Build(IConfigurationBuilder builder)
         {
-            if (!string.Equals(key, "Public:BaseUrl", StringComparison.OrdinalIgnoreCase))
-            {
-                return base.TryGet(key, out value);
-            }
-
-            value = $"https://example.test/rev-{Interlocked.Increment(ref _revision)}/";
-            return true;
+            var provider = Substitute.ForPartsOf<MemoryConfigurationProvider>(new MemoryConfigurationSource());
+            provider.Configure().TryGet(
+                Arg.Is<string>(key => string.Equals(key, "Public:BaseUrl", StringComparison.OrdinalIgnoreCase)),
+                out Arg.Any<string?>()).Returns(call =>
+                {
+                    call[1] = $"https://example.test/rev-{Interlocked.Increment(ref _revision)}/";
+                    return true;
+                });
+            return provider;
         }
     }
 }

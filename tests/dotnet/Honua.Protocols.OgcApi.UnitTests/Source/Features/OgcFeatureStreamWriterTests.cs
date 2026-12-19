@@ -44,7 +44,7 @@ public sealed class OgcFeatureStreamWriterTests
         using var body = new TrackingBody();
         var context = CreateContext(body, services);
 
-        await CreateResult(Rows(body), format, links).ExecuteAsync(context);
+        await CreateResult(new StreamPage(body), format, links).ExecuteAsync(context);
 
         body.ReleasedAtFirstWrite.Should().BeTrue();
         using var document = JsonDocument.Parse(body.ToArray());
@@ -77,7 +77,7 @@ public sealed class OgcFeatureStreamWriterTests
         using var services = CreateServices();
         using var body = new TrackingBody();
         var context = CreateContext(body, services);
-        var result = CreateResult(Rows(body, limit: limit), "application/geo+json", FeatureLinks.Omit, limit);
+        var result = CreateResult(new StreamPage(body, limit), "application/geo+json", FeatureLinks.Omit);
 
         await result.ExecuteAsync(context);
 
@@ -99,7 +99,7 @@ public sealed class OgcFeatureStreamWriterTests
         using var body = new TrackingBody { OnFlush = abort.Cancel };
         var context = CreateContext(body, services);
         context.RequestAborted = abort.Token;
-        var result = CreateResult(Rows(body, limit: limit), "application/geo+json", FeatureLinks.Omit, limit);
+        var result = CreateResult(new StreamPage(body, limit), "application/geo+json", FeatureLinks.Omit);
 
         Func<Task> execute = () => result.ExecuteAsync(context);
         await execute.Should().ThrowAsync<OperationCanceledException>();
@@ -117,7 +117,7 @@ public sealed class OgcFeatureStreamWriterTests
         using var body = new TrackingBody();
         var context = new DefaultHttpContext { RequestAborted = new CancellationToken(canceled: true) };
         context.Response.Body = body;
-        var result = CreateResult(Rows(body), "application/geo+json", FeatureLinks.Omit);
+        var result = CreateResult(new StreamPage(body), "application/geo+json", FeatureLinks.Omit);
 
         Func<Task> execute = () => result.ExecuteAsync(context);
         await execute.Should().ThrowAsync<OperationCanceledException>();
@@ -137,7 +137,7 @@ public sealed class OgcFeatureStreamWriterTests
         using var services = CreateServices();
         using var body = new TrackingBody();
         var context = CreateContext(body, services);
-        var result = CreateResult(Rows(body, invalidNumber), "application/geo+json", links);
+        var result = CreateResult(new StreamPage(body, Value: invalidNumber), "application/geo+json", links);
 
         Func<Task> execute = () => result.ExecuteAsync(context);
         await execute.Should().ThrowAsync<ArgumentException>();
@@ -156,12 +156,15 @@ public sealed class OgcFeatureStreamWriterTests
         return context;
     }
 
+    private sealed record StreamPage(TrackingBody Body, int Limit = 2, object? Value = null);
+
     private static OgcFeaturesQueryHandler.StreamingItemsResult CreateResult(
-        IAsyncEnumerable<Feature> rows, string format, FeatureLinks links, int limit = 2)
+        StreamPage page, string format, FeatureLinks links)
     {
+        var limit = page.Limit;
         var store = Substitute.For<IStreamingFeatureStore>();
         store.StreamFeaturesAsync(0, Arg.Is<FeatureQuery>(query => query.Limit == limit + 1), Arg.Any<CancellationToken>())
-            .Returns(rows);
+            .Returns(Rows(page));
         var resource = new MetadataV2Object
         {
             SchemaFields =
@@ -183,9 +186,10 @@ public sealed class OgcFeatureStreamWriterTests
     }
 
     private static async IAsyncEnumerable<Feature> Rows(
-        TrackingBody body, object? value = null, int limit = 2,
+        StreamPage page,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var (body, limit, value) = page;
         try
         {
             await Task.Yield();

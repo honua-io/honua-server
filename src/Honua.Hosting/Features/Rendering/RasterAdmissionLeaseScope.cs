@@ -6,8 +6,8 @@ namespace Honua.Infrastructure.Rendering;
 internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
 {
     private readonly IDisposable? _admissionLease;
-    private readonly IDisposable? _heavyWorkLease;
-    private readonly RasterRenderCapacityLimiter.Lease? _renderLease;
+    private IDisposable? _heavyWorkLease;
+    private RasterRenderCapacityLimiter.Lease? _renderLease;
     private int _disposed;
 
     public RasterAdmissionLeaseScope(
@@ -28,17 +28,13 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         (string Operation, int Width, int Height) work,
         CancellationToken cancellationToken)
     {
-        var (limiter, gate, prior) = resources;
-        RasterRenderCapacityLimiter.Lease? render = null;
-        IDisposable? heavy = null;
-        var transferred = false;
+        var scope = new RasterAdmissionLeaseScope(resources.PriorLease, null);
         try
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(work.Operation);
-            var immediate = limiter is not null && gate is { CurrentOptions: { Enabled: true, AcquireTimeoutMs: 0 } }
-                ? gate
-                : null;
-            if (immediate is null && gate is not null)
+            var (limiter, gate, _) = resources;
+            var deferHeavy = limiter is not null && gate is { CurrentOptions: { Enabled: true, AcquireTimeoutMs: 0 } };
+            if (!deferHeavy && gate is not null)
             {
                 var decision = await gate.TryAcquireAsync(work.Operation, cancellationToken).ConfigureAwait(false);
                 if (!decision.IsAdmitted)
@@ -46,44 +42,59 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
                     return (null, decision.RetryAfterSeconds);
                 }
 
-                heavy = decision.Lease;
+                scope._heavyWorkLease = decision.Lease;
             }
 
-            if (limiter is not null)
+            var result = await scope.AcquireRendererAsync(
+                (limiter, deferHeavy ? gate : null), work, cancellationToken).ConfigureAwait(false);
+            if (!result.Acquired)
             {
-                var result = await limiter.TryAcquireForRenderAsync(
-                    (Math.Max(1, work.Width), Math.Max(1, work.Height)),
-                    immediate is null ? null : () => immediate.TryReserveWait(work.Operation),
-                    cancellationToken).ConfigureAwait(false);
-                render = result.Lease;
-                if (render is null)
-                {
-                    return (null, result.HeavyRetryAfter);
-                }
+                return (null, result.HeavyRetryAfter);
             }
 
-            if (immediate is not null)
-            {
-                var decision = await immediate.TryAcquireImmediatelyAsync(work.Operation, cancellationToken).ConfigureAwait(false);
-                if (!decision.IsAdmitted)
-                {
-                    return (null, decision.RetryAfterSeconds);
-                }
-
-                heavy = decision.Lease;
-            }
-
-            var scope = new RasterAdmissionLeaseScope(prior, render, heavy);
-            transferred = true;
-            return (scope, null);
+            var acquired = scope;
+            scope = null;
+            return (acquired, null);
         }
         finally
         {
-            if (!transferred)
-            {
-                Release(prior, render, heavy);
-            }
+            scope?.Dispose();
         }
+    }
+
+    private async ValueTask<(bool Acquired, int? HeavyRetryAfter)> AcquireRendererAsync(
+        (RasterRenderCapacityLimiter? Limiter, HeavyWorkAdmissionGate? Immediate) resources,
+        (string Operation, int Width, int Height) work,
+        CancellationToken cancellationToken)
+    {
+        var (limiter, immediate) = resources;
+        if (limiter is null)
+        {
+            return (true, null);
+        }
+
+        var result = await limiter.TryAcquireForRenderAsync(
+            (Math.Max(1, work.Width), Math.Max(1, work.Height)),
+            immediate is null ? null : () => immediate.TryReserveWait(work.Operation),
+            cancellationToken).ConfigureAwait(false);
+        _renderLease = result.Lease;
+        if (_renderLease is null)
+        {
+            return (false, result.HeavyRetryAfter);
+        }
+
+        if (immediate is not null)
+        {
+            var decision = await immediate.TryAcquireImmediatelyAsync(work.Operation, cancellationToken).ConfigureAwait(false);
+            if (!decision.IsAdmitted)
+            {
+                return (false, decision.RetryAfterSeconds);
+            }
+
+            _heavyWorkLease = decision.Lease;
+        }
+
+        return (true, null);
     }
 
     public static async Task<RasterAdmissionLeaseScope?> TryCombineWithRenderLimiterAsync(

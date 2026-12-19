@@ -195,15 +195,17 @@ internal sealed partial class Wfs20Handler
                 cancellationToken).ConfigureAwait(false);
             var planSet = await BuildLayerQueryPlansAsync(
                 selectedTypes,
-                propertyName,
-                sortBy,
-                bbox,
-                normalizedFilter,
-                featureId,
-                srsName,
-                new LayerPage(0, limit),
-                cancellationToken,
-                wfsVersion: version).ConfigureAwait(false);
+                new LayerQueryRequest(new LayerPage(0, limit))
+                {
+                    PropertyName = propertyName,
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    Filter = normalizedFilter,
+                    ResourceId = featureId,
+                    SrsName = srsName,
+                    WfsVersion = version
+                },
+                cancellationToken).ConfigureAwait(false);
 
             if (isHitsRequest)
             {

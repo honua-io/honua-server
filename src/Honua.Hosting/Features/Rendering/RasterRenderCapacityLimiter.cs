@@ -47,11 +47,7 @@ internal class RasterRenderCapacityLimiter : IDisposable
         Func<HeavyWorkAdmissionDecision>? reserveWait,
         CancellationToken cancellationToken)
     {
-        var (width, height) = size;
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-
-        var estimatedBytes = checked((long)width * height * BytesPerPixel);
+        var estimatedBytes = EstimateRenderBytes(size);
         if (estimatedBytes > _maxReservedBytes)
         {
             return (null, null);
@@ -82,6 +78,15 @@ internal class RasterRenderCapacityLimiter : IDisposable
         }
 
         return (new Lease(this, estimatedBytes), null);
+    }
+
+    private static long EstimateRenderBytes((int Width, int Height) size)
+    {
+        var (width, height) = size;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+
+        return checked((long)width * height * BytesPerPixel);
     }
 
     private bool TryReserve(long estimatedBytes)

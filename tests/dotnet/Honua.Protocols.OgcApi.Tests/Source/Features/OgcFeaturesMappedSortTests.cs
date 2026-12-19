@@ -148,8 +148,11 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         _masks.Names = mask is null ? [] : [mask];
         BindSource(new MetadataV2Field
         {
-            Name = "public_key", SourceColumn = "id", Type = MetadataV2FieldType.BigInteger,
-            Nullable = false, SemanticRoles = ["id.primary"]
+            Name = "public_key",
+            SourceColumn = "id",
+            Type = MetadataV2FieldType.BigInteger,
+            Nullable = false,
+            SemanticRoles = ["id.primary"]
         });
         using var client = _fixture.CreateClient();
         using var published = await client.GetAsync(Page + "id");

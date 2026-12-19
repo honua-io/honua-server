@@ -39,143 +39,166 @@ internal sealed partial class OgcFeaturesGeometryServices
         writer.WriteStartObject();
         writer.WriteString("type", geometry.GeometryType);
         writer.WritePropertyName("coordinates");
-        WriteShapeCoordinates(writer, geometry, members.AxisOrder == AxisOrder.NorthEast);
+        new ShapeCoordinateWriter(writer, members.AxisOrder).Write(geometry);
         writer.WriteEndObject();
     }
 
-    private static bool CanWriteShape(Geometry geometry)
+    private static bool CanWriteShape(Geometry geometry) => geometry switch
     {
-        switch (geometry)
-        {
-            case LineString line:
-                var points = line.CoordinateSequence;
-                if (points.Dimension != 2 || points.Count == 0)
-                {
-                    return false;
-                }
+        LineString line => CanWriteLine(line.CoordinateSequence),
+        Polygon polygon => CanWritePolygon(polygon),
+        MultiLineString or MultiPolygon => CanWriteParts(geometry),
+        _ => false
+    };
 
-                for (var i = 0; i < points.Count; i++)
-                {
-                    if (!double.IsFinite(points.GetX(i)) || !double.IsFinite(points.GetY(i)))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            case Polygon polygon:
-                if (!CanWriteShape(polygon.ExteriorRing))
-                {
-                    return false;
-                }
-
-                for (var i = 0; i < polygon.NumInteriorRings; i++)
-                {
-                    if (!CanWriteShape(polygon.GetInteriorRingN(i)))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            case MultiLineString or MultiPolygon:
-                for (var i = 0; i < geometry.NumGeometries; i++)
-                {
-                    if (!CanWriteShape(geometry.GetGeometryN(i)))
-                    {
-                        return false;
-                    }
-                }
-
-                return geometry.NumGeometries > 0;
-            default:
-                return false;
-        }
-    }
-
-    private static void WriteShapeCoordinates(Utf8JsonWriter writer, Geometry geometry, bool swapAxes)
+    private static bool CanWriteLine(CoordinateSequence points)
     {
-        if (geometry is LineString line)
+        if (points.Dimension != 2 || points.Count == 0)
         {
-            WriteLine(writer, line.CoordinateSequence, swapAxes, reverse: false);
-            return;
+            return false;
         }
 
-        writer.WriteStartArray();
-        if (geometry is Polygon polygon)
-        {
-            WriteRing(writer, polygon.ExteriorRing, swapAxes, wantCcw: true);
-            for (var i = 0; i < polygon.NumInteriorRings; i++)
-            {
-                WriteRing(writer, polygon.GetInteriorRingN(i), swapAxes, wantCcw: false);
-            }
-        }
-        else
-        {
-            // CanWriteShape admits only multi-lines and multi-polygons here.
-            for (var i = 0; i < geometry.NumGeometries; i++)
-            {
-                WriteShapeCoordinates(writer, geometry.GetGeometryN(i), swapAxes);
-            }
-        }
-
-        writer.WriteEndArray();
-    }
-
-    private static void WriteRing(Utf8JsonWriter writer, LineString ring, bool swapAxes, bool wantCcw)
-    {
-        // Match RingOrientationNormalizer in canonical XY, after applying limits.
-        // Iterating backwards avoids copying a ring just to change its winding.
-        var points = ring.CoordinateSequence;
-        var reverse = points.Count >= 4 && Orientation.IsCCW(points) != wantCcw;
-        WriteLine(writer, points, swapAxes, reverse);
-    }
-
-    private static void WriteLine(Utf8JsonWriter writer, CoordinateSequence points, bool swapAxes, bool reverse)
-    {
-        writer.WriteStartArray();
-        var options = writer.Options;
-        // A raw position bypasses WriteStartArray's depth check and indentation.
-        var canWritePair = !options.Indented &&
-            writer.CurrentDepth < (options.MaxDepth == 0 ? 1000 : options.MaxDepth);
         for (var i = 0; i < points.Count; i++)
         {
-            var index = reverse ? points.Count - i - 1 : i;
-            var x = points.GetX(index);
-            var y = points.GetY(index);
-            WritePosition(writer, swapAxes ? y : x, swapAxes ? x : y, canWritePair);
+            if (!double.IsFinite(points.GetX(i)) || !double.IsFinite(points.GetY(i)))
+            {
+                return false;
+            }
         }
 
-        writer.WriteEndArray();
+        return true;
     }
 
-    private static void WritePosition(Utf8JsonWriter writer, double x, double y, bool canWritePair)
+    private static bool CanWritePolygon(Polygon polygon)
+    {
+        if (!CanWriteShape(polygon.ExteriorRing))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < polygon.NumInteriorRings; i++)
+        {
+            if (!CanWriteShape(polygon.GetInteriorRingN(i)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool CanWriteParts(Geometry geometry)
+    {
+        for (var i = 0; i < geometry.NumGeometries; i++)
+        {
+            if (!CanWriteShape(geometry.GetGeometryN(i)))
+            {
+                return false;
+            }
+        }
+
+        return geometry.NumGeometries > 0;
+    }
+
+    private enum LineRole
+    {
+        LineString,
+        ExteriorRing,
+        InteriorRing
+    }
+
+    private readonly struct ShapeCoordinateWriter(Utf8JsonWriter writer, AxisOrder axisOrder)
+    {
+        public void Write(Geometry geometry)
+        {
+            if (geometry is LineString line)
+            {
+                WriteLine(line.CoordinateSequence, LineRole.LineString);
+                return;
+            }
+
+            writer.WriteStartArray();
+            if (geometry is Polygon polygon)
+            {
+                WriteLine(polygon.ExteriorRing.CoordinateSequence, LineRole.ExteriorRing);
+                for (var i = 0; i < polygon.NumInteriorRings; i++)
+                {
+                    WriteLine(polygon.GetInteriorRingN(i).CoordinateSequence, LineRole.InteriorRing);
+                }
+            }
+            else
+            {
+                // CanWriteShape admits only multi-lines and multi-polygons here.
+                for (var i = 0; i < geometry.NumGeometries; i++)
+                {
+                    Write(geometry.GetGeometryN(i));
+                }
+            }
+
+            writer.WriteEndArray();
+        }
+
+        private void WriteLine(CoordinateSequence points, LineRole role)
+        {
+            // Match RingOrientationNormalizer in canonical XY, after applying limits.
+            // Iterating backwards avoids copying a ring just to change its winding.
+            var reverse = role != LineRole.LineString && points.Count >= 4 &&
+                Orientation.IsCCW(points) != (role == LineRole.ExteriorRing);
+            var swapAxes = axisOrder == AxisOrder.NorthEast;
+            writer.WriteStartArray();
+            var options = writer.Options;
+            // A raw position bypasses WriteStartArray's depth check and indentation.
+            var canWritePair = !options.Indented &&
+                writer.CurrentDepth < (options.MaxDepth == 0 ? 1000 : options.MaxDepth);
+            for (var i = 0; i < points.Count; i++)
+            {
+                var index = reverse ? points.Count - i - 1 : i;
+                var x = points.GetX(index);
+                var y = points.GetY(index);
+                var first = swapAxes ? y : x;
+                var second = swapAxes ? x : y;
+                if (!canWritePair || !TryWriteRawPosition(writer, first, second))
+                {
+                    writer.WriteStartArray();
+                    WriteOrdinate(writer, first);
+                    WriteOrdinate(writer, second);
+                    writer.WriteEndArray();
+                }
+            }
+
+            writer.WriteEndArray();
+        }
+    }
+
+    private static bool TryWriteRawPosition(Utf8JsonWriter writer, double x, double y)
     {
         // Two signed decimals of at most 16 bytes, a comma and two brackets.
         Span<byte> pair = stackalloc byte[35];
-        if (canWritePair && TryDigits(x, pair[1..], out var first) &&
-            TryDigits(y, pair[(first + 2)..], out var second))
+        var first = FormatDigits(x, pair[1..]);
+        if (first == 0)
         {
-            pair[0] = (byte)'[';
-            pair[first + 1] = (byte)',';
-            pair[first + second + 2] = (byte)']';
-            writer.WriteRawValue(pair[..(first + second + 3)], skipInputValidation: true);
-            return;
+            return false;
         }
 
-        writer.WriteStartArray();
-        WriteOrdinate(writer, x);
-        WriteOrdinate(writer, y);
-        writer.WriteEndArray();
+        var second = FormatDigits(y, pair[(first + 2)..]);
+        if (second == 0)
+        {
+            return false;
+        }
+
+        pair[0] = (byte)'[';
+        pair[first + 1] = (byte)',';
+        pair[first + second + 2] = (byte)']';
+        writer.WriteRawValue(pair[..(first + second + 3)], skipInputValidation: true);
+        return true;
     }
 
-    private static bool TryDigits(double value, Span<byte> dst, out int length)
+    private static int FormatDigits(double value, Span<byte> dst)
     {
-        length = 0;
         var magnitude = Math.Abs(value);
         if (magnitude is < 0.0001 or >= 1_000_000 || double.IsInteger(value))
         {
-            return false;
+            return 0;
         }
 
         // Double spacing is less than 1e-8 here. Only write the trimmed decimal
@@ -184,14 +207,14 @@ internal sealed partial class OgcFeaturesGeometryServices
         var scaled = (ulong)Math.Round(magnitude * Scale);
         if (BitConverter.DoubleToUInt64Bits(magnitude) != BitConverter.DoubleToUInt64Bits(scaled / Scale))
         {
-            return false;
+            return 0;
         }
 
         dst[0] = (byte)'-';
         var start = value < 0 ? 1 : 0;
         if (!scaled.TryFormat(dst[(start + 1)..], out var count, "D9", CultureInfo.InvariantCulture))
         {
-            return false;
+            return 0;
         }
 
         var end = start + count + 1;
@@ -203,8 +226,7 @@ internal sealed partial class OgcFeaturesGeometryServices
             end--;
         }
 
-        length = end;
-        return true;
+        return end;
     }
 
     private static void WriteOrdinate(Utf8JsonWriter writer, double value)

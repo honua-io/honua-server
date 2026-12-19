@@ -81,7 +81,10 @@ public sealed class OgcFeaturesRegisteredReadTests : IAsyncLifetime
         var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
         var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Role = "*", Service = ProviderSmokeGraph.ServiceName, Layer = "parcels", Attribute = "name"
+            Role = "*",
+            Service = ProviderSmokeGraph.ServiceName,
+            Layer = "parcels",
+            Attribute = "name"
         });
         try
         {

@@ -406,18 +406,25 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             return name;
         }
 
+        return ResolveMappedAlias(name, schema.Caller, binding);
+    }
+
+    private static string? ResolveMappedAlias(string name, MetadataV2Object caller, MetadataV2StorageBinding binding)
+    {
+        var isId = name.Equals("id", StringComparison.OrdinalIgnoreCase);
+        var alternateKey = name.Equals("object_id", StringComparison.OrdinalIgnoreCase);
         // Mapped tables have no implicit created_at or updated_at fields.
         if (!isId && !alternateKey && !name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        if (isId && schema.Caller.FindPrimaryIdField() is { } published)
+        if (isId && caller.FindPrimaryIdField() is { } published)
         {
             return published.Hidden ? null : published.Name;
         }
 
-        return ResolveStorageKey(schema.Caller, binding, isId ? FieldNames.ObjectId : name);
+        return ResolveStorageKey(caller, binding, isId ? FieldNames.ObjectId : name);
     }
 
     private static string? ResolveStorageKey(

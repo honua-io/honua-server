@@ -67,22 +67,27 @@ public sealed partial class WfsWmsStorageBoundReadTests
             result.GetProperty("properties").TryGetProperty("name", out _).Should().BeFalse();
             result.GetProperty("id").GetRawText().Should().Be(feature.GetProperty("id").GetRawText());
             result.GetProperty("geometry").GetRawText().Should().Be(feature.GetProperty("geometry").GetRawText());
-            AssertLiveLookups(countPolicy);
-            if (countPolicy == Wfs20NumberMatchedPolicy.Exact)
-            {
-                masked.RootElement.GetProperty("numberMatched").GetInt64().Should().Be(1);
-                _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal))
-                    .Should().ContainSingle().Which.Should().Contain("COUNT(*) FROM matched");
-            }
-
-            if (connectionId == "unregistered")
-            {
-                _commands.Should().Contain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
-            }
+            AssertMaskedQuery(connectionId, countPolicy, masked.RootElement);
         }
         finally
         {
             await store.DeletePolicyAsync(policy.PolicyId);
+        }
+    }
+
+    private void AssertMaskedQuery(string connectionId, Wfs20NumberMatchedPolicy countPolicy, JsonElement masked)
+    {
+        AssertLiveLookups(countPolicy);
+        if (countPolicy == Wfs20NumberMatchedPolicy.Exact)
+        {
+            masked.GetProperty("numberMatched").GetInt64().Should().Be(1);
+            _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal))
+                .Should().ContainSingle().Which.Should().Contain("COUNT(*) FROM matched");
+        }
+
+        if (connectionId == "unregistered")
+        {
+            _commands.Should().Contain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
         }
     }
 

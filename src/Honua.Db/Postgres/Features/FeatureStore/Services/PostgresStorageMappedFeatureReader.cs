@@ -1488,9 +1488,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
     {
-        var filter = query.SpatialFilter!.Value;
         var geometryColumn = $"{_geometryColumn}::geometry";
-        if (filter.SpatialRelationship == SpatialRelationship.NearestNeighbor)
+        if (query.SpatialFilter!.Value.SpatialRelationship == SpatialRelationship.NearestNeighbor)
         {
             return $"{geometryColumn} IS NOT NULL";
         }
@@ -1500,11 +1499,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return contained;
         }
 
-        if (TryBuildPointEnvelopeFilter(query, sql, geometryColumn) is { } pointPredicate)
-        {
-            return pointPredicate;
-        }
+        return TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
+            ?? BuildSpatialRelationshipPredicate(query, sql, geometryColumn);
+    }
 
+    private string BuildSpatialRelationshipPredicate(FeatureQuery query, SqlBuilder sql, string geometryColumn)
+    {
+        var filter = query.SpatialFilter!.Value;
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
 
         return filter.SpatialRelationship switch

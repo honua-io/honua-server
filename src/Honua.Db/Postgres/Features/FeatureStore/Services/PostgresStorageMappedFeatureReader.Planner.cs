@@ -144,22 +144,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
         {
-            if (options.PagingMode is FeatureReadPagingMode.ProbeNextPage or FeatureReadPagingMode.Exact &&
-                options.Projection == FeatureSelectProjection.Default && !sql.CountsMatchedKeys)
-            {
-                if (ShouldReplanPointPage(query) &&
-                    (options.PagingMode == FeatureReadPagingMode.ProbeNextPage || CanReuseTinyPointPagePlan(query)))
-                {
-                    return CustomPointViewportPlan;
-                }
-
-                if (CanReuseTinyPointPagePlan(query))
-                {
-                    return ReusablePointPagePlan;
-                }
-            }
-
-            return sql.CountsMatchedKeys ? FirstPageTotalPlan : SerialSpatialPlan;
+            return ResolveSerialSpatialPlan(query, options, sql);
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
@@ -176,6 +161,31 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         return null;
+    }
+
+    private ScopedPlannerStatement ResolveSerialSpatialPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
+    {
+        if (sql.CountsMatchedKeys)
+        {
+            return FirstPageTotalPlan;
+        }
+
+        if (options.PagingMode is FeatureReadPagingMode.ProbeNextPage or FeatureReadPagingMode.Exact &&
+            options.Projection == FeatureSelectProjection.Default)
+        {
+            if (ShouldReplanPointPage(query) &&
+                (options.PagingMode == FeatureReadPagingMode.ProbeNextPage || CanReuseTinyPointPagePlan(query)))
+            {
+                return CustomPointViewportPlan;
+            }
+
+            if (CanReuseTinyPointPagePlan(query))
+            {
+                return ReusablePointPagePlan;
+            }
+        }
+
+        return SerialSpatialPlan;
     }
 
     // In tiny windows, planning can cost more than the indexed read. Wider windows can

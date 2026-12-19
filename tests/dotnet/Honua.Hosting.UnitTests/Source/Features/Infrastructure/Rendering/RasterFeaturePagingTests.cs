@@ -144,10 +144,17 @@ public class RasterFeaturePagingTests
         actual.Pixels.Should().Equal(expected.Pixels);
     }
 
+    public enum RenderTarget
+    {
+        Map,
+        Tile
+    }
+
     [UnitTheory]
-    [InlineData(false, RedCircleStyle)]
-    [InlineData(true, CasingUnderCentreStyle)]
-    public async Task DrawAllLayerFeaturesAsync_NoExplicitOrder_PagesMapsAndMultiPassTiles(bool isTile, string style)
+    [InlineData(RenderTarget.Map, RedCircleStyle)]
+    [InlineData(RenderTarget.Tile, CasingUnderCentreStyle)]
+    public async Task DrawAllLayerFeaturesAsync_NoExplicitOrder_PagesMapsAndMultiPassTiles(
+        RenderTarget target, string style)
     {
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
         ((IRasterPointBatchReader)reader).SupportsImplicitPrimaryKeyOrder.Returns(true);
@@ -155,7 +162,7 @@ public class RasterFeaturePagingTests
             .Returns(QueryResult<Feature>.Create(1, [Feature.Create(1, TestGeometries.WkbPoint(20, 50))]));
         using var bitmap = new SKBitmap(100, 100);
         using var canvas = new SKCanvas(bitmap);
-        var draw = CreatePointDraw(reader, canvas, style) with { IsTile = isTile };
+        var draw = CreatePointDraw(reader, canvas, style) with { IsTile = target == RenderTarget.Tile };
 
         var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
 
@@ -179,16 +186,22 @@ public class RasterFeaturePagingTests
             Transform = static (x, y) => new SKPoint((float)x, 100 - (float)y)
         };
 
+    public enum ReaderOrder
+    {
+        ImplicitPrimaryKey,
+        Unspecified
+    }
+
     [UnitTheory]
-    [InlineData(true, 1026, 0)]
-    [InlineData(false, 1, 1)]
+    [InlineData(ReaderOrder.ImplicitPrimaryKey, 1026, 0)]
+    [InlineData(ReaderOrder.Unspecified, 1, 1)]
     public async Task RenderRasterTileV2Async_NoExplicitOrder_StreamsOnlyWithReaderGuarantee(
-        bool guaranteesOrder, int featureCount, int expectedPageReads)
+        ReaderOrder order, int featureCount, int expectedPageReads)
     {
         using var cancellation = new CancellationTokenSource();
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
         var points = (IRasterPointBatchReader)reader;
-        points.SupportsImplicitPrimaryKeyOrder.Returns(guaranteesOrder);
+        points.SupportsImplicitPrimaryKeyOrder.Returns(order == ReaderOrder.ImplicitPrimaryKey);
         ImmutableArray<string> masks = ["private"];
         points.StreamRasterPointBatchesAsync(
             Arg.Is<FeatureQuery>(q => q.OrderBy == null && q.Limit == null && q.Offset == 0 &&
