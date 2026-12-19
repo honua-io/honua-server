@@ -15,6 +15,7 @@ using Honua.Io.Export;
 using Honua.Io.Export.Writers;
 using Honua.Protocols.Ogc.Api.Features.Services;
 using Honua.Protocols.Ogc.Common;
+using Honua.TestKit.Attributes;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Features;
@@ -26,7 +27,7 @@ namespace Honua.Server.Tests.Features.Export.Writers;
 
 public sealed class RoundTripFidelityRegressionTests
 {
-    [Fact]
+    [UnitTest]
     public async Task CsvFormatReader_CommaDelimitedRowWithSemicolonAndQuote_DoesNotSwallowNextRow()
     {
         var csv = "name,note,WKT\nfirst,a;\"b,POINT (1 2)\nsecond,\"ok\",POINT (3 4)\n";
@@ -41,7 +42,7 @@ public sealed class RoundTripFidelityRegressionTests
         Assert.Equal(new Point(3, 4), rows[1].Geometry);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CsvFormatReader_DeclaredSemicolonWithCommaAndQuoteInHeaderSample_KeepsAllRows()
     {
         var csv = "sep=;\nname;note;WKT\nfirst;a,\"b;POINT (1 2)\nsecond;\"ok\";POINT (3 4)\n";
@@ -53,7 +54,7 @@ public sealed class RoundTripFidelityRegressionTests
         Assert.Equal("second", rows[1].Attributes["name"]);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CsvFormatReader_MultilineQuotedFieldWithSemicolons_DetectsCommaDelimiter()
     {
         var csv = "name,note;unit,WKT\nfirst,\"hello\nx;y\na;b\nc;d\nend\",POINT (1 2)\n";
@@ -65,7 +66,7 @@ public sealed class RoundTripFidelityRegressionTests
         Assert.Equal(new Point(1, 2), rows[0].Geometry);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CsvFormatReader_TryDetectGeometrySrid_TruncatedQuotedField_ReturnsNull()
     {
         var csv = "name,note,WKT\nfirst,\"hello\nworld\nstill open";
@@ -76,7 +77,7 @@ public sealed class RoundTripFidelityRegressionTests
         Assert.Null(srid);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CsvExportWriter_FieldNamedWkt_ReservesUniqueGeometryHeaderForRoundTrip()
     {
         var point = new WKTReader().Read("POINT (10 20)");
@@ -98,7 +99,7 @@ public sealed class RoundTripFidelityRegressionTests
         Assert.Equal("POINT (10 20)", row.Attributes["WKT_1"]);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GeoPackageExportWriter_NanDoubleAndFloat_StoresNullWithoutCrashing()
     {
         var scratch = CreateTempDir("honua-gpkg-nan");
@@ -128,7 +129,7 @@ public sealed class RoundTripFidelityRegressionTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GeoPackageExportWriter_EmptyGeometry_SetsEmptyGeometryHeaderFlag()
     {
         var scratch = CreateTempDir("honua-gpkg-empty");
@@ -154,7 +155,7 @@ public sealed class RoundTripFidelityRegressionTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ShapefileExportWriter_EmojiFieldNameAtTruncationBoundary_DoesNotSplitSurrogateAndWarns()
     {
         var scratch = CreateTempDir("honua-shp-emoji");
@@ -176,7 +177,7 @@ public sealed class RoundTripFidelityRegressionTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ShapefileExportWriter_MultiByteFieldNameExceedingTenUtf8Bytes_FitsAndWarns()
     {
         var scratch = CreateTempDir("honua-shp-utf8");
@@ -198,7 +199,7 @@ public sealed class RoundTripFidelityRegressionTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GpxFormatReader_CdataAndCommentsInsideTextElements_PreservesFullText()
     {
         const string gpx = """
@@ -225,7 +226,7 @@ public sealed class RoundTripFidelityRegressionTests
         Assert.Equal("ABC", rows[1].Attributes["name"]);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GeoParquetExportWriter_OutOfRangeEpochAndInvariantCulture_WritesNullAndPreservesFloat()
     {
         var scratch = CreateTempDir("honua-gpq-epoch");
@@ -263,7 +264,7 @@ public sealed class RoundTripFidelityRegressionTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public void OgcCsvRowBuilder_NulCharacterAndGeometryCollection_SanitizesTextAndUsesGeometriesKey()
     {
         using var builder = new OgcCsvRowBuilder(["txt"], "id");

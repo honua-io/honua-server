@@ -191,8 +191,12 @@ internal static class CsvRecordSampler
         while (cursor.InQuotes)
         {
             var remainingBytes = state.MaxRecordSizeBytes - currentSize - 1;
-            var nextLine = await ReadBoundedLineAsync(lineReader, remainingBytes, cancellationToken)
+            var (nextLine, exceededLimit) = await lineReader.ReadLineAsync(remainingBytes, cancellationToken)
                 .ConfigureAwait(false);
+            if (exceededLimit)
+            {
+                throw CreateRecordSizeLimitException(state.MaxRecordSizeBytes);
+            }
             if (nextLine == null)
             {
                 // EOF reached with an open quote — the CSV is malformed and any
