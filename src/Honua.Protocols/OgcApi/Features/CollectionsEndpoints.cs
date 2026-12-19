@@ -369,6 +369,10 @@ internal static class CollectionsEndpoints
                 context,
                 "An error occurred while retrieving the collection.");
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         catch (ResourceNotFoundException)
         {
             OgcFeaturesLog.CollectionNotFound(logger, collectionId);
@@ -472,6 +476,10 @@ internal static class CollectionsEndpoints
             return StandardErrorHelpers.CreateInternalServerError(
                 context,
                 "An error occurred while retrieving the queryables schema.");
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         catch (ResourceNotFoundException)
         {

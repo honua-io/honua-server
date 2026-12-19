@@ -850,9 +850,13 @@ internal sealed class OgcMapsRenderingHandler
             : Results.NotFound();
 
     private static IResult CreateErrorResult(HttpContext? context, Exception exception, string message)
-        => context is not null
-            ? StandardErrorHelpers.CreateReadFailure(context, exception, message)
-            : Results.Problem(message, statusCode: 500);
+        => exception is Honua.Core.Exceptions.ResourceAccessDeniedException
+            ? (context is not null
+                ? StandardErrorHelpers.CreateFromException(context, exception)
+                : Results.StatusCode(StatusCodes.Status403Forbidden))
+            : context is not null
+                ? StandardErrorHelpers.CreateReadFailure(context, exception, message)
+                : Results.Problem(message, statusCode: 500);
 
     private static IResult CreateMapFileResult(
         HttpContext? context, RasterResult result, (MapRenderRequest Request, string? Crs) rendering)
