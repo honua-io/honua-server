@@ -70,6 +70,61 @@ public sealed class GrpcSpatialInputValidationTests
     }
 
     [UnitTheory]
+    [InlineData(double.PositiveInfinity, null)]
+    [InlineData(double.NegativeInfinity, null)]
+    [InlineData(null, double.PositiveInfinity)]
+    [InlineData(null, double.NegativeInfinity)]
+    public void ToFeatureQuery_InfinitePointZOrM_IsRejected(double? z, double? m)
+    {
+        var point = new Proto.PointGeometry { X = 1, Y = 2 };
+        if (z.HasValue)
+        {
+            point.Z = z.Value;
+        }
+        if (m.HasValue)
+        {
+            point.M = m.Value;
+        }
+
+        var act = () => GrpcConversionHelpers.ToFeatureQuery(Query(new Proto.SpatialFilter
+        {
+            Geometry = new Proto.Geometry { Point = point },
+            SpatialRelationship = Proto.SpatialRelationship.Intersects
+        }));
+
+        act.Should().Throw<RpcException>().Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+    }
+
+    [UnitTheory]
+    [InlineData(3u, "z", 1.0, 2.0, double.PositiveInfinity)]
+    [InlineData(3u, "m", 1.0, 2.0, double.NegativeInfinity)]
+    [InlineData(4u, "zm", 1.0, 2.0, double.PositiveInfinity, 3.0)]
+    [InlineData(4u, "zm", 1.0, 2.0, 3.0, double.NegativeInfinity)]
+    public void PackedOrdinates_InfiniteZOrM_IsRejected(uint stride, string flags, params double[] ordinates)
+    {
+        var sequence = new Proto.CoordinateSequence { Stride = stride, HasZ = flags.Contains('z'), HasM = flags.Contains('m') };
+        sequence.Ordinates.AddRange(ordinates);
+
+        var act = () => GrpcPackedOrdinates.Decode(sequence);
+
+        act.Should().Throw<RpcException>().Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+    }
+
+    [UnitTest]
+    public void PackedOrdinates_NanZOrM_IsPreservedForAbsentDimension()
+    {
+        var sequence = new Proto.CoordinateSequence { Stride = 4, HasZ = true, HasM = true };
+        sequence.Ordinates.AddRange(new[] { 1.0, 2.0, double.NaN, 5.0 });
+
+        var coordinate = GrpcPackedOrdinates.Decode(sequence)[0];
+
+        coordinate.X.Should().Be(1.0);
+        coordinate.Y.Should().Be(2.0);
+        double.IsNaN(coordinate.Z).Should().BeTrue();
+        coordinate.M.Should().Be(5.0);
+    }
+
+    [UnitTheory]
     [InlineData(Proto.DistanceUnit.NauticalMiles, 3704.0)]
     [InlineData(Proto.DistanceUnit.SurveyFeet, 1200.0)]
     public void ToFeatureQuery_UnitsWithoutStoreEnum_AreScaledToMeters(Proto.DistanceUnit unit, double expectedMeters)
