@@ -249,18 +249,7 @@ internal sealed partial class KubernetesJobClient(
         string operation,
         CancellationToken cancellationToken)
     {
-        string body;
-        try
-        {
-            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        }
-        // Intentional catch-all: this is a best-effort read of the error response body for
-        // diagnostics; a failure to read it must not prevent the caller from surfacing the
-        // original API error, so a placeholder is substituted instead.
-        catch (Exception readEx) when (readEx is not OutOfMemoryException)
-        {
-            body = $"<unreadable response body: {readEx.Message}>";
-        }
+        var body = await KubernetesErrorBodyReader.ReadBoundedAsync(response, cancellationToken).ConfigureAwait(false);
 
         Log.KubernetesApiError(logger, operation, (int)response.StatusCode, body);
         throw new HttpRequestException(

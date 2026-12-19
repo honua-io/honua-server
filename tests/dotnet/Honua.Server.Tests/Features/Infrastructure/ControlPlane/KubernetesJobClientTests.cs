@@ -434,4 +434,91 @@ public sealed class KubernetesJobClientTests
 
         return (rootCert, intermediateCert, leafCert);
     }
+
+    [Fact]
+    public async Task GetJobAsync_WhenCallerCancelsErrorBodyRead_PropagatesOperationCanceled()
+    {
+        using var cts = new CancellationTokenSource();
+        var factory = new StubHttpClientFactory(new ErrorBodyHandler(new CancellingErrorStream(cts)));
+        var requestFactory = new KubernetesApiRequestFactory(
+            new StaticOptionsMonitor(new KubernetesExecutionOptions { ApiServerUrl = "https://cluster.example", InClusterAutoDetect = false }));
+        var client = new KubernetesJobClient(
+            factory,
+            requestFactory,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<KubernetesJobClient>.Instance);
+
+        await FluentActions.Awaiting(() => client.GetJobAsync("honua", "job-1", cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task GetJobAsync_WhenErrorBodyExceedsLimit_TruncatesInsteadOfBufferingEntirePayload()
+    {
+        var oversized = new string('x', 200 * 1024);
+        var factory = new StubHttpClientFactory(new StaticErrorHandler(System.Net.HttpStatusCode.InternalServerError, oversized));
+        var requestFactory = new KubernetesApiRequestFactory(
+            new StaticOptionsMonitor(new KubernetesExecutionOptions { ApiServerUrl = "https://cluster.example", InClusterAutoDetect = false }));
+        var client = new KubernetesJobClient(
+            factory,
+            requestFactory,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<KubernetesJobClient>.Instance);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetJobAsync("honua", "job-1", CancellationToken.None));
+        ex.Message.Length.Should().BeLessThan(80 * 1024);
+    }
+
+    private sealed class StaticOptionsMonitor(KubernetesExecutionOptions value)
+        : Microsoft.Extensions.Options.IOptionsMonitor<KubernetesExecutionOptions>
+    {
+        public KubernetesExecutionOptions CurrentValue => value;
+        public KubernetesExecutionOptions Get(string? name) => value;
+        public IDisposable? OnChange(Action<KubernetesExecutionOptions, string?> listener) => null;
+    }
+
+    private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class ErrorBodyHandler(Stream bodyStream) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+            {
+                Content = new StreamContent(bodyStream)
+            });
+    }
+
+    private sealed class StaticErrorHandler(System.Net.HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(body)
+            });
+    }
+
+    private sealed class CancellingErrorStream(CancellationTokenSource cts) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            return Task.FromCanceled<int>(cts.Token);
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cts.Cancel();
+            return ValueTask.FromCanceled<int>(cts.Token);
+        }
+    }
 }

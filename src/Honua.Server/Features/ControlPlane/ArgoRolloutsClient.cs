@@ -231,19 +231,7 @@ internal sealed partial class ArgoRolloutsClient(
         string operation,
         CancellationToken cancellationToken)
     {
-        string body;
-        try
-        {
-            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception readEx) when (readEx is not OutOfMemoryException)
-        {
-            // Intentional broad catch: this is a best-effort read of the failed response body
-            // purely for diagnostic logging; if the body can't be read for any reason, fall
-            // back to a placeholder rather than letting a secondary failure mask the original
-            // API error being reported below.
-            body = $"<unreadable response body: {readEx.Message}>";
-        }
+        var body = await KubernetesErrorBodyReader.ReadBoundedAsync(response, cancellationToken).ConfigureAwait(false);
 
         Log.ArgoRolloutsApiError(logger, operation, (int)response.StatusCode, body);
         throw new HttpRequestException(

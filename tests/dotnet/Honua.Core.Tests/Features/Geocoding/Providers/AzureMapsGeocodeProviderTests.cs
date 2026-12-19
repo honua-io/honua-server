@@ -117,4 +117,132 @@ public sealed class AzureMapsGeocodeProviderTests
             return Task.FromResult<HttpResponseMessage>(response);
         }
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WhenBodyStallsAfterHeaders_TimesOutAsNetworkTimeout()
+    {
+        using var httpClient = new HttpClient(new StalledBodyHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = new AzureMapsGeocodeProvider(
+            new AzureMapsProviderConfiguration
+            {
+                BaseUrl = "https://example.com",
+                SubscriptionKey = "test-key",
+                TimeoutSeconds = 1,
+                ApiVersion = "1.0",
+                MaxResults = 10
+            },
+            httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("1 Microsoft Way", 5, 4326, null), CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(4)));
+
+        Assert.Equal(GeocodeErrorCodes.NetworkTimeout, exception.ErrorCode);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WhenResponseExceedsMaxBytes_ThrowsGeocodeProviderException()
+    {
+        using var httpClient = new HttpClient(new OversizedBodyHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = CreateProvider(httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("1 Microsoft Way", 5, 4326, null), CancellationToken.None));
+
+        Assert.Equal(GeocodeErrorCodes.ServiceUnavailable, exception.ErrorCode);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task CheckHealthAsync_WhenRequestTimesOut_WrapsAsGeocodeProviderException()
+    {
+        using var httpClient = new HttpClient(new TimeoutHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = CreateProvider(httpClient);
+
+        var health = await provider.CheckHealthAsync(CancellationToken.None);
+
+        Assert.False(health.IsHealthy);
+        Assert.Contains("GeocodeProviderException", health.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("timed out", health.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    private sealed class StalledBodyHttpMessageHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new NeverEndingStream())
+            };
+            return Task.FromResult<HttpResponseMessage>(response);
+        }
+    }
+
+    private sealed class OversizedBodyHttpMessageHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new RepeatingByteStream(5 * 1024 * 1024))
+            };
+            return Task.FromResult<HttpResponseMessage>(response);
+        }
+    }
+
+    private sealed class TimeoutHttpMessageHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromException<HttpResponseMessage>(new TaskCanceledException("simulated timeout", new TimeoutException()));
+    }
+
+    private sealed class NeverEndingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+    }
+
+    private sealed class RepeatingByteStream(int remaining) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var toRead = Math.Min(count, remaining);
+            buffer.AsSpan(offset, toRead).Fill((byte)'a');
+            remaining -= toRead;
+            return toRead;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }

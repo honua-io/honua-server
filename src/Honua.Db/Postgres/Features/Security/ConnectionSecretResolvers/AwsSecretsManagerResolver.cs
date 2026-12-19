@@ -922,29 +922,37 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_metadataTimeout);
 
-        using var listResponse = await _metadataClient.SendAsync(listRequest, timeout.Token).ConfigureAwait(false);
-        if (!listResponse.IsSuccessStatusCode)
+        try
         {
+            using var listResponse = await _metadataClient.SendAsync(listRequest, timeout.Token).ConfigureAwait(false);
+            if (!listResponse.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var roleName = (await listResponse.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false)).Trim();
+            if (string.IsNullOrWhiteSpace(roleName))
+            {
+                return null;
+            }
+
+            using var credsRequest = new HttpRequestMessage(HttpMethod.Get, $"http://169.254.169.254/latest/meta-data/iam/security-credentials/{roleName}");
+            credsRequest.Headers.TryAddWithoutValidation("X-aws-ec2-metadata-token", token);
+
+            using var credsResponse = await _metadataClient.SendAsync(credsRequest, timeout.Token).ConfigureAwait(false);
+            if (!credsResponse.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var content = await credsResponse.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            return ParseCredentials(content);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logImdsTokenFailed(_logger, ex);
             return null;
         }
-
-        var roleName = (await listResponse.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false)).Trim();
-        if (string.IsNullOrWhiteSpace(roleName))
-        {
-            return null;
-        }
-
-        using var credsRequest = new HttpRequestMessage(HttpMethod.Get, $"http://169.254.169.254/latest/meta-data/iam/security-credentials/{roleName}");
-        credsRequest.Headers.TryAddWithoutValidation("X-aws-ec2-metadata-token", token);
-
-        using var credsResponse = await _metadataClient.SendAsync(credsRequest, timeout.Token).ConfigureAwait(false);
-        if (!credsResponse.IsSuccessStatusCode)
-        {
-            return null;
-        }
-
-        var content = await credsResponse.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-        return ParseCredentials(content);
     }
 
     private async Task<string?> GetImdsTokenAsync(CancellationToken cancellationToken)
