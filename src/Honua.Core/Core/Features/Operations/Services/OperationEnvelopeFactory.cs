@@ -295,8 +295,21 @@ public sealed class OperationEnvelopeFactory(
             Reason = existing.Status == OperationHandleStatus.Cancelled ? null : existing.Reason,
             EvidenceRefs = [.. existing.EvidenceRefs, $"retry-audit:{retryAuditId}"],
         };
-        await instanceStore.SetAsync(touched, cancellationToken).ConfigureAwait(false);
-        return touched;
+        var updated = await instanceStore.TrySetAsync(touched, existing.Version, cancellationToken).ConfigureAwait(false);
+        if (updated)
+        {
+            return touched;
+        }
+
+        var current = await instanceStore.GetAsync(existing.OperationInstanceId, cancellationToken).ConfigureAwait(false);
+        if (current is null)
+        {
+            return Failure(existing, "The idempotent invocation is no longer durably readable.") with { Result = null };
+        }
+
+        return current.Status == OperationHandleStatus.Accepted
+            ? Conflict(current, "The idempotent invocation is still being accepted or executed; retry later.")
+            : current with { EvidenceRefs = [.. current.EvidenceRefs, $"retry-audit:{retryAuditId}"] };
     }
 
     private async Task<OperationHandle> TouchBoundRetryAsync(

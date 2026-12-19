@@ -262,18 +262,44 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
             : await GetVersionAsync(formId, version, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<FormPackageVersion?> PublishAsync(
+    public Task<FormPackageVersion?> PublishAsync(
         string formId,
         int version,
         FormPackageValidationResult validation,
         string actor,
         CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(formId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
-        ArgumentNullException.ThrowIfNull(validation);
-        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
+        => PublishCoreAsync(
+            new FormPackagePublishRequest
+            {
+                FormId = formId,
+                Version = version,
+                Validation = validation,
+                Actor = actor,
+                ExpectedETag = string.Empty,
+            },
+            cancellationToken);
 
+    public Task<FormPackageVersion?> PublishAsync(
+        FormPackagePublishRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ExpectedETag);
+        return PublishCoreAsync(request, cancellationToken);
+    }
+
+    private async Task<FormPackageVersion?> PublishCoreAsync(
+        FormPackagePublishRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.FormId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.Version);
+        ArgumentNullException.ThrowIfNull(request.Validation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Actor);
+
+        var etagPredicate = string.IsNullOrEmpty(request.ExpectedETag)
+            ? string.Empty
+            : "\n              AND etag = @expected_etag";
         var sql = $"""
             UPDATE {_versionsTable}
             SET status = @published_status,
@@ -282,7 +308,7 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
                 published_by = @actor
             WHERE form_id = @form_id
               AND version = @version
-              AND status = @draft_status
+              AND status = @draft_status{etagPredicate}
             """;
         var packageSql = $"""
             UPDATE {_packagesTable}
@@ -301,11 +327,15 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
         await using (var command = new NpgsqlCommand(sql, connection, transaction))
         {
             command.Parameters.AddWithValue("published_status", NpgsqlDbType.Text, FormPackageStatus.Published);
-            command.Parameters.AddWithValue("validation_json", NpgsqlDbType.Jsonb, SerializeValidation(validation));
-            command.Parameters.AddWithValue("actor", NpgsqlDbType.Text, actor);
-            command.Parameters.AddWithValue("form_id", NpgsqlDbType.Text, formId);
-            command.Parameters.AddWithValue("version", NpgsqlDbType.Integer, version);
+            command.Parameters.AddWithValue("validation_json", NpgsqlDbType.Jsonb, SerializeValidation(request.Validation));
+            command.Parameters.AddWithValue("actor", NpgsqlDbType.Text, request.Actor);
+            command.Parameters.AddWithValue("form_id", NpgsqlDbType.Text, request.FormId);
+            command.Parameters.AddWithValue("version", NpgsqlDbType.Integer, request.Version);
             command.Parameters.AddWithValue("draft_status", NpgsqlDbType.Text, FormPackageStatus.Draft);
+            if (!string.IsNullOrEmpty(request.ExpectedETag))
+            {
+                command.Parameters.AddWithValue("expected_etag", NpgsqlDbType.Text, request.ExpectedETag);
+            }
 
             if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
             {
@@ -316,13 +346,13 @@ internal sealed partial class PostgresFormPackageStore : IFormPackageStore
 
         await using (var command = new NpgsqlCommand(packageSql, connection, transaction))
         {
-            command.Parameters.AddWithValue("version", NpgsqlDbType.Integer, version);
-            command.Parameters.AddWithValue("form_id", NpgsqlDbType.Text, formId);
+            command.Parameters.AddWithValue("version", NpgsqlDbType.Integer, request.Version);
+            command.Parameters.AddWithValue("form_id", NpgsqlDbType.Text, request.FormId);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return await GetVersionAsync(formId, version, cancellationToken).ConfigureAwait(false);
+        return await GetVersionAsync(request.FormId, request.Version, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FormPackageVersion?> ReopenAsync(

@@ -158,10 +158,19 @@ internal sealed class FormPackageLifecycleService
         }
 
         var actor = ActorResolver.Resolve(context, ActorResolution.SubjectOrName);
-        var published = await _store.PublishAsync(formId, version, validation, actor, context.RequestAborted).ConfigureAwait(false);
+        var published = await _store.PublishAsync(
+            new FormPackagePublishRequest
+            {
+                FormId = formId,
+                Version = version,
+                Validation = validation,
+                Actor = actor,
+                ExpectedETag = packageVersion.ETag,
+            },
+            context.RequestAborted).ConfigureAwait(false);
         if (published is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict, "Only draft form package versions can be published.");
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict, "Only unchanged draft form package versions can be published.");
         }
 
         await RecordAuditAsync(context, "forms.package.publish", formId, AuditOutcome.Success, $"{{\"version\":{version}}}")
