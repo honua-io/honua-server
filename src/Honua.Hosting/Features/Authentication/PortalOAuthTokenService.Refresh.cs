@@ -92,18 +92,8 @@ internal sealed partial class PortalOAuthTokenService
             return PortalOAuthTokenResult.Failure("invalid_grant", "The signed-in identity is no longer active.");
         }
 
-        if (HasIdpRefreshToken(record))
-        {
-            var updated = await _store.UpdateRefreshTokenAsync(
-                input.Request.RefreshToken!,
-                CloneRefreshWithPrincipal(record, principal, nextIdpRefreshToken),
-                cancellationToken).ConfigureAwait(false);
-            if (!updated)
-            {
-                return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
-            }
-        }
-        else if (await _store.GetRefreshTokenAsync(input.Request.RefreshToken, cancellationToken).ConfigureAwait(false) is null)
+        var refreshedRecord = CloneRefreshWithPrincipal(record, principal, nextIdpRefreshToken);
+        if (!await IsNonRotatingRefreshStillLiveAsync(input, refreshedRecord, cancellationToken).ConfigureAwait(false))
         {
             return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
         }
@@ -111,6 +101,30 @@ internal sealed partial class PortalOAuthTokenService
         return await IssueAsync(
             BuildNonRotatingIssueContext(input, principal, nextIdpRefreshToken),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> IsNonRotatingRefreshStillLiveAsync(
+        RefreshExchangeInput input,
+        PortalOAuthRefreshToken refreshedRecord,
+        CancellationToken cancellationToken)
+    {
+        if (HasIdpRefreshToken(input.Record))
+        {
+            if (!await _store.UpdateRefreshTokenAsync(
+                    input.Request.RefreshToken!,
+                    refreshedRecord,
+                    cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+        else if (await _store.GetRefreshTokenAsync(input.Request.RefreshToken, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return false;
+        }
+
+        return !await IsRefreshedTokenRevokedAsync(input.Record, refreshedRecord, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<PortalOAuthTokenResult> ExchangeRotatingRefreshAsync(
@@ -138,11 +152,17 @@ internal sealed partial class PortalOAuthTokenService
             PreValidatedPrincipal = preValidatedPrincipal,
         };
         var (plan, failure) = await PrepareRotatedIssueAsync(state, cancellationToken).ConfigureAwait(false);
-        return failure ?? await IssueRotatedOrRestoreAsync(plan!, cancellationToken).ConfigureAwait(false);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        return await IssueRotatedOrRestoreAsync(plan!, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record RotatedIssuePlan(
         string RawRefreshToken,
+        PortalOAuthRefreshToken Consumed,
         PortalOAuthIssueContext IssueContext,
         PortalOAuthRefreshToken RestoreRecord);
 
@@ -169,6 +189,15 @@ internal sealed partial class PortalOAuthTokenService
     {
         try
         {
+            // Re-check revocation after async IdP/membership calls so a concurrent principal
+            // revocation cannot be bypassed by minting a fresh token with IssuedAt > RevokedAt.
+            // Keep the lookup inside the restore guard so a transient store-read failure does
+            // not permanently consume the already-removed refresh token.
+            if (await IsRefreshedTokenRevokedAsync(plan.Consumed, plan.RestoreRecord, cancellationToken).ConfigureAwait(false))
+            {
+                return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
+            }
+
             return await IssueAsync(plan.IssueContext, cancellationToken).ConfigureAwait(false);
         }
         catch
@@ -187,7 +216,7 @@ internal sealed partial class PortalOAuthTokenService
         if (!HasIdpRefreshToken(consumed))
         {
             var plainIssue = BuildRotatedIssueContext(state, state.PreValidatedPrincipal!, consumed.IdpRefreshToken);
-            return (new RotatedIssuePlan(state.RawRefreshToken, plainIssue, consumed), null);
+            return (new RotatedIssuePlan(state.RawRefreshToken, consumed, plainIssue, consumed), null);
         }
 
         var (refreshedPrincipal, rotatedIdpToken, idpFailure) = await ResolveRefreshedPrincipalAsync(
@@ -206,7 +235,7 @@ internal sealed partial class PortalOAuthTokenService
 
         var restoreRecord = CloneRefreshWithPrincipal(consumed, principal, rotatedIdpToken);
         var issue = BuildRotatedIssueContext(state, principal, rotatedIdpToken);
-        return (new RotatedIssuePlan(state.RawRefreshToken, issue, restoreRecord), null);
+        return (new RotatedIssuePlan(state.RawRefreshToken, consumed, issue, restoreRecord), null);
     }
 
     private Task RemoveRejectedIdpRefreshAsync(
@@ -287,6 +316,14 @@ internal sealed partial class PortalOAuthTokenService
             // Best-effort restore so the client can retry after a transient failure.
         }
     }
+
+    private async Task<bool> IsRefreshedTokenRevokedAsync(
+        PortalOAuthRefreshToken original,
+        PortalOAuthRefreshToken refreshed,
+        CancellationToken cancellationToken)
+        => await IsRefreshRevokedAsync(original, cancellationToken).ConfigureAwait(false)
+            || (!string.Equals(refreshed.Principal.Source?.Reference, original.Principal.Source?.Reference, StringComparison.Ordinal)
+                && await IsRefreshRevokedAsync(refreshed, cancellationToken).ConfigureAwait(false));
 
     private static bool HasIdpRefreshToken(PortalOAuthRefreshToken record)
         => !string.IsNullOrWhiteSpace(record.IdpRefreshToken)

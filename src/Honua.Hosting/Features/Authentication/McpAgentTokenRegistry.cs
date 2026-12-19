@@ -92,7 +92,8 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
 
         if (expiresAt <= _clock.GetUtcNow())
         {
-            _entries.TryRemove(key, out _);
+            // Value-matched removal avoids deleting an entry refreshed concurrently.
+            _entries.TryRemove(new KeyValuePair<string, DateTimeOffset>(key, expiresAt));
             return false;
         }
 
@@ -130,7 +131,7 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
         {
             if (entry.Value <= now)
             {
-                _entries.TryRemove(entry.Key, out _);
+                _entries.TryRemove(entry);
             }
         }
 
@@ -142,7 +143,7 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
         var excess = _entries.Count - MaxEntries + 1;
         foreach (var oldest in _entries.OrderBy(static pair => pair.Value).Take(excess))
         {
-            _entries.TryRemove(oldest.Key, out _);
+            _entries.TryRemove(oldest);
         }
     }
 
