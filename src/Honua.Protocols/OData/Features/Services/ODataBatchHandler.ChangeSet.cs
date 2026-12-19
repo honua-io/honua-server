@@ -641,7 +641,7 @@ internal sealed partial class ODataBatchHandler
                 batch = gate.Batch;
                 var atomicOutboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
                     context,
-                    layerId,
+                    layer.StorageLayerId,
                     HonuaTelemetry.Protocols.OData,
                     serviceProtocol: ODataProtocol,
                     layerSrid: layer.Srid,
