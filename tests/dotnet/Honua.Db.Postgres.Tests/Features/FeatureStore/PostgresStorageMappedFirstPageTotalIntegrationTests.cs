@@ -14,11 +14,13 @@ using Microsoft.Extensions.ObjectPool;
 using NetTopologySuite.Geometries;
 using Npgsql;
 using NSubstitute;
+using Xunit.Abstractions;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [Collection("Database")]
-public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
+    PostgresFixture fixture, ITestOutputHelper testOutput) : IAsyncLifetime
 {
     private const string OnePass = "honua:first-page-total";
     private string _schema = null!;

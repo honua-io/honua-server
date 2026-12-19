@@ -29,28 +29,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return false;
         }
 
-        var fields = GetStatementAttributeFields(sql, query);
-        // JSONB orders keys independently of schema order. Case-colliding keys
-        // feed a case-insensitive canonical dictionary, so preserve that old
-        // collision behavior rather than overwrite in native projection order.
-        if (fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
+        var (nativeFields, jsonFields) = SplitNativeAttributes(GetStatementAttributeFields(sql, query));
+        if (nativeFields.Length == 0)
         {
             return false;
         }
 
-        var nativeFields = fields.Where(field => field.Type is MetadataV2FieldType.String
-            or MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Boolean).ToArray();
-        // PostgreSQL limits a result target list to 1664 columns; reserve the
-        // feature header and optional distance column, then use JSON for wider
-        // projections rather than introduce a new query failure.
-        if (nativeFields.Length is 0 or > 1660)
-        {
-            return false;
-        }
-
-        sql.NativeAttributeNames = nativeFields.Select(field => field.Name).ToArray();
-        var nativeNames = sql.NativeAttributeNames.ToHashSet(StringComparer.Ordinal);
-        var jsonFields = fields.Where(field => !nativeNames.Contains(field.Name)).ToArray();
+        sql.NativeAttributeNames = Array.ConvertAll(nativeFields, static field => field.Name);
         sql.HasJsonAttributeFields = jsonFields.Length != 0;
         var json = jsonFields.Length == 0
             ? EmptyNativeAttributeJson
@@ -65,16 +50,80 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return true;
         }
 
-        // Check the projected columns of the live row type once per direct page.
-        // When all are native, each row needs only its existing JSON fields.
-        // Reuse the same binds and keep per-column fallback for stale mappings.
-        var types = nativeFields.Select(field => $"pg_catalog.pg_typeof((NULL::{sourceType}).{QuoteSourceColumn(field)})");
-        sql.Append(CultureInfo.InvariantCulture,
-            $"CASE WHEN (SELECT ARRAY[{string.Join(", ", types)}] OPERATOR(pg_catalog.<@) {NativeAttributeTypes}) THEN {json} ELSE ");
+        // Check the live row type once per page, reusing the JSON binds on schema drift.
+        AppendNativeTypeCheck(sql, nativeFields, sourceType);
+        sql.Append(CultureInfo.InvariantCulture, json).Append(" ELSE ");
         AppendNativeAttributeFallback(sql, nativeFields, json);
         sql.Append(CultureInfo.InvariantCulture, " END");
         return true;
     }
+
+    private static void AppendNativeTypeCheck(SqlBuilder sql, MetadataV2Field[] nativeFields, string sourceType)
+    {
+        var statement = sql.Append(CultureInfo.InvariantCulture, "CASE WHEN (SELECT ARRAY[");
+        var separator = string.Empty;
+        foreach (var field in nativeFields)
+        {
+            statement.Append(separator).Append(CultureInfo.InvariantCulture,
+                $"pg_catalog.pg_typeof((NULL::{sourceType}).{QuoteSourceColumn(field)})");
+            separator = ", ";
+        }
+
+        statement.Append(CultureInfo.InvariantCulture, $"] OPERATOR(pg_catalog.<@) {NativeAttributeTypes}) THEN ");
+    }
+
+    private static (MetadataV2Field[] Native, MetadataV2Field[] Json) SplitNativeAttributes(MetadataV2Field[] fields)
+    {
+        var names = new HashSet<string>(fields.Length, StringComparer.OrdinalIgnoreCase);
+        var nativeCount = 0;
+        foreach (var field in fields)
+        {
+            // Case collisions must keep JSONB key order for the case-insensitive result dictionary.
+            if (!names.Add(field.Name))
+            {
+                return ([], fields);
+            }
+
+            if (IsNativeAttribute(field))
+            {
+                nativeCount++;
+            }
+        }
+
+        // Leave room for the header and optional distance in PostgreSQL's 1664-column result.
+        if (nativeCount is 0 or > 1660)
+        {
+            return ([], fields);
+        }
+
+        return nativeCount == fields.Length ? (fields, []) : SplitMixedAttributes(fields, nativeCount);
+    }
+
+    private static (MetadataV2Field[] Native, MetadataV2Field[] Json) SplitMixedAttributes(
+        MetadataV2Field[] fields, int nativeCount)
+    {
+        var native = new MetadataV2Field[nativeCount];
+        var json = new MetadataV2Field[fields.Length - nativeCount];
+        var nativeIndex = 0;
+        var jsonIndex = 0;
+        foreach (var field in fields)
+        {
+            if (IsNativeAttribute(field))
+            {
+                native[nativeIndex++] = field;
+            }
+            else
+            {
+                json[jsonIndex++] = field;
+            }
+        }
+
+        return (native, json);
+    }
+
+    private static bool IsNativeAttribute(MetadataV2Field field)
+        => field.Type is MetadataV2FieldType.String or MetadataV2FieldType.Integer
+            or MetadataV2FieldType.BigInteger or MetadataV2FieldType.Boolean;
 
     private static void AppendNativeAttributeFallback(SqlBuilder sql, MetadataV2Field[] nativeFields, string json)
     {
