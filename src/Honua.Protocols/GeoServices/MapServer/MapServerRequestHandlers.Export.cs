@@ -397,6 +397,12 @@ internal static partial class MapServerEndpoints
 
                 layerDefs.TryGetValue(layer.PublicLayerId, out var layerDef);
                 var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
+                var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+                    context, resource, cancellationToken).ConfigureAwait(false);
+                if (FindWithheldFieldError(filterExpressionService, callerResource, combinedDefinition) is { } withheldFieldError)
+                {
+                    return CreateExportBadRequest(context, responseFormat, withheldFieldError);
+                }
 
                 var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
                 {
@@ -508,6 +514,10 @@ internal static partial class MapServerEndpoints
                 imageSrid.Value,
                 context,
                 cancellationToken);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (ArgumentException ex)
         {

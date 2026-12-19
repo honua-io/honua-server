@@ -8,6 +8,7 @@ using System.Text;
 using System.Xml;
 using System.Collections.Immutable;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -215,6 +216,12 @@ internal static partial class MapServerEndpoints
                     var resource = renderLayer.Resource;
                     layerDefs.TryGetValue(renderLayer.PublicLayerId, out var layerDef);
                     var combinedDefinition = CombineDefinitionExpressions(renderLayer.DefinitionExpression, layerDef);
+                    var callerResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(
+                        context, resource, cancellationToken).ConfigureAwait(false);
+                    if (FindWithheldFieldError(filterExpressionService, callerResource, combinedDefinition) is { } withheldFieldError)
+                    {
+                        return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
+                    }
 
                     var timeResolution = GeoServicesLayerTimeResolver.ResolveEffectiveTimeParameters(new EffectiveTimeRequest
                     {
@@ -252,8 +259,8 @@ internal static partial class MapServerEndpoints
                     };
 
                     var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-                    var displayField = ResolveDisplayField(resource, objectIdField);
-                    var hiddenFields = resource.HiddenSchemaFieldNames();
+                    var displayField = ResolveDisplayField(callerResource, objectIdField);
+                    var hiddenFields = callerResource.HiddenSchemaFieldNames();
 
                     var featureReader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, renderLayer.Source, cancellationToken);
 
@@ -327,6 +334,10 @@ internal static partial class MapServerEndpoints
             }
 
             return Results.Bytes(kmlBytes, KmlContentType);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (ArgumentException ex)
         {

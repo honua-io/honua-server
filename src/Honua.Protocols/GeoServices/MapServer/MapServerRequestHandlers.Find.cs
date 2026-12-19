@@ -229,7 +229,7 @@ internal static partial class MapServerEndpoints
                 layerDefs.TryGetValue(layer.PublicLayerId, out var rawLayerDef);
                 var layerDef = CombineDefinitionExpressions(layer.DefinitionExpression, rawLayerDef);
                 var callerResource = layer.Resource.WithSchemaFieldsHidden(maskedFields);
-                if (FindWithheldFieldError(filterExpressionService, callerResource, rawLayerDef) is { } withheldFieldError)
+                if (FindWithheldFieldError(filterExpressionService, callerResource, layerDef) is { } withheldFieldError)
                 {
                     return StandardErrorHelpers.CreateBadRequest(context, withheldFieldError);
                 }
