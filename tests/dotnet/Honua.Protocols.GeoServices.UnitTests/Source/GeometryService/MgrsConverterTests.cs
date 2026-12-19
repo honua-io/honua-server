@@ -137,6 +137,21 @@ public sealed class MgrsConverterTests
     }
 
     [UnitTheory]
+    [InlineData(double.NaN, 38.0)]
+    [InlineData(double.PositiveInfinity, 38.0)]
+    [InlineData(double.NegativeInfinity, 38.0)]
+    [InlineData(-77.0, double.NaN)]
+    [InlineData(-77.0, double.PositiveInfinity)]
+    [InlineData(-77.0, double.NegativeInfinity)]
+    [Operation(Operations.ToGeoCoordinateString)]
+    public void ToMgrs_NonFiniteCoordinates_Throws(double longitude, double latitude)
+    {
+        var act = () => MgrsConverter.ToMgrs(longitude, latitude, precision: 5);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [UnitTheory]
     [InlineData(0.001, -71.999)]   // Southern edge & western zone boundary of Band D (Zone 31)
     [InlineData(5.999, -71.999)]   // Southern edge & eastern zone boundary of Band D (Zone 31)
     [InlineData(0.001, -39.999)]   // Southern edge & western zone boundary of Band H (Zone 31)

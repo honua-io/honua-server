@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,7 +26,15 @@ public static class TemporalServiceCollectionExtensions
         services.TryAddSingleton<ITemporalMaskingPolicy, PassthroughTemporalMaskingPolicy>();
         services.TryAddSingleton<InProcessTemporalCorrectiveJobSink>();
         services.TryAddScoped<ITemporalCorrectiveJobSink, TenantOwnedTemporalCorrectiveJobSink>();
-        services.TryAddScoped<ITemporalRollbackRunner, TemporalRollbackRunner>();
+        services.TryAddScoped<ITemporalRollbackRunner>(static provider => new TemporalRollbackRunner(
+            new TemporalRollbackDependencies
+            {
+                HistoryStore = provider.GetRequiredService<ITemporalHistoryStore>(),
+                FeatureWriter = provider.GetRequiredService<IFeatureWriter>(),
+                ChangeTracker = provider.GetRequiredService<IChangeTracker>(),
+                JobSink = provider.GetRequiredService<ITemporalCorrectiveJobSink>(),
+                ScopeFactory = provider.GetRequiredService<IServiceScopeFactory>()
+            }));
         return services;
     }
 }
