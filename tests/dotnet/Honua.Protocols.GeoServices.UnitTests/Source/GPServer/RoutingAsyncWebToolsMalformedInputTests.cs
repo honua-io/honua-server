@@ -9,9 +9,6 @@ using Honua.TestKit.Constants;
 
 namespace Honua.Protocols.GeoServices.UnitTests.GPServer;
 
-// submitJob maps only GeoprocessingValidationException (and other domain exceptions) to 400;
-// malformed routing inputs that raised JsonException or InvalidOperationException fell through
-// to the catch-all 500. Every malformed client value must surface as a validation error.
 [Protocol(TestProtocols.GPServer)]
 public sealed class RoutingAsyncWebToolsMalformedInputTests
 {

@@ -5,6 +5,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Protocols.GeoServices.GPServer;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -24,7 +25,7 @@ public sealed class GPServerEsriInputTranslationTests
             ["distance"] = "25.5"
         };
 
-        var result = GPServerEsriInputTranslation.Translate(inputs);
+        var result = Translate(inputs);
 
         result.Translated.Should().BeFalse();
         result.CapabilityMessage.Should().BeNull();
@@ -139,11 +140,34 @@ public sealed class GPServerEsriInputTranslationTests
             ["wkb"] = """{ "features": [ { "attributes": { "id": 1 } } ] }"""
         };
 
-        var result = GPServerEsriInputTranslation.Translate(inputs);
+        var result = Translate(inputs);
 
         result.Translated.Should().BeFalse();
         result.CapabilityMessage.Should().Contain("geometry");
     }
+
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    [InlineData("""{"features":[1]}""")]
+    [InlineData("""{"features":["geometry"]}""")]
+    [InlineData("""{"features":[[{"geometry":{"x":0,"y":0}}]]}""")]
+    [InlineData("""{"features":[null]}""")]
+    public void Translate_SingleNonObjectFeature_ReturnsCapabilityMessage(string featureSet)
+    {
+        var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Input_Geometry"] = featureSet,
+        };
+
+        var result = Translate(inputs);
+
+        result.CapabilityMessage.Should().Contain("Input_Geometry");
+        result.Translated.Should().BeFalse();
+    }
+
+    private static GPServerEsriInputTranslation.GeoServicesInputTranslationResult Translate(IReadOnlyDictionary<string, string> inputs)
+        => GPServerEsriInputTranslation.Translate(inputs);
 
     [UnitTest]
     public void Translate_GsrWebMercatorAlias_EmbedsTheNormalizedSridInTheEwkb()

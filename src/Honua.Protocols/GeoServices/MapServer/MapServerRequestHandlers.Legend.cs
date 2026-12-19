@@ -450,24 +450,7 @@ internal static partial class MapServerEndpoints
         try
         {
             using var document = JsonDocument.Parse(drawingInfoJson);
-            // A caller-supplied renderer type that is not a string names no classified renderer.
-            if (!document.RootElement.TryGetProperty("renderer", out var renderer) ||
-                renderer.ValueKind != JsonValueKind.Object ||
-                !renderer.TryGetProperty("type", out var typeElement) ||
-                typeElement.ValueKind != JsonValueKind.String)
-            {
-                return 0;
-            }
-
-            var infosProperty = typeElement.GetString() switch
-            {
-                "uniqueValue" => "uniqueValueInfos",
-                "classBreaks" => "classBreakInfos",
-                _ => null
-            };
-            if (infosProperty is null ||
-                !renderer.TryGetProperty(infosProperty, out var infos) ||
-                infos.ValueKind != JsonValueKind.Array)
+            if (!TryGetClassifiedRendererInfos(document.RootElement, out var renderer, out var infos))
             {
                 return 0;
             }
@@ -485,6 +468,32 @@ internal static partial class MapServerEndpoints
         {
             return 0;
         }
+    }
+
+    private static bool TryGetClassifiedRendererInfos(
+        JsonElement root,
+        out JsonElement renderer,
+        out JsonElement infos)
+    {
+        infos = default;
+        // A caller-supplied renderer type that is not a string names no classified renderer.
+        if (!root.TryGetProperty("renderer", out renderer) ||
+            renderer.ValueKind != JsonValueKind.Object ||
+            !renderer.TryGetProperty("type", out var typeElement) ||
+            typeElement.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        var infosProperty = typeElement.GetString() switch
+        {
+            "uniqueValue" => "uniqueValueInfos",
+            "classBreaks" => "classBreakInfos",
+            _ => null
+        };
+        return infosProperty is not null &&
+               renderer.TryGetProperty(infosProperty, out infos) &&
+               infos.ValueKind == JsonValueKind.Array;
     }
 
     // A request's own dynamic renderer lists the classes the caller supplied; a saved renderer or style

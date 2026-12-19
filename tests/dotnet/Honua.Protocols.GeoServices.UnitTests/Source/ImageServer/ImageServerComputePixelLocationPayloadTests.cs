@@ -17,9 +17,8 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
-// computePixelLocation accepts `geometries` as a bare JSON array of points as well as the
-// {"geometries":[...]} wrapper. Reading the wrapper-level spatialReference from a non-object
-// root threw InvalidOperationException, which the handler catch-all turned into a 500.
+// computePixelLocation accepts `geometries` as either a bare JSON array of points or the
+// {"geometries":[...]} wrapper object.
 [Protocol(TestProtocols.ImageServer)]
 public sealed class ImageServerComputePixelLocationPayloadTests
 {

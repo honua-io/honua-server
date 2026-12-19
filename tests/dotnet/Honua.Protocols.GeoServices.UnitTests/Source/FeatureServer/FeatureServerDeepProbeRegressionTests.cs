@@ -14,11 +14,11 @@ public sealed class FeatureServerDeepProbeRegressionTests
     private static readonly GeoServicesGeometry OriginPoint = new() { X = 0, Y = 0 };
 
     [UnitTheory]
-    [InlineData(double.PositiveInfinity, "esrisrunit_meter")]
-    [InlineData(double.NaN, "esrisrunit_meter")]
-    [InlineData(1e308, "esrisrunit_statutemile")]
-    [InlineData(1e308, "esrisrunit_nauticalmile")]
-    [InlineData(1e308, "esrisrunit_usnauticalmile")]
+    [InlineData(double.PositiveInfinity, "esriSRUnit_Meter")]
+    [InlineData(double.NaN, "esriSRUnit_Meter")]
+    [InlineData(1e308, "esriSRUnit_StatuteMile")]
+    [InlineData(1e308, "esriSRUnit_NauticalMile")]
+    [InlineData(1e308, "esriSRUnit_USNauticalMile")]
     public void BuildSpatialFilter_NonFiniteOrOverflowingDistance_ThrowsArgumentException(
         double distance,
         string units)

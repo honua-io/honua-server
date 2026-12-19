@@ -358,7 +358,7 @@ internal static partial class FeatureServerEndpoints
                 "replicaName parameter is required");
         }
 
-        if (replicaName.Length > maxReplicaNameLength)
+        if (replicaName.EnumerateRunes().Skip(maxReplicaNameLength).Any())
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 $"replicaName must not exceed {maxReplicaNameLength} characters.");

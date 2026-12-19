@@ -91,26 +91,7 @@ internal sealed class PostgresGeometryOperationService(
         var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
 
         await using var cmd = connection.CreateCommand();
-
-        if (geodesic)
-        {
-            // Transform to WGS84 before geography cast; PostGIS geography only supports SRID 4326.
-            // Wrap result with ST_SetSRID to ensure the output geometry has SRID 4326 set explicitly.
-            cmd.CommandText = "SELECT ST_AsBinary(ST_SetSRID(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, 4326))";
-        }
-        else if (crsMetrics.MeasuresOnSpheroid)
-        {
-            // The distance is already ground meters. Buffer on the spheroid and transform
-            // back to the input SRID. A single Web Mercator scale factor is wrong
-            // across a tall geometry and near the poles.
-            cmd.CommandText = "SELECT ST_AsBinary(ST_Transform(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, $2))";
-        }
-        else
-        {
-            distance = ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit);
-            cmd.CommandText = "SELECT ST_AsBinary(ST_Buffer(ST_SetSRID($1::geometry, $2), $3))";
-        }
-
+        cmd.CommandText = ResolveBufferCommand(geodesic, crsMetrics, ref distance);
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
         cmd.Parameters.Add(new NpgsqlParameter { Value = distance });
@@ -126,6 +107,27 @@ internal sealed class PostgresGeometryOperationService(
         }
 
         return result as byte[] ?? throw new InvalidOperationException("PostGIS buffer returned null.");
+    }
+
+    private static string ResolveBufferCommand(bool geodesic, CrsMetrics crsMetrics, ref double distance)
+    {
+        if (geodesic)
+        {
+            // Transform to WGS84 before geography cast; PostGIS geography only supports SRID 4326.
+            // Wrap result with ST_SetSRID to ensure the output geometry has SRID 4326 set explicitly.
+            return "SELECT ST_AsBinary(ST_SetSRID(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, 4326))";
+        }
+
+        if (crsMetrics.MeasuresOnSpheroid)
+        {
+            // The distance is already ground meters. Buffer on the spheroid and transform
+            // back to the input SRID. A single Web Mercator scale factor is wrong
+            // across a tall geometry and near the poles.
+            return "SELECT ST_AsBinary(ST_Transform(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, $2))";
+        }
+
+        distance = ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit);
+        return "SELECT ST_AsBinary(ST_Buffer(ST_SetSRID($1::geometry, $2), $3))";
     }
 
     private static bool IsProjectionDomainError(PostgresException exception)

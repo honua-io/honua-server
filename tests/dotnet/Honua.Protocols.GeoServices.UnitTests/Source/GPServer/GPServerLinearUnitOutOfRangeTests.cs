@@ -9,9 +9,6 @@ using Honua.TestKit.Constants;
 
 namespace Honua.Protocols.GeoServices.UnitTests.GPServer;
 
-// A linear/areal unit distance such as 1e400 overflows double to Infinity in System.Text.Json.
-// Passing "Infinity <units>" downstream lets invalid numeric input bypass parameter translation
-// instead of failing at the GP validation boundary (400).
 [Protocol(TestProtocols.GPServer)]
 public sealed class GPServerLinearUnitOutOfRangeTests
 {

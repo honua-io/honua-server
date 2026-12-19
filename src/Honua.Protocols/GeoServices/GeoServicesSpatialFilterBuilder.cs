@@ -179,16 +179,8 @@ internal static class GeoServicesSpatialFilterBuilder
         }
 
         var normalized = MapDistanceUnit(distance, units);
-        var factorToMeters = normalized.Unit switch
-        {
-            DistanceUnit.Meters => 1.0,
-            DistanceUnit.Feet => 0.3048,
-            DistanceUnit.Kilometers => 1000.0,
-            DistanceUnit.Miles => 1609.344,
-            _ => 1.0
-        };
         RequireFiniteMeters(normalized.Distance);
-        RequireFiniteMeters(normalized.Distance * factorToMeters);
+        RequireFiniteMeters(DistanceConversions.ToMeters(normalized.Distance, normalized.Unit));
         return normalized;
     }
 
