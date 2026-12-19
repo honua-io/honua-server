@@ -269,11 +269,11 @@ internal static class GeoPackageExportWriter
                     TryDetectGeometryDimensions(wkbReader, geometryWkb) is { } dimensions)
                 {
                     anyGeometry = true;
-                    anyGeometryHasZ |= dimensions.HasZ;
-                    anyGeometryHasM |= dimensions.HasM;
-                    anyGeometryWithoutZ |= !dimensions.HasZ;
-                    anyGeometryWithoutM |= !dimensions.HasM;
-                    isEmptyGeometry = dimensions.IsEmpty;
+                    anyGeometryHasZ |= dimensions.HasFlag(GeometryDimensions.HasZ);
+                    anyGeometryHasM |= dimensions.HasFlag(GeometryDimensions.HasM);
+                    anyGeometryWithoutZ |= !dimensions.HasFlag(GeometryDimensions.HasZ);
+                    anyGeometryWithoutM |= !dimensions.HasFlag(GeometryDimensions.HasM);
+                    isEmptyGeometry = dimensions.HasFlag(GeometryDimensions.Empty);
                 }
 
                 // Geometry as GeoPackage binary
@@ -489,7 +489,14 @@ internal static class GeoPackageExportWriter
         }
     }
 
-    private readonly record struct GeometryDimensions(bool HasZ, bool HasM, bool IsEmpty);
+    [Flags]
+    private enum GeometryDimensions
+    {
+        None = 0,
+        HasZ = 1 << 0,
+        HasM = 1 << 1,
+        Empty = 1 << 2
+    }
 
     private static GeometryDimensions? TryDetectGeometryDimensions(WkbReader reader, byte[] wkb)
     {
@@ -497,7 +504,23 @@ internal static class GeoPackageExportWriter
         {
             var geometry = reader.Read(wkb);
             var (hasZ, hasM) = InfrastructureGeometryService.DetectZMFromGeometry(geometry);
-            return new GeometryDimensions(hasZ, hasM, geometry.IsEmpty);
+            var dimensions = GeometryDimensions.None;
+            if (hasZ)
+            {
+                dimensions |= GeometryDimensions.HasZ;
+            }
+
+            if (hasM)
+            {
+                dimensions |= GeometryDimensions.HasM;
+            }
+
+            if (geometry.IsEmpty)
+            {
+                dimensions |= GeometryDimensions.Empty;
+            }
+
+            return dimensions;
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {

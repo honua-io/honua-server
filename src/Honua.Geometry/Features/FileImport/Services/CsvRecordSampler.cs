@@ -22,13 +22,8 @@ internal static class CsvRecordSampler
         while (sampleLines.Count < targetCount)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (line, exceededLimit) = await lineReader.ReadLineAsync(maxRecordSizeBytes, cancellationToken)
+            var line = await ReadBoundedInnerLineAsync(lineReader, maxRecordSizeBytes, cancellationToken)
                 .ConfigureAwait(false);
-            if (exceededLimit)
-            {
-                throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-            }
-
             if (line == null)
             {
                 break;
@@ -128,13 +123,8 @@ internal static class CsvRecordSampler
         CancellationToken cancellationToken)
     {
         var maxRecordSizeBytes = GetMaxRecordSizeBytes(lineReader.MaxRecordBytes);
-        var (line, exceededLimit) = await lineReader.ReadLineAsync(maxRecordSizeBytes, cancellationToken)
+        var line = await ReadBoundedLineAsync(lineReader, maxRecordSizeBytes, cancellationToken)
             .ConfigureAwait(false);
-        if (exceededLimit)
-        {
-            throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-        }
-
         if (line == null)
         {
             return null;
@@ -148,19 +138,61 @@ internal static class CsvRecordSampler
             return line;
         }
 
-        var builder = new StringBuilder(line);
-        long currentSize = Encoding.UTF8.GetByteCount(line);
+        var state = new QuotedRecordState
+        {
+            FirstLine = line,
+            Cursor = cursor,
+            Delimiter = delimiter,
+            MaxRecordSizeBytes = maxRecordSizeBytes
+        };
+        return await CompleteQuotedRecordAsync(lineReader, state, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    internal static async Task<string?> ReadBoundedInnerLineAsync(
+        BoundedTextLineReader lineReader,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var (line, exceededLimit) = await lineReader.ReadLineAsync(maxBytes, cancellationToken)
+            .ConfigureAwait(false);
+        if (exceededLimit)
+        {
+            throw CreateRecordSizeLimitException(maxBytes);
+        }
+
+        return line;
+    }
+
+    private static async Task<string?> ReadBoundedLineAsync(
+        BufferedTextLineReader lineReader,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var (line, exceededLimit) = await lineReader.ReadLineAsync(maxBytes, cancellationToken)
+            .ConfigureAwait(false);
+        if (exceededLimit)
+        {
+            throw CreateRecordSizeLimitException(maxBytes);
+        }
+
+        return line;
+    }
+
+    private static async Task<string> CompleteQuotedRecordAsync(
+        BufferedTextLineReader lineReader,
+        QuotedRecordState state,
+        CancellationToken cancellationToken)
+    {
+        var builder = new StringBuilder(state.FirstLine);
+        long currentSize = Encoding.UTF8.GetByteCount(state.FirstLine);
+        var cursor = state.Cursor;
 
         while (cursor.InQuotes)
         {
-            var remainingBytes = maxRecordSizeBytes - currentSize - 1;
-            var (nextLine, nextExceededLimit) = await lineReader.ReadLineAsync(remainingBytes, cancellationToken)
+            var remainingBytes = state.MaxRecordSizeBytes - currentSize - 1;
+            var nextLine = await ReadBoundedLineAsync(lineReader, remainingBytes, cancellationToken)
                 .ConfigureAwait(false);
-            if (nextExceededLimit)
-            {
-                throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-            }
-
             if (nextLine == null)
             {
                 // EOF reached with an open quote — the CSV is malformed and any
@@ -173,7 +205,7 @@ internal static class CsvRecordSampler
             builder.Append('\n');
             builder.Append(nextLine);
             currentSize += Encoding.UTF8.GetByteCount(nextLine) + 1;
-            cursor = cursor.Advance(nextLine, delimiter);
+            cursor = cursor.Advance(nextLine, state.Delimiter);
         }
 
         return builder.ToString();
@@ -183,73 +215,122 @@ internal static class CsvRecordSampler
         => line.TrimStart('\uFEFF').TrimEnd('\r', '\n') is { Length: 5 } first
             && first.StartsWith("sep=", StringComparison.OrdinalIgnoreCase);
 
-    private static long GetMaxRecordSizeBytes(long configuredMaxBytes)
+    internal static long GetMaxRecordSizeBytes(long configuredMaxBytes)
         => configuredMaxBytes > 0 ? configuredMaxBytes : CsvFormatReader.MaxRecordSizeBytes;
 
-    private readonly record struct CandidateSample(List<string> Records, bool HasUnclosedQuote);
+    private enum SampleCompletion
+    {
+        Complete,
+        UnclosedQuote
+    }
+
+    private sealed class QuotedRecordState
+    {
+        public required string FirstLine { get; init; }
+        public required CsvQuoteCursor Cursor { get; init; }
+        public required char Delimiter { get; init; }
+        public required long MaxRecordSizeBytes { get; init; }
+    }
+
+    private sealed class CandidateProbeState
+    {
+        public required BufferedTextLineReader SampleReader { get; init; }
+        public required char Delimiter { get; init; }
+        public required long MaxRecordSizeBytes { get; init; }
+        public List<string> Records { get; } = new(DelimiterProbeRecordCount);
+        public int LineIndex { get; set; }
+    }
+
+    private readonly record struct CandidateSample(List<string> Records, SampleCompletion Completion);
 
     private static async Task<CandidateSample> CollectCandidateRecordsAsync(
         BufferedTextLineReader sampleReader,
         char delimiter,
         CancellationToken cancellationToken)
     {
-        var maxRecordSizeBytes = GetMaxRecordSizeBytes(sampleReader.MaxRecordBytes);
-        var records = new List<string>(DelimiterProbeRecordCount);
-        var lineIndex = 0;
+        var state = new CandidateProbeState
+        {
+            SampleReader = sampleReader,
+            Delimiter = delimiter,
+            MaxRecordSizeBytes = GetMaxRecordSizeBytes(sampleReader.MaxRecordBytes)
+        };
 
-        while (records.Count < DelimiterProbeRecordCount && lineIndex < MaxDelimiterProbePhysicalLines)
+        while (state.Records.Count < DelimiterProbeRecordCount && state.LineIndex < MaxDelimiterProbePhysicalLines)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var line = await sampleReader.PeekLineAsync(lineIndex, cancellationToken).ConfigureAwait(false);
+            var line = await sampleReader.PeekLineAsync(state.LineIndex, cancellationToken).ConfigureAwait(false);
             if (line == null)
             {
                 break;
             }
 
-            lineIndex++;
-            var cursor = CsvQuoteCursor.Start.Advance(line, delimiter);
-            if (!cursor.InQuotes)
+            state.LineIndex++;
+            var completion = await AppendCandidateRecordAsync(state, line, cancellationToken).ConfigureAwait(false);
+            if (completion == SampleCompletion.UnclosedQuote)
             {
-                if (!string.IsNullOrEmpty(line))
-                {
-                    records.Add(line);
-                }
-
-                continue;
+                return new CandidateSample(state.Records, SampleCompletion.UnclosedQuote);
             }
-
-            var builder = new StringBuilder(line);
-            long currentSize = Encoding.UTF8.GetByteCount(line);
-            while (cursor.InQuotes)
-            {
-                if (lineIndex >= MaxDelimiterProbePhysicalLines)
-                {
-                    return new CandidateSample(records, HasUnclosedQuote: true);
-                }
-
-                var nextLine = await sampleReader.PeekLineAsync(lineIndex, cancellationToken).ConfigureAwait(false);
-                if (nextLine == null)
-                {
-                    return new CandidateSample(records, HasUnclosedQuote: true);
-                }
-
-                lineIndex++;
-                var nextBytes = Encoding.UTF8.GetByteCount(nextLine) + 1;
-                if (currentSize + nextBytes > maxRecordSizeBytes)
-                {
-                    return new CandidateSample(records, HasUnclosedQuote: true);
-                }
-
-                builder.Append('\n');
-                builder.Append(nextLine);
-                currentSize += nextBytes;
-                cursor = cursor.Advance(nextLine, delimiter);
-            }
-
-            records.Add(builder.ToString());
         }
 
-        return new CandidateSample(records, HasUnclosedQuote: false);
+        return new CandidateSample(state.Records, SampleCompletion.Complete);
+    }
+
+    private static async Task<SampleCompletion> AppendCandidateRecordAsync(
+        CandidateProbeState state,
+        string firstLine,
+        CancellationToken cancellationToken)
+    {
+        var cursor = CsvQuoteCursor.Start.Advance(firstLine, state.Delimiter);
+        if (!cursor.InQuotes)
+        {
+            if (!string.IsNullOrEmpty(firstLine))
+            {
+                state.Records.Add(firstLine);
+            }
+
+            return SampleCompletion.Complete;
+        }
+
+        return await AppendQuotedCandidateAsync(state, firstLine, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<SampleCompletion> AppendQuotedCandidateAsync(
+        CandidateProbeState state,
+        string firstLine,
+        CancellationToken cancellationToken)
+    {
+        var cursor = CsvQuoteCursor.Start.Advance(firstLine, state.Delimiter);
+        var builder = new StringBuilder(firstLine);
+        long currentSize = Encoding.UTF8.GetByteCount(firstLine);
+        while (cursor.InQuotes)
+        {
+            if (state.LineIndex >= MaxDelimiterProbePhysicalLines)
+            {
+                return SampleCompletion.UnclosedQuote;
+            }
+
+            var nextLine = await state.SampleReader.PeekLineAsync(state.LineIndex, cancellationToken).ConfigureAwait(false);
+            if (nextLine == null)
+            {
+                return SampleCompletion.UnclosedQuote;
+            }
+
+            state.LineIndex++;
+            var nextBytes = Encoding.UTF8.GetByteCount(nextLine) + 1;
+            if (currentSize + nextBytes > state.MaxRecordSizeBytes)
+            {
+                return SampleCompletion.UnclosedQuote;
+            }
+
+            builder.Append('\n');
+            builder.Append(nextLine);
+            currentSize += nextBytes;
+            cursor = cursor.Advance(nextLine, state.Delimiter);
+        }
+
+        state.Records.Add(builder.ToString());
+        return SampleCompletion.Complete;
     }
 
     private static int ScoreCandidate(CandidateSample sample, char candidate)
@@ -269,7 +350,7 @@ internal static class CsvRecordSampler
 
         var matchRate = (matchingRows * 10_000) / records.Count;
         var delimiterOccurrences = header.Count(ch => ch == candidate);
-        var unclosedPenalty = sample.HasUnclosedQuote ? -500_000 : 0;
+        var unclosedPenalty = sample.Completion == SampleCompletion.UnclosedQuote ? -500_000 : 0;
         return (headerFieldCount > 1 ? 1_000_000 : 0)
             + matchRate
             + (headerFieldCount * 100)
@@ -281,108 +362,4 @@ internal static class CsvRecordSampler
         => new(
             $"CSV record exceeds maximum size limit of {maxRecordSizeBytes:N0} bytes. "
             + "This may indicate malformed CSV with unbalanced quotes or an exceptionally large record.");
-
-    internal sealed class BufferedTextLineReader(BoundedTextLineReader inner, List<string> prefetched)
-    {
-        private int _index;
-
-        public long MaxRecordBytes => inner.MaxRecordBytes;
-
-        public int PrefetchedCount => prefetched.Count;
-
-        public string GetPrefetched(int index) => prefetched[index];
-
-        public void RemoveFirstPrefetched() => prefetched.RemoveAt(0);
-
-        public async Task<string?> PeekLineAsync(int index, CancellationToken cancellationToken)
-        {
-            var maxRecordSizeBytes = GetMaxRecordSizeBytes(inner.MaxRecordBytes);
-            while (prefetched.Count <= index)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var (line, exceededLimit) = await inner.ReadLineAsync(maxRecordSizeBytes, cancellationToken)
-                    .ConfigureAwait(false);
-                if (exceededLimit)
-                {
-                    throw CreateRecordSizeLimitException(maxRecordSizeBytes);
-                }
-
-                if (line == null)
-                {
-                    return null;
-                }
-
-                prefetched.Add(line);
-            }
-
-            return prefetched[index];
-        }
-
-        public Task<(string? Line, bool ExceededLimit)> ReadLineAsync(long maxBytes, CancellationToken cancellationToken)
-        {
-            if (_index < prefetched.Count)
-            {
-                var next = prefetched[_index++];
-                return Encoding.UTF8.GetByteCount(next) > maxBytes
-                    ? Task.FromResult<(string?, bool)>((null, true))
-                    : Task.FromResult<(string?, bool)>((next, false));
-            }
-
-            return inner.ReadLineAsync(maxBytes, cancellationToken);
-        }
-    }
-
-    private readonly struct CsvQuoteCursor
-    {
-        public bool InQuotes { get; private init; }
-
-        public bool AtFieldStart { get; private init; }
-
-        public static CsvQuoteCursor Start => new() { AtFieldStart = true };
-
-        public CsvQuoteCursor Advance(ReadOnlySpan<char> text, char delimiter)
-        {
-            var inQuotes = InQuotes;
-            var atFieldStart = AtFieldStart;
-            for (var i = 0; i < text.Length; i++)
-            {
-                var ch = text[i];
-                if (inQuotes)
-                {
-                    if (ch == '"')
-                    {
-                        var hasEscapedQuote = i + 1 < text.Length && text[i + 1] == '"';
-                        if (hasEscapedQuote)
-                        {
-                            i++;
-                        }
-                        else
-                        {
-                            inQuotes = false;
-                        }
-                    }
-
-                    atFieldStart = false;
-                    continue;
-                }
-
-                if (ch == delimiter)
-                {
-                    atFieldStart = true;
-                    continue;
-                }
-
-                if (ch == '"' && atFieldStart)
-                {
-                    inQuotes = true;
-                    atFieldStart = false;
-                    continue;
-                }
-
-                atFieldStart = false;
-            }
-
-            return new CsvQuoteCursor { InQuotes = inQuotes, AtFieldStart = atFieldStart };
-        }
-    }
 }
