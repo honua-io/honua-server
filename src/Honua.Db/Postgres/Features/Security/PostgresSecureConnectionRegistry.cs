@@ -27,6 +27,14 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
 
     private string StorageBindingsIdxTable => SchemaSearchPath.QualifyTable("metadata_v2_storage_bindings_idx", MetadataSchema);
 
+    private static void EnsureValidConnection(DataConnection connection)
+    {
+        if (!connection.Validate())
+        {
+            throw new InvalidOperationException("Data connection configuration is invalid.");
+        }
+    }
+
     private static string ToLowerString(ConnectionHealthStatus status) => status switch
     {
         ConnectionHealthStatus.Unknown => "unknown",
@@ -121,7 +129,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     {
         ArgumentNullException.ThrowIfNull(connection);
 
-        connection.Validate();
+        EnsureValidConnection(connection);
 
         const string sql = """
             INSERT INTO honua.data_connections (
@@ -265,7 +273,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
     {
         ArgumentNullException.ThrowIfNull(connection);
 
-        connection.Validate();
+        EnsureValidConnection(connection);
 
         const string sql = """
             UPDATE honua.data_connections SET

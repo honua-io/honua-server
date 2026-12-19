@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
@@ -279,7 +281,24 @@ internal static partial class AdminApiKeyEndpoints
             : null;
     }
 
+    internal static string FormatAuditDetails(AdminApiKeyRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var details = new AdminApiKeyAuditDetails(
+            record.Id.ToString("D"),
+            record.Name,
+            string.Join(",", record.Permissions),
+            record.ExpiresAt?.ToString("O") ?? "none");
+        return JsonSerializer.Serialize(details, AdminApiKeyAuditJsonContext.Default.AdminApiKeyAuditDetails);
+    }
+
     internal sealed record AuditedKeyGrant(string Action, string ResourceType);
+
+    internal sealed record AdminApiKeyAuditDetails(
+        [property: JsonPropertyName("keyId")] string KeyId,
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("permissions")] string Permissions,
+        [property: JsonPropertyName("expiresAt")] string ExpiresAt);
 
     private static async Task<bool> TryAuditKeyGrantAsync(
         HttpContext context,
@@ -294,11 +313,7 @@ internal static partial class AdminApiKeyEndpoints
         }
 
         var actor = AdminPrincipalHelpers.ResolveCreator(context) ?? AuditEvent.AnonymousActor;
-        var permissionsList = string.Join(",", record.Permissions);
-        var escapedName = record.Name.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-        var escapedPerms = permissionsList.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
-        var expiresAt = record.ExpiresAt?.ToString("O") ?? "none";
-        var details = $"{{\"keyId\":\"{record.Id:D}\",\"name\":\"{escapedName}\",\"permissions\":\"{escapedPerms}\",\"expiresAt\":\"{expiresAt}\"}}";
+        var details = FormatAuditDetails(record);
         var auditId = await auditLog.RecordAsync(
             new AuditEvent
             {
@@ -532,3 +547,6 @@ internal sealed class CreateApiKeyScope
 
     public HttpContext Context { get; init; } = null!;
 }
+
+[JsonSerializable(typeof(AdminApiKeyEndpoints.AdminApiKeyAuditDetails))]
+internal sealed partial class AdminApiKeyAuditJsonContext : JsonSerializerContext;
