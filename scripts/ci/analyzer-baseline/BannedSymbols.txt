@@ -4,3 +4,8 @@ M:System.IO.Path.Combine(System.String,System.String,System.String);Use Path.Joi
 M:System.IO.Path.Combine(System.String,System.String,System.String,System.String);Use Path.Join instead.
 M:System.IO.Path.Combine(System.String[]);Use Path.Join instead.
 M:System.IO.Path.Combine(System.ReadOnlySpan{System.String});Use Path.Join instead.
+
+// Symbols intentionally excluded from global banning here:
+// - IIdentity.Name: used legitimately by display and audit callers; scope enforcement to a principal helper instead.
+// - AccessPolicyHelpers.EvaluateAccess: current sole overload is used across authorization helpers; ban only once a tenant-aware replacement exists.
+// - Reflection generic JsonSerializer.(Serialize|Deserialize)*<T>: tests and non-AOT tool assemblies still call these overloads; AOT-eligible src/ assemblies are enforced at Error severity by HN0005 (ReflectionJsonSerializerAnalyzer).
