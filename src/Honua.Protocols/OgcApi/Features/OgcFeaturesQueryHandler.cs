@@ -459,7 +459,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var links = BuildItemsLinks(
                 request,
-                collectionId,
+                (collectionSegment, baseUrl),
                 basePath,
                 outputFormat,
                 effectiveLimit,
@@ -965,7 +965,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
     private static ImmutableArray<Link> BuildItemsLinks(
         HttpRequest request,
-        string collectionId,
+        (string EscapedId, string? BaseUrl) collection,
         string basePath,
         string outputFormat,
         int limit,
@@ -1000,9 +1000,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 title: "Next page"));
         }
 
-        var baseUrl = BaseUrlResolver.GetBaseUrl(request);
+        // Streams resolve the public URL when emitting their final links.
+        var baseUrl = collection.BaseUrl ?? BaseUrlResolver.GetBaseUrl(request);
         links.Add(Link.Create(
-            href: $"{baseUrl}/ogc/features/collections/{Uri.EscapeDataString(collectionId)}/queryables",
+            href: $"{baseUrl}/ogc/features/collections/{collection.EscapedId}/queryables",
             rel: RelationTypes.Queryables,
             type: MediaTypes.SchemaJson,
             title: "Queryables schema"));
@@ -1460,8 +1461,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             writer.WriteNumber("numberMatched", _numberMatched);
             writer.WriteNumber("numberReturned", page.NumberReturned);
             writer.WritePropertyName("links");
-            var links = BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, _outputFormat,
-                _effectiveLimit, _effectiveOffset, _maxOffset, page.HasMoreResults);
+            var links = BuildItemsLinks(httpContext.Request, (Uri.EscapeDataString(_collectionId), null),
+                _streamBasePath, _outputFormat, _effectiveLimit, _effectiveOffset, _maxOffset, page.HasMoreResults);
             JsonSerializer.Serialize(writer, links, OgcJsonContext.Default.ImmutableArrayLink);
             writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
             writer.WriteEndObject();
@@ -1641,7 +1642,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             // by OgcResponseFormatter.StreamGmlFeatureCollectionAsync, which is
             // the spec-compliant location.
 
-            var links = BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, MediaTypes.Gml, _effectiveLimit, _effectiveOffset, _maxOffset, hasMoreResults);
+            var links = BuildItemsLinks(httpContext.Request, (Uri.EscapeDataString(_collectionId), null),
+                _streamBasePath, MediaTypes.Gml, _effectiveLimit, _effectiveOffset, _maxOffset, hasMoreResults);
             AppendLinkHeaders(httpContext, links);
 
             await OgcResponseFormatter.StreamGmlFeatureCollectionAsync(
