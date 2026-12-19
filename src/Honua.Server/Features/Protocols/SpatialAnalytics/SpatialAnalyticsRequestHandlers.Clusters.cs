@@ -307,6 +307,11 @@ internal static partial class SpatialAnalyticsRequestHandlers
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            LogRequestFailed(logger, (ClusterOperation, layerId), ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all request-handling boundary: this is the cluster analytics

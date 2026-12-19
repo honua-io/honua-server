@@ -49,6 +49,18 @@ public sealed class McpErrorMappingTests
     }
 
     [UnitTest]
+    public void ResourceAccessDeniedException_MapsToPermissionDeniedWithNextAction()
+    {
+        var error = McpErrorMapper.Map(new Honua.Core.Exceptions.ResourceAccessDeniedException());
+
+        error.Code.Should().Be(JsonRpcServerError);
+        error.Message.Should().Be("The operation is not permitted for this resource.");
+        error.Data!.Code.Should().Be(McpErrorMapper.Codes.PermissionDenied);
+        error.Data.RequiresReauthentication.Should().BeNull();
+        error.Data.NextAction.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTest]
     public void AuthorizationException_ScopeDenial_MapsToInsufficientScopeDistinctFromPermissionDenied()
     {
         // A scope denial must be a distinct structured reason from a grant denial so an

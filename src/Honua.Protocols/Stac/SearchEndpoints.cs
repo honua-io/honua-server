@@ -955,6 +955,7 @@ internal static partial class SearchEndpoints
             StacTelemetry.RecordException(activity, ex);
             throw;
         }
+        // honua-allow: HN0006a IsMissingStorage matches only DbException SqlState 42P01/3F000.
         catch (Exception ex) when (readingTarget is { } missing && StacSearchTargetSkip.IsMissingStorage(ex) && StacSearchTargetSkip.TryClaim(context, request, targets))
         {
             return await ExecuteSearchAcrossPublicationsAsync(request, offset, context, baseUrl, featureReader, geometryService,

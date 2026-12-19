@@ -520,7 +520,7 @@ internal sealed partial class ODataSearchService
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var tenantId = context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context);
         var (candidates, matchedByLayerIndex) = SelectODataLayerCandidates(snapshot, layerId, tenantId);
-        var accessible = await CollectAccessibleLayersAsync(new(snapshot, candidates, context), cancellationToken)
+        var (accessible, hasRefusedCandidate) = await CollectAccessibleLayersAsync(new(snapshot, candidates, context), cancellationToken)
             .ConfigureAwait(false);
 
         // Only layers the caller may read count towards ambiguity, so a hidden layer is never disclosed.
@@ -532,6 +532,11 @@ internal sealed partial class ODataSearchService
 
         if (accessible.Count == 0)
         {
+            if (hasRefusedCandidate && (!matchedByLayerIndex || candidates.Length == 1))
+            {
+                throw new Honua.Core.Exceptions.ResourceAccessDeniedException();
+            }
+
             throw new ResourceNotFoundException($"Layer {layerId} not found");
         }
 
@@ -542,36 +547,62 @@ internal sealed partial class ODataSearchService
         return new ResolvedODataLayer(reader, selected.Publication, selected.Resource, selected.StorageLayerId, selected.StorageLayerId);
     }
 
-    private static async Task<List<AccessibleODataLayer>> CollectAccessibleLayersAsync(
+    private static async Task<(List<AccessibleODataLayer> Accessible, bool HasRefusedCandidate)> CollectAccessibleLayersAsync(
         ODataLayerCandidates request,
         CancellationToken cancellationToken)
     {
         var (snapshot, candidates, context) = request;
         var accessible = new List<AccessibleODataLayer>();
+        var hasRefusedCandidate = false;
         foreach (var publication in candidates)
         {
-            var service = snapshot.Index.ServicesById[publication.ServiceId];
-            var resource = snapshot.ResolveResource(publication);
-            if (resource is null)
+            var (item, refused) = await EvaluateODataCandidateAsync(
+                new(snapshot, publication, context), cancellationToken).ConfigureAwait(false);
+            hasRefusedCandidate |= refused;
+            if (item is not null)
             {
-                continue;
-            }
-
-            if (context is not null && !await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
-            {
-                continue;
-            }
-
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-                ?? snapshot.ResolveStorageLayerId(resource);
-            if (storageLayerId.HasValue)
-            {
-                accessible.Add(new AccessibleODataLayer(publication, resource, storageLayerId.Value));
+                accessible.Add(item);
             }
         }
 
-        return accessible;
+        return (accessible, hasRefusedCandidate);
+    }
+
+    private readonly record struct ODataCandidateCheck(
+        MetadataV2GraphSnapshot Snapshot,
+        MetadataV2Layer Publication,
+        HttpContext? Context);
+
+    private static async Task<(AccessibleODataLayer? Layer, bool Refused)> EvaluateODataCandidateAsync(
+        ODataCandidateCheck candidate,
+        CancellationToken cancellationToken)
+    {
+        var (snapshot, publication, context) = candidate;
+        var service = snapshot.Index.ServicesById[publication.ServiceId];
+        var resource = snapshot.ResolveResource(publication);
+        if (resource is null)
+        {
+            return (null, false);
+        }
+
+        if (context is not null)
+        {
+            if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                    context, resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+            {
+                return (null, false);
+            }
+
+            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, resource, cancellationToken).ConfigureAwait(false) is null)
+            {
+                return (null, true);
+            }
+        }
+
+        var storageLayerId = snapshot.ResolveStorageLayerId(publication)
+            ?? snapshot.ResolveStorageLayerId(resource);
+        return (storageLayerId.HasValue ? new AccessibleODataLayer(publication, resource, storageLayerId.Value) : null, false);
     }
 
     private static (MetadataV2Layer[] Candidates, bool MatchedByLayerIndex) SelectODataLayerCandidates(

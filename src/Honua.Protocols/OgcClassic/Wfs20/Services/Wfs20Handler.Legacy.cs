@@ -214,6 +214,10 @@ internal sealed partial class Wfs20Handler
             return await BuildLegacyFeatureCollectionResultAsync(context, version, planSet, cancellationToken)
                 .ConfigureAwait(false);
         }
+        catch (ResourceAccessDeniedException)
+        {
+            return CreateLegacyRefusedTypeResult(version);
+        }
         catch (Exception ex) when (IsRequestValidationFailure(ex))
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
@@ -223,10 +227,6 @@ internal sealed partial class Wfs20Handler
         {
             Wfs20Log.ParameterValidationFailed(_logger, ex.Message);
             return CreateLegacyWfsException(version, ex.ExceptionCode, ex.Message, ex.Locator);
-        }
-        catch (ResourceAccessDeniedException)
-        {
-            return CreateLegacyRefusedTypeResult(version);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

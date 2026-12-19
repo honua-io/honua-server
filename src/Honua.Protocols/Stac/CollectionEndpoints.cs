@@ -136,6 +136,12 @@ internal static class CollectionEndpoints
             StacTelemetry.RecordException(activity, ex);
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            StacTelemetry.RecordException(activity, ex);
+            StacLog.OperationFailed(logger, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Endpoint boundary: catch-all is intentional here, telemetry-recorded and logged below.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

@@ -376,7 +376,7 @@ internal static partial class McpToolHelpers
     private static string ToErrorKind(Exception exception, McpJsonRpcError jsonRpcError) => exception switch
     {
         GeoprocessingValidationException => "ValidationFailed",
-        GeoprocessingAuthorizationException => "AuthorizationDenied",
+        GeoprocessingAuthorizationException or Honua.Core.Exceptions.ResourceAccessDeniedException => "AuthorizationDenied",
         GeoprocessingApprovalRequiredException => "ApprovalRequired",
         GeoprocessingNotFoundException => "UnknownDataset",
         GeoprocessingPreconditionFailedException => "PreconditionFailed",

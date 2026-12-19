@@ -1287,9 +1287,17 @@ internal sealed partial class FeatureServerQueryHandler(
         }
         catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
-            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-            HonuaTelemetry.RecordException(featureActivity, ex);
+            RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
+            if (context.Response.HasStarted)
+            {
+                return _streamingResult;
+            }
 
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1302,9 +1310,7 @@ internal sealed partial class FeatureServerQueryHandler(
         // streaming result) rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-            HonuaTelemetry.RecordException(featureActivity, ex);
-
+            RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)
             {
                 return _streamingResult;
@@ -1316,6 +1322,14 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             DeferredDisposal.Dispose(featureActivity);
         }
+    }
+
+    private readonly record struct QueryFailureContext(string ServiceId, int LayerId, Activity? Activity);
+
+    private void RecordQueryFailure(QueryFailureContext failure, Exception ex)
+    {
+        FeatureServerLog.QueryFailed(_logger, failure.ServiceId, failure.LayerId, ex.Message, ex);
+        HonuaTelemetry.RecordException(failure.Activity, ex);
     }
 
     private FeatureQuery ApplyResponseGeometryProjection(FeatureQuery query, QueryParameters parameters)

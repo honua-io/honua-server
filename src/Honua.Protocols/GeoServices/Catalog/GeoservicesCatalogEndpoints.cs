@@ -571,6 +571,7 @@ internal static class GeoservicesCatalogEndpoints
         {
             throw;
         }
+        // honua-allow: HN0006a Catalog projection uses HideMaskedFieldsUnlessRefusedAsync, which catches ResourceAccessDeniedException internally.
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             GeoservicesCatalogEndpointLogging.LogSoapCatalogOperationFailed(

@@ -253,7 +253,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
 
         Assert.Equal(18, hn0006a.Length);
-        Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
+        Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'DirectMaskSwallow'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'PositiveAllowlistDerivedRefusal'", StringComparison.Ordinal));

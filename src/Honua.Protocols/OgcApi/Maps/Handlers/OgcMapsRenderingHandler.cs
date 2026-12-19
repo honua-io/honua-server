@@ -407,6 +407,12 @@ internal sealed class OgcMapsRenderingHandler
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            OgcMapsLog.DatasetMapRenderFailed(_logger, ex, resolvedLayerCount);
+            scope.RecordException(ex);
+            return CreateErrorResult(context, ex, "An error occurred while rendering the dataset map.");
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
