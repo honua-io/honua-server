@@ -3,9 +3,11 @@
 
 using System.Collections.Immutable;
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -13,6 +15,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
@@ -35,8 +38,12 @@ public sealed class FeatureServerExceptionMappingTests
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var payload = await response.Content.ReadAsStringAsync();
-            payload.Should().NotContain("unexpected query backend failure");
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
+            error.GetProperty("code").GetInt32().Should().Be(500);
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+            content.Should().NotContain("unexpected query backend failure");
         }
         finally
         {
@@ -58,6 +65,11 @@ public sealed class FeatureServerExceptionMappingTests
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
+            error.GetProperty("code").GetInt32().Should().Be(400);
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
         }
         finally
         {
@@ -80,8 +92,12 @@ public sealed class FeatureServerExceptionMappingTests
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var payload = await response.Content.ReadAsStringAsync();
-            payload.Should().NotContain("Distance spatial filters require Point");
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
+            error.GetProperty("code").GetInt32().Should().Be(400);
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+            content.Should().NotContain("Distance spatial filters require Point");
         }
         finally
         {
@@ -109,8 +125,12 @@ public sealed class FeatureServerExceptionMappingTests
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var payload = await response.Content.ReadAsStringAsync();
-            payload.Should().NotContain("Feature provider 'mysql' does not support");
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
+            error.GetProperty("code").GetInt32().Should().Be(400);
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+            content.Should().NotContain("Feature provider 'mysql' does not support");
         }
         finally
         {
@@ -133,8 +153,12 @@ public sealed class FeatureServerExceptionMappingTests
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var payload = await response.Content.ReadAsStringAsync();
-            payload.Should().NotContain("unexpected related records failure");
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            var error = document.RootElement.GetProperty("error");
+            error.GetProperty("code").GetInt32().Should().Be(500);
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+            content.Should().NotContain("unexpected related records failure");
         }
         finally
         {
@@ -157,6 +181,11 @@ public sealed class FeatureServerExceptionMappingTests
 
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var content = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(content);
+            var error = document.RootElement.GetProperty("error");
+            error.GetProperty("code").GetInt32().Should().Be(400);
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
         }
         finally
         {
@@ -166,12 +195,33 @@ public sealed class FeatureServerExceptionMappingTests
 
     private static WebAppFixture CreateQueryFixture(Func<Exception> exceptionFactory)
     {
-        var reader = Substitute.For<IFeatureReader>();
+        var reader = Substitute.For<IFeatureReader, IPagedFeatureReader, IStreamingFeatureStore>();
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromException<QueryResult<Feature>>(exceptionFactory()));
+        ((IPagedFeatureReader)reader)
+            .QueryPageAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<PagedQueryResult<Feature>>(exceptionFactory()));
+        ((IStreamingFeatureStore)reader)
+            .StreamFeaturesAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ThrowingStream(exceptionFactory()));
 
-        return new WebAppFixture()
-            .ReplaceService<IFeatureReader>(reader);
+        var provider = Substitute.For<IFeatureDataProvider>();
+        provider.ProviderName.Returns(DataProviderNames.Postgis);
+        provider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
+        provider.Reader.Returns(reader);
+
+        return new WebAppFixture().ConfigureServices(services =>
+        {
+            services.AddSingleton<IFeatureReader>(reader);
+            services.AddSingleton<IStreamingFeatureStore>((IStreamingFeatureStore)reader);
+            services.AddSingleton<IFeatureDataProviderRegistry>(new FeatureDataProviderRegistry([provider]));
+        });
+    }
+
+    private static async IAsyncEnumerable<Feature> ThrowingStream(Exception exception)
+    {
+        await Task.FromException(exception);
+        yield break;
     }
 
     private static WebAppFixture CreateRelatedRecordsFixture(Func<Exception> exceptionFactory)
