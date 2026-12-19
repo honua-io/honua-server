@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using FluentAssertions;
 using Honua.Server.Features.Operations;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -46,6 +47,16 @@ public sealed class AdminOperationLoopbackTlsTests
         AdminOperationLoopbackTls.Validate(request, impostor, SslPolicyErrors.None).Should().BeFalse(
             "a pinned replay trusts the served certificate only, even if another certificate chains to a trusted root");
         AdminOperationLoopbackTls.Validate(request, null, SslPolicyErrors.RemoteCertificateNotAvailable).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void CreateHandler_DisablesAutoRedirectAndProxy()
+    {
+        using var handler = AdminOperationLoopbackTls.CreateHandler();
+
+        var httpHandler = handler.Should().BeOfType<HttpClientHandler>().Subject;
+        httpHandler.AllowAutoRedirect.Should().BeFalse();
+        httpHandler.UseProxy.Should().BeFalse();
     }
 
     [Fact]
