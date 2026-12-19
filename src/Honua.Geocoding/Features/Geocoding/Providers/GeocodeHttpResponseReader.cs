@@ -29,7 +29,7 @@ internal static class GeocodeHttpResponseReader
             var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
-                return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+                return DecodeString(buffer, response.Content.Headers.ContentType?.CharSet);
             }
 
             if (buffer.Length + read > MaxResponseBytes)
@@ -39,6 +39,26 @@ internal static class GeocodeHttpResponseReader
 
             buffer.Write(chunk, 0, read);
         }
+    }
+
+    private static string DecodeString(MemoryStream buffer, string? charSet)
+    {
+        var encoding = Encoding.UTF8;
+        if (!string.IsNullOrWhiteSpace(charSet))
+        {
+            try
+            {
+                encoding = Encoding.GetEncoding(charSet.Trim().Trim('"'));
+            }
+            catch (ArgumentException)
+            {
+                // Unknown charset advertised by the provider; fall back to UTF-8.
+            }
+        }
+
+        buffer.Position = 0;
+        using var reader = new StreamReader(buffer, encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        return reader.ReadToEnd();
     }
 
     private static GeocodeProviderException TooLarge(string providerName)

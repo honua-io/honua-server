@@ -10,6 +10,20 @@ internal static class KubernetesErrorBodyReader
     internal const int MaxErrorBodyBytes = 64 * 1024;
     private const int ReadChunkSize = 4096;
 
+    internal static CancellationTokenSource? CreateTimeoutTokenSource(
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        if (timeout == Timeout.InfiniteTimeSpan || timeout <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout);
+        return timeoutCts;
+    }
+
     internal static async Task<string> ReadBoundedAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)

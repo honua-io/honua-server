@@ -478,4 +478,65 @@ public sealed class NominatimGeocodeProviderTests
         Assert.Contains("GeocodeProviderException", health.ErrorMessage, StringComparison.Ordinal);
         Assert.Contains("timed out", health.ErrorMessage, StringComparison.Ordinal);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WithUtf8Bom_StripsBomAndParsesResponse()
+    {
+        var jsonBytes = Encoding.UTF8.GetPreamble()
+            .Concat(Encoding.UTF8.GetBytes("[{\"place_id\":201,\"display_name\":\"10 Downing St, London\",\"lat\":\"51.5034\",\"lon\":\"-0.1276\"}]"))
+            .ToArray();
+        using var httpClient = new HttpClient(new RawBytesHandler(jsonBytes, "utf-8"))
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = new NominatimGeocodeProvider(
+            new NominatimProviderConfiguration { BaseUrl = "https://example.com", UserAgent = "Honua.Tests/1.0" },
+            httpClient);
+
+        var results = await provider.ForwardGeocodeAsync(
+            new ForwardGeocodeRequest("10 Downing St", 5, 4326, null),
+            CancellationToken.None);
+
+        var candidate = Assert.Single(results);
+        Assert.Equal("201", candidate.ProviderId);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WithIso88591Charset_PreservesNonAsciiCharacters()
+    {
+        var latin1 = Encoding.GetEncoding("iso-8859-1");
+        var jsonBytes = latin1.GetBytes("[{\"place_id\":202,\"display_name\":\"Marienplatz, München\",\"lat\":\"48.1374\",\"lon\":\"11.5755\"}]");
+        using var httpClient = new HttpClient(new RawBytesHandler(jsonBytes, "iso-8859-1"))
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = new NominatimGeocodeProvider(
+            new NominatimProviderConfiguration { BaseUrl = "https://example.com", UserAgent = "Honua.Tests/1.0" },
+            httpClient);
+
+        var results = await provider.ForwardGeocodeAsync(
+            new ForwardGeocodeRequest("Marienplatz", 5, 4326, null),
+            CancellationToken.None);
+
+        var candidate = Assert.Single(results);
+        Assert.Equal("Marienplatz, München", candidate.Address);
+    }
+
+    private sealed class RawBytesHandler(byte[] bytes, string charSet) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")
+            {
+                CharSet = charSet
+            };
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = content
+            });
+        }
+    }
 }

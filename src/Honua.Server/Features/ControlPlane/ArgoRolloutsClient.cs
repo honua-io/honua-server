@@ -89,7 +89,9 @@ internal sealed partial class ArgoRolloutsClient(
             .ConfigureAwait(false);
 
         using var client = httpClientFactory.CreateClient(KubernetesJobClient.HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = KubernetesErrorBodyReader.CreateTimeoutTokenSource(client.Timeout, cancellationToken);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -98,10 +100,10 @@ internal sealed partial class ArgoRolloutsClient(
 
         if (!response.IsSuccessStatusCode)
         {
-            await ThrowApiErrorAsync(response, "get Rollout", cancellationToken).ConfigureAwait(false);
+            await ThrowApiErrorAsync(response, "get Rollout", requestToken).ConfigureAwait(false);
         }
 
-        return await ParseRolloutAsync(response, name, cancellationToken).ConfigureAwait(false);
+        return await ParseRolloutAsync(response, name, requestToken).ConfigureAwait(false);
     }
 
     public async Task<ArgoRolloutState> SetImageAsync(
@@ -199,14 +201,16 @@ internal sealed partial class ArgoRolloutsClient(
             .ConfigureAwait(false);
 
         using var client = httpClientFactory.CreateClient(KubernetesJobClient.HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = KubernetesErrorBodyReader.CreateTimeoutTokenSource(client.Timeout, cancellationToken);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
-            await ThrowApiErrorAsync(response, operation, cancellationToken).ConfigureAwait(false);
+            await ThrowApiErrorAsync(response, operation, requestToken).ConfigureAwait(false);
         }
 
-        return await ParseRolloutAsync(response, name, cancellationToken).ConfigureAwait(false);
+        return await ParseRolloutAsync(response, name, requestToken).ConfigureAwait(false);
     }
 
     private static string BuildRolloutPath(string @namespace, string name)

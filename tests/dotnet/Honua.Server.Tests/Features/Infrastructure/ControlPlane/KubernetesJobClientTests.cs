@@ -467,6 +467,56 @@ public sealed class KubernetesJobClientTests
         ex.Message.Length.Should().BeLessThan(80 * 1024);
     }
 
+    [Fact]
+    public async Task GetJobAsync_WhenErrorBodyExceedsLimit_StopsReadingBeforeBufferingFullStream()
+    {
+        var trackingStream = new TrackingErrorStream(totalBytes: 1024 * 1024);
+        var factory = new StubHttpClientFactory(new ErrorBodyHandler(trackingStream));
+        var requestFactory = new KubernetesApiRequestFactory(
+            new StaticOptionsMonitor(new KubernetesExecutionOptions { ApiServerUrl = "https://cluster.example", InClusterAutoDetect = false }));
+        var client = new KubernetesJobClient(
+            factory,
+            requestFactory,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<KubernetesJobClient>.Instance);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetJobAsync("honua", "job-1", CancellationToken.None));
+        ex.Message.Should().Contain("...<truncated>");
+        trackingStream.BytesRead.Should().BeLessThanOrEqualTo(KubernetesErrorBodyReader.MaxErrorBodyBytes + 1);
+    }
+
+    [Fact]
+    public async Task GetJobAsync_WhenErrorBodyStallsPastClientTimeout_ThrowsOperationCanceled()
+    {
+        var factory = new StubHttpClientFactory(new ErrorBodyHandler(new StallingErrorStream()), timeout: TimeSpan.FromMilliseconds(150));
+        var requestFactory = new KubernetesApiRequestFactory(
+            new StaticOptionsMonitor(new KubernetesExecutionOptions { ApiServerUrl = "https://cluster.example", InClusterAutoDetect = false }));
+        var client = new KubernetesJobClient(
+            factory,
+            requestFactory,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<KubernetesJobClient>.Instance);
+
+        await FluentActions.Awaiting(() => client.GetJobAsync("honua", "job-1", CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(3)))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task ArgoRolloutsClient_GetRolloutAsync_WhenErrorBodyExceedsLimit_StopsReadingBeforeBufferingFullStream()
+    {
+        var trackingStream = new TrackingErrorStream(totalBytes: 1024 * 1024);
+        var factory = new StubHttpClientFactory(new ErrorBodyHandler(trackingStream));
+        var requestFactory = new KubernetesApiRequestFactory(
+            new StaticOptionsMonitor(new KubernetesExecutionOptions { ApiServerUrl = "https://cluster.example", InClusterAutoDetect = false }));
+        var client = new ArgoRolloutsClient(
+            factory,
+            requestFactory,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ArgoRolloutsClient>.Instance);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetRolloutAsync("honua", "rollout-1", CancellationToken.None));
+        ex.Message.Should().Contain("...<truncated>");
+        trackingStream.BytesRead.Should().BeLessThanOrEqualTo(KubernetesErrorBodyReader.MaxErrorBodyBytes + 1);
+    }
+
     private sealed class StaticOptionsMonitor(KubernetesExecutionOptions value)
         : Microsoft.Extensions.Options.IOptionsMonitor<KubernetesExecutionOptions>
     {
@@ -475,9 +525,70 @@ public sealed class KubernetesJobClientTests
         public IDisposable? OnChange(Action<KubernetesExecutionOptions, string?> listener) => null;
     }
 
-    private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    private sealed class StubHttpClientFactory(HttpMessageHandler handler, TimeSpan? timeout = null) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+        public HttpClient CreateClient(string name)
+        {
+            var client = new HttpClient(handler, disposeHandler: false);
+            if (timeout.HasValue)
+            {
+                client.Timeout = timeout.Value;
+            }
+
+            return client;
+        }
+    }
+
+    private sealed class TrackingErrorStream(long totalBytes) : Stream
+    {
+        private long _position;
+
+        public long BytesRead => _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => totalBytes;
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var remaining = totalBytes - _position;
+            if (remaining <= 0)
+            {
+                return ValueTask.FromResult(0);
+            }
+
+            var toCopy = (int)Math.Min(buffer.Length, remaining);
+            buffer.Span[..toCopy].Fill((byte)'e');
+            _position += toCopy;
+            return ValueTask.FromResult(toCopy);
+        }
+    }
+
+    private sealed class StallingErrorStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
     }
 
     private sealed class ErrorBodyHandler(Stream bodyStream) : HttpMessageHandler
