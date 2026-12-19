@@ -80,6 +80,23 @@ public static partial class LasPointCloudReader
             }
         }
 
+        if (pointRecordLength < MinRecordLength(pointFormat))
+        {
+            throw new LasFormatException(
+                SceneGenerationErrorCodes.ModelAssetInvalid,
+                "LAS point record length is smaller than the declared point format requires.");
+        }
+
+        return BuildHeader(source, publicHeader, pointRecordLength, pointCount);
+    }
+
+    private static LasHeader BuildHeader(
+        ReadOnlySpan<byte> source,
+        LasPublicHeader publicHeader,
+        ushort pointRecordLength,
+        ulong pointCount)
+    {
+        var offsetToPointData = BinaryPrimitives.ReadUInt32LittleEndian(source.Slice(96, 4));
         var scaleX = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(131, 8));
         var scaleY = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(139, 8));
         var scaleZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(147, 8));
@@ -93,32 +110,18 @@ public static partial class LasPointCloudReader
         var maxZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(211, 8));
         var minZ = BinaryPrimitives.ReadDoubleLittleEndian(source.Slice(219, 8));
 
-        if (!double.IsFinite(scaleX) || !double.IsFinite(scaleY) || !double.IsFinite(scaleZ)
-            || !double.IsFinite(offsetX) || !double.IsFinite(offsetY) || !double.IsFinite(offsetZ)
-            || !double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(minZ)
-            || !double.IsFinite(maxX) || !double.IsFinite(maxY) || !double.IsFinite(maxZ))
-        {
-            throw new LasFormatException(
-                SceneGenerationErrorCodes.ModelAssetInvalid,
-                "LAS header scale, offset, and bounding coordinates must be finite.");
-        }
-
-        if (pointRecordLength < MinRecordLength(pointFormat))
-        {
-            throw new LasFormatException(
-                SceneGenerationErrorCodes.ModelAssetInvalid,
-                "LAS point record length is smaller than the declared point format requires.");
-        }
+        EnsureFiniteHeaderMetrics(
+            [scaleX, scaleY, scaleZ, offsetX, offsetY, offsetZ, minX, minY, minZ, maxX, maxY, maxZ]);
 
         return new LasHeader
         {
-            VersionMajor = versionMajor,
-            VersionMinor = versionMinor,
-            PointDataRecordFormat = pointFormat,
+            VersionMajor = publicHeader.VersionMajor,
+            VersionMinor = publicHeader.VersionMinor,
+            PointDataRecordFormat = publicHeader.PointFormat,
             PointRecordLength = pointRecordLength,
             OffsetToPointData = offsetToPointData,
             PointCount = pointCount,
-            HeaderSize = headerSize,
+            HeaderSize = publicHeader.HeaderSize,
             ScaleX = scaleX,
             ScaleY = scaleY,
             ScaleZ = scaleZ,
@@ -132,6 +135,19 @@ public static partial class LasPointCloudReader
             MaxY = maxY,
             MaxZ = maxZ
         };
+    }
+
+    private static void EnsureFiniteHeaderMetrics(ReadOnlySpan<double> values)
+    {
+        foreach (var value in values)
+        {
+            if (!double.IsFinite(value))
+            {
+                throw new LasFormatException(
+                    SceneGenerationErrorCodes.ModelAssetInvalid,
+                    "LAS header scale, offset, and bounding coordinates must be finite.");
+            }
+        }
     }
 
     public static IEnumerable<LasPoint> ReadPoints(byte[] source)

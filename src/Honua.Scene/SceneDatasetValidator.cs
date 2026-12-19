@@ -215,6 +215,12 @@ public static partial class SceneDatasetValidator
             return true;
         }
 
+        return TryValidateHorizontalBounds(extent, out error)
+            && TryValidateVerticalBounds(extent, out error);
+    }
+
+    private static bool TryValidateHorizontalBounds(SceneExtent extent, [NotNullWhen(false)] out string? error)
+    {
         if (!IsFiniteLongitude(extent.XMin) || !IsFiniteLongitude(extent.XMax))
         {
             error = "Extent longitude bounds must be between -180 and 180.";
@@ -233,6 +239,12 @@ public static partial class SceneDatasetValidator
             return false;
         }
 
+        error = null;
+        return true;
+    }
+
+    private static bool TryValidateVerticalBounds(SceneExtent extent, [NotNullWhen(false)] out string? error)
+    {
         if ((extent.ZMin is { } zMin && !double.IsFinite(zMin))
             || (extent.ZMax is { } zMax && !double.IsFinite(zMax)))
         {

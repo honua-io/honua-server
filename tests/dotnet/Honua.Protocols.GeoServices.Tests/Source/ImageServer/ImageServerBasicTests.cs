@@ -126,11 +126,7 @@ public class ImageServerBasicTests : IClassFixture<WebAppFixture>
         // Assert
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var content = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(content);
-        var error = document.RootElement.GetProperty("error");
-        error.GetProperty("code").GetInt32().Should().Be(400);
-        error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorWithMessageAsync(response, 400);
     }
 
     [IntegrationTest]

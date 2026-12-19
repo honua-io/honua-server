@@ -51,60 +51,12 @@ public static class PointCloudTilesetBuilder
         // already requires random access).
 
         // 1. Project every point once; track the geographic envelope.
-        var projected = new ProjectedPoint[points.Count];
-        var west = double.PositiveInfinity;
-        var south = double.PositiveInfinity;
-        var east = double.NegativeInfinity;
-        var north = double.NegativeInfinity;
-        var minHeight = double.PositiveInfinity;
-        var maxHeight = double.NegativeInfinity;
-
-        // Decide the colour depth ONCE for the whole cloud. LAS stores colour in
-        // 16-bit fields, but many producers stuff unscaled 8-bit values there; a
-        // blind >>8 would map those to black. Scan every coloured point: if EVERY
-        // channel across the dataset is <= 255 the cloud is 8-bit-in-16-bit and
-        // each tile copies the low byte verbatim, otherwise it is genuine 16-bit
-        // and every tile >>8-scales. Deciding per-cloud (not per-tile) keeps the
-        // encoding identical across leaves and interior coarse-LOD samples, so no
-        // colour seam appears at tile boundaries.
-        var eightBitColor = true;
-
-        for (var i = 0; i < points.Count; i++)
-        {
-            var p = points[i];
-            var (lon, lat, height) = transform(p.X, p.Y, p.Z);
-            if (!double.IsFinite(lon) || !double.IsFinite(lat) || !double.IsFinite(height))
-            {
-                throw new LasFormatException(
-                    SceneGenerationErrorCodes.ModelAssetInvalid,
-                    "Point cloud contains non-finite projected coordinates.");
-            }
-
-            var (ex, ey, ez) = EcefCoordinateTransform.ToEcef(lon, lat, height);
-            if (!double.IsFinite(ex) || !double.IsFinite(ey) || !double.IsFinite(ez))
-            {
-                throw new LasFormatException(
-                    SceneGenerationErrorCodes.ModelAssetInvalid,
-                    "Point cloud contains non-finite ECEF coordinates.");
-            }
-
-            projected[i] = new ProjectedPoint(lon, lat, height, ex, ey, ez, p);
-
-            if (p.HasColor && (p.Red > 255 || p.Green > 255 || p.Blue > 255))
-            {
-                eightBitColor = false;
-            }
-
-            if (lon < west) west = lon;
-            if (lat < south) south = lat;
-            if (lon > east) east = lon;
-            if (lat > north) north = lat;
-            if (height < minHeight) minHeight = height;
-            if (height > maxHeight) maxHeight = height;
-        }
-
-        var boundsDegrees = new[] { west, south, east, north };
-        var rootGeometricError = ComputeRootGeometricError(boundsDegrees, minHeight, maxHeight);
+        var cloud = ProjectPoints(points, transform);
+        var projected = cloud.Projected;
+        var boundsDegrees = cloud.BoundsDegrees;
+        var (west, south, east, north) = (boundsDegrees[0], boundsDegrees[1], boundsDegrees[2], boundsDegrees[3]);
+        var eightBitColor = cloud.EightBitColor;
+        var rootGeometricError = ComputeRootGeometricError(boundsDegrees, cloud.MinHeight, cloud.MaxHeight);
 
         // 2. Partition by lon/lat into a quadtree of point indices.
         var indices = new int[projected.Length];
@@ -142,6 +94,81 @@ public static class PointCloudTilesetBuilder
         var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
 
         return new PointCloudTilesetResult(tilesetBytes, tiles, boundsDegrees, contentNodes.Count, points.Count);
+    }
+
+    private readonly record struct ProjectedCloud(
+        ProjectedPoint[] Projected,
+        double[] BoundsDegrees,
+        double MinHeight,
+        double MaxHeight,
+        bool EightBitColor);
+
+    private static ProjectedCloud ProjectPoints(
+        IReadOnlyList<LasPoint> points,
+        PointCloudGeoTransform transform)
+    {
+        var projected = new ProjectedPoint[points.Count];
+        var west = double.PositiveInfinity;
+        var south = double.PositiveInfinity;
+        var east = double.NegativeInfinity;
+        var north = double.NegativeInfinity;
+        var minHeight = double.PositiveInfinity;
+        var maxHeight = double.NegativeInfinity;
+
+        // Decide the colour depth ONCE for the whole cloud. LAS stores colour in
+        // 16-bit fields, but many producers stuff unscaled 8-bit values there; a
+        // blind >>8 would map those to black. Scan every coloured point: if EVERY
+        // channel across the dataset is <= 255 the cloud is 8-bit-in-16-bit and
+        // each tile copies the low byte verbatim, otherwise it is genuine 16-bit
+        // and every tile >>8-scales. Deciding per-cloud (not per-tile) keeps the
+        // encoding identical across leaves and interior coarse-LOD samples, so no
+        // colour seam appears at tile boundaries.
+        var eightBitColor = true;
+
+        for (var i = 0; i < points.Count; i++)
+        {
+            var p = points[i];
+            var projectedPoint = ProjectPoint(p, transform);
+            var (lon, lat, height) = (projectedPoint.Lon, projectedPoint.Lat, projectedPoint.Height);
+            projected[i] = projectedPoint;
+
+            if (p.HasColor && (p.Red > 255 || p.Green > 255 || p.Blue > 255))
+            {
+                eightBitColor = false;
+            }
+
+            if (lon < west) west = lon;
+            if (lat < south) south = lat;
+            if (lon > east) east = lon;
+            if (lat > north) north = lat;
+            if (height < minHeight) minHeight = height;
+            if (height > maxHeight) maxHeight = height;
+        }
+
+        return new ProjectedCloud(projected, [west, south, east, north], minHeight, maxHeight, eightBitColor);
+    }
+
+    private static ProjectedPoint ProjectPoint(
+        LasPoint point,
+        PointCloudGeoTransform transform)
+    {
+        var (lon, lat, height) = transform(point.X, point.Y, point.Z);
+        if (!double.IsFinite(lon) || !double.IsFinite(lat) || !double.IsFinite(height))
+        {
+            throw new LasFormatException(
+                SceneGenerationErrorCodes.ModelAssetInvalid,
+                "Point cloud contains non-finite projected coordinates.");
+        }
+
+        var (ex, ey, ez) = EcefCoordinateTransform.ToEcef(lon, lat, height);
+        if (!double.IsFinite(ex) || !double.IsFinite(ey) || !double.IsFinite(ez))
+        {
+            throw new LasFormatException(
+                SceneGenerationErrorCodes.ModelAssetInvalid,
+                "Point cloud contains non-finite ECEF coordinates.");
+        }
+
+        return new ProjectedPoint(lon, lat, height, ex, ey, ez, point);
     }
 
     private static PointTileNode BuildNode(

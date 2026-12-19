@@ -3,7 +3,6 @@
 
 using System.Collections.Immutable;
 using System.Net;
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -36,14 +35,7 @@ public sealed class FeatureServerExceptionMappingTests
         {
             var response = await fixture.Client.GetAsync("/rest/services/test/FeatureServer/0/query?where=1%3D1&f=json");
 
-            // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
-            error.GetProperty("code").GetInt32().Should().Be(500);
-            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
-            content.Should().NotContain("unexpected query backend failure");
+            await AssertErrorResponseAsync(response, 500, "unexpected query backend failure");
         }
         finally
         {
@@ -63,13 +55,7 @@ public sealed class FeatureServerExceptionMappingTests
         {
             var response = await fixture.Client.GetAsync("/rest/services/test/FeatureServer/0/query?where=1%3D1&f=json");
 
-            // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
-            error.GetProperty("code").GetInt32().Should().Be(400);
-            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+            await AssertErrorResponseAsync(response, 400);
         }
         finally
         {
@@ -90,14 +76,7 @@ public sealed class FeatureServerExceptionMappingTests
         {
             var response = await fixture.Client.GetAsync("/rest/services/test/FeatureServer/0/query?where=1%3D1&f=json");
 
-            // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
-            error.GetProperty("code").GetInt32().Should().Be(400);
-            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
-            content.Should().NotContain("Distance spatial filters require Point");
+            await AssertErrorResponseAsync(response, 400, "Distance spatial filters require Point");
         }
         finally
         {
@@ -123,14 +102,7 @@ public sealed class FeatureServerExceptionMappingTests
         {
             var response = await fixture.Client.GetAsync("/rest/services/test/FeatureServer/0/query?where=1%3D1&f=json");
 
-            // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue($"body was: {content}");
-            error.GetProperty("code").GetInt32().Should().Be(400);
-            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
-            content.Should().NotContain("Feature provider 'mysql' does not support");
+            await AssertErrorResponseAsync(response, 400, "Feature provider 'mysql' does not support");
         }
         finally
         {
@@ -151,14 +123,7 @@ public sealed class FeatureServerExceptionMappingTests
             var response = await fixture.Client.GetAsync(
                 "/rest/services/test/FeatureServer/0/queryRelatedRecords?objectIds=1&relationshipId=1");
 
-            // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            var error = document.RootElement.GetProperty("error");
-            error.GetProperty("code").GetInt32().Should().Be(500);
-            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
-            content.Should().NotContain("unexpected related records failure");
+            await AssertErrorResponseAsync(response, 500, "unexpected related records failure");
         }
         finally
         {
@@ -179,17 +144,26 @@ public sealed class FeatureServerExceptionMappingTests
             var response = await fixture.Client.GetAsync(
                 "/rest/services/test/FeatureServer/0/queryRelatedRecords?objectIds=1&relationshipId=1");
 
-            // GeoServices always returns HTTP 200; error code is in the JSON body.
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var content = await response.Content.ReadAsStringAsync();
-            using var document = JsonDocument.Parse(content);
-            var error = document.RootElement.GetProperty("error");
-            error.GetProperty("code").GetInt32().Should().Be(400);
-            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
+            await AssertErrorResponseAsync(response, 400);
         }
         finally
         {
             await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task AssertErrorResponseAsync(
+        HttpResponseMessage response,
+        int expectedCode,
+        string? forbiddenContent = null)
+    {
+        // GeoServices always returns HTTP 200; error code is in the JSON body.
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await Honua.TestKit.Extensions.GeoServicesErrorAssertions
+            .AssertGeoServicesErrorWithMessageAsync(response, expectedCode);
+        if (forbiddenContent is not null)
+        {
+            content.Should().NotContain(forbiddenContent);
         }
     }
 

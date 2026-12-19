@@ -1927,7 +1927,16 @@ public sealed partial class JobExecutionServiceTests
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
         var cancellationTokens = new ExecutionJobCancellationTokens();
         var noExecutorsLogged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var logger = new EventSignalLogger<JobExecutionService>(9061, noExecutorsLogged);
+        var logger = Substitute.For<ILogger<JobExecutionService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        logger.WhenForAnyArgs(static x => x.Log<Arg.AnyType>(default, default, default!, default, default!))
+            .Do(call =>
+            {
+                if (call.ArgAt<EventId>(1).Id == 9061)
+                {
+                    noExecutorsLogged.TrySetResult();
+                }
+            });
 
         var service = new JobExecutionService(
             jobQueue, jobStore, Array.Empty<IJobExecutor>(), cancellationTokens, Array.Empty<IJobTerminalCallback>(), null,
@@ -3058,25 +3067,5 @@ public sealed partial class JobExecutionServiceTests
         var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var registration = token.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), signal);
         return (signal.Task, registration);
-    }
-
-    private sealed class EventSignalLogger<T>(int eventId, TaskCompletionSource signal) : ILogger<T>
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId logEventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (logEventId.Id == eventId)
-            {
-                signal.TrySetResult();
-            }
-        }
     }
 }
