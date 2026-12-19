@@ -116,7 +116,7 @@ public sealed class DagSourceReaderTests
 
         var act = async () => await CollectAsync(reader.ReadAsync(new DagSourceRequest
         {
-            ServiceUrl = "https://example.com/arcgis/rest/services/Sample/FeatureServer",
+            ServiceUrl = "https://example.com/rest/services/Sample/FeatureServer",
             Since = "2026-01-01T00:00:00Z",
             WatermarkField = "1=1 OR last_edited_date",
         }));
