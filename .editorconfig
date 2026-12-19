@@ -395,3 +395,14 @@ dotnet_diagnostic.CA1865.severity = error
 dotnet_diagnostic.CA1866.severity = error
 dotnet_diagnostic.CA1867.severity = error
 dotnet_diagnostic.CA1870.severity = error
+
+###############################
+# Test-Only Scoped Overrides  #
+###############################
+# CA2000 stays enforced at warning severity (error under TreatWarningsAsErrors) for src/
+# via scripts/ci/analyzer-baseline/sonar.globalconfig. Test fixtures routinely hand
+# IDisposable objects to hosts, harnesses, and assertions, accounting for 1,928 of 1,980
+# CA2000 baseline rows (83.5% of AnalyzerBaseline.tsv). Use 'none' so baseline capture
+# (which does not filter SARIF by severity level) does not re-record test findings.
+[tests/**/*.cs]
+dotnet_diagnostic.CA2000.severity = none
