@@ -82,24 +82,14 @@ internal sealed class ClientCertificateValidator(
         var enabledProfiles = profiles
             .Where(static profile => profile.Enabled)
             .ToArray();
+        var failureContext = new UnmatchedProfileContext(certificate, environmentId, fingerprint, issuerHash, daysUntilExpiry);
         if (enabledProfiles.Length == 0)
         {
-            var issuerMatchesAnotherEnvironment = await IssuerMatchesAnotherEnvironmentAsync(
-                certificate,
-                environmentId,
+            return await CreateNoMatchingProfileFailureAsync(
+                failureContext,
+                issuerMatchedAnyProfile: false,
+                noEnabledProfiles: true,
                 cancellationToken).ConfigureAwait(false);
-            var code = issuerMatchesAnotherEnvironment
-                ? ClientCertificateValidationErrorCode.WrongEnvironment
-                : ClientCertificateValidationErrorCode.UntrustedIssuer;
-            return ClientCertificateValidationResult.Failure(
-                code,
-                code == ClientCertificateValidationErrorCode.WrongEnvironment
-                    ? "The client certificate issuer is trusted for a different Honua environment."
-                    : "No enabled client-certificate trust profiles are configured.",
-                environmentId: environmentId,
-                fingerprintSha256: fingerprint,
-                issuerHash: issuerHash,
-                daysUntilExpiry: daysUntilExpiry);
         }
 
         var issuerMatchedAnyProfile = false;
@@ -133,8 +123,28 @@ internal sealed class ClientCertificateValidator(
             }
         }
 
+        return await CreateNoMatchingProfileFailureAsync(
+            failureContext,
+            issuerMatchedAnyProfile,
+            noEnabledProfiles: false,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private readonly record struct UnmatchedProfileContext(
+        X509Certificate2 Certificate,
+        string EnvironmentId,
+        string Fingerprint,
+        string IssuerHash,
+        int DaysUntilExpiry);
+
+    private async Task<ClientCertificateValidationResult> CreateNoMatchingProfileFailureAsync(
+        UnmatchedProfileContext context,
+        bool issuerMatchedAnyProfile,
+        bool noEnabledProfiles,
+        CancellationToken cancellationToken)
+    {
         var issuerMatchesOtherEnvironment = !issuerMatchedAnyProfile &&
-            await IssuerMatchesAnotherEnvironmentAsync(certificate, environmentId, cancellationToken).ConfigureAwait(false);
+            await IssuerMatchesAnotherEnvironmentAsync(context.Certificate, context.EnvironmentId, cancellationToken).ConfigureAwait(false);
         var errorCode = issuerMatchedAnyProfile
             ? ClientCertificateValidationErrorCode.UnmappedIdentity
             : issuerMatchesOtherEnvironment
@@ -144,15 +154,17 @@ internal sealed class ClientCertificateValidator(
             ? "The client certificate identity is not mapped to a Honua principal."
             : issuerMatchesOtherEnvironment
                 ? "The client certificate issuer is trusted for a different Honua environment."
-                : "The client certificate issuer is not accepted by any enabled trust profile for this environment.";
+                : noEnabledProfiles
+                    ? "No enabled client-certificate trust profiles are configured."
+                    : "The client certificate issuer is not accepted by any enabled trust profile for this environment.";
 
         return ClientCertificateValidationResult.Failure(
             errorCode,
             detail,
-            environmentId: environmentId,
-            fingerprintSha256: fingerprint,
-            issuerHash: issuerHash,
-            daysUntilExpiry: daysUntilExpiry);
+            environmentId: context.EnvironmentId,
+            fingerprintSha256: context.Fingerprint,
+            issuerHash: context.IssuerHash,
+            daysUntilExpiry: context.DaysUntilExpiry);
     }
 
     private async Task<bool> IssuerMatchesAnotherEnvironmentAsync(

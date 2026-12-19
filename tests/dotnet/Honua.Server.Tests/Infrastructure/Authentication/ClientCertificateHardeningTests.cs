@@ -180,16 +180,28 @@ public sealed class ClientCertificateHardeningTests
         result.ErrorCode.Should().Be(ClientCertificateValidationErrorCode.UnmappedIdentity);
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InvokeAsync_ForwardedCertificate_WithMultipleHeaders_RejectsAsInvalid(bool emptyFirstHeader)
+    [UnitTest]
+    public async Task InvokeAsync_ForwardedCertificate_WithMultipleNonEmptyHeaders_RejectsAsInvalid()
     {
         using var attackerCert = ClientCertificateValidationTests.CreateCertificate("CN=Attacker", "spiffe://honua/attacker");
         using var realCert = ClientCertificateValidationTests.CreateCertificate("CN=Real", "spiffe://honua/real");
-        var first = emptyFirstHeader ? "   " : Convert.ToBase64String(attackerCert.Export(X509ContentType.Cert));
-        var second = Convert.ToBase64String(realCert.Export(X509ContentType.Cert));
-        var context = CreateForwardedContext(IPAddress.Parse("10.0.0.5"), [first, second]);
+        await AssertMultipleForwardedHeadersRejectedAsync(
+            Convert.ToBase64String(attackerCert.Export(X509ContentType.Cert)),
+            Convert.ToBase64String(realCert.Export(X509ContentType.Cert)));
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_ForwardedCertificate_WithWhitespaceFirstAndValidSecondHeader_RejectsAsInvalid()
+    {
+        using var realCert = ClientCertificateValidationTests.CreateCertificate("CN=Real", "spiffe://honua/real");
+        await AssertMultipleForwardedHeadersRejectedAsync(
+            "   ",
+            Convert.ToBase64String(realCert.Export(X509ContentType.Cert)));
+    }
+
+    private static async Task AssertMultipleForwardedHeadersRejectedAsync(string firstHeader, string secondHeader)
+    {
+        var context = CreateForwardedContext(IPAddress.Parse("10.0.0.5"), [firstHeader, secondHeader]);
         var nextCalled = false;
         var middleware = CreateMiddleware(_ =>
         {

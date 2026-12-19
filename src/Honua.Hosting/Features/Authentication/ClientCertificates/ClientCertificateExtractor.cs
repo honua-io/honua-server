@@ -39,15 +39,32 @@ internal sealed class ClientCertificateExtractor(
         }
 
         var forwarded = options.ForwardedCertificate;
-        if (!forwarded.Enabled ||
-            string.IsNullOrWhiteSpace(forwarded.HeaderName) ||
-            !context.Request.Headers.TryGetValue(forwarded.HeaderName, out var values) ||
-            values.Count == 0 ||
-            values.All(static value => string.IsNullOrWhiteSpace(value)))
+        if (!TryGetForwardedHeaderValues(context, forwarded, out var values))
         {
             return ClientCertificateExtractionResult.NotPresent();
         }
 
+        return ExtractForwardedCertificate(context, forwarded, values);
+    }
+
+    private static bool TryGetForwardedHeaderValues(
+        HttpContext context,
+        ForwardedClientCertificateOptions forwarded,
+        out Microsoft.Extensions.Primitives.StringValues values)
+    {
+        values = default;
+        return forwarded.Enabled &&
+            !string.IsNullOrWhiteSpace(forwarded.HeaderName) &&
+            context.Request.Headers.TryGetValue(forwarded.HeaderName, out values) &&
+            values.Count > 0 &&
+            !values.All(static value => string.IsNullOrWhiteSpace(value));
+    }
+
+    private static ClientCertificateExtractionResult ExtractForwardedCertificate(
+        HttpContext context,
+        ForwardedClientCertificateOptions forwarded,
+        Microsoft.Extensions.Primitives.StringValues values)
+    {
         var remoteIp = ResolveProxyPeerIpAddress(context);
         if (remoteIp is null || !IsTrustedProxy(remoteIp, forwarded.TrustedProxyNetworks))
         {
