@@ -533,14 +533,11 @@ public static class VersionManagementServerEndpoints
         VersionAccess? access = string.IsNullOrWhiteSpace(accessRaw) ? null : ParseAccess(accessRaw);
 
         var request = new AlterVersionRequest(versionId, newName, access, description);
-        GdbVersion? altered;
-        try
+        var (altered, error) = await TryAlterVersionAsync(
+            request, new AlterVersionCall(context, versionManager, cancellationToken)).ConfigureAwait(false);
+        if (error is not null)
         {
-            altered = await versionManager.AlterAsync(request, cancellationToken).ConfigureAwait(false);
-        }
-        catch (ArgumentException)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "versionName is not a valid branch name.");
+            return error;
         }
 
         if (altered is null)
@@ -550,6 +547,34 @@ public static class VersionManagementServerEndpoints
 
         await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
         return Moment(true);
+    }
+
+    private readonly record struct AlterVersionCall(
+        HttpContext Context,
+        IVersionManager VersionManager,
+        CancellationToken CancellationToken);
+
+    private static async Task<(GdbVersion? Altered, IResult? Error)> TryAlterVersionAsync(
+        AlterVersionRequest request,
+        AlterVersionCall call)
+    {
+        try
+        {
+            var altered = await call.VersionManager.AlterAsync(request, call.CancellationToken).ConfigureAwait(false);
+            return (altered, null);
+        }
+        catch (DuplicateVersionNameException ex)
+        {
+            var conflict = StandardErrorHelpers.CreateConflict(
+                call.Context,
+                ex.Message,
+                [$"Version '{ex.VersionName}' already exists. Choose a different name or delete the existing version first."]);
+            return (null, conflict);
+        }
+        catch (ArgumentException)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(call.Context, "versionName is not a valid branch name."));
+        }
     }
 
     private static Task<IResult> HandleStartReading(
@@ -1108,7 +1133,7 @@ public static class VersionManagementServerEndpoints
         var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
         if (graphProvider is null)
         {
-            return conflicts.Select(ToConflictInfo).ToArray();
+            return [];
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -1220,7 +1245,7 @@ public static class VersionManagementServerEndpoints
         var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
         if (graphProvider is null)
         {
-            return null;
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);

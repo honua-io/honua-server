@@ -31,4 +31,31 @@ public static class JsonElementHelpers
             ? JsonStringPropertyResult.Valid(property.GetString())
             : JsonStringPropertyResult.Invalid;
     }
+
+    public static bool HasUniquePropertyNames(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!seen.Add(property.Name) || !HasUniquePropertyNames(property.Value))
+                {
+                    return false;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                if (!HasUniquePropertyNames(item))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
 }

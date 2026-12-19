@@ -128,13 +128,20 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         command.Parameters.AddWithValue("description_set", request.Description is not null);
         command.Parameters.AddWithValue("description", (object?)request.Description ?? DBNull.Value);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
-            return null;
-        }
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
 
-        return ReadVersion(reader);
+            return ReadVersion(reader);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            throw new DuplicateVersionNameException(request.VersionName ?? string.Empty, ex);
+        }
     }
 
     public async Task<IReadOnlyList<GdbVersion>> ListAsync(CancellationToken cancellationToken = default)
