@@ -75,6 +75,7 @@ public sealed class DataConnectionTests
     [Trait("Tier", "Fast")]
     [SecurityTest]
     [Theory]
+    [InlineData(SslMode.Disable)]
     [InlineData(SslMode.Allow)]
     [InlineData(SslMode.Prefer)]
     public void CreateWithEncryptedCredentials_SslRequiredWithFallbackMode_ThrowsInvalidOperationException(SslMode sslMode)
@@ -93,6 +94,54 @@ public sealed class DataConnectionTests
                 sslMode: sslMode));
 
         Assert.Equal("SSL mode must require encrypted transport when SslRequired is true", exception.Message);
+    }
+
+    [Trait("Tier", "Fast")]
+    [SecurityTest]
+    [Theory]
+    [InlineData(SslMode.Disable)]
+    [InlineData(SslMode.Allow)]
+    [InlineData(SslMode.Prefer)]
+    public void CreateWithSecretReference_SslRequiredWithFallbackMode_ThrowsInvalidOperationException(SslMode sslMode)
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            DataConnection.CreateWithSecretReference(
+                name: "analytics",
+                host: "db.example.com",
+                port: 5432,
+                databaseName: "analytics",
+                username: "app",
+                secretRef: "env:ANALYTICS_CONNECTION",
+                secretType: "environment",
+                createdBy: "test",
+                sslRequired: true,
+                sslMode: sslMode));
+
+        Assert.Equal("SSL mode must require encrypted transport when SslRequired is true", exception.Message);
+    }
+
+    [Trait("Tier", "Fast")]
+    [SecurityTest]
+    [Theory]
+    [InlineData(SslMode.Disable)]
+    [InlineData(SslMode.Allow)]
+    [InlineData(SslMode.Prefer)]
+    public void Validate_SslRequiredWithFallbackMode_ReturnsFalse(SslMode sslMode)
+    {
+        var connection = new DataConnection
+        {
+            Name = "analytics",
+            Host = "db.example.com",
+            Port = 5432,
+            DatabaseName = "analytics",
+            Username = "app",
+            SslRequired = true,
+            SslMode = sslMode,
+            IsEncrypted = true,
+            EncryptedConnectionString = [1, 2, 3],
+        };
+
+        Assert.False(connection.Validate());
     }
 
     [Trait("Tier", "Fast")]

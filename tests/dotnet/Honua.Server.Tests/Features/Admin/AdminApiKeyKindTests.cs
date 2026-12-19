@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin;
@@ -120,6 +121,33 @@ public sealed class AdminApiKeyKindTests
     [UnitTest]
     public void AuditedGrantOf_StandardKeyWithoutOpsGrants_IsNotAudited()
         => AdminApiKeyEndpoints.AuditedGrantOf(["admin:read"]).Should().BeNull();
+
+    [UnitTest]
+    public void FormatAuditDetails_ControlCharactersAndQuotesInNameAndPermissions_ProducesValidJson()
+    {
+        var record = new AdminApiKeyRecord(
+            Id: Guid.Parse("11111111-2222-3333-4444-555555555555"),
+            Name: "agent\n\"quoted\"\t\\key\r\u0001",
+            KeyPrefix: "hnua_test",
+            KeyHash: [1, 2, 3],
+            Permissions: ["agent", "ops:read\n\"injected\":\"true\""],
+            CreatedAt: DateTimeOffset.UnixEpoch,
+            UpdatedAt: DateTimeOffset.UnixEpoch,
+            ExpiresAt: null,
+            LastUsedAt: null,
+            RotatedAt: null,
+            RevokedAt: null,
+            CreatedBy: "admin");
+
+        var json = AdminApiKeyEndpoints.FormatAuditDetails(record);
+
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        root.GetProperty("keyId").GetString().Should().Be("11111111-2222-3333-4444-555555555555");
+        root.GetProperty("name").GetString().Should().Be(record.Name);
+        root.GetProperty("permissions").GetString().Should().Be("agent,ops:read\n\"injected\":\"true\"");
+        root.GetProperty("expiresAt").GetString().Should().Be("none");
+    }
 
     private static AdminApiKeyKindRequest Request(string? kind, IReadOnlyList<string> permissions, AdminApiKeyCaller caller)
         => new() { Kind = kind, Permissions = permissions, Caller = caller };

@@ -44,6 +44,40 @@ public sealed class StoreProfileWritePolicyTests
         await AssertRegistryWriteAsync(registry => registry.UpdateConnectionAsync(Connection(provider)));
     }
 
+    [UnitTest]
+    public async Task CreateConnectionAsync_InvalidSslConfiguration_RefusesBeforePersistence()
+    {
+        var primary = new RejectingPrimaryConnectionProvider();
+        using var pools = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
+        var registry = new PostgresSecureConnectionRegistry(primary,
+            NullLogger<PostgresSecureConnectionRegistry>.Instance, pools);
+        var invalid = Connection(DataProviderNames.Postgis);
+        invalid.SslRequired = true;
+        invalid.SslMode = SslMode.Disable;
+
+        Func<Task> save = () => registry.CreateConnectionAsync(invalid);
+
+        await save.Should().ThrowAsync<InvalidOperationException>()
+            .Where(ex => ex.Message != PersistenceReached);
+    }
+
+    [UnitTest]
+    public async Task UpdateConnectionAsync_InvalidSslConfiguration_RefusesBeforePersistence()
+    {
+        var primary = new RejectingPrimaryConnectionProvider();
+        using var pools = new SecureConnectionDataSourceCache(new ConfigurationBuilder().Build());
+        var registry = new PostgresSecureConnectionRegistry(primary,
+            NullLogger<PostgresSecureConnectionRegistry>.Instance, pools);
+        var invalid = Connection(DataProviderNames.Postgis);
+        invalid.SslRequired = true;
+        invalid.SslMode = SslMode.Disable;
+
+        Func<Task> save = () => registry.UpdateConnectionAsync(invalid);
+
+        await save.Should().ThrowAsync<InvalidOperationException>()
+            .Where(ex => ex.Message != PersistenceReached);
+    }
+
     private static async Task AssertRegistryWriteAsync(Func<PostgresSecureConnectionRegistry, Task> write)
     {
         var primary = new RejectingPrimaryConnectionProvider();
