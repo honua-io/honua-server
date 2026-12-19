@@ -10,7 +10,7 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
     [IntegrationTest]
-    public async Task QueryAsync_BoundedUnfilteredPage_ReadsItemsAndExactTotalInOneStatement()
+    public async Task QueryAsync_BoundedLaterPointPages_ReadItemsAndExactTotalInOneStatement()
     {
         var reader = CreateReader("points", Reads.OnePass);
         var query = new FeatureQuery
@@ -18,11 +18,6 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             Limit = 100,
             OrderBy = [new OrderByClause { Field = "id", Ascending = true }]
         };
-
-        var first = await reader.QueryAsync(1, query);
-        first.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(1, 100).Select(id => (long)id));
-        first.TotalCount.Should().Be(252);
-        first.HasMoreResults.Should().BeTrue();
 
         var middle = await reader.QueryAsync(1, query with { Offset = 100 });
         middle.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(101, 100).Select(id => (long)id));
@@ -59,6 +54,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         page.TotalCount.Should().Be(1);
         page.HasMoreResults.Should().BeFalse();
 
+        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
         await fixture.ExecuteAsync($"DELETE FROM {_schema}.points;");
         var empty = await reader.QueryAsync(1, query);
         empty.Items.Should().BeEmpty();

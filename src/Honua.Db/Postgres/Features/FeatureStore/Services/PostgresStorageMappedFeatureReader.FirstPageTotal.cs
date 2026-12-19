@@ -100,7 +100,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanReadUnfilteredPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
         connection.Transaction is null && System.Transactions.Transaction.Current is null &&
         query.SpatialFilter is null && HasOnlySpatialPredicate(query) && _layerDiscriminatorColumn is null &&
-        query.Limit is > 0 and <= MaxKeySeekPageSize && query.Offset.GetValueOrDefault() is >= 0 and < MinKeySeekOffset &&
+        query.Limit is > 0 and <= MaxKeySeekPageSize && query.Offset.GetValueOrDefault() is > 0 and < MinKeySeekOffset &&
         !query.Distinct && query.StatementBudget is null && !query.IncludeReadStateToken &&
         query.VersionContext is not { IsDefault: false } && HasDefaultPlannerOrder(query) &&
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
@@ -181,9 +181,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             // An empty later page carries no count. Let the ordinary path resolve that case.
             var offset = query.Offset.GetValueOrDefault();
-            return rowCount == 0
-                ? offset == 0
-                : rowCount == Math.Min(total - offset, query.Limit.GetValueOrDefault());
+            return rowCount > 0 && rowCount == Math.Min(total - offset, query.Limit.GetValueOrDefault());
         }
 
         if (total > MaxFirstPageTotalMatches)
@@ -258,19 +256,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return;
         }
 
-        // Keep the LIMIT inside page_source. The window sees only a bounded first page.
-        // On short pages PostgreSQL skips the uncorrelated count entirely. A full page
-        // or a nonzero offset needs one count in the same snapshot as the returned rows.
-        var first = query.Offset.GetValueOrDefault() == 0;
-        sql.Append(CultureInfo.InvariantCulture, ", ");
-        if (first)
-        {
-            sql.Append(CultureInfo.InvariantCulture,
-                $"CASE WHEN COUNT(*) OVER () < {sql.AddParameter(query.Limit)} THEN COUNT(*) OVER () ELSE ");
-        }
-        sql.Append(CultureInfo.InvariantCulture, "(");
+        // This is a later page. Even a short page needs the exact total in its snapshot.
+        sql.Append(CultureInfo.InvariantCulture, ", (");
         AppendFilteredCount(sql, query);
-        sql.Append(CultureInfo.InvariantCulture, first ? ") END AS " : ") AS ").Append(MatchedTotalColumn);
+        sql.Append(CultureInfo.InvariantCulture, ") AS ").Append(MatchedTotalColumn);
     }
 
     private static void ReadMatchedTotal(FeatureReadSession session, NpgsqlDataReader reader)
