@@ -110,5 +110,29 @@ public sealed class VersionJobRunnerTelemetryTests
 
         public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
             => Task.FromResult(new VersionPostResult(Posted: true, AppliedChanges: 3, ServerGeneration: 1, BlockedByConflicts: false));
+
+        public Task<VersionDifferencesResult> GetDifferencesAsync(
+            VersionDifferencesRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<VersionRestoreRowsResult> RestoreRowsAsync(
+            VersionRestoreRowsRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<VersionSessionInfo> StartSessionAsync(
+            VersionSessionRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<bool> StopSessionAsync(
+            VersionStopSessionRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<VersionSessionInfo>> GetActiveSessionsAsync(
+            Guid versionId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public Task<VersionPurgeLockResult> PurgeLockAsync(
+            VersionPurgeLockRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 }

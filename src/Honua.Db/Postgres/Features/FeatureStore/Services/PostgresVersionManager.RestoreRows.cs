@@ -47,6 +47,10 @@ internal sealed partial class PostgresVersionManager
         return request.Rows.Distinct().ToArray();
     }
 
+    private readonly record struct RestoreContext(SessionTx Tx, string FeaturesTable);
+
+    private readonly record struct DeleteOverlayTarget(VersionRowTarget Target, string Reason);
+
     private async Task<VersionRestoreRowsResult> RestoreRowsUnderLockAsync(
         VersionRestoreRowsRequest request,
         VersionRowTarget[] targets,
@@ -62,21 +66,45 @@ internal sealed partial class PostgresVersionManager
         await using var transactionScope = transaction;
 
         var ctx = new SessionTx(connection, transaction, request.VersionId);
+        var version = await PrepareRestoreTransactionAsync(ctx, request, cancellationToken).ConfigureAwait(false);
+        var (restored, outcomes) = await RestoreTargetsAsync(
+            new RestoreContext(ctx, featuresTable), targets, cancellationToken).ConfigureAwait(false);
+
+        var branchGen = restored > 0
+            ? await SyncBranchGenerationAsync(ctx, version.BranchGeneration, cancellationToken).ConfigureAwait(false)
+            : version.BranchGeneration;
+
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return new VersionRestoreRowsResult(restored, branchGen, outcomes);
+    }
+
+    private static async Task<(long CommonAncestorGeneration, long BranchGeneration)> PrepareRestoreTransactionAsync(
+        SessionTx ctx,
+        VersionRestoreRowsRequest request,
+        CancellationToken cancellationToken)
+    {
         var version = await LockVersionForRestoreAsync(ctx, request.Moment, cancellationToken).ConfigureAwait(false);
         await EnsureNoBlockingEditSessionAsync(new SessionGuard
         {
-            Connection = connection,
-            Transaction = transaction,
+            Connection = ctx.Connection,
+            Transaction = ctx.Transaction,
             VersionId = request.VersionId,
             CallerOwner = request.CallerOwner,
         }, cancellationToken).ConfigureAwait(false);
         await SetRestoreVersionGucAsync(ctx, cancellationToken).ConfigureAwait(false);
+        return version;
+    }
 
+    private static async Task<(int Restored, ImmutableArray<VersionRestoreRowOutcome> Outcomes)> RestoreTargetsAsync(
+        RestoreContext restore,
+        VersionRowTarget[] targets,
+        CancellationToken cancellationToken)
+    {
         var restored = 0;
         var outcomes = ImmutableArray.CreateBuilder<VersionRestoreRowOutcome>(targets.Length);
         foreach (var target in targets)
         {
-            var outcome = await RestoreSingleRowAsync(ctx, featuresTable, target, cancellationToken).ConfigureAwait(false);
+            var outcome = await RestoreSingleRowAsync(restore, target, cancellationToken).ConfigureAwait(false);
             if (outcome.Restored)
             {
                 restored++;
@@ -85,12 +113,7 @@ internal sealed partial class PostgresVersionManager
             outcomes.Add(outcome);
         }
 
-        var branchGen = restored > 0
-            ? await SyncBranchGenerationAsync(ctx, version.BranchGeneration, cancellationToken).ConfigureAwait(false)
-            : version.BranchGeneration;
-
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return new VersionRestoreRowsResult(restored, branchGen, outcomes.ToImmutable());
+        return (restored, outcomes.ToImmutable());
     }
 
     private static async Task<(long CommonAncestorGeneration, long BranchGeneration)> LockVersionForRestoreAsync(
@@ -139,28 +162,28 @@ internal sealed partial class PostgresVersionManager
     }
 
     private static async Task<VersionRestoreRowOutcome> RestoreSingleRowAsync(
-        SessionTx ctx,
-        string featuresTable,
+        RestoreContext restore,
         VersionRowTarget target,
         CancellationToken cancellationToken)
     {
-        var state = await ReadOverlayStateAsync(ctx, featuresTable, target, cancellationToken).ConfigureAwait(false);
+        var state = await ReadOverlayStateAsync(restore, target, cancellationToken).ConfigureAwait(false);
         if (state is null)
         {
             return SkippedOutcome(target, "not_modified");
         }
 
+        var ctx = restore.Tx;
         var row = state.Value;
         var reason = row.Operation switch
         {
-            1 => await DeleteOverlayRowAsync(ctx, target, "removed_branch_insert", cancellationToken).ConfigureAwait(false),
+            1 => await DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "removed_branch_insert"), cancellationToken).ConfigureAwait(false),
             3 when row.DefaultExists && row.DefaultMatchesBase
-                => await DeleteOverlayRowAsync(ctx, target, "restored_delete", cancellationToken).ConfigureAwait(false),
+                => await DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "restored_delete"), cancellationToken).ConfigureAwait(false),
             3 when row.HasBase
                 => await RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 1, "restored_insert"), cancellationToken).ConfigureAwait(false),
-            3 => await DeleteOverlayRowAsync(ctx, target, "removed_branch_delete", cancellationToken).ConfigureAwait(false),
+            3 => await DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "removed_branch_delete"), cancellationToken).ConfigureAwait(false),
             2 when row.DefaultExists && row.DefaultMatchesBase
-                => await DeleteOverlayRowAsync(ctx, target, "restored_update", cancellationToken).ConfigureAwait(false),
+                => await DeleteOverlayRowAsync(ctx, new DeleteOverlayTarget(target, "restored_update"), cancellationToken).ConfigureAwait(false),
             2 when !row.DefaultExists && row.HasBase
                 => await RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 1, "restored_insert"), cancellationToken).ConfigureAwait(false),
             _ => await RewriteOverlayFromBaseAsync(ctx, new RestoreRewrite(target, 2, "restored_update"), cancellationToken).ConfigureAwait(false),
@@ -170,18 +193,18 @@ internal sealed partial class PostgresVersionManager
     }
 
     private static async Task<OverlayRestoreState?> ReadOverlayStateAsync(
-        SessionTx ctx,
-        string featuresTable,
+        RestoreContext restore,
         VersionRowTarget target,
         CancellationToken cancellationToken)
     {
+        var ctx = restore.Tx;
         var sql = $"""
             SELECT ve.operation,
                    (f.objectid IS NOT NULL) AS default_exists,
                    ({DefaultMatchesBaseSql}) AS default_matches_base,
                    (ve.base_geometry IS NOT NULL OR ve.base_attributes IS NOT NULL) AS has_base
             FROM honua.version_edits ve
-            LEFT JOIN {featuresTable} f ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+            LEFT JOIN {restore.FeaturesTable} f ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
             WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
             """;
 
@@ -207,8 +230,7 @@ internal sealed partial class PostgresVersionManager
 
     private static async Task<string> DeleteOverlayRowAsync(
         SessionTx ctx,
-        VersionRowTarget target,
-        string reason,
+        DeleteOverlayTarget delete,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
@@ -216,10 +238,10 @@ internal sealed partial class PostgresVersionManager
             ctx.Connection,
             ctx.Transaction);
         command.Parameters.AddWithValue("version", ctx.VersionId);
-        command.Parameters.AddWithValue("layer", target.LayerId);
-        command.Parameters.AddWithValue("objectid", target.ObjectId);
+        command.Parameters.AddWithValue("layer", delete.Target.LayerId);
+        command.Parameters.AddWithValue("objectid", delete.Target.ObjectId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        return reason;
+        return delete.Reason;
     }
 
     private static async Task<string> RewriteOverlayFromBaseAsync(

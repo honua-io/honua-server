@@ -65,21 +65,10 @@ public static partial class VersionManagementServerEndpoints
             return new DifferencesGateResult { Error = StandardErrorHelpers.CreateBadRequest(call.Context, "versionGuid is not a valid GUID.") };
         }
 
-        if (versionId != DefaultVersionId)
+        var versionError = await ValidateDifferencesVersionAsync(call, versionId).ConfigureAwait(false);
+        if (versionError is not null)
         {
-            var versionManager = call.Context.RequestServices.GetRequiredService<IVersionManager>();
-            var version = await FindVisibleVersionAsync(versionManager, versionId, call.Context, call.ServiceId).ConfigureAwait(false);
-            if (version is null)
-            {
-                return new DifferencesGateResult { Error = StandardErrorHelpers.CreateNotFound(call.Context, $"Version '{call.VersionGuid}' was not found.") };
-            }
-
-            if (version.Value.Access is VersionAccess.Private or VersionAccess.Protected
-                && !VersionAccessPolicy.CanManageVersion(version.Value, call.Context.User?.Identity?.Name,
-                    ServiceDataEditorAuthorization.IsAdminPrincipal(call.Context)))
-            {
-                return new DifferencesGateResult { Error = StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage) };
-            }
+            return new DifferencesGateResult { Error = versionError };
         }
 
         var (values, readError) = await GeoServicesRequestValueHelpers.TryReadRequestValuesAsync(call.Context.Request, cancellationToken)
@@ -95,6 +84,31 @@ public static partial class VersionManagementServerEndpoints
         }
 
         return new DifferencesGateResult { Service = service, VersionId = versionId, Values = values };
+    }
+
+    private static async Task<IResult?> ValidateDifferencesVersionAsync(RouteVersionCall call, Guid versionId)
+    {
+        if (versionId == DefaultVersionId)
+        {
+            return null;
+        }
+
+        var versionManager = call.Context.RequestServices.GetRequiredService<IVersionManager>();
+        var version = await FindVisibleVersionAsync(
+            versionManager, versionId, new VersionLookupScope(call.Context, call.ServiceId)).ConfigureAwait(false);
+        if (version is null)
+        {
+            return StandardErrorHelpers.CreateNotFound(call.Context, $"Version '{call.VersionGuid}' was not found.");
+        }
+
+        if (version.Value.Access is VersionAccess.Private or VersionAccess.Protected
+            && !VersionAccessPolicy.CanManageVersion(version.Value, call.Context.User?.Identity?.Name,
+                ServiceDataEditorAuthorization.IsAdminPrincipal(call.Context)))
+        {
+            return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
+        }
+
+        return null;
     }
 
     private static (VersionDifferencesRequest Request, IResult? Error) ParseDifferencesRequest(
@@ -358,7 +372,35 @@ public static partial class VersionManagementServerEndpoints
 
     private readonly record struct ContextToken(HttpContext Context, CancellationToken CancellationToken);
 
-    private readonly record struct SessionCall(HttpContext Context, IVersionManager VersionManager, IReadOnlyDictionary<string, StringValues>? Values, CancellationToken CancellationToken);
+    private readonly record struct SessionCall
+    {
+        public required HttpContext Context { get; init; }
+        public required IVersionManager VersionManager { get; init; }
+        public IReadOnlyDictionary<string, StringValues>? Values { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+    }
+
+    private readonly record struct ReadSessionCall
+    {
+        public required string ServiceId { get; init; }
+        public required string VersionGuid { get; init; }
+        public required HttpContext Context { get; init; }
+        public required IResourceValidator ResourceValidator { get; init; }
+        public required IVersionManager VersionManager { get; init; }
+        public required VersionSessionAction Action { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+    }
+
+    private readonly record struct VersionOwnerCheck
+    {
+        public required HttpContext Context { get; init; }
+        public required IVersionManager VersionManager { get; init; }
+        public required Guid VersionId { get; init; }
+        public required string VersionGuidString { get; init; }
+        public string? ServiceId { get; init; }
+    }
+
+    private readonly record struct VersionLookupScope(HttpContext Context, string? ServiceId);
 
     private readonly record struct DifferencesExecution(HttpContext Context, IVersionManager VersionManager, CancellationToken CancellationToken);
 
@@ -376,19 +418,10 @@ public static partial class VersionManagementServerEndpoints
 
     private readonly record struct PurgeLockAuditRecord
     {
-        public PurgeLockAuditRecord(string serviceId, string versionGuid, string actor, string? lockOwnerFilter, int purgedCount)
-        {
-            ServiceId = serviceId;
-            VersionGuid = versionGuid;
-            Actor = actor;
-            LockOwnerFilter = lockOwnerFilter;
-            PurgedCount = purgedCount;
-        }
-
-        public string ServiceId { get; }
-        public string VersionGuid { get; }
-        public string Actor { get; }
-        public string? LockOwnerFilter { get; }
-        public int PurgedCount { get; }
+        public required string ServiceId { get; init; }
+        public required string VersionGuid { get; init; }
+        public required string Actor { get; init; }
+        public string? LockOwnerFilter { get; init; }
+        public required int PurgedCount { get; init; }
     }
 }

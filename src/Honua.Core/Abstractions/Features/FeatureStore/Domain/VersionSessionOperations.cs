@@ -58,7 +58,11 @@ public readonly record struct VersionPurgeLockRequest(
     string PurgedBy,
     string? LockOwnerFilter = null);
 
-public readonly record struct VersionPurgeLockResult(
-    int PurgedSessionCount,
-    bool LockReleased,
-    long Moment);
+public readonly record struct VersionPurgeLockResult
+{
+    public required int PurgedSessionCount { get; init; }
+
+    public required bool LockReleased { get; init; }
+
+    public required long Moment { get; init; }
+}

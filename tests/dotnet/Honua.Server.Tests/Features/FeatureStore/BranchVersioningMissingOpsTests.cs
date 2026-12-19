@@ -66,57 +66,12 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
     {
         var store = CreateFeatureStore();
         var manager = CreateVersionManager();
-        var baseA = await store.CreateAsync(PointsLayerId, BuildFeature("BaseA", 1, 1), CancellationToken.None);
-        var baseB = await store.CreateAsync(PointsLayerId, BuildFeature("BaseB", 2, 2), CancellationToken.None);
-        var version = await manager.CreateAsync(
-            new CreateVersionRequest($"Diff{Guid.NewGuid():N}", "alice", VersionAccess.Public), CancellationToken.None);
-        var ctx = VersionContext.ForVersion(version);
+        var (version, baseA, baseB) = await SeedDifferenceScenarioAsync(store, manager);
 
-        await store.ApplyEditsAsync(PointsLayerId, FeatureEditBatch.Create(
-            creates: [BuildFeature("Inserted", 3, 3)],
-            updates: [BuildFeature("UpdatedA", 1.5, 1.5, baseA.Id)],
-            deletes: [baseB.Id],
-            versionContext: ctx), CancellationToken.None);
-        await store.ApplyEditsAsync(SecondaryLayerId, FeatureEditBatch.Create(
-            creates: [BuildFeature("SecondaryInsert", 4, 4)],
-            versionContext: ctx), CancellationToken.None);
+        var all = await AssertDifferencesPaginationAsync(manager, version.VersionId);
+        await AssertUpdatesAndDeletesFilterAsync(manager, version.VersionId, (baseA.Id, baseB.Id));
 
-        var all = await manager.GetDifferencesAsync(new VersionDifferencesRequest
-        {
-            VersionId = version.VersionId,
-            Limit = 2,
-            Offset = 0,
-        }, CancellationToken.None);
-
-        all.TotalCount.Should().Be(4);
-        all.Differences.Should().HaveCount(2);
-        all.ExceededTransferLimit.Should().BeTrue();
-
-        var pageTwo = await manager.GetDifferencesAsync(new VersionDifferencesRequest
-        {
-            VersionId = version.VersionId,
-            Limit = 2,
-            Offset = 2,
-        }, CancellationToken.None);
-        pageTwo.Differences.Should().HaveCount(2);
-        pageTwo.ExceededTransferLimit.Should().BeFalse();
-
-        var updatesAndDeletes = await manager.GetDifferencesAsync(new VersionDifferencesRequest
-        {
-            VersionId = version.VersionId,
-            LayerIds = [PointsLayerId],
-            DifferenceTypes = VersionDifferenceTypes.Updates | VersionDifferenceTypes.Deletes,
-        }, CancellationToken.None);
-        updatesAndDeletes.TotalCount.Should().Be(2);
-        updatesAndDeletes.Differences.Should().Contain(d => d.ObjectId == baseA.Id
-            && d.DifferenceType == VersionDifferenceType.Update
-            && d.AttributesJson != null && d.AttributesJson.Contains("UpdatedA")
-            && d.BaseAttributesJson != null && d.BaseAttributesJson.Contains("BaseA"));
-        updatesAndDeletes.Differences.Should().Contain(d => d.ObjectId == baseB.Id
-            && d.DifferenceType == VersionDifferenceType.Delete
-            && d.BaseAttributesJson != null && d.BaseAttributesJson.Contains("BaseB"));
-
-        var maxGen = all.Differences.Concat(pageTwo.Differences).Max(d => d.BranchGeneration);
+        var maxGen = all.Max(d => d.BranchGeneration);
         var sinceMax = await manager.GetDifferencesAsync(new VersionDifferencesRequest
         {
             VersionId = version.VersionId,
@@ -130,6 +85,73 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
             LayerIds = [],
         }, CancellationToken.None);
         emptyLayers.TotalCount.Should().Be(0);
+    }
+
+    private static async Task<(GdbVersion Version, Feature BaseA, Feature BaseB)> SeedDifferenceScenarioAsync(
+        PostgresFeatureStoreRefactored store,
+        PostgresVersionManager manager)
+    {
+        var baseA = await store.CreateAsync(PointsLayerId, BuildFeature("BaseA", (1, 1)), CancellationToken.None);
+        var baseB = await store.CreateAsync(PointsLayerId, BuildFeature("BaseB", (2, 2)), CancellationToken.None);
+        var version = await manager.CreateAsync(
+            new CreateVersionRequest($"Diff{Guid.NewGuid():N}", "alice", VersionAccess.Public), CancellationToken.None);
+        var ctx = VersionContext.ForVersion(version);
+
+        await store.ApplyEditsAsync(PointsLayerId, FeatureEditBatch.Create(
+            creates: [BuildFeature("Inserted", (3, 3))],
+            updates: [BuildFeature("UpdatedA", (1.5, 1.5), baseA.Id)],
+            deletes: [baseB.Id],
+            versionContext: ctx), CancellationToken.None);
+        await store.ApplyEditsAsync(SecondaryLayerId, FeatureEditBatch.Create(
+            creates: [BuildFeature("SecondaryInsert", (4, 4))],
+            versionContext: ctx), CancellationToken.None);
+        return (version, baseA, baseB);
+    }
+
+    private static async Task<List<VersionDifferenceFeature>> AssertDifferencesPaginationAsync(
+        PostgresVersionManager manager,
+        Guid versionId)
+    {
+        var all = await manager.GetDifferencesAsync(new VersionDifferencesRequest
+        {
+            VersionId = versionId,
+            Limit = 2,
+            Offset = 0,
+        }, CancellationToken.None);
+        all.TotalCount.Should().Be(4);
+        all.Differences.Should().HaveCount(2);
+        all.ExceededTransferLimit.Should().BeTrue();
+
+        var pageTwo = await manager.GetDifferencesAsync(new VersionDifferencesRequest
+        {
+            VersionId = versionId,
+            Limit = 2,
+            Offset = 2,
+        }, CancellationToken.None);
+        pageTwo.Differences.Should().HaveCount(2);
+        pageTwo.ExceededTransferLimit.Should().BeFalse();
+        return [.. all.Differences, .. pageTwo.Differences];
+    }
+
+    private static async Task AssertUpdatesAndDeletesFilterAsync(
+        PostgresVersionManager manager,
+        Guid versionId,
+        (long BaseAId, long BaseBId) ids)
+    {
+        var updatesAndDeletes = await manager.GetDifferencesAsync(new VersionDifferencesRequest
+        {
+            VersionId = versionId,
+            LayerIds = [PointsLayerId],
+            DifferenceTypes = VersionDifferenceTypes.Updates | VersionDifferenceTypes.Deletes,
+        }, CancellationToken.None);
+        updatesAndDeletes.TotalCount.Should().Be(2);
+        updatesAndDeletes.Differences.Should().Contain(d => d.ObjectId == ids.BaseAId
+            && d.DifferenceType == VersionDifferenceType.Update
+            && d.AttributesJson != null && d.AttributesJson.Contains("UpdatedA")
+            && d.BaseAttributesJson != null && d.BaseAttributesJson.Contains("BaseA"));
+        updatesAndDeletes.Differences.Should().Contain(d => d.ObjectId == ids.BaseBId
+            && d.DifferenceType == VersionDifferenceType.Delete
+            && d.BaseAttributesJson != null && d.BaseAttributesJson.Contains("BaseB"));
     }
 
     [IntegrationTest]
@@ -156,15 +178,15 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
     {
         var store = CreateFeatureStore();
         var manager = CreateVersionManager();
-        var toUpdate = await store.CreateAsync(PointsLayerId, BuildFeature("OrigUpd", 1, 1), CancellationToken.None);
-        var toDelete = await store.CreateAsync(PointsLayerId, BuildFeature("OrigDel", 2, 2), CancellationToken.None);
+        var toUpdate = await store.CreateAsync(PointsLayerId, BuildFeature("OrigUpd", (1, 1)), CancellationToken.None);
+        var toDelete = await store.CreateAsync(PointsLayerId, BuildFeature("OrigDel", (2, 2)), CancellationToken.None);
         var version = await manager.CreateAsync(
             new CreateVersionRequest($"Restore{Guid.NewGuid():N}", "alice", VersionAccess.Public), CancellationToken.None);
         var ctx = VersionContext.ForVersion(version);
 
         var edit = await store.ApplyEditsAsync(PointsLayerId, FeatureEditBatch.Create(
-            creates: [BuildFeature("BranchOnly", 3, 3)],
-            updates: [BuildFeature("BranchUpd", 1.5, 1.5, toUpdate.Id)],
+            creates: [BuildFeature("BranchOnly", (3, 3))],
+            updates: [BuildFeature("BranchUpd", (1.5, 1.5), toUpdate.Id)],
             deletes: [toDelete.Id],
             versionContext: ctx), CancellationToken.None);
         var createdId = edit.CreatedIds[0];
@@ -195,19 +217,19 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
     {
         var store = CreateFeatureStore();
         var manager = CreateVersionManager();
-        var deletedBoth = await store.CreateAsync(PointsLayerId, BuildFeature("BaseDeleted", 5, 5), CancellationToken.None);
-        var diverged = await store.CreateAsync(PointsLayerId, BuildFeature("BaseDiverged", 6, 6), CancellationToken.None);
+        var deletedBoth = await store.CreateAsync(PointsLayerId, BuildFeature("BaseDeleted", (5, 5)), CancellationToken.None);
+        var diverged = await store.CreateAsync(PointsLayerId, BuildFeature("BaseDiverged", (6, 6)), CancellationToken.None);
         var version = await manager.CreateAsync(
             new CreateVersionRequest($"RestoreBase{Guid.NewGuid():N}", "alice", VersionAccess.Public), CancellationToken.None);
         var ctx = VersionContext.ForVersion(version);
 
         await store.ApplyEditsAsync(PointsLayerId, FeatureEditBatch.Create(
-            updates: [BuildFeature("BranchDiverged", 6.5, 6.5, diverged.Id)],
+            updates: [BuildFeature("BranchDiverged", (6.5, 6.5), diverged.Id)],
             deletes: [deletedBoth.Id],
             versionContext: ctx), CancellationToken.None);
 
         await store.DeleteAsync(PointsLayerId, deletedBoth.Id, CancellationToken.None);
-        await store.UpdateAsync(PointsLayerId, BuildFeature("DefaultDiverged", 6.9, 6.9, diverged.Id), CancellationToken.None);
+        await store.UpdateAsync(PointsLayerId, BuildFeature("DefaultDiverged", (6.9, 6.9), diverged.Id), CancellationToken.None);
 
         var result = await manager.RestoreRowsAsync(new VersionRestoreRowsRequest
         {
@@ -267,9 +289,9 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
     private static string NameOf(Feature feature)
         => feature.Attributes.TryGetValue("name", out var value) ? value?.ToString() ?? string.Empty : string.Empty;
 
-    private static Feature BuildFeature(string name, double x, double y, long id = 0)
+    private static Feature BuildFeature(string name, (double X, double Y) coords, long id = 0)
     {
-        var point = _geometryFactory.CreatePoint(new Coordinate(x, y));
+        var point = _geometryFactory.CreatePoint(new Coordinate(coords.X, coords.Y));
         point.SRID = 4326;
         return new Feature
         {
@@ -280,35 +302,7 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
     }
 
     private PostgresFeatureStoreRefactored CreateFeatureStore()
-    {
-        var connectionProvider = new TestDatabaseConnectionProvider(_fixture.DataSource, () => _schema);
-        var poolProvider = new DefaultObjectPoolProvider();
-        var stringBuilderPool = poolProvider.Create(new Microsoft.Extensions.ObjectPool.StringBuilderPooledObjectPolicy());
-        var dictionaryPool = poolProvider.Create(new DictionaryPooledObjectPolicy());
-        var geometryProcessor = new GeometryProcessor();
-        var cacheManager = new FeatureCacheManager(connectionProvider, NullLogger<FeatureCacheManager>.Instance, _schema);
-        var queryBuilder = new FeatureQueryBuilder(stringBuilderPool, geometryProcessor, _schema);
-        var dataAccess = new FeatureDataAccess(new FeatureDataAccessDependencies(
-            connectionProvider,
-            geometryProcessor,
-            cacheManager,
-            dictionaryPool,
-            StatementCache: null,
-            Logger: NullLogger<FeatureDataAccess>.Instance,
-            PerformanceOptions: null,
-            LimitsOptions: null,
-            PerformanceMonitor: null,
-            SchemaName: _schema));
-
-        return new PostgresFeatureStoreRefactored(
-            queryBuilder,
-            dataAccess,
-            cacheManager,
-            connectionProvider,
-            dictionaryPool,
-            connectionEncryptionService: null,
-            filterExpressionService: null);
-    }
+        => BranchVersioningAsyncReconcileTests.CreateTestFeatureStore(_fixture.DataSource, _schema);
 
     private PostgresVersionManager CreateVersionManager()
         => new(new TestDatabaseConnectionProvider(_fixture.DataSource, () => _schema), _schema);

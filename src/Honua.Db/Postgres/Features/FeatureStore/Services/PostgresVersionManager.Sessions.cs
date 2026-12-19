@@ -135,7 +135,12 @@ internal sealed partial class PostgresVersionManager
 
         var purged = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return new VersionPurgeLockResult(purged, purged > 0, moment);
+        return new VersionPurgeLockResult
+        {
+            PurgedSessionCount = purged,
+            LockReleased = purged > 0,
+            Moment = moment,
+        };
     }
 
     internal static async Task EnsureNoBlockingEditSessionAsync(
@@ -183,7 +188,7 @@ internal sealed partial class PostgresVersionManager
                 throw new VersionLockedException(ctx.VersionId);
             }
 
-            return await RenewSessionAsync(ctx, current.SessionId, attempt.Lease, cancellationToken)
+            return await RenewSessionAsync(ctx, new SessionRenewal(current.SessionId, attempt.Lease), cancellationToken)
                 .ConfigureAwait(false) ?? throw new VersionLockedException(ctx.VersionId);
         }
 
@@ -204,7 +209,7 @@ internal sealed partial class PostgresVersionManager
     {
         if (attempt.SessionId is { } existingId)
         {
-            var renewed = await RenewOwnedReadSessionAsync(ctx, existingId, attempt, cancellationToken)
+            var renewed = await RenewOwnedReadSessionAsync(ctx, new OwnedReadRenewal(existingId, attempt), cancellationToken)
                 .ConfigureAwait(false);
             if (renewed is { } session)
             {
@@ -269,10 +274,13 @@ internal sealed partial class PostgresVersionManager
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadSession(reader) : null;
     }
 
+    private readonly record struct SessionRenewal(Guid SessionId, TimeSpan Lease);
+
+    private readonly record struct OwnedReadRenewal(Guid SessionId, ReadSessionAttempt Attempt);
+
     private static async Task<VersionSessionInfo?> RenewSessionAsync(
         SessionTx ctx,
-        Guid sessionId,
-        TimeSpan lease,
+        SessionRenewal renewal,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
@@ -281,9 +289,9 @@ internal sealed partial class PostgresVersionManager
             WHERE session_id = @sid AND version_id = @version
             RETURNING session_id, version_id, mode, owner, acquired_at, last_heartbeat_at, expires_at, moment
             """, ctx.Connection, ctx.Transaction);
-        command.Parameters.AddWithValue("sid", sessionId);
+        command.Parameters.AddWithValue("sid", renewal.SessionId);
         command.Parameters.AddWithValue("version", ctx.VersionId);
-        command.Parameters.AddWithValue("ttl", lease);
+        command.Parameters.AddWithValue("ttl", renewal.Lease);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadSession(reader) : null;
@@ -291,8 +299,7 @@ internal sealed partial class PostgresVersionManager
 
     private static async Task<VersionSessionInfo?> RenewOwnedReadSessionAsync(
         SessionTx ctx,
-        Guid sessionId,
-        ReadSessionAttempt attempt,
+        OwnedReadRenewal renewal,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
@@ -301,10 +308,10 @@ internal sealed partial class PostgresVersionManager
             WHERE session_id = @sid AND version_id = @version AND mode = 0 AND LOWER(owner) = LOWER(@owner)
             RETURNING session_id, version_id, mode, owner, acquired_at, last_heartbeat_at, expires_at, moment
             """, ctx.Connection, ctx.Transaction);
-        command.Parameters.AddWithValue("sid", sessionId);
+        command.Parameters.AddWithValue("sid", renewal.SessionId);
         command.Parameters.AddWithValue("version", ctx.VersionId);
-        command.Parameters.AddWithValue("owner", attempt.Owner);
-        command.Parameters.AddWithValue("ttl", attempt.Lease);
+        command.Parameters.AddWithValue("owner", renewal.Attempt.Owner);
+        command.Parameters.AddWithValue("ttl", renewal.Attempt.Lease);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadSession(reader) : null;

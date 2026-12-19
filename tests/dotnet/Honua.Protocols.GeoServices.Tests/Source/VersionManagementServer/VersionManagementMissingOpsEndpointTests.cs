@@ -41,8 +41,8 @@ public sealed class VersionManagementMissingOpsEndpointTests
     public async Task Differences_ReturnsFilteredPagedChanges_AndRejectsNegativeMoment()
     {
         var versionGuid = await CreateVersionGuidAsync($"diff_{Guid.NewGuid():N}");
-        await InsertOverlayEditAsync(Guid.Parse(versionGuid), 0, 1001, "{\"name\":\"one\"}");
-        await InsertOverlayEditAsync(Guid.Parse(versionGuid), 0, 1002, "{\"name\":\"two\"}");
+        await InsertOverlayEditAsync(new OverlayEditSeed(Guid.Parse(versionGuid), 0, 1001, "{\"name\":\"one\"}"));
+        await InsertOverlayEditAsync(new OverlayEditSeed(Guid.Parse(versionGuid), 0, 1002, "{\"name\":\"two\"}"));
 
         using var bad = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/differences", ("moment", "-1"), ("f", "json"));
         await bad.AssertGeoServicesErrorAsync(400);
@@ -73,7 +73,7 @@ public sealed class VersionManagementMissingOpsEndpointTests
     public async Task RestoreRows_RemovesBranchInsert_AndValidatesPayload()
     {
         var versionGuid = await CreateVersionGuidAsync($"restore_{Guid.NewGuid():N}");
-        await InsertOverlayEditAsync(Guid.Parse(versionGuid), 0, 2001, "{\"name\":\"inserted\"}");
+        await InsertOverlayEditAsync(new OverlayEditSeed(Guid.Parse(versionGuid), 0, 2001, "{\"name\":\"inserted\"}"));
 
         using var invalid = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/restoreRows", ("rows", "not-json"), ("f", "json"));
         await invalid.AssertGeoServicesErrorAsync(400);
@@ -176,17 +176,19 @@ public sealed class VersionManagementMissingOpsEndpointTests
         return doc.RootElement.GetProperty("versionInfo").GetProperty("versionGuid").GetString()!;
     }
 
-    private async Task InsertOverlayEditAsync(Guid versionId, int layerId, long objectId, string attributesJson)
+    private readonly record struct OverlayEditSeed(Guid VersionId, int LayerId, long ObjectId, string AttributesJson);
+
+    private async Task InsertOverlayEditAsync(OverlayEditSeed seed)
     {
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO honua.version_edits (version_id, layer_id, objectid, operation, geometry, attributes)
             VALUES (@vid, @lid, @oid, 1, ST_SetSRID(ST_Point(1, 2), 4326), @attrs::jsonb);
             """, connection);
-        cmd.Parameters.AddWithValue("vid", versionId);
-        cmd.Parameters.AddWithValue("lid", layerId);
-        cmd.Parameters.AddWithValue("oid", objectId);
-        cmd.Parameters.AddWithValue("attrs", attributesJson);
+        cmd.Parameters.AddWithValue("vid", seed.VersionId);
+        cmd.Parameters.AddWithValue("lid", seed.LayerId);
+        cmd.Parameters.AddWithValue("oid", seed.ObjectId);
+        cmd.Parameters.AddWithValue("attrs", seed.AttributesJson);
         await cmd.ExecuteNonQueryAsync();
     }
 

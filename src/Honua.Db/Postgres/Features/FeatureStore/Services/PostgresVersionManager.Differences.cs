@@ -42,15 +42,22 @@ internal sealed partial class PostgresVersionManager
             Offset = request.Offset,
             Limit = request.Limit,
         };
+        return await QueryDifferencesPageAsync(filter, (fromMoment, toMoment), cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<VersionDifferencesResult> QueryDifferencesPageAsync(
+        DifferencesQueryFilter filter,
+        (long FromMoment, long ToMoment) moments,
+        CancellationToken cancellationToken)
+    {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var totalCount = await CountDifferencesAsync(connection, filter, cancellationToken).ConfigureAwait(false);
         var (items, exceeded) = await ReadDifferencePageAsync(connection, filter, cancellationToken).ConfigureAwait(false);
 
         return new VersionDifferencesResult
         {
-            FromMoment = fromMoment,
-            ToMoment = toMoment,
+            FromMoment = moments.FromMoment,
+            ToMoment = moments.ToMoment,
             Differences = items,
             ExceededTransferLimit = exceeded,
             TotalCount = totalCount,

@@ -116,12 +116,14 @@ public sealed class VersionManagementMissingOpsUnitTests
         manager.SupportsVersioning.Returns(true);
         manager.ListAsync(Arg.Any<CancellationToken>()).Returns([MakeVersion(versionId, "alice", VersionAccess.Private)]);
         manager.PurgeLockAsync(Arg.Any<VersionPurgeLockRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new VersionPurgeLockResult(2, true, 42));
+            .Returns(new VersionPurgeLockResult { PurgedSessionCount = 2, LockReleased = true, Moment = 42 });
 
         var auditLog = Substitute.For<IAuditLog>();
         var context = CreateFormContext(new TestRequest { User = "alice", Manager = manager, FormBody = "sessionOwner=bob", AuditLog = auditLog });
         var method = typeof(VersionManagementServerEndpoints).GetMethod("HandlePurgeLock", PrivateStatic)!;
-        var result = await (Task<IResult>)method.Invoke(null, ["svc", versionId.ToString(), context, CancellationToken.None])!;
+        var callType = typeof(VersionManagementServerEndpoints).GetNestedType("RouteVersionCall", BindingFlags.NonPublic)!;
+        var call = Activator.CreateInstance(callType, ["svc", versionId.ToString(), context])!;
+        var result = await (Task<IResult>)method.Invoke(null, [call, CancellationToken.None])!;
 
         var body = await ExecuteResultAsync(context, result);
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
