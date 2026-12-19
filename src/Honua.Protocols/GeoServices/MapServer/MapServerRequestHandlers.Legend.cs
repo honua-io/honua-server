@@ -427,9 +427,11 @@ internal static partial class MapServerEndpoints
         try
         {
             using var document = JsonDocument.Parse(drawingInfoJson);
+            // A caller-supplied renderer type that is not a string names no classified renderer.
             if (!document.RootElement.TryGetProperty("renderer", out var renderer) ||
                 renderer.ValueKind != JsonValueKind.Object ||
-                !renderer.TryGetProperty("type", out var typeElement))
+                !renderer.TryGetProperty("type", out var typeElement) ||
+                typeElement.ValueKind != JsonValueKind.String)
             {
                 return 0;
             }
