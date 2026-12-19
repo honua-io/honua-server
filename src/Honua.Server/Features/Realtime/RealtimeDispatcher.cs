@@ -192,22 +192,15 @@ internal sealed partial class RealtimeDispatcher(
             var batch = read.TakeWhile(row => row.Sequence <= head).ToArray();
             var subscribers = GetSubscribers(family);
 
-            if (batch.Length == 0 && !IsContiguous(family))
+            var (gapHead, skipRest) = await CheckRetentionGapAsync(
+                new(family, batch, subscribers) { ProbedHead = head, Dispatched = dispatched },
+                cancellationToken).ConfigureAwait(false);
+            currentHead = gapHead ?? currentHead;
+            if (skipRest)
             {
+                // Appends after the empty read belong to the next probe.
                 dispatched = head;
                 break;
-            }
-
-            if (IsContiguous(family) && (batch.Length == 0 || batch[0].Sequence != dispatched + 1))
-            {
-                currentHead = await DeliverRetentionGapAsync(
-                    new(family, batch, subscribers) { ProbedHead = head }, cancellationToken).ConfigureAwait(false);
-                if (batch.Length == 0)
-                {
-                    // Appends after the empty read belong to the next probe.
-                    dispatched = head;
-                    break;
-                }
             }
 
             RealtimeMetrics.DispatchLagSeconds.Record(
@@ -269,9 +262,36 @@ internal sealed partial class RealtimeDispatcher(
     private sealed record RetentionGap(string Family, IReadOnlyList<RealtimeEvent> Batch, RealtimeSubscription[] Subscribers)
     {
         public required long ProbedHead { get; init; }
+        public required long Dispatched { get; init; }
     }
 
-    private async Task<long> DeliverRetentionGapAsync(RetentionGap gap, CancellationToken cancellationToken)
+    private async Task<(long? Head, bool SkipRest)> CheckRetentionGapAsync(
+        RetentionGap gap, CancellationToken cancellationToken)
+    {
+        if (gap.Batch.Count > 0 && gap.Batch[0].Sequence == gap.Dispatched + 1)
+        {
+            return (null, false);
+        }
+
+        if (IsContiguous(gap.Family))
+        {
+            var newHead = await DeliverRetentionGapAsync(gap, null, cancellationToken).ConfigureAwait(false);
+            return (newHead, gap.Batch.Count == 0);
+        }
+
+        // Non-contiguous sources allow rollback/branch gaps, so only the retention window proves loss.
+        var window = await ReadWindowAsync(gap.Family, cancellationToken).ConfigureAwait(false);
+        if (window.Oldest > gap.Dispatched + 1 && gap.Dispatched < window.Head)
+        {
+            var newHead = await DeliverRetentionGapAsync(gap, window, cancellationToken).ConfigureAwait(false);
+            return (newHead, gap.Batch.Count == 0);
+        }
+
+        return (null, gap.Batch.Count == 0);
+    }
+
+    private async Task<long> DeliverRetentionGapAsync(
+        RetentionGap gap, RealtimeLogWindow? knownWindow, CancellationToken cancellationToken)
     {
         if (ConsumesSecurity(gap.Family))
         {
@@ -279,7 +299,7 @@ internal sealed partial class RealtimeDispatcher(
             await Security!.RefreshAsync(null, cancellationToken).ConfigureAwait(false);
         }
 
-        var window = await ReadWindowAsync(gap.Family, cancellationToken).ConfigureAwait(false);
+        var window = knownWindow ?? await ReadWindowAsync(gap.Family, cancellationToken).ConfigureAwait(false);
         var head = Math.Min(gap.ProbedHead, window.Head);
         var firstAfterGap = gap.Batch.Count == 0 ? window.Oldest : gap.Batch[0].Sequence;
         foreach (var subscriber in gap.Subscribers)

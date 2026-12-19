@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Claims;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -500,7 +502,18 @@ internal static partial class FeatureStreamEndpoints
                         continue;
                     }
 
-                    var masked = await fieldSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
+                    ImmutableArray<string> masked;
+                    try
+                    {
+                        masked = await fieldSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (ResourceAccessDeniedException)
+                    {
+                        deniedNames.Add(nameKey);
+                        deniedExact.Add((service.Metadata.Id, layer.LayerId));
+                        continue;
+                    }
+
                     var unavailable = new HashSet<string>(masked, StringComparer.OrdinalIgnoreCase);
                     unavailable.UnionWith(layer.Resource.HiddenSchemaFieldNames());
                     policy = new StreamLayerReadPolicy(predicates, unavailable);
@@ -739,16 +752,29 @@ internal static partial class FeatureStreamEndpoints
         return (layers.Select(static layer => layer.LayerId).Distinct().ToArray(), null);
     }
 
-    private static Task<IResult?> RequireStreamLayerAccessAsync(
+    private static async Task<IResult?> RequireStreamLayerAccessAsync(
         HttpContext context,
         MetadataV2Object resource,
         MetadataV2Service? service)
-        => AccessPolicyHelpers.RequireResourceAccessAsync(
+    {
+        var denied = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context,
             resource,
             AuthorizationOperation.Query,
             service,
-            context.RequestAborted);
+            context.RequestAborted).ConfigureAwait(false);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        return await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+            context,
+            resource,
+            context.RequestAborted).ConfigureAwait(false) is null
+            ? StandardErrorHelpers.CreateForbidden(context, "Access to the requested stream layer is forbidden.")
+            : null;
+    }
 
     internal static MetadataV2Service? ResolveStreamService(
         MetadataV2GraphSnapshot snapshot,
