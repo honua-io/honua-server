@@ -92,6 +92,12 @@ internal sealed partial class ODataAdvancedQueryHandler(
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(activity, ex);
+            Log.InvalidApplyExpression(_logger, layerId, ex);
+            return ODataUtilityService.CreateODataError(context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
+        }
         catch (Honua.Core.Exceptions.ResourceConflictException ex)
         {
             HonuaTelemetry.RecordException(activity, ex);
@@ -246,6 +252,12 @@ internal sealed partial class ODataAdvancedQueryHandler(
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
         {
             throw;
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            HonuaTelemetry.RecordException(activity, ex);
+            Log.SearchFailed(_logger, layerId, ex);
+            return ODataUtilityService.CreateODataError(context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
         }
         catch (Honua.Core.Exceptions.ResourceConflictException ex)
         {

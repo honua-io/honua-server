@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -423,6 +424,15 @@ internal sealed partial class ODataBatchHandler
                         break;
                 }
             }
+            catch (ResourceAccessDeniedException)
+            {
+                rollback = true;
+                responses.Add(CreateErrorResponse(
+                    request.Id,
+                    StatusCodes.Status403Forbidden,
+                    "Forbidden",
+                    "The operation is not permitted for this resource."));
+            }
             // Intentional broad catch: a single malformed request within a changeset must not
             // abort the rest of the batch; already logged (Log.BatchRequestParseFailed) and
             // mapped to a per-request OData-format 400 error, with atomicity rollback below.
@@ -659,6 +669,7 @@ internal sealed partial class ODataBatchHandler
                         if (createResult.IsSuccess && createResult.ObjectId.HasValue)
                         {
                             Feature? reloaded = null;
+                            var readbackDenied = false;
                             try
                             {
                                 reloaded = await layer.Reader.GetAsync(layer.StorageLayerId, createResult.ObjectId.Value, cancellationToken).ConfigureAwait(false);
@@ -667,26 +678,44 @@ internal sealed partial class ODataBatchHandler
                             {
                                 reloaded = null;
                             }
+                            catch (ResourceAccessDeniedException)
+                            {
+                                readbackDenied = true;
+                            }
 
-                            // The insert already committed. Acknowledge the submitted feature
-                            // when reload returns nothing or the request is cancelled during readback.
-                            // A body built from that submission is not the stored row, so it
-                            // does not advertise an ETag.
+                            // The insert already committed. Acknowledge the new identity only
+                            // when readback is denied so masked or refused attributes are never
+                            // echoed from the submitted payload.
+                            var location = $"{baseUrl}/odata/Features(LayerId={layer.PublicLayerId},ObjectId={createResult.ObjectId})";
+                            var headers = new Dictionary<string, string>
+                            {
+                                ["Location"] = location,
+                                ["OData-EntityId"] = location,
+                                ["EntityId"] = location
+                            };
+                            if (readbackDenied)
+                            {
+                                var acknowledgement = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                                {
+                                    ["ObjectId"] = createResult.ObjectId.Value,
+                                    ["LayerId"] = layer.PublicLayerId
+                                };
+                                responses.Add(CreateSuccessResponse(
+                                    requestId,
+                                    201,
+                                    acknowledgement,
+                                    headers,
+                                    storageLayerId: layer.StorageLayerId));
+                                continue;
+                            }
+
                             var createdFeature = reloaded ?? (submittedFeature with { Id = createResult.ObjectId.Value });
-
                             var payload = FeatureToBody(createdFeature, layer, axisOrder, baseUrl, out var etag);
                             if (reloaded is null)
                             {
                                 payload.Remove("@odata.etag");
                             }
-
-                            var headers = new Dictionary<string, string>
-                            {
-                                ["Location"] = $"{baseUrl}/odata/Features(LayerId={layer.PublicLayerId},ObjectId={createResult.ObjectId})",
-                                ["OData-EntityId"] = $"{baseUrl}/odata/Features(LayerId={layer.PublicLayerId},ObjectId={createResult.ObjectId})",
-                                ["EntityId"] = $"{baseUrl}/odata/Features(LayerId={layer.PublicLayerId},ObjectId={createResult.ObjectId})"
-                            };
-                            if (reloaded is not null)
+                            else
                             {
                                 headers["ETag"] = etag;
                             }
@@ -726,7 +755,20 @@ internal sealed partial class ODataBatchHandler
                                     storageLayerId: layer.StorageLayerId));
                                 continue;
                             }
-                            var persistedFeature = await layer.Reader.GetAsync(layer.StorageLayerId, persistedObjectId, cancellationToken).ConfigureAwait(false);
+                            Feature? persistedFeature;
+                            try
+                            {
+                                persistedFeature = await layer.Reader.GetAsync(layer.StorageLayerId, persistedObjectId, cancellationToken).ConfigureAwait(false);
+                            }
+                            catch (ResourceAccessDeniedException)
+                            {
+                                responses.Add(CreateErrorResponse(
+                                    requestId,
+                                    StatusCodes.Status403Forbidden,
+                                    "Forbidden",
+                                    "The operation is not permitted for this resource."));
+                                continue;
+                            }
                             if (!persistedFeature.HasValue)
                             {
                                 responses.Add(CreateErrorResponse(
@@ -809,6 +851,20 @@ internal sealed partial class ODataBatchHandler
                         }
                     }
                 }
+            }
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            var ids = createRequests.Values.SelectMany(static list => list.Select(static c => c.requestId))
+                .Concat(updateRequests.Values.SelectMany(static list => list.Select(static u => u.requestId)))
+                .Concat(deleteRequests.Values.SelectMany(static list => list.Select(static d => d.requestId)));
+            foreach (var requestId in ids.Where(id => !responses.Any(r => r.Id == id)))
+            {
+                responses.Add(CreateErrorResponse(
+                    requestId,
+                    StatusCodes.Status403Forbidden,
+                    "Forbidden",
+                    "The operation is not permitted for this resource."));
             }
         }
         // Intentional broad catch: this wraps the whole atomic-group transaction; already
