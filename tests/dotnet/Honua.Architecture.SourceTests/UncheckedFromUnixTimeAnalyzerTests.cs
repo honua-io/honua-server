@@ -68,6 +68,54 @@ public sealed class UncheckedFromUnixTimeAnalyzerTests
                     return DateTimeOffset.UnixEpoch;
                 }
             }
+
+            public static DateTimeOffset FromWideLongThresholds(long epochSec)
+                => epochSec >= long.MinValue && epochSec <= long.MaxValue
+                    ? DateTimeOffset.FromUnixTimeSeconds(epochSec)
+                    : DateTimeOffset.UnixEpoch;
+
+            public static DateTimeOffset FromMismatchedProducerUnit(DateTimeOffset value)
+                => DateTimeOffset.FromUnixTimeSeconds(value.ToUnixTimeMilliseconds());
+
+            public static DateTimeOffset FromWideClamp(long epochSec)
+                => DateTimeOffset.FromUnixTimeSeconds(Math.Clamp(epochSec, long.MinValue, long.MaxValue));
+
+            public static DateTimeOffset FromReassignedAfterGuard(long epochMs)
+            {
+                const long minMs = -62_135_596_800_000L;
+                const long maxMs = 253_402_300_799_999L;
+                if (epochMs < minMs || epochMs > maxMs)
+                {
+                    return DateTimeOffset.UnixEpoch;
+                }
+
+                epochMs = long.MaxValue;
+                return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+            }
+
+            public static DateTimeOffset FromUnrelatedFilterVariable(long epochMs, object other)
+            {
+                try
+                {
+                    return DateTimeOffset.FromUnixTimeMilliseconds(epochMs);
+                }
+                catch (Exception ex) when (other is ArgumentOutOfRangeException)
+                {
+                    return DateTimeOffset.UnixEpoch;
+                }
+            }
+
+            public static Func<DateTimeOffset> FromAnonymousMethodInsideTry(long epochSec)
+            {
+                try
+                {
+                    return delegate { return DateTimeOffset.FromUnixTimeSeconds(epochSec); };
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    return () => DateTimeOffset.UnixEpoch;
+                }
+            }
         }
         """;
 
@@ -271,7 +319,7 @@ public sealed class UncheckedFromUnixTimeAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(FlaggedSampleSource);
         var hn0007 = diagnostics.Where(d => d.Id == UncheckedFromUnixTimeAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(9, hn0007.Length);
+        Assert.Equal(15, hn0007.Length);
         Assert.All(hn0007, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0007.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("FromUnixTimeMilliseconds", StringComparison.Ordinal));
