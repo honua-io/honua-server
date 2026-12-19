@@ -216,34 +216,50 @@ public sealed class AnalysisContentOmittedCollectionsTests
         IAnalysisContentStore store,
         IGeoprocessingJobService gp,
         IFeatureReader reader)
-        => BuildService(store, Substitute.For<IQueryProcessor>(), reader, gp);
+        => BuildService(new ServiceDependencies
+        {
+            Store = store,
+            Processor = Substitute.For<IQueryProcessor>(),
+            Reader = reader,
+            Geoprocessing = gp
+        });
 
     private static AnalysisContentService CreateServiceWithProcessor(
         IAnalysisContentStore store,
         IQueryProcessor processor,
         IFeatureReader reader)
-        => BuildService(store, processor, reader, Substitute.For<IGeoprocessingJobService>());
+        => BuildService(new ServiceDependencies
+        {
+            Store = store,
+            Processor = processor,
+            Reader = reader,
+            Geoprocessing = Substitute.For<IGeoprocessingJobService>()
+        });
 
-    private static AnalysisContentService BuildService(
-        IAnalysisContentStore store,
-        IQueryProcessor processor,
-        IFeatureReader reader,
-        IGeoprocessingJobService gp)
+    private static AnalysisContentService BuildService(ServiceDependencies dependencies)
     {
         var auth = Substitute.For<ILayerAccessAuthorizer>();
         auth.AuthorizeLayerAsync(
                 Arg.Any<ClaimsPrincipal>(), Arg.Any<int>(), Arg.Any<AuthorizationOperation>(), Arg.Any<CancellationToken>())
             .Returns(AccessDecision.Allowed());
         return new AnalysisContentService(
-            store,
+            dependencies.Store,
             CreateGraphProvider(),
-            processor,
-            new StorageLayerFeatureReaders(reader),
-            gp,
+            dependencies.Processor,
+            new StorageLayerFeatureReaders(dependencies.Reader),
+            dependencies.Geoprocessing,
             Array.Empty<IExecutionLogStore>(),
             TimeProvider.System,
             NullLogger<AnalysisContentService>.Instance,
             auth);
+    }
+
+    private sealed record ServiceDependencies
+    {
+        public required IAnalysisContentStore Store { get; init; }
+        public required IQueryProcessor Processor { get; init; }
+        public required IFeatureReader Reader { get; init; }
+        public required IGeoprocessingJobService Geoprocessing { get; init; }
     }
 
     private static IMetadataV2GraphProvider CreateGraphProvider()
