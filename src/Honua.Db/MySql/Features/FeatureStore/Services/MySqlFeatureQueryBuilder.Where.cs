@@ -168,7 +168,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         if (query.Limit.HasValue)
         {
             sb.Append(CultureInfo.InvariantCulture, $" LIMIT @p{paramIndex++}");
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
 
             if (query.Offset is > 0)
             {

@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 
 namespace Honua.Db.Snowflake.Features.FeatureStore.Services;
 
@@ -110,7 +111,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
                 $"Snowflake H3 polyfill requires WGS 84 (EPSG:4326) geometry; received SRID {h3Query.PolyfillSrid.Value}.");
         }
 
-        parameters.Add(h3Query.PolyfillGeometry);
+        parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(h3Query.PolyfillGeometry));
         parameters.Add(h3Query.Resolution);
         sb.Append("WITH polyfill_cells AS (SELECT VALUE::VARCHAR AS cell FROM TABLE(FLATTEN(INPUT => H3_POLYGON_TO_CELLS_STRINGS(TO_GEOGRAPHY(?, TRUE), ?))))");
         var polyfillCteLength = sb.Length;

@@ -76,4 +76,15 @@ public class MySqlHardeningTests
         Assert.Equal("dock", result.WhereParameters[0]);
         Assert.Equal("ok", result.WhereParameters[1]);
     }
+
+    [Fact]
+    public void BuildSelectQuery_NegativeLimit_ClampsLimitToZero()
+    {
+        var query = new FeatureQuery { Limit = -5 };
+
+        var result = CreateBuilder().BuildSelectQuery(LayerId, query);
+
+        Assert.Contains("LIMIT @p0", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(0, result.WhereParameters[0]);
+    }
 }

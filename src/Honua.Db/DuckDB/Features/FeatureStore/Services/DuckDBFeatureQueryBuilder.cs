@@ -1164,7 +1164,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         if (query.Limit.HasValue)
         {
             sb.Append(CultureInfo.InvariantCulture, $" LIMIT ${paramIndex++}");
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
         }
 
         if (query.Offset.HasValue && query.Offset.Value > 0)
@@ -1302,73 +1302,158 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             _ => throw new ArgumentException($"Unsupported calendar unit: {unit}")
         };
 
-    [GeneratedRegex(@"@p(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex NamedParameterRegex();
-
-    [GeneratedRegex(@"\$(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex PositionalParameterRegex();
-
     private static string ConvertNamedParametersToPositional(string sql, ref int paramIndex)
     {
         // DuckDB's native translator emits 1-based $N placeholders. Rebase them to the
         // builder's current position so enforced filters, caller filters, object IDs, and
-        // temporal predicates cannot reuse the same parameter slots.
-        var positionalIndices = new SortedSet<int>();
-        foreach (Match match in PositionalParameterRegex().Matches(sql))
-        {
-            positionalIndices.Add(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
+        // temporal predicates cannot reuse the same parameter slots. Scan outside quoted
+        // literals and identifiers so tokens such as 'cost is $100' or "col@p0" stay intact.
+        sql = RebaseParameterTokens(sql, ParameterSyntax.Positional, ref paramIndex);
 
-        if (positionalIndices.Count > 0)
-        {
-            var positionalStart = paramIndex;
-            var positionalMap = new Dictionary<int, int>(positionalIndices.Count);
-            var positionalRank = 0;
-            foreach (var sourceIndex in positionalIndices)
-            {
-                positionalMap[sourceIndex] = positionalStart + positionalRank++;
-            }
+        // Collect unique @pN indices in ascending order and map densely so sparse filters
+        // (@p0, @p3 with only 2 entries) do not advance paramIndex past the bound count.
+        return RebaseParameterTokens(sql, ParameterSyntax.Named, ref paramIndex);
+    }
 
-            sql = PositionalParameterRegex().Replace(sql, match =>
-            {
-                var sourceIndex = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-                return $"${positionalMap[sourceIndex]}";
-            });
-            paramIndex = positionalStart + positionalIndices.Count;
-        }
+    private enum ParameterSyntax
+    {
+        Positional,
+        Named,
+    }
 
-        // Collect unique @pN indices in ascending order. SqlFragment.Parameters is always
-        // ordered by @pN index, so sorting unique indices gives the correct Parameters[rank]
-        // <-> positional-$index alignment. Using a dense mapping also prevents sparse
-        // filters (@p0, @p3 with only 2 entries) from advancing paramIndex by 4 and
-        // misaligning every subsequent temporal/pagination parameter.
-        var current = paramIndex;
-        var sortedIndices = new SortedSet<int>();
-        foreach (Match m in NamedParameterRegex().Matches(sql))
-        {
-            sortedIndices.Add(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
+    private readonly record struct ParameterToken(int Number, int EndIndex);
 
+    private static string RebaseParameterTokens(string sql, ParameterSyntax syntax, ref int paramIndex)
+    {
+        var sortedIndices = CollectParameterIndices(sql, syntax);
         if (sortedIndices.Count == 0)
         {
             return sql;
         }
 
-        // Build dense mapping: @pN -> current + rank(N)
+        var current = paramIndex;
         var indexMap = new Dictionary<int, int>(sortedIndices.Count);
         var rank = 0;
-        foreach (var paramN in sortedIndices)
+        foreach (var sourceIndex in sortedIndices)
         {
-            indexMap[paramN] = current + rank++;
+            indexMap[sourceIndex] = current + rank++;
         }
 
-        var result = NamedParameterRegex().Replace(sql, m =>
-        {
-            var idx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            return $"${indexMap[idx]}";
-        });
         paramIndex = current + sortedIndices.Count;
-        return result;
+        return RewriteParameterTokens(sql, syntax, indexMap);
+    }
+
+    private static SortedSet<int> CollectParameterIndices(string sql, ParameterSyntax syntax)
+    {
+        var sortedIndices = new SortedSet<int>();
+        for (var i = 0; i < sql.Length; i++)
+        {
+            var skippedEnd = SkipQuotedToken(sql, i);
+            if (skippedEnd >= 0)
+            {
+                i = skippedEnd;
+                continue;
+            }
+
+            if (TryParseParameterToken(sql, i, syntax) is { } token)
+            {
+                sortedIndices.Add(token.Number);
+                i = token.EndIndex - 1;
+            }
+        }
+
+        return sortedIndices;
+    }
+
+    private static string RewriteParameterTokens(string sql, ParameterSyntax syntax, Dictionary<int, int> indexMap)
+    {
+        var sb = new StringBuilder(sql.Length + 16);
+        for (var i = 0; i < sql.Length; i++)
+        {
+            var skippedEnd = SkipQuotedToken(sql, i);
+            if (skippedEnd >= 0)
+            {
+                sb.Append(sql, i, skippedEnd - i + 1);
+                i = skippedEnd;
+                continue;
+            }
+
+            if (TryParseParameterToken(sql, i, syntax) is { } token && indexMap.TryGetValue(token.Number, out var mapped))
+            {
+                sb.Append('$').Append(mapped.ToString(CultureInfo.InvariantCulture));
+                i = token.EndIndex - 1;
+                continue;
+            }
+
+            sb.Append(sql[i]);
+        }
+
+        return sb.ToString();
+    }
+
+    private static int SkipQuotedToken(string sql, int start)
+    {
+        var quote = sql[start];
+        if (quote is not ('"' or '\''))
+        {
+            return -1;
+        }
+
+        for (var index = start + 1; index < sql.Length; index++)
+        {
+            if (sql[index] != quote)
+            {
+                continue;
+            }
+
+            if (index + 1 < sql.Length && sql[index + 1] == quote)
+            {
+                index++;
+                continue;
+            }
+
+            return index;
+        }
+
+        return sql.Length - 1;
+    }
+
+    private static ParameterToken? TryParseParameterToken(string sql, int start, ParameterSyntax syntax)
+    {
+        var digitStart = GetParameterDigitStart(sql, start, syntax);
+        if (digitStart < 0)
+        {
+            return null;
+        }
+
+        var cursor = digitStart;
+        while (cursor < sql.Length && char.IsAsciiDigit(sql[cursor]))
+        {
+            cursor++;
+        }
+
+        if (cursor < sql.Length && (char.IsLetterOrDigit(sql[cursor]) || sql[cursor] == '_'))
+        {
+            return null;
+        }
+
+        return int.TryParse(sql.AsSpan(digitStart, cursor - digitStart), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? new ParameterToken(number, cursor)
+            : null;
+    }
+
+    private static int GetParameterDigitStart(string sql, int start, ParameterSyntax syntax)
+    {
+        if (syntax == ParameterSyntax.Positional)
+        {
+            return sql[start] == '$' && start + 1 < sql.Length && char.IsAsciiDigit(sql[start + 1])
+                ? start + 1
+                : -1;
+        }
+
+        return sql[start] == '@' && start + 2 < sql.Length && sql[start + 1] == 'p' && char.IsAsciiDigit(sql[start + 2])
+            ? start + 2
+            : -1;
     }
 
     private static string ParseAndParameterizeWhereClause(

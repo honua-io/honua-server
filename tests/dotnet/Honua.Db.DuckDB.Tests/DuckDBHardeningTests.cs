@@ -124,4 +124,60 @@ public class DuckDBHardeningTests
 
         Assert.Throws<ArgumentException>(() => CreateBuilder().BuildH3AggregationQuery(TestLayerId, new FeatureQuery(), h3));
     }
+
+    [Fact]
+    public void BuildSelectQuery_NegativeLimit_ClampsLimitToZero()
+    {
+        var query = new FeatureQuery { Limit = -5 };
+
+        var result = CreateBuilder().BuildSelectQuery(TestLayerId, query);
+
+        Assert.Contains("LIMIT $1", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(0, result.WhereParameters[0]);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_QuotedLiteralsAndIdentifiersContainingParameterTokens_AreNotRewritten()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new Honua.Core.Queries.Filters.SqlFragment(
+                "\"col@p0\" = @p0 AND \"note\" = 'cost is $100'",
+                ["ok"])
+            { Dialect = "duckdb" },
+            ObjectIds = ImmutableArray.Create(42L),
+            Limit = 5,
+        };
+
+        var result = CreateBuilder().BuildSelectQuery(TestLayerId, query);
+
+        Assert.Contains("\"col@p0\" = $1 AND \"note\" = 'cost is $100'", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("\"id\" IN ($2)", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("LIMIT $3", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(3, result.WhereParameters.Count);
+        Assert.Equal("ok", result.WhereParameters[0]);
+        Assert.Equal(42L, result.WhereParameters[1]);
+        Assert.Equal(5, result.WhereParameters[2]);
+    }
+
+    [Fact]
+    public void BuildSelectQuery_PositionalParameterInQuotedLiteral_DoesNotShiftSubsequentParams()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new Honua.Core.Queries.Filters.SqlFragment(
+                "\"name\" = $1 AND \"note\" = 'cost is $100'",
+                ["ok"])
+            { Dialect = "duckdb" },
+            ObjectIds = ImmutableArray.Create(42L),
+        };
+
+        var result = CreateBuilder().BuildSelectQuery(TestLayerId, query);
+
+        Assert.Contains("\"name\" = $1 AND \"note\" = 'cost is $100'", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("\"id\" IN ($2)", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(2, result.WhereParameters.Count);
+        Assert.Equal("ok", result.WhereParameters[0]);
+        Assert.Equal(42L, result.WhereParameters[1]);
+    }
 }

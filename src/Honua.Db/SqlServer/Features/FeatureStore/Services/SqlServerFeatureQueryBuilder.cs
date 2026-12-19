@@ -608,7 +608,7 @@ internal static partial class SqlServerFeatureQueryBuilder
             sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
         }
 
-        var offset = query.Offset.GetValueOrDefault(0);
+        var offset = Math.Max(0, query.Offset.GetValueOrDefault(0));
         sb.Append(" OFFSET @p").Append(parameters.Count.ToString(CultureInfo.InvariantCulture)).Append(" ROWS");
         parameters.Add(offset);
 
