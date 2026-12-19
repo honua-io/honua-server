@@ -79,7 +79,25 @@ internal static partial class SceneBimIngestEndpoints
                 "Request must be multipart/form-data with a 'file' field carrying the CityGML document.");
         }
 
-        var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+        IFormCollection form;
+        try
+        {
+            form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (BadHttpRequestException ex)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(context, ex.StatusCode,
+                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits.");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            var status = ex is InvalidDataException &&
+                ex.Message.Contains("length limit", StringComparison.OrdinalIgnoreCase)
+                ? StatusCodes.Status413PayloadTooLarge
+                : StatusCodes.Status400BadRequest;
+            return ProblemDetailsHelpers.CreateAdminProblem(context, status,
+                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits.");
+        }
         var file = SceneIngestRequestHelpers.FindUpload(form);
         if (file is null || file.Length == 0)
         {
