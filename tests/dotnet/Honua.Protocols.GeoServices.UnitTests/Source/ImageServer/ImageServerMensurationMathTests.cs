@@ -492,28 +492,15 @@ public sealed class ImageServerMensurationMathTests
     [UnitTest]
     public async Task MeasureHandler_OverflowPolygonCoordinate_ReturnsBadRequestInsteadOf500()
     {
-        var store = Substitute.For<IRasterStore>();
-        store.GetPrimaryRasterInfoAsync(1, Arg.Any<CancellationToken>()).Returns(new RasterInfo
-        {
-            Id = 1,
-            LayerId = 1,
-            Name = "dem",
-            Width = 256,
-            Height = 256,
-            BandCount = 3,
-            PixelType = "U8",
-            Srid = 4326,
-            Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 10, YMax = 10, Srid = 4326 },
-            CreatedAt = DateTime.UnixEpoch
-        });
-        var handler = new ImageServerMeasureHandler(store, NullLogger<ImageServerMeasureHandler>.Instance);
+        var handler = new ImageServerMeasureHandler(
+            CreateMeasureStore(layerId: 1),
+            NullLogger<ImageServerMeasureHandler>.Instance);
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["measureOperation"] = AreaAndPerimeterOperation,
             ["geometryType"] = "esriGeometryPolygon",
             ["fromGeometry"] = """{"rings":[[[1e309,0],[1,0],[1,1],[1e309,0]]]}""",
         };
-
         var maskSource = Substitute.For<IFieldMaskSource>();
         maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(ImmutableArray<string>.Empty);
@@ -531,5 +518,24 @@ public sealed class ImageServerMensurationMathTests
         error.GetProperty("code").GetInt32().Should().Be(StatusCodes.Status400BadRequest);
         error.GetProperty("details").EnumerateArray().Select(static d => d.GetString())
             .Should().Contain(static detail => detail != null && detail.Contains("finite", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IRasterStore CreateMeasureStore(int layerId)
+    {
+        var store = Substitute.For<IRasterStore>();
+        store.GetPrimaryRasterInfoAsync(layerId, Arg.Any<CancellationToken>()).Returns(new RasterInfo
+        {
+            Id = layerId,
+            LayerId = layerId,
+            Name = "dem",
+            Width = 256,
+            Height = 256,
+            BandCount = 3,
+            PixelType = "U8",
+            Srid = 4326,
+            Extent = new RasterExtent { XMin = 0, YMin = 0, XMax = 10, YMax = 10, Srid = 4326 },
+            CreatedAt = DateTime.UnixEpoch
+        });
+        return store;
     }
 }
