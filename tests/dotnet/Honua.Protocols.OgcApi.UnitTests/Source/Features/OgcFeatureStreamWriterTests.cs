@@ -144,6 +144,99 @@ public sealed class OgcFeatureStreamWriterTests
         body.Released.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task ExecuteAsync_CountedStream_UsesProbeAndReleasesAdmissionBeforeFinalDrain()
+    {
+        using var services = CreateServices();
+        using var body = new TrackingBody();
+        var context = CreateContext(body, services);
+        var source = new CountedSource(new StreamPage(body, Value: "counted"));
+        body.OnFlush = () => source.Disposed.Should().BeTrue();
+        var page = new StreamPage(body) { Counted = source };
+
+        await CreateResult(page, "application/geo+json", FeatureLinks.Omit).ExecuteAsync(context);
+
+        source.Disposed.Should().BeTrue();
+        body.ReleasedAtFirstWrite.Should().BeTrue();
+        using var doc = JsonDocument.Parse(body.ToArray());
+        var response = doc.RootElement;
+        response.GetProperty("numberReturned").GetInt32().Should().Be(2);
+        response.GetProperty("features")[0].GetProperty("properties").GetProperty("name").GetString().Should().Be("counted");
+        response.GetProperty("links").EnumerateArray().Should().Contain(link => link.GetProperty("rel").GetString() == "next");
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_AbortedCountedStream_ReleasesAdmissionWithoutWritingPrefix()
+    {
+        using var body = new TrackingBody();
+        var context = new DefaultHttpContext { RequestAborted = new CancellationToken(canceled: true) };
+        context.Response.Body = body;
+        var source = new CountedSource(new StreamPage(body));
+        var page = new StreamPage(body) { Counted = source };
+        var result = CreateResult(page, "application/geo+json", FeatureLinks.Omit);
+
+        Func<Task> execute = () => result.ExecuteAsync(context);
+        await execute.Should().ThrowAsync<OperationCanceledException>();
+
+        source.Disposed.Should().BeTrue();
+        body.Released.Should().BeTrue();
+        body.Length.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task AttachCountedPageAsync_SmallPage_ReleasesBeforeBufferedFallback()
+    {
+        using var body = new TrackingBody();
+        await using var page = new CountedSource(new StreamPage(body, 200));
+        var response = Substitute.For<HttpResponse>();
+
+        await OgcFeaturesQueryHandler.AttachCountedPageAsync(response, page);
+
+        page.Disposed.Should().BeTrue();
+        response.DidNotReceive().RegisterForDisposeAsync(page);
+    }
+
+    [UnitTest]
+    public async Task AttachCountedPageAsync_StreamReplacedBeforeExecution_RegistersCleanup()
+    {
+        using var body = new TrackingBody();
+        await using var page = new CountedSource(new StreamPage(body, 201));
+        var response = Substitute.For<HttpResponse>();
+
+        await OgcFeaturesQueryHandler.AttachCountedPageAsync(response, page);
+
+        page.Disposed.Should().BeFalse();
+        response.Received(1).RegisterForDisposeAsync(page);
+    }
+
+    [UnitTest]
+    public async Task AttachCountedPageAsync_RegistrationFails_ReleasesAdmission()
+    {
+        using var body = new TrackingBody();
+        await using var page = new CountedSource(new StreamPage(body, 201));
+        var response = Substitute.For<HttpResponse>();
+        response.When(r => r.RegisterForDisposeAsync(page)).Do(_ => throw new InvalidOperationException());
+
+        Func<Task> attach = () => OgcFeaturesQueryHandler.AttachCountedPageAsync(response, page).AsTask();
+
+        await attach.Should().ThrowAsync<InvalidOperationException>();
+        page.Disposed.Should().BeTrue();
+    }
+
+    private sealed class CountedSource(StreamPage page) : ICountedFeaturePage
+    {
+        public long TotalCount => page.Limit;
+        public bool Disposed { get; private set; }
+        public IAsyncEnumerable<Feature> StreamWithProbeAsync(CancellationToken cancellationToken = default) =>
+            Rows(page, cancellationToken);
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private static ServiceProvider CreateServices() => new ServiceCollection()
         .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()).BuildServiceProvider();
 
@@ -156,7 +249,10 @@ public sealed class OgcFeatureStreamWriterTests
         return context;
     }
 
-    private sealed record StreamPage(TrackingBody Body, int Limit = 2, object? Value = null);
+    private sealed record StreamPage(TrackingBody Body, int Limit = 2, object? Value = null)
+    {
+        internal ICountedFeaturePage? Counted { get; init; }
+    }
 
     private static OgcFeaturesQueryHandler.StreamingItemsResult CreateResult(
         StreamPage page, string format, FeatureLinks links)
@@ -182,7 +278,10 @@ public sealed class OgcFeatureStreamWriterTests
             projectedProperties: null, outputFormat: format, streamBasePath: "/ogc/features/collections/places/items",
             effectiveLimit: limit, effectiveOffset: 0, maxOffset: Math.Max(100, limit),
             includeFeatureLinks: links == FeatureLinks.Include,
-            numberMatched: limit, crsUri: "http://www.opengis.net/def/crs/EPSG/0/4326", requestCancellationToken: default);
+            numberMatched: limit, crsUri: "http://www.opengis.net/def/crs/EPSG/0/4326", requestCancellationToken: default)
+        {
+            CountedPage = page.Counted
+        };
     }
 
     private static async IAsyncEnumerable<Feature> Rows(
@@ -213,7 +312,7 @@ public sealed class OgcFeatureStreamWriterTests
 
     private sealed class TrackingBody : MemoryStream
     {
-        public Action? OnFlush { get; init; }
+        public Action? OnFlush { get; set; }
         public int LastYieldedId { get; set; }
         public bool Released { get; set; }
         public bool? ReleasedAtFirstWrite { get; private set; }

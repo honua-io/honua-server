@@ -361,6 +361,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             LayerDiscriminatorColumn: _layerDiscriminator.HasValue ? "id" : null, LayerDiscriminatorValue: _layerDiscriminator,
             ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "True" }),
         connection: _boundConnection, connectionEncryptionService: null,
+        rlsFilterSource: _rowPolicy, fieldMaskSource: _maskPolicy,
         boundConnectionProvider: _boundProvider,
         preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false,
         preferSerialSourceSpatialCounts: _preferSerialSourceSpatialCounts)

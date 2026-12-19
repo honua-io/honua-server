@@ -1,0 +1,26 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.FeatureStore.Domain;
+
+namespace Honua.Core.Features.FeatureStore.Abstractions;
+
+// An optional alternative to separate CountAsync and StreamFeaturesAsync calls on
+// the same reader. Return null before taking ownership of an unsupported request.
+public interface ICountedFeatureStreamReader
+{
+    ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
+        int layerId,
+        FeatureQuery query,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ICountedFeaturePage : IAsyncDisposable
+{
+    // Exact at the time of the count. Derive the next link from the probe even
+    // if concurrent updates changed the page between the two reads.
+    long TotalCount { get; }
+
+    // Single use. Yields at most the requested limit plus one row.
+    IAsyncEnumerable<Feature> StreamWithProbeAsync(CancellationToken cancellationToken = default);
+}

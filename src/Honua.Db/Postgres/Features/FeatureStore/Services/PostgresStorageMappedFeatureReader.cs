@@ -30,7 +30,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
-internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReader, IDistinctFeatureReader, IPagedFeatureReader, IStreamingFeatureStore, IObjectIdStreamingReader, IFeatureExtentCountReader
+internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReader, IDistinctFeatureReader, IPagedFeatureReader, IStreamingFeatureStore, ICountedFeatureStreamReader, IObjectIdStreamingReader, IFeatureExtentCountReader
 {
     private const string UnsupportedWhereClauseMessage =
         "WHERE clause format not supported for source-backed PostGIS layers.";
@@ -565,16 +565,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return PagedQueryResult<Feature>.Create(items, hasMoreResults);
     }
 
-    public async IAsyncEnumerable<Feature> StreamFeaturesAsync(
+    public IAsyncEnumerable<Feature> StreamFeaturesAsync(
         int layerId,
         FeatureQuery query,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        StreamCoreAsync(query, null, cancellationToken);
+
+    private async IAsyncEnumerable<Feature> StreamCoreAsync(
+        FeatureQuery query,
+        NpgsqlConnectionLease? countedConnection,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        if (countedConnection is null)
+        {
+            query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        }
+
         await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease),
+            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, countedConnection ?? budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = CreateRowContext(session);

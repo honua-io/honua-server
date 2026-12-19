@@ -112,15 +112,19 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         gate.GetPressure().InFlight.Should().Be(0);
     }
 
-    [IntegrationTest]
-    public async Task CountAsync_CancelActiveQueuedCount_ReleasesSlotAndRestoresSameBackend()
+    public enum CountPath { Standalone, BeforeStream }
+
+    [IntegrationTheory]
+    [InlineData(CountPath.Standalone)]
+    [InlineData(CountPath.BeforeStream)]
+    public async Task CountAsync_CancelActiveQueuedCount_ReleasesSlotAndRestoresSameBackend(CountPath path)
     {
         await CreateShapesAsync(MetadataV2GeometryType.Polygon);
         using var gate = CreateCountGate();
         using var primary = CreateGatedProvider(gate);
         _provider = primary;
         var reader = CreateReader("blocking_shapes", Reads.OnePass);
-        var query = OrderedViewport(49, 2);
+        var query = OrderedViewport(49, 2) with { Limit = 201 };
         var backend = await ReadBackendSettingsAsync();
         backend.Settings.Should().Be("auto 2 on");
         await using var blocker = await fixture.DataSource.OpenConnectionAsync();
@@ -131,7 +135,15 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await acquire.ExecuteNonQueryAsync();
 
         using var cancellation = new CancellationTokenSource();
-        var (count, next) = await StartQueuedCountAsync(gate, () => reader.CountAsync(1, query, cancellation.Token));
+        async Task<long> CountForStreamAsync()
+        {
+            await using var page = await reader.TryOpenCountedPageAsync(1, query, cancellation.Token);
+            return page!.TotalCount;
+        }
+
+        var (count, next) = await StartQueuedCountAsync(gate, path == CountPath.Standalone
+            ? () => reader.CountAsync(1, query, cancellation.Token)
+            : CountForStreamAsync);
         try
         {
             await WaitForBlockedCountAsync(transaction, backend.Pid, count);

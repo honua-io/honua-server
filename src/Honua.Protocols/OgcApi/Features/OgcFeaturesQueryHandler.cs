@@ -252,16 +252,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             if (useStreaming)
             {
-                // Pre-flight snapshot count used as numberMatched in streaming responses.
-                // This value is subject to a TOCTOU race: concurrent inserts or deletes
-                // between this COUNT and the stream open can make it stale. Per OGC API
-                // Features Part 1 §7.7, numberMatched is OPTIONAL and may be omitted when
-                // an exact count cannot be guaranteed. Here it is provided as an advisory
-                // snapshot estimate rather than an authoritative exact count (BH4-008).
-                // Clients performing paginated ingestion should treat numberMatched as
-                // informational. Pagination correctness is derived from the cursor-paging
-                // probe (limit+1 rows) below, not from this pre-flight count.
-                var snapshotCount = await featureReader.CountAsync(layerId, query, cancellationToken);
+                // Count at the start of the read. Derive next links from the extra
+                // row because writes can occur between this count and the page.
+                var countedPage = cacheableFormat && resolvedStreamingFeatureStore is ICountedFeatureStreamReader counted
+                    ? await counted.TryOpenCountedPageAsync(layerId, query, cancellationToken).ConfigureAwait(false)
+                    : null;
+                var snapshotCount = countedPage?.TotalCount ??
+                    await featureReader.CountAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+                if (countedPage is not null)
+                {
+                    await AttachCountedPageAsync(context.Response, countedPage).ConfigureAwait(false);
+                }
 
                 // Avoid streaming for small result sets even when the requested limit is large.
                 if (snapshotCount > StreamingThreshold)
@@ -288,7 +289,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                             hiddenFields,
                             layerId,
                             query,
-                            snapshotCount, // advisory snapshot estimate; see comment above
+                            snapshotCount,
                             outputCrsUri,
                             outputAxisOrder,
                             streamGmlSchemaUrl,
@@ -315,9 +316,12 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         effectiveOffset,
                         _maxOffset,
                         _ogcFeaturesOptions.IncludeFeatureLinks,
-                        snapshotCount, // advisory snapshot estimate; see comment above
+                        snapshotCount,
                         outputCrsUri,
-                        cancellationToken);
+                        cancellationToken)
+                    {
+                        CountedPage = countedPage
+                    };
                 }
             }
 
@@ -1391,11 +1395,34 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
     }
 
+    internal static async ValueTask AttachCountedPageAsync(HttpResponse response, ICountedFeaturePage page)
+    {
+        if (page.TotalCount <= StreamingThreshold)
+        {
+            // The buffered query needs its own admission, even with a pool of one.
+            await page.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            // Filters can replace a result without executing it.
+            response.RegisterForDisposeAsync(page);
+        }
+        catch
+        {
+            await page.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     // Cursor-paging streaming result for JSON (GeoJSON / application/json) responses.
     // The query is issued with Limit = effectiveLimit + 1; the extra row determines
     // hasMoreResults without relying on the stale pre-flight COUNT.
     internal sealed class StreamingItemsResult : IResult
     {
+        internal ICountedFeaturePage? CountedPage { get; init; }
+
         private readonly IStreamingFeatureStore _streamingFeatureStore;
         private readonly MetadataV2Object _resource;
         private readonly int _storageLayerId;
@@ -1484,7 +1511,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
         private async Task<(int NumberReturned, bool HasMoreResults)> WriteFeaturesAsync(
             HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
         {
-            var stream = _streamingFeatureStore.StreamFeaturesAsync(_storageLayerId, _query, cancellationToken);
+            await using var page = CountedPage;
+            var stream = page?.StreamWithProbeAsync(cancellationToken)
+                ?? _streamingFeatureStore.StreamFeaturesAsync(_storageLayerId, _query, cancellationToken);
             await using var enumerator = stream.GetAsyncEnumerator(cancellationToken);
             // Do not commit a FeatureCollection prefix until source admission succeeds.
             var hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
