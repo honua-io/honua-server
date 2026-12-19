@@ -181,14 +181,33 @@ internal static partial class WmsRequestHandlers
 
         var effectiveTransparent = transparent && !string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase);
         var rasterLayerCount = renderLayers.Count(static layer => OgcClassicRasterSupport.IsRasterResource(layer.Resource));
-        var (renderLease, renderError) = await TryAcquireWmsRenderLeaseAsync(
-            context, (imageWidth, imageHeight), rasterLayerCount, cancellationToken).ConfigureAwait(false);
-        if (renderError is not null)
+        var (admission, admissionError) = await TryAdmitWmsAsync(
+            context, (imageWidth, imageHeight, rasterLayerCount), cancellationToken).ConfigureAwait(false);
+        if (admissionError is not null)
         {
-            return renderError;
+            return admissionError;
         }
 
-        await using var renderScope = renderLease;
+        using var renderScope = admission!;
+        var limiter = context.RequestServices.GetRequiredService<RasterRenderCapacityLimiter>();
+        PreparedRasterStyle? singleStyle = null;
+        // Only overlap metadata I/O with other renders when the heavy-work gate bounds it.
+        // The lookup releases its connection before we queue for canvas memory.
+        if (renderScope.HasHeavyWorkLease && !bboxOutsideCrsBounds && renderLayers.Length == 1 &&
+            rasterLayerCount == 0 && OgcClassicRasterSupport.ResourceHasGeometry(renderLayers[0].Resource) &&
+            requestSrid == ResolveServiceSrid(service, renderLayers[0].Resource))
+        {
+            singleStyle = await PrepareRasterStyleAsync(
+                GetStyleSources(context.RequestServices), GetRenderLayer(renderLayers[0], service), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (!await renderScope.TryReserveRendererAsync(limiter, (imageWidth, imageHeight), cancellationToken).ConfigureAwait(false))
+        {
+            return CreateWmsServiceException(context, "NoApplicableCode",
+                RasterRenderCapacityLimiter.CapacityExceededMessage, StatusCodes.Status503ServiceUnavailable);
+        }
+
         var rasterBudget = rasterLayerCount > 0
             ? new OgcClassicRasterSupport.RasterMapRenderBudget { AdmissionLeaseHeld = true }
             : null;
@@ -243,12 +262,7 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
         }
 
-        var styleSources = new RasterStyleSources(
-            context.RequestServices.GetRequiredService<ILayerStyleCatalog>(),
-            context.RequestServices.GetService<IGeoServicesStyleConverter>(),
-            context.RequestServices.GetService<IMetadataV2GraphProvider>() is null
-                ? null
-                : context.RequestServices.GetService<FeatureProviderQueryRouter>());
+        RasterStyleSources? styleSources = null;
         var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
         var totalFeatureCount = 0;
         var pngFilter = SKPngEncoderFilterFlags.Sub;
@@ -320,8 +334,8 @@ internal static partial class WmsRequestHandlers
             var geometryType = layer.Resource.ReadGeometryType();
 
             var boundLayer = GetRenderLayer(layer, service);
-            var (stylePlan, prepared) = await PrepareRasterStyleAsync(styleSources, boundLayer, cancellationToken)
-                .ConfigureAwait(false);
+            var (stylePlan, prepared) = singleStyle ?? await PrepareRasterStyleAsync(
+                styleSources ??= GetStyleSources(context.RequestServices), boundLayer, cancellationToken).ConfigureAwait(false);
             if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom))
             {
                 continue;
@@ -471,14 +485,13 @@ internal static partial class WmsRequestHandlers
         return (1, null);
     }
 
-    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireWmsRenderLeaseAsync(
+    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAdmitWmsAsync(
         HttpContext context,
-        (int Width, int Height) dimensions,
-        int rasterLayerCount,
+        (int Width, int Height, int RasterLayerCount) dimensions,
         CancellationToken cancellationToken)
     {
         RasterAdmissionDecision? admissionLease = null;
-        if (rasterLayerCount > 0)
+        if (dimensions.RasterLayerCount > 0)
         {
             var preEstimate = RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
             {
@@ -486,7 +499,7 @@ internal static partial class WmsRequestHandlers
                 Operation = "get-map",
                 Width = Math.Max(1, dimensions.Width),
                 Height = Math.Max(1, dimensions.Height),
-                Sources = rasterLayerCount,
+                Sources = dimensions.RasterLayerCount,
                 IncludesDatabaseRead = true
             });
             var (admitted, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, preEstimate);
@@ -506,23 +519,16 @@ internal static partial class WmsRequestHandlers
             return (null, heavyError);
         }
 
-        var limiter = context.RequestServices.GetRequiredService<RasterRenderCapacityLimiter>();
-        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, admissionLease, heavyLease),
-                dimensions,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (scope is not null)
-        {
-            return (scope, null);
-        }
-
-        return (null, CreateWmsServiceException(
-            context,
-            "NoApplicableCode",
-            RasterRenderCapacityLimiter.CapacityExceededMessage,
-            StatusCodes.Status503ServiceUnavailable));
+        return (new RasterAdmissionLeaseScope(admissionLease, null, heavyLease), null);
     }
+
+    private static RasterStyleSources GetStyleSources(IServiceProvider services)
+        => new RasterStyleSources(
+            services.GetRequiredService<ILayerStyleCatalog>(),
+            services.GetService<IGeoServicesStyleConverter>(),
+            services.GetService<IMetadataV2GraphProvider>() is null
+                ? null
+                : services.GetService<FeatureProviderQueryRouter>());
 
     private static MetadataV2ServiceLayerTriple GetRenderLayer(WmsLayer layer, MetadataV2Service fallback)
     {

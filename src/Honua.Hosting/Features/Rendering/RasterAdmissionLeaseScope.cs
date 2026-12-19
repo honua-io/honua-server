@@ -102,33 +102,42 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         (int Width, int Height) dimensions,
         CancellationToken cancellationToken)
     {
-        if (resources.Limiter is null)
-        {
-            return new RasterAdmissionLeaseScope(resources.AdmissionLease, null, resources.HeavyWorkLease);
-        }
-
-        RasterRenderCapacityLimiter.Lease? renderLease;
+        var scope = new RasterAdmissionLeaseScope(resources.AdmissionLease, null, resources.HeavyWorkLease);
         try
         {
-            renderLease = await resources.Limiter.TryAcquireAsync(
-                    Math.Max(1, dimensions.Width),
-                    Math.Max(1, dimensions.Height),
-                    cancellationToken)
-                .ConfigureAwait(false);
+            if (resources.Limiter is null ||
+                await scope.TryReserveRendererAsync(resources.Limiter, dimensions, cancellationToken).ConfigureAwait(false))
+            {
+                return scope;
+            }
         }
         catch
         {
-            Release(resources.AdmissionLease, null, resources.HeavyWorkLease);
+            scope.Dispose();
             throw;
         }
 
-        if (renderLease is null)
+        scope.Dispose();
+        return null;
+    }
+
+    internal bool HasHeavyWorkLease => _heavyWorkLease is not null;
+
+    // The caller owns this scope throughout preparation and the wait for a renderer.
+    internal async ValueTask<bool> TryReserveRendererAsync(
+        RasterRenderCapacityLimiter limiter,
+        (int Width, int Height) dimensions,
+        CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (_renderLease is not null)
         {
-            Release(resources.AdmissionLease, null, resources.HeavyWorkLease);
-            return null;
+            throw new InvalidOperationException("Renderer capacity has already been reserved.");
         }
 
-        return new RasterAdmissionLeaseScope(resources.AdmissionLease, renderLease, resources.HeavyWorkLease);
+        _renderLease = await limiter.TryAcquireAsync(
+            Math.Max(1, dimensions.Width), Math.Max(1, dimensions.Height), cancellationToken).ConfigureAwait(false);
+        return _renderLease is not null;
     }
 
     public void Dispose()

@@ -289,6 +289,9 @@ public sealed class WmsCqlAndHtmlTests
     }
 
     internal static ServiceProvider BuildWmsServices(MetadataV2Object resource, IFeatureReader reader, ISqlFilterTranslator sql)
+        => CreateWmsServices(resource, reader, sql).BuildServiceProvider();
+
+    internal static IServiceCollection CreateWmsServices(MetadataV2Object resource, IFeatureReader reader, ISqlFilterTranslator sql)
     {
         var (service, snapshot) = CreateMetadataSnapshot(resource);
         var resourceValidator = Substitute.For<IResourceValidator>();
@@ -308,14 +311,15 @@ public sealed class WmsCqlAndHtmlTests
         services.AddSingleton(Substitute.For<ILayerStyleCatalog>());
         services.AddSingleton<IFilterExpressionService>(new FilterExpressionService(new FilterExpressionTranslator(sql)));
         services.AddSingleton<RasterRenderCapacityLimiter>();
-        return services.BuildServiceProvider();
+        return services;
     }
 
     internal static async Task<(int Status, string ContentType, byte[] Body)> ExecuteWmsAsync(
         IServiceProvider serviceProvider,
-        string queryString)
+        string queryString,
+        CancellationToken cancellationToken = default)
     {
-        var context = new DefaultHttpContext { RequestServices = serviceProvider };
+        var context = new DefaultHttpContext { RequestServices = serviceProvider, RequestAborted = cancellationToken };
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("example.test");
         context.Request.Path = "/rest/services/test-service/MapServer/WMS";
@@ -327,7 +331,7 @@ public sealed class WmsCqlAndHtmlTests
         await result.ExecuteAsync(context);
         context.Response.Body.Position = 0;
         using var ms = new MemoryStream();
-        await context.Response.Body.CopyToAsync(ms);
+        await context.Response.Body.CopyToAsync(ms, CancellationToken.None);
         return (context.Response.StatusCode, context.Response.ContentType ?? string.Empty, ms.ToArray());
     }
 
