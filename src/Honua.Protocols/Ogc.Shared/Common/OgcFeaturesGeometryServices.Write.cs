@@ -3,6 +3,8 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.Shared.Models;
+using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Protocols.Ogc.Common;
@@ -25,19 +27,19 @@ internal sealed partial class OgcFeaturesGeometryServices
             return;
         }
 
-        var geometry = PrepareGeometry(source, members.AxisOrder);
+        var geometry = ApplyLimits(source);
         // Check the entire shape before starting the object. Unusual coordinates, empty
         // parts and extra dimensions keep the library's existing serialization behavior.
         if (!CanWriteShape(geometry))
         {
-            JsonSerializer.Serialize(writer, Materialize(geometry), members.GeometryType);
+            JsonSerializer.Serialize(writer, Materialize(NormalizeGeometry(geometry, members.AxisOrder)), members.GeometryType);
             return;
         }
 
         writer.WriteStartObject();
         writer.WriteString("type", geometry.GeometryType);
         writer.WritePropertyName("coordinates");
-        WriteShapeCoordinates(writer, geometry);
+        WriteShapeCoordinates(writer, geometry, members.AxisOrder == AxisOrder.NorthEast);
         writer.WriteEndObject();
     }
 
@@ -91,40 +93,118 @@ internal sealed partial class OgcFeaturesGeometryServices
         }
     }
 
-    private static void WriteShapeCoordinates(Utf8JsonWriter writer, Geometry geometry)
+    private static void WriteShapeCoordinates(Utf8JsonWriter writer, Geometry geometry, bool swapAxes)
     {
-        writer.WriteStartArray();
-        switch (geometry)
+        if (geometry is LineString line)
         {
-            case LineString line:
-                var points = line.CoordinateSequence;
-                for (var i = 0; i < points.Count; i++)
-                {
-                    writer.WriteStartArray();
-                    WriteOrdinate(writer, points.GetX(i));
-                    WriteOrdinate(writer, points.GetY(i));
-                    writer.WriteEndArray();
-                }
+            WriteLine(writer, line.CoordinateSequence, swapAxes, reverse: false);
+            return;
+        }
 
-                break;
-            case Polygon polygon:
-                WriteShapeCoordinates(writer, polygon.ExteriorRing);
-                for (var i = 0; i < polygon.NumInteriorRings; i++)
-                {
-                    WriteShapeCoordinates(writer, polygon.GetInteriorRingN(i));
-                }
-
-                break;
-            case MultiLineString or MultiPolygon:
-                for (var i = 0; i < geometry.NumGeometries; i++)
-                {
-                    WriteShapeCoordinates(writer, geometry.GetGeometryN(i));
-                }
-
-                break;
+        writer.WriteStartArray();
+        if (geometry is Polygon polygon)
+        {
+            WriteRing(writer, polygon.ExteriorRing, swapAxes, wantCcw: true);
+            for (var i = 0; i < polygon.NumInteriorRings; i++)
+            {
+                WriteRing(writer, polygon.GetInteriorRingN(i), swapAxes, wantCcw: false);
+            }
+        }
+        else
+        {
+            // CanWriteShape admits only multi-lines and multi-polygons here.
+            for (var i = 0; i < geometry.NumGeometries; i++)
+            {
+                WriteShapeCoordinates(writer, geometry.GetGeometryN(i), swapAxes);
+            }
         }
 
         writer.WriteEndArray();
+    }
+
+    private static void WriteRing(Utf8JsonWriter writer, LineString ring, bool swapAxes, bool wantCcw)
+    {
+        // Match RingOrientationNormalizer in canonical XY, after applying limits.
+        // Iterating backwards avoids copying a ring just to change its winding.
+        var points = ring.CoordinateSequence;
+        var reverse = points.Count >= 4 && Orientation.IsCCW(points) != wantCcw;
+        WriteLine(writer, points, swapAxes, reverse);
+    }
+
+    private static void WriteLine(Utf8JsonWriter writer, CoordinateSequence points, bool swapAxes, bool reverse)
+    {
+        writer.WriteStartArray();
+        var options = writer.Options;
+        // A raw position bypasses WriteStartArray's depth check and indentation.
+        var canWritePair = !options.Indented &&
+            writer.CurrentDepth < (options.MaxDepth == 0 ? 1000 : options.MaxDepth);
+        for (var i = 0; i < points.Count; i++)
+        {
+            var index = reverse ? points.Count - i - 1 : i;
+            var x = points.GetX(index);
+            var y = points.GetY(index);
+            WritePosition(writer, swapAxes ? y : x, swapAxes ? x : y, canWritePair);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void WritePosition(Utf8JsonWriter writer, double x, double y, bool canWritePair)
+    {
+        // Two signed decimals of at most 16 bytes, a comma and two brackets.
+        Span<byte> pair = stackalloc byte[35];
+        if (canWritePair && TryDigits(x, pair[1..], out var first) &&
+            TryDigits(y, pair[(first + 2)..], out var second))
+        {
+            pair[0] = (byte)'[';
+            pair[first + 1] = (byte)',';
+            pair[first + second + 2] = (byte)']';
+            writer.WriteRawValue(pair[..(first + second + 3)], skipInputValidation: true);
+            return;
+        }
+
+        writer.WriteStartArray();
+        WriteOrdinate(writer, x);
+        WriteOrdinate(writer, y);
+        writer.WriteEndArray();
+    }
+
+    private static bool TryDigits(double value, Span<byte> dst, out int length)
+    {
+        length = 0;
+        var magnitude = Math.Abs(value);
+        if (magnitude is < 0.0001 or >= 1_000_000 || double.IsInteger(value))
+        {
+            return false;
+        }
+
+        // Double spacing is less than 1e-8 here. Only write the trimmed decimal
+        // if it reconstructs the exact original value.
+        const double Scale = 100_000_000;
+        var scaled = (ulong)Math.Round(magnitude * Scale);
+        if (BitConverter.DoubleToUInt64Bits(magnitude) != BitConverter.DoubleToUInt64Bits(scaled / Scale))
+        {
+            return false;
+        }
+
+        dst[0] = (byte)'-';
+        var start = value < 0 ? 1 : 0;
+        if (!scaled.TryFormat(dst[(start + 1)..], out var count, "D9", CultureInfo.InvariantCulture))
+        {
+            return false;
+        }
+
+        var end = start + count + 1;
+        var point = end - 9;
+        dst[(start + 1)..(point + 1)].CopyTo(dst[start..]);
+        dst[point] = (byte)'.';
+        while (dst[end - 1] == (byte)'0')
+        {
+            end--;
+        }
+
+        length = end;
+        return true;
     }
 
     private static void WriteOrdinate(Utf8JsonWriter writer, double value)
@@ -140,33 +220,6 @@ internal sealed partial class OgcFeaturesGeometryServices
                 ".0"u8.CopyTo(buffer[count..]);
                 writer.WriteRawValue(buffer[..(count + 2)], skipInputValidation: true);
                 return;
-            }
-        }
-        else if (Math.Abs(value) is >= 0.0001 and < 1_000_000)
-        {
-            // A decimal step of 1e-8 is wider than a double's spacing throughout
-            // this range. Only use the short fixed form if it round-trips exactly.
-            const double Scale = 100_000_000;
-            var magnitude = Math.Abs(value);
-            var scaled = (ulong)Math.Round(magnitude * Scale);
-            if (BitConverter.DoubleToUInt64Bits(magnitude) == BitConverter.DoubleToUInt64Bits(scaled / Scale))
-            {
-                Span<byte> buffer = stackalloc byte[16];
-                if (scaled.TryFormat(buffer[2..], out var count, "D9", CultureInfo.InvariantCulture))
-                {
-                    var end = 2 + count;
-                    var point = end - 9;
-                    buffer[2..(point + 1)].CopyTo(buffer[1..]);
-                    buffer[point] = (byte)'.';
-                    buffer[0] = (byte)'-';
-                    while (buffer[end - 1] == (byte)'0')
-                    {
-                        end--;
-                    }
-
-                    writer.WriteRawValue(buffer[(value < 0 ? 0 : 1)..end], skipInputValidation: true);
-                    return;
-                }
             }
         }
 

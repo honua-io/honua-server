@@ -363,13 +363,15 @@ internal sealed partial class OgcFeaturesGeometryServices
     }
 
     private SimpleGeoJsonGeometry ConvertGeometryToSimpleGeometry(Geometry geometry, AxisOrder axisOrder)
-        => Materialize(PrepareGeometry(geometry, axisOrder));
+        => Materialize(NormalizeGeometry(ApplyLimits(geometry), axisOrder));
 
-    private Geometry PrepareGeometry(Geometry geometry, AxisOrder axisOrder)
+    private Geometry ApplyLimits(Geometry geometry)
+        => GeometryOutputProcessor.ApplyLimitsInPlace(geometry, _geometryLimits) ?? geometry;
+
+    private static Geometry NormalizeGeometry(Geometry geometry, AxisOrder axisOrder)
     {
         // Apply simplification/precision limits and right-hand-rule ring normalization in
         // canonical (East, North) space before swapping axes for NorthEast output.
-        geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, _geometryLimits) ?? geometry;
         geometry = RingWindingNormalizer.NormalizeToRightHandRule(geometry);
 
         if (axisOrder == AxisOrder.NorthEast)

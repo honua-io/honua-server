@@ -142,7 +142,38 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         };
 
     [UnitTest]
-    public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies()
+    public void WriteGeometry_PositionArray_RespectsWriterDepthLimit()
+    {
+        var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
+        var wkb = new WKBWriter().Write(new WKTReader().Read("LINESTRING (1.125 2.75,-0.25 36.5)"));
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = 2 });
+
+        Action write = () => members.WriteGeometry(writer, wkb);
+
+        write.Should().Throw<InvalidOperationException>();
+    }
+
+    [UnitTest]
+    public void WriteGeometry_IndentedWriter_IndentsPositionArrays()
+    {
+        var members = CreateMembers(CreateSut(), AxisOrder.NorthEast);
+        var wkb = new WKBWriter().Write(new WKTReader().Read("LINESTRING (1.125 2.75,-0.25 36.5)"));
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true });
+
+        members.WriteGeometry(writer, wkb);
+        writer.Flush();
+
+        System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan).Should().Contain("\n    [");
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
+        document.RootElement.GetProperty("coordinates")[0][0].GetDouble().Should().Be(2.75);
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies(bool clockwise)
     {
         var shell = new Coordinate[271];
         for (var i = 0; i < shell.Length - 1; i++)
@@ -152,6 +183,11 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         }
 
         shell[^1] = shell[0].Copy();
+        if (clockwise)
+        {
+            Array.Reverse(shell);
+        }
+
         var wkb = new WKBWriter().Write(new Polygon(new LinearRing(shell)));
         VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
         var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
@@ -179,6 +215,6 @@ public sealed partial class OgcFeaturesGeometryServicesTests
 
         var bytes = (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
         output.WriteLine($"Allocated {bytes} bytes per {shell.Length}-point polygon");
-        bytes.Should().BeLessThan(48_000, "writing a polygon should not build and reparse a GeoJSON string");
+        bytes.Should().BeLessThan(18_000, "writing either winding should require only one coordinate sequence");
     }
 }
