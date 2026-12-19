@@ -28,7 +28,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 [Operation(Operations.Query)]
 public sealed class OgcFeaturesRegisteredReadTests : IAsyncLifetime
 {
-    private const string Page = "/ogc/features/collections/1/items?f=json&limit=100&offset=0&sortby=id" +
+    private const string Page = "/ogc/features/collections/1/items?f=json&limit=100&offset=0&sortby=objectid" +
         "&bbox=-122.391,37.779,-122.389,37.781";
     private const string Table = "registered_parcels";
     private const string MaskTable = "rbac_field_mask_policies";
