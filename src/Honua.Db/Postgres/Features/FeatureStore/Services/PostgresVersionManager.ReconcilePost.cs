@@ -18,6 +18,26 @@ internal sealed partial class PostgresVersionManager
     // collected alongside the rest of the platform.
     private static readonly ActivitySource VersioningActivitySource = new("Honua", "1.0.0");
 
+    private async Task<TResult> RunUnderVersionLockAsync<TResult>(
+        Guid versionId,
+        Func<CancellationToken, CancellationToken, Task<TResult>> work,
+        CancellationToken cancellationToken)
+    {
+        await using var handle = await _versionLock
+            .TryAcquireAsync(_lockScope, versionId, MaintenanceLockLease, cancellationToken)
+            .ConfigureAwait(false) ?? throw new VersionLockedException(versionId);
+        using var whileHeld = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, handle.LockLostToken);
+        try
+        {
+            return await work(whileHeld.Token, handle.LockLostToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (
+            handle.LockLostToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new VersionLockedException(versionId);
+        }
+    }
+
     private Task<TResult> RunUnderVersionLockAsync<TResult>(
         Guid versionId,
         Func<CancellationToken, Task<TResult>> work,
@@ -63,16 +83,19 @@ internal sealed partial class PostgresVersionManager
         AgentFeatureWriteGuard.EnsureAllowed();
         return RunUnderVersionLockAsync(
             versionId,
-            token => ReconcileUnderLockAsync(versionId, policy, detection, token),
+            (token, lockLost) => ReconcileUnderLockAsync(versionId, new ReconcileOptions(policy, detection), (token, lockLost)),
             cancellationToken);
     }
 
+    private readonly record struct ReconcileOptions(VersionReconcilePolicy Policy, VersionConflictDetection Detection);
+
     private async Task<VersionReconcileResult> ReconcileUnderLockAsync(
         Guid versionId,
-        VersionReconcilePolicy policy,
-        VersionConflictDetection detection,
-        CancellationToken cancellationToken)
+        ReconcileOptions options,
+        (CancellationToken Token, CancellationToken LockLost) tokens)
     {
+        var (policy, detection) = options;
+        var (cancellationToken, lockLostToken) = tokens;
         using var activity = VersioningActivitySource.StartActivity("Version.Reconcile", ActivityKind.Internal);
         activity?.SetTag("honua.version.id", versionId.ToString());
         activity?.SetTag("honua.version.service", _lockScope);
@@ -136,11 +159,7 @@ internal sealed partial class PostgresVersionManager
         }
         finally
         {
-            // Restore the state row with CancellationToken.None: when the operation was
-            // cancelled (or the request token timed out), running the reset with the caller's
-            // token would throw immediately on connection open and leave the version wedged
-            // in Reconciling until manual repair.
-            await SetVersionStateAsync(versionId, VersionState.Active, CancellationToken.None).ConfigureAwait(false);
+            await ResetVersionStateIfOwnedAsync(versionId, VersionState.Reconciling, lockLostToken).ConfigureAwait(false);
         }
     }
 
@@ -215,11 +234,17 @@ internal sealed partial class PostgresVersionManager
     public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
     {
         AgentFeatureWriteGuard.EnsureAllowed();
-        return RunUnderVersionLockAsync(versionId, token => PostUnderLockAsync(versionId, token), cancellationToken);
+        return RunUnderVersionLockAsync(
+            versionId,
+            (token, lockLost) => PostUnderLockAsync(versionId, (token, lockLost)),
+            cancellationToken);
     }
 
-    private async Task<VersionPostResult> PostUnderLockAsync(Guid versionId, CancellationToken cancellationToken)
+    private async Task<VersionPostResult> PostUnderLockAsync(
+        Guid versionId,
+        (CancellationToken Token, CancellationToken LockLost) tokens)
     {
+        var (cancellationToken, lockLostToken) = tokens;
         using var activity = VersioningActivitySource.StartActivity("Version.Post", ActivityKind.Internal);
         activity?.SetTag("honua.version.id", versionId.ToString());
         activity?.SetTag("honua.version.service", _lockScope);
@@ -273,9 +298,7 @@ internal sealed partial class PostgresVersionManager
         }
         finally
         {
-            // CancellationToken.None for the same reason as ReconcileAsync: a cancelled
-            // request token must not skip the state reset and leave the version in Posting.
-            await SetVersionStateAsync(versionId, VersionState.Active, CancellationToken.None).ConfigureAwait(false);
+            await ResetVersionStateIfOwnedAsync(versionId, VersionState.Posting, lockLostToken).ConfigureAwait(false);
         }
     }
 
@@ -705,16 +728,22 @@ internal sealed partial class PostgresVersionManager
         VersionConflictResolution resolution,
         CancellationToken cancellationToken)
     {
+        var (txConnection, dbTransaction) = await _connectionProvider
+            .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
+        await using var _ = txConnection;
+        var connection = txConnection.RequireNpgsqlConnection();
+        var transaction = (NpgsqlTransaction)dbTransaction;
+        await using var __ = transaction;
+
         string? expectedDefaultAttrs;
         string? expectedDefaultGeom;
-        await using (var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false))
+        await using (var markCommand = new NpgsqlCommand("""
+            UPDATE honua.version_conflicts
+            SET status = 1, resolution_choice = @choice, resolved_at = now()
+            WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid AND status = 0
+            RETURNING default_attributes::text, default_geometry_wkt
+            """, connection, transaction))
         {
-            await using var markCommand = new NpgsqlCommand("""
-                UPDATE honua.version_conflicts
-                SET status = 1, resolution_choice = @choice, resolved_at = now()
-                WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid AND status = 0
-                RETURNING default_attributes::text, default_geometry_wkt
-                """, connection);
             markCommand.Parameters.AddWithValue("choice", (short)resolution.Choice);
             markCommand.Parameters.AddWithValue("version", versionId);
             markCommand.Parameters.AddWithValue("layer", resolution.LayerId);
@@ -729,17 +758,22 @@ internal sealed partial class PostgresVersionManager
             expectedDefaultGeom = reader.IsDBNull(1) ? null : reader.GetString(1);
         }
 
-        await ApplyResolutionToOverlayAsync(
-                versionId,
-                resolution.LayerId,
-                resolution.ObjectId,
-                resolution.Choice,
-                expectedDefaultAttrs,
-                expectedDefaultGeom,
-                cancellationToken)
+        var target = new OverlayResolutionTarget(
+            versionId, resolution.LayerId, resolution.ObjectId,
+            resolution.Choice, expectedDefaultAttrs, expectedDefaultGeom);
+        await ApplyResolutionInTransactionAsync(target, (connection, transaction), cancellationToken)
             .ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
+
+    private readonly record struct OverlayResolutionTarget(
+        Guid VersionId,
+        int LayerId,
+        long ObjectId,
+        VersionConflictResolutionChoice Choice,
+        string? ExpectedDefaultAttributesJson,
+        string? ExpectedDefaultGeometryWkt);
 
     private async Task ApplyResolutionToOverlayAsync(
         Guid versionId,
@@ -750,106 +784,153 @@ internal sealed partial class PostgresVersionManager
         string? expectedDefaultGeometryWkt,
         CancellationToken cancellationToken)
     {
-        var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var target = new OverlayResolutionTarget(
+            versionId, layerId, objectId, choice, expectedDefaultAttributesJson, expectedDefaultGeometryWkt);
+        await ApplyResolutionInTransactionAsync(target, (connection, null), cancellationToken).ConfigureAwait(false);
+    }
 
-        if (choice == VersionConflictResolutionChoice.TakeVersion)
+    private async Task ApplyResolutionInTransactionAsync(
+        OverlayResolutionTarget target,
+        (NpgsqlConnection Connection, NpgsqlTransaction? Transaction) db,
+        CancellationToken cancellationToken)
+    {
+        var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
+        if (target.Choice == VersionConflictResolutionChoice.TakeVersion)
         {
-            // Rebase both Update (2) and DeleteUpdate (3) overlays onto DEFAULT only when live DEFAULT
-            // still matches the reconciled conflict snapshot. If a concurrent DEFAULT edit landed after
-            // reconcile, leave ve.base_* untouched so PostAsync's drift guard detects it instead of
-            // silently overwriting the concurrent DEFAULT edit.
-            await using var rebaseCommand = new NpgsqlCommand(BuildTakeVersionRebaseSql(featuresTable), connection);
-            rebaseCommand.Parameters.AddWithValue("version", versionId);
-            rebaseCommand.Parameters.AddWithValue("layer", layerId);
-            rebaseCommand.Parameters.AddWithValue("objectid", objectId);
-            rebaseCommand.Parameters.Add(new NpgsqlParameter("expected_default_attrs", NpgsqlTypes.NpgsqlDbType.Text)
-            {
-                Value = (object?)expectedDefaultAttributesJson ?? DBNull.Value
-            });
-            rebaseCommand.Parameters.Add(new NpgsqlParameter("expected_default_geom", NpgsqlTypes.NpgsqlDbType.Text)
-            {
-                Value = (object?)expectedDefaultGeometryWkt ?? DBNull.Value
-            });
-            await rebaseCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await ApplyTakeVersionAsync(featuresTable, target, db, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (choice == VersionConflictResolutionChoice.TakeDefault)
+        if (target.Choice == VersionConflictResolutionChoice.TakeDefault)
         {
-            // Take DEFAULT: if DEFAULT still has the row, set the overlay to an UPDATE carrying DEFAULT's
-            // image (a no-op post against DEFAULT); if DEFAULT deleted it, drop the overlay row so the
-            // branch no longer shadows/posts the feature. Rebase the overlay's base image onto DEFAULT too
-            // (base_geometry/base_attributes = DEFAULT's): the resolution accepts the live DEFAULT as the
-            // new base, so the post-time drift guard (f.* IS NOT DISTINCT FROM ve.base_*) sees no
-            // drift and the post proceeds — without this the stale common-ancestor base still differs from
-            // the diverged DEFAULT and the post is wrongly blocked even though reconcile reported CanPost.
-            await using var command = new NpgsqlCommand($"""
-                WITH d AS (
-                    SELECT geometry, attributes FROM {featuresTable}
-                    WHERE layer_id = @layer AND objectid = @objectid
-                ),
-                upd AS (
-                    UPDATE honua.version_edits ve
-                    SET operation = 2, geometry = d.geometry, attributes = d.attributes,
-                        base_geometry = d.geometry, base_attributes = d.attributes, modified_at = now()
-                    FROM d
-                    WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-                    RETURNING 1
-                )
-                DELETE FROM honua.version_edits ve
-                WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-                  AND NOT EXISTS (SELECT 1 FROM d)
-                """, connection);
-            command.Parameters.AddWithValue("version", versionId);
-            command.Parameters.AddWithValue("layer", layerId);
-            command.Parameters.AddWithValue("objectid", objectId);
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await ApplyTakeDefaultAsync(featuresTable, target, db, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        // TakeBase: the value to post is the captured ancestor image, and the captured base must move
-        // onto the live DEFAULT row in the same statement. SET reads the pre-update ve.base_* columns,
-        // so geometry/attributes become the ancestor while base_* becomes DEFAULT. Without that rebase
-        // the post drift guard (f.* IS NOT DISTINCT FROM ve.base_*) blocks forever, and a later
-        // reconcile treats the unresolved DEFAULT divergence as an auto-merge back onto DEFAULT.
-        // PostgreSQL evaluates SET against the old row, so the ancestor image is copied before base_* moves.
-        await using (var baseCommand = new NpgsqlCommand($"""
-            UPDATE honua.version_edits ve
-            SET operation = 2,
-                geometry = ve.base_geometry,
-                attributes = ve.base_attributes,
-                base_geometry = f.geometry,
-                base_attributes = f.attributes,
-                modified_at = now()
-            FROM {featuresTable} f
-            WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-              AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-            """, connection))
+        await ApplyTakeBaseAsync(featuresTable, target, db, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ApplyTakeVersionAsync(
+        string featuresTable,
+        OverlayResolutionTarget target,
+        (NpgsqlConnection Connection, NpgsqlTransaction? Transaction) db,
+        CancellationToken cancellationToken)
+    {
+        var defaultExisted = target.ExpectedDefaultAttributesJson is not null
+            || target.ExpectedDefaultGeometryWkt is not null;
+        if (defaultExisted)
         {
-            baseCommand.Parameters.AddWithValue("version", versionId);
-            baseCommand.Parameters.AddWithValue("layer", layerId);
-            baseCommand.Parameters.AddWithValue("objectid", objectId);
-            await baseCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            // Rebase Update (2), DeleteUpdate (3), and DuplicateInsert (1 -> 2) onto DEFAULT only when
+            // live DEFAULT still matches the reconciled snapshot; otherwise leave base_* stale for post drift.
+            var sql = BuildTakeVersionRebaseSql(featuresTable);
+            await ExecuteResolutionCommandAsync(sql, target, db, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
-        // DEFAULT deleted the row, so there is nothing to rebase onto. Post the ancestor as an insert;
-        // inserts are not drift-guarded and recreate the row DEFAULT removed.
-        await using var insertBaseCommand = new NpgsqlCommand($"""
+        // DEFAULT deleted the row (UpdateDelete): promote the branch update to an insert when DEFAULT
+        // is still absent so post recreates the feature instead of wedging forever.
+        var promoteSql = $"""
             UPDATE honua.version_edits ve
-            SET operation = 1,
-                geometry = ve.base_geometry,
-                attributes = ve.base_attributes,
-                modified_at = now()
+            SET operation = 1, modified_at = now()
             WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+              AND ve.operation = 2
               AND NOT EXISTS (
                   SELECT 1 FROM {featuresTable} f
                   WHERE f.layer_id = ve.layer_id AND f.objectid = ve.objectid)
-            """, connection);
-        insertBaseCommand.Parameters.AddWithValue("version", versionId);
-        insertBaseCommand.Parameters.AddWithValue("layer", layerId);
-        insertBaseCommand.Parameters.AddWithValue("objectid", objectId);
-        await insertBaseCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            """;
+        await ExecuteResolutionCommandAsync(promoteSql, target, db, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ApplyTakeDefaultAsync(
+        string featuresTable,
+        OverlayResolutionTarget target,
+        (NpgsqlConnection Connection, NpgsqlTransaction? Transaction) db,
+        CancellationToken cancellationToken)
+    {
+        var defaultExisted = target.ExpectedDefaultAttributesJson is not null
+            || target.ExpectedDefaultGeometryWkt is not null;
+        var sql = defaultExisted
+            ? $"""
+                UPDATE honua.version_edits ve
+                SET operation = 2, geometry = f.geometry, attributes = f.attributes,
+                    base_geometry = f.geometry, base_attributes = f.attributes, modified_at = now()
+                FROM {featuresTable} f
+                WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+                  AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+                  AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
+                  AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
+                """
+            : $"""
+                DELETE FROM honua.version_edits ve
+                WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+                  AND NOT EXISTS (
+                      SELECT 1 FROM {featuresTable} f
+                      WHERE f.layer_id = ve.layer_id AND f.objectid = ve.objectid)
+                """;
+        await ExecuteResolutionCommandAsync(sql, target, db, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ApplyTakeBaseAsync(
+        string featuresTable,
+        OverlayResolutionTarget target,
+        (NpgsqlConnection Connection, NpgsqlTransaction? Transaction) db,
+        CancellationToken cancellationToken)
+    {
+        var defaultExisted = target.ExpectedDefaultAttributesJson is not null
+            || target.ExpectedDefaultGeometryWkt is not null;
+        var sql = defaultExisted
+            ? $"""
+                UPDATE honua.version_edits ve
+                SET operation = 2,
+                    geometry = ve.base_geometry,
+                    attributes = ve.base_attributes,
+                    base_geometry = f.geometry,
+                    base_attributes = f.attributes,
+                    modified_at = now()
+                FROM {featuresTable} f
+                WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+                  AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+                  AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
+                  AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
+                """
+            : $"""
+                UPDATE honua.version_edits ve
+                SET operation = 1,
+                    geometry = ve.base_geometry,
+                    attributes = ve.base_attributes,
+                    modified_at = now()
+                WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+                  AND NOT EXISTS (
+                      SELECT 1 FROM {featuresTable} f
+                      WHERE f.layer_id = ve.layer_id AND f.objectid = ve.objectid)
+                """;
+        await ExecuteResolutionCommandAsync(sql, target, db, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ExecuteResolutionCommandAsync(
+        string sql,
+        OverlayResolutionTarget target,
+        (NpgsqlConnection Connection, NpgsqlTransaction? Transaction) db,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(sql, db.Connection, db.Transaction);
+        command.Parameters.AddWithValue("version", target.VersionId);
+        command.Parameters.AddWithValue("layer", target.LayerId);
+        command.Parameters.AddWithValue("objectid", target.ObjectId);
+        if (sql.Contains("@expected_default_attrs", StringComparison.Ordinal))
+        {
+            command.Parameters.Add(new NpgsqlParameter("expected_default_attrs", NpgsqlTypes.NpgsqlDbType.Text)
+            {
+                Value = (object?)target.ExpectedDefaultAttributesJson ?? DBNull.Value
+            });
+            command.Parameters.Add(new NpgsqlParameter("expected_default_geom", NpgsqlTypes.NpgsqlDbType.Text)
+            {
+                Value = (object?)target.ExpectedDefaultGeometryWkt ?? DBNull.Value
+            });
+        }
+
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PersistConflictsAndAdvanceAsync(
@@ -935,6 +1016,28 @@ internal sealed partial class PostgresVersionManager
         command.Parameters.AddWithValue("gen", generation);
         command.Parameters.AddWithValue("id", versionId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ResetVersionStateIfOwnedAsync(
+        Guid versionId,
+        VersionState expectedState,
+        CancellationToken lockLostToken)
+    {
+        // Never overwrite another holder's state after our lease was lost.
+        if (lockLostToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        // Restore with CancellationToken.None so caller cancellation cannot wedge the version.
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            "UPDATE honua.gdb_versions SET state = @active, modified_at = now() WHERE version_id = @id AND state = @expected",
+            connection);
+        command.Parameters.AddWithValue("active", (short)VersionState.Active);
+        command.Parameters.AddWithValue("id", versionId);
+        command.Parameters.AddWithValue("expected", (short)expectedState);
+        await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task SetVersionStateAsync(Guid versionId, VersionState state, CancellationToken cancellationToken)
@@ -1077,11 +1180,12 @@ internal sealed partial class PostgresVersionManager
 
     internal static string BuildTakeVersionRebaseSql(string featuresTable) => $"""
         UPDATE honua.version_edits ve
-        SET base_geometry = f.geometry, base_attributes = f.attributes, modified_at = now()
+        SET operation = CASE WHEN ve.operation = 1 THEN 2 ELSE ve.operation END,
+            base_geometry = f.geometry, base_attributes = f.attributes, modified_at = now()
         FROM {featuresTable} f
         WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
           AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-          AND ve.operation IN (2, 3)
+          AND ve.operation IN (1, 2, 3)
           AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
           AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
         """;

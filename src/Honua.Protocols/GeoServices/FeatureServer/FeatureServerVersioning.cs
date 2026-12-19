@@ -96,15 +96,44 @@ internal static class FeatureServerVersioning
         // context can select overlay rows (or target edits). A 404 conceals
         // private versions from callers who do not own them.
         var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
-        var version = versions.FirstOrDefault(item => item.VersionId == resolvedVersion.VersionId);
-        if (version.VersionId != resolvedVersion.VersionId ||
-            !VersionAccessPolicy.IsVersionVisible(version, callerOwner,
-                ServiceDataEditorAuthorization.IsAdminPrincipal(context)))
+        var version = FindMatchingVisibleVersion(versions, context, (resolvedVersion.VersionId, gdbVersion!));
+        if (version is null)
         {
             return (null, StandardErrorHelpers.CreateNotFound(
                 context, $"Version '{gdbVersion}' was not found."), null);
         }
 
-        return (resolvedVersion, null, version);
+        return (VersionContext.ForVersion(version.Value), null, version.Value);
+    }
+
+    private static GdbVersion? FindMatchingVisibleVersion(
+        IReadOnlyList<GdbVersion> versions,
+        HttpContext context,
+        (Guid? ResolvedId, string RawName) target)
+    {
+        var callerOwner = context.User?.Identity?.Name;
+        var isAdmin = ServiceDataEditorAuthorization.IsAdminPrincipal(context);
+        var direct = target.ResolvedId is { } resolvedId
+            ? versions.FirstOrDefault(item => item.VersionId == resolvedId)
+            : default;
+        if (target.ResolvedId is { } id && direct.VersionId == id && VersionAccessPolicy.IsVersionVisible(direct, callerOwner, isAdmin))
+        {
+            return direct;
+        }
+
+        var trimmed = target.RawName.Trim();
+        if (Guid.TryParse(trimmed, out _) || trimmed.Contains('.'))
+        {
+            return null;
+        }
+
+        // An older private version must not shadow a visible version sharing the same bare name.
+        return versions
+            .Where(item => item.VersionName.Equals(trimmed, StringComparison.OrdinalIgnoreCase)
+                && VersionAccessPolicy.IsVersionVisible(item, callerOwner, isAdmin))
+            .OrderBy(item => callerOwner is not null && item.Owner.Equals(callerOwner, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(item => item.CreatedAt)
+            .Select(static item => (GdbVersion?)item)
+            .FirstOrDefault();
     }
 }

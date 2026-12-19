@@ -52,6 +52,30 @@ public sealed class LeaseVersionLockLossTests
         handle!.LockLostToken.IsCancellationRequested.Should().BeFalse();
     }
 
+    [UnitTest]
+    public async Task TryAcquireAsync_NonPositiveLeaseDuration_ThrowsBeforeAcquiringLease()
+    {
+        var leases = new ScriptedLeaseStore { RenewResult = true };
+        var versionLock = new LeaseVersionLock(leases);
+
+        var act = () => versionLock.TryAcquireAsync("honua.versioning", Guid.NewGuid(), TimeSpan.Zero);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        leases.AcquireCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_SubThreeTickLeaseDuration_ThrowsBeforeAcquiringLease()
+    {
+        var leases = new ScriptedLeaseStore { RenewResult = true };
+        var versionLock = new LeaseVersionLock(leases);
+
+        var act = () => versionLock.TryAcquireAsync("honua.versioning", Guid.NewGuid(), TimeSpan.FromTicks(2));
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        leases.AcquireCount.Should().Be(0);
+    }
+
     private static async Task WaitForLockLossAsync(IVersionLockHandle handle)
     {
         var cancelled = new TaskCompletionSource();
@@ -77,6 +101,8 @@ public sealed class LeaseVersionLockLossTests
         public bool RenewResult { get; init; } = true;
 
         public Exception? RenewFailure { get; init; }
+
+        public int AcquireCount => Volatile.Read(ref _acquireCount);
 
         public int RenewCount => Volatile.Read(ref _renewCount);
 

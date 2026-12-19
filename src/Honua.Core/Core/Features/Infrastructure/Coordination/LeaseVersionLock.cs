@@ -8,6 +8,7 @@ namespace Honua.Core.Features.Infrastructure.Coordination;
 public sealed class LeaseVersionLock(ILeaseStore leases) : IVersionLock
 {
     private const int RenewalsPerLease = 3;
+    private static readonly TimeSpan MinRenewalInterval = TimeSpan.FromMilliseconds(1);
 
     public async Task<IVersionLockHandle?> TryAcquireAsync(
         string service,
@@ -15,6 +16,10 @@ public sealed class LeaseVersionLock(ILeaseStore leases) : IVersionLock
         TimeSpan leaseDuration,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        var renewalInterval = leaseDuration / RenewalsPerLease;
+        ArgumentOutOfRangeException.ThrowIfLessThan(renewalInterval, MinRenewalInterval, nameof(leaseDuration));
+
         var holder = new LeaseHolder(leases, $"version-lock:{service}:{versionId:N}", leaseDuration);
         if (!await holder.TryAcquireOrExtendAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -22,7 +27,7 @@ public sealed class LeaseVersionLock(ILeaseStore leases) : IVersionLock
             return null;
         }
 
-        return new Handle(holder, leaseDuration / RenewalsPerLease);
+        return new Handle(holder, renewalInterval);
     }
 
     private sealed class Handle : IVersionLockHandle
