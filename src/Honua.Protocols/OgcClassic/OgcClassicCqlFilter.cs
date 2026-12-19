@@ -23,6 +23,11 @@ internal static partial class OgcClassicCqlFilter
     private static partial void LogCqlTranslationFailed(ILogger logger, string resourceId, string reason);
     internal static string[] SplitTokens(string cqlFilterParam)
     {
+        if (!cqlFilterParam.Contains(';'))
+        {
+            return [cqlFilterParam.Trim()];
+        }
+
         var tokens = new List<string>();
         var start = 0;
         var activeQuote = '\0';
@@ -55,10 +60,7 @@ internal static partial class OgcClassicCqlFilter
         MetadataV2Object resource,
         string cqlText)
     {
-        var publicResource = resource with
-        {
-            SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
-        };
+        var publicResource = resource.WithoutHiddenSchemaFields();
 
         var (expression, error) = ParseAndNormalize(services, publicResource, cqlText);
         if (expression is null)

@@ -75,6 +75,25 @@ public sealed class WmsCqlAndHtmlTests
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public void CqlFilter_VisibleFields_ReusesPublicSchemaForTranslation()
+    {
+        var resource = CreateResource().WithoutHiddenSchemaFields();
+        var service = new FilterExpressionService(new FilterExpressionTranslator(_sql));
+        var tokens = OgcClassicCqlFilter.SplitTokens("  name LIKE 'Hon%'  ");
+        tokens.Should().Equal("name LIKE 'Hon%'");
+
+        var (filter, error) = OgcClassicCqlFilter.Translate((service, null), resource, tokens.Single());
+
+        error.Should().BeNull();
+        filter.Should().NotBeNull();
+        _sql.Received(1).Translate(Arg.Any<FilterExpression>(),
+            Arg.Is<MetadataV2Object>(actual => ReferenceEquals(actual, resource)));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task CqlFilter_InvalidSyntax_ReturnsInvalidParameterValueException()
     {
         var (status, body) = await TranslateCqlAsync("population >>>");
