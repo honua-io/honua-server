@@ -53,14 +53,16 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
         await using var connection = await _connectionProvider
             .OpenNpgsqlConnectionAsync(ct).ConfigureAwait(false);
 
-        // Establish the head-prefix safety boundary once, in a short read. keep_from
-        // is the smallest audit_id among still-retained (non-expired) rows; every
-        // row below it is necessarily expired and forms the chain's leading segment,
-        // so removing it keeps the surviving hash chain intact. A NULL result means
-        // no row is still retained (the whole table is expired) and everything older
-        // than the cutoff may go. Concurrent inserts only add rows above this
-        // boundary, so it remains correct for the duration of the chunked sweep.
-        var boundary = new PruneBoundary(cutoff, await ReadKeepFromAsync(connection, cutoff, ct).ConfigureAwait(false));
+        // Establish the head-prefix safety boundary once, in a short read. When a
+        // still-retained row exists, only rows strictly before the smallest retained
+        // audit_id may go. When all visible rows are expired, cap deletion at the
+        // current MAX(audit_id) so rows inserted concurrently after this snapshot
+        // (including backdated rows) can never be removed from the live hash chain.
+        var deleteThrough = await ReadDeleteThroughAsync(connection, cutoff, ct).ConfigureAwait(false);
+        if (!deleteThrough.HasValue)
+        {
+            return 0;
+        }
 
         var totalDeleted = 0;
         while (true)
@@ -68,7 +70,7 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
             ct.ThrowIfCancellationRequested();
 
             var deleted = await ExecuteWithLockBackoffAsync(
-                token => DeleteChunkAsync(connection, boundary, token),
+                token => DeleteChunkAsync(connection, deleteThrough.Value, token),
                 LockOptions,
                 ct).ConfigureAwait(false);
             if (!deleted.HasValue)
@@ -137,18 +139,33 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
         return TimeSpan.FromMilliseconds(Math.Max(0, baseDelay.TotalMilliseconds * multiplier));
     }
 
-    private async Task<long?> ReadKeepFromAsync(NpgsqlConnection connection, DateTimeOffset cutoff, CancellationToken ct)
+    private async Task<long?> ReadDeleteThroughAsync(NpgsqlConnection connection, DateTimeOffset cutoff, CancellationToken ct)
     {
-        var sql = $"SELECT MIN(audit_id) FROM {_table} WHERE timestamp >= @cutoff";
+        var sql = $"""
+            SELECT
+                (SELECT MIN(audit_id) FROM {_table} WHERE timestamp >= @cutoff),
+                (SELECT MAX(audit_id) FROM {_table})
+            """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("cutoff", NpgsqlDbType.TimestampTz, cutoff);
-        var result = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return result is null or DBNull ? null : (long)result;
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        if (!reader.IsDBNull(0))
+        {
+            var firstRetained = reader.GetInt64(0);
+            return firstRetained == long.MinValue ? null : firstRetained - 1;
+        }
+
+        return reader.IsDBNull(1) ? null : reader.GetInt64(1);
     }
 
     private async Task<int> DeleteChunkAsync(
         NpgsqlConnection connection,
-        PruneBoundary boundary,
+        long deleteThrough,
         CancellationToken ct)
     {
         // Each batch runs in its own short transaction with a tight lock_timeout so
@@ -163,7 +180,7 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
             // _table is schema-validated by SchemaSearchPath; the rule name is a constant.
             await ExecuteAsync(tx, $"ALTER TABLE {_table} DISABLE RULE {NoDeleteRule}", ct).ConfigureAwait(false);
 
-            var deleted = await ExecuteDeleteBatchAsync(tx, boundary, ct).ConfigureAwait(false);
+            var deleted = await ExecuteDeleteBatchAsync(tx, deleteThrough, ct).ConfigureAwait(false);
 
             // Restore the append-only guard before committing this batch.
             await ExecuteAsync(tx, $"ALTER TABLE {_table} ENABLE RULE {NoDeleteRule}", ct).ConfigureAwait(false);
@@ -180,34 +197,22 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
 
     private async Task<int> ExecuteDeleteBatchAsync(
         PruneTransaction tx,
-        PruneBoundary boundary,
+        long deleteThrough,
         CancellationToken ct)
     {
-        var boundaryPredicate = boundary.KeepFrom.HasValue
-            ? "audit_id < @keepFrom"
-            : "timestamp < @cutoff";
-
         var deleteSql = $"""
             DELETE FROM {_table}
             WHERE ctid IN (
                 SELECT ctid
                 FROM {_table}
-                WHERE {boundaryPredicate}
+                WHERE audit_id <= @deleteThrough
                 ORDER BY audit_id
                 LIMIT @batchSize
             )
             """;
 
         await using var command = new NpgsqlCommand(deleteSql, tx.Connection, tx.Transaction);
-        if (boundary.KeepFrom.HasValue)
-        {
-            command.Parameters.AddWithValue("keepFrom", NpgsqlDbType.Bigint, boundary.KeepFrom.Value);
-        }
-        else
-        {
-            command.Parameters.AddWithValue("cutoff", NpgsqlDbType.TimestampTz, boundary.Cutoff);
-        }
-
+        command.Parameters.AddWithValue("deleteThrough", NpgsqlDbType.Bigint, deleteThrough);
         command.Parameters.AddWithValue("batchSize", NpgsqlDbType.Integer, _batchSize);
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -217,8 +222,6 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
         await using var command = new NpgsqlCommand(sql, tx.Connection, tx.Transaction);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
-
-    private readonly record struct PruneBoundary(DateTimeOffset Cutoff, long? KeepFrom);
 
     private readonly record struct PruneTransaction(NpgsqlConnection Connection, NpgsqlTransaction Transaction);
 

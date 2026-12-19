@@ -691,7 +691,7 @@ public sealed class ContentPublicationServiceTests
         withDeps.Dependencies.Should().ContainSingle(d => d.RefId == "res");
     }
 
-    private static (IContentPublicationService Service, IContentPublicationStore Store) CreateService(
+    internal static (IContentPublicationService Service, IContentPublicationStore Store) CreateService(
         IMetadataV2GraphProvider? graphProvider = null)
     {
         var store = new InMemoryContentPublicationStore();
