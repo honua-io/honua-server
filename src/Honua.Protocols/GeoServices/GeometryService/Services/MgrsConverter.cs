@@ -38,6 +38,13 @@ internal static class MgrsConverter
         bool oldStyle = false,
         bool zoneOneAt180 = false)
     {
+        if (!double.IsFinite(longitude) || !double.IsFinite(latitude))
+        {
+            throw new ArgumentOutOfRangeException(
+                !double.IsFinite(longitude) ? nameof(longitude) : nameof(latitude),
+                "MGRS/USNG coordinates must be finite numbers.");
+        }
+
         if (latitude < -80.0 || latitude > 84.0)
         {
             throw new ArgumentOutOfRangeException(

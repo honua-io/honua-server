@@ -121,7 +121,7 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
                 {
                     Status = OperationStatus.Failed,
                     CompletedAt = DateTimeOffset.UtcNow,
-                    ErrorMessage = ex.Message,
+                    ErrorMessage = "The corrective run failed.",
                     CurrentPhase = "Failed"
                 },
                 OperationStatus.Processing).ConfigureAwait(false);
