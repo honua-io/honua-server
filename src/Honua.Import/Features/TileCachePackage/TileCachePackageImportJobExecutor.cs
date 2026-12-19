@@ -10,6 +10,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.TileCachePackage.Domain;
 using Honua.Core.Features.TileCachePackage.Services;
+using Honua.Import.FileImport;
 using Honua.Infrastructure.Progress;
 using Honua.Migration;
 using Microsoft.Extensions.Options;
@@ -97,9 +98,10 @@ internal sealed partial class TileCachePackageImportJobExecutor(
                 ?? throw new InvalidDataException("The staged package is no longer available."))
             await using (var temp = PrivateTempFile.Create(tempPath, FileOptions.SequentialScan))
             {
-                var copy = await TileCachePackageEndpoints.CopyBoundedAsync(source, temp, maxPackageBytes, cancellationToken)
-                    .ConfigureAwait(false);
-                if (copy.ExceededLimit)
+                var copiedBytes = await BoundedStreamCopy.CopyAsync(
+                    new BoundedStreamCopyRequest(source, temp, maxPackageBytes),
+                    cancellationToken).ConfigureAwait(false);
+                if (copiedBytes is null)
                 {
                     throw new InvalidDataException("The staged package exceeds the maximum allowed package size.");
                 }

@@ -98,41 +98,67 @@ internal static partial class ImportObjectStoreCoordinator
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(host);
-        var limits = host.Limits;
-        var reader = host.Reader;
-        var admitted = command.Location;
-        if (reader is null)
+        if (host.Reader is null)
         {
-            return Denied(admitted, Unavailable(ReaderUnavailableDetail), ImportObjectStoreAudit.Unavailable);
+            return Denied(command.Location, Unavailable(ReaderUnavailableDetail), ImportObjectStoreAudit.Unavailable);
         }
 
-        ImportObjectHead head;
+        var (head, headFailure) = await TryHeadAsync(command.Location, host.Reader, cancellationToken)
+            .ConfigureAwait(false);
+        if (headFailure is not null)
+        {
+            return headFailure;
+        }
+
+        var fileName = ImportObjectStoreFormats.FileNameFor(command.Location.Key, head!.ContentType);
+        if (ValidateHeadAndPolicy(command.Location, new ObjectMetadata(head, fileName), host) is { } policyFailure)
+        {
+            return policyFailure;
+        }
+
+        var context = new AdmittedObject(command, fileName, head);
+        if (ShouldQueueBackground(fileName, head, host.Limits))
+        {
+            return BuildBackgroundAdmission(context, host);
+        }
+
+        return await StageSynchronousAsync(context, host, cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record ObjectMetadata(ImportObjectHead Head, string FileName);
+
+    private sealed record AdmittedObject(Command Command, string FileName, ImportObjectHead Head);
+
+    private static async Task<(ImportObjectHead? Head, Admission? Failure)> TryHeadAsync(
+        ImportObjectLocation admitted,
+        IImportObjectStoreReader reader,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            head = await reader.HeadAsync(admitted, cancellationToken).ConfigureAwait(false);
+            return (await reader.HeadAsync(admitted, cancellationToken).ConfigureAwait(false), null);
         }
         catch (ImportObjectStoreException ex)
         {
-            return Denied(admitted, ProblemFor(ex), OutcomeFor(ex));
+            return (null, Denied(admitted, ProblemFor(ex), OutcomeFor(ex)));
         }
+    }
 
+    private static Admission? ValidateHeadAndPolicy(
+        ImportObjectLocation admitted,
+        ObjectMetadata metadata,
+        Host host)
+    {
+        var (head, fileName) = metadata;
+        var limits = host.Limits;
         if (head.SizeBytes > limits.MaxObjectStoreImportBytes)
         {
-            return Denied(
+            return DeniedTooLarge(
                 admitted,
-                new ImportObjectStoreProblem
-                {
-                    StatusCode = StatusCodes.Status413PayloadTooLarge,
-                    Title = "Object store source is too large",
-                    Detail =
-                        $"The object is {head.SizeBytes} bytes, which exceeds MaxObjectStoreImportBytes ({limits.MaxObjectStoreImportBytes}).",
-                    Code = ImportObjectStoreProblems.TooLarge,
-                },
-                ImportObjectStoreAudit.TooLarge,
-                head);
+                head,
+                $"The object is {head.SizeBytes} bytes, which exceeds MaxObjectStoreImportBytes ({limits.MaxObjectStoreImportBytes}).");
         }
 
-        var fileName = ImportObjectStoreFormats.FileNameFor(admitted.Key, head.ContentType);
         if (NameRefusal(fileName) is { } nameRefusal)
         {
             return Denied(admitted, nameRefusal, ImportObjectStoreAudit.Failed, head);
@@ -140,94 +166,71 @@ internal static partial class ImportObjectStoreCoordinator
 
         if (host.DetectFormat(fileName) is not { } format)
         {
-            return Denied(
-                admitted,
-                new ImportObjectStoreProblem
-                {
-                    StatusCode = StatusCodes.Status400BadRequest,
-                    Title = "Unsupported import format",
-                    Detail = UnsupportedExtensionDetail,
-                },
-                ImportObjectStoreAudit.Failed,
-                head);
+            return DeniedUnsupportedFormat(admitted, head);
         }
 
-        if (MemoryRefusal(format, head.SizeBytes, limits) is { } refusal)
-        {
-            return Denied(admitted, refusal, ImportObjectStoreAudit.Failed, head);
-        }
+        return MemoryRefusal(format, head.SizeBytes, limits) is { } refusal
+            ? Denied(admitted, refusal, ImportObjectStoreAudit.Failed, head)
+            : null;
+    }
 
-        var background = ImportObjectStoreFormats.IsArchive(fileName)
+    private static Admission DeniedUnsupportedFormat(ImportObjectLocation admitted, ImportObjectHead head)
+        => Denied(
+            admitted,
+            new ImportObjectStoreProblem
+            {
+                StatusCode = StatusCodes.Status400BadRequest,
+                Title = "Unsupported import format",
+                Detail = UnsupportedExtensionDetail,
+            },
+            ImportObjectStoreAudit.Failed,
+            head);
+
+    private static bool ShouldQueueBackground(string fileName, ImportObjectHead head, ImportLimits limits)
+        => ImportObjectStoreFormats.IsArchive(fileName)
             || head.SizeBytes > limits.BackgroundJobThresholdBytes;
-        if (background)
-        {
-            if (!host.CanAcceptBackground)
-            {
-                return Denied(
-                    admitted,
-                    Unavailable(ImportEndpoints.BackgroundImportUnavailableMessage),
-                    ImportObjectStoreAudit.Unavailable,
-                    head);
-            }
 
-            return new Admission
-            {
-                Background = true,
-                Request = BaseRequest(command, fileName, admitted, head),
-                SizeBytes = head.SizeBytes,
-                ETag = head.ETag,
-                AuditSourceUri = admitted.SourceUri,
-                AuditConnectionId = admitted.Connection.Id.ToString(),
-                Outcome = ImportObjectStoreAudit.Queued,
-            };
-        }
-
-        Stream stream;
-        try
+    private static Admission BuildBackgroundAdmission(AdmittedObject context, Host host)
+    {
+        var admitted = context.Command.Location;
+        if (!host.CanAcceptBackground)
         {
-            stream = await reader.OpenReadAsync(admitted, head.ETag, cancellationToken).ConfigureAwait(false);
-        }
-        catch (ImportObjectStoreException ex)
-        {
-            return Denied(admitted, ProblemFor(ex), OutcomeFor(ex), head);
-        }
-
-        var syncLimit = Math.Min(limits.MaxObjectStoreImportBytes, limits.BackgroundJobThresholdBytes);
-        var tempPath = PrivateTempFile.NewPath("honua-import-object-", Path.GetExtension(fileName));
-        var exceededLimit = false;
-        try
-        {
-            await using var file = PrivateTempFile.Create(tempPath, FileOptions.Asynchronous, bufferSize: 4096);
-            exceededLimit = !await CopyWithinLimitAsync(stream, file, syncLimit, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch
-        {
-            TryDelete(tempPath);
-            throw;
-        }
-        finally
-        {
-            await stream.DisposeAsync().ConfigureAwait(false);
-        }
-
-        if (exceededLimit)
-        {
-            TryDelete(tempPath);
             return Denied(
                 admitted,
-                new ImportObjectStoreProblem
-                {
-                    StatusCode = StatusCodes.Status413PayloadTooLarge,
-                    Title = "Object store source is too large",
-                    Detail = $"The object stream exceeded the synchronous limit ({syncLimit} bytes).",
-                    Code = ImportObjectStoreProblems.TooLarge,
-                },
-                ImportObjectStoreAudit.TooLarge,
-                head);
+                Unavailable(ImportEndpoints.BackgroundImportUnavailableMessage),
+                ImportObjectStoreAudit.Unavailable,
+                context.Head);
         }
 
-        if (await ContentRefusalAsync(new StagedObject(tempPath, fileName, head), host.MaxScanBytes, cancellationToken)
+        return new Admission
+        {
+            Background = true,
+            Request = BaseRequest(context.Command, context.FileName, admitted, context.Head),
+            SizeBytes = context.Head.SizeBytes,
+            ETag = context.Head.ETag,
+            AuditSourceUri = admitted.SourceUri,
+            AuditConnectionId = admitted.Connection.Id.ToString(),
+            Outcome = ImportObjectStoreAudit.Queued,
+        };
+    }
+
+    private static async Task<Admission> StageSynchronousAsync(
+        AdmittedObject context,
+        Host host,
+        CancellationToken cancellationToken)
+    {
+        var admitted = context.Command.Location;
+        var head = context.Head;
+        var fileName = context.FileName;
+
+        var (tempPath, stageFailure) = await CopyToTempFileAsync(context, host, cancellationToken)
+            .ConfigureAwait(false);
+        if (stageFailure is not null)
+        {
+            return stageFailure;
+        }
+
+        if (await ContentRefusalAsync(new StagedObject(tempPath!, fileName, head), host.MaxScanBytes, cancellationToken)
             .ConfigureAwait(false) is { } contentRefusal)
         {
             return Denied(admitted, contentRefusal, ImportObjectStoreAudit.Failed, head);
@@ -235,7 +238,7 @@ internal static partial class ImportObjectStoreCoordinator
 
         return new Admission
         {
-            Request = ClearObjectStore(BaseRequest(command, fileName, admitted, head)) with { LocalFilePath = tempPath },
+            Request = ClearObjectStore(BaseRequest(context.Command, fileName, admitted, head)) with { LocalFilePath = tempPath },
             SizeBytes = head.SizeBytes,
             ETag = head.ETag,
             AuditSourceUri = admitted.SourceUri,
@@ -244,6 +247,73 @@ internal static partial class ImportObjectStoreCoordinator
             DeleteLocalFile = true,
         };
     }
+
+    private static async Task<(string? TempPath, Admission? Failure)> CopyToTempFileAsync(
+        AdmittedObject context,
+        Host host,
+        CancellationToken cancellationToken)
+    {
+        var admitted = context.Command.Location;
+        Stream stream;
+        try
+        {
+            stream = await host.Reader!.OpenReadAsync(admitted, context.Head.ETag, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ImportObjectStoreException ex)
+        {
+            return (null, Denied(admitted, ProblemFor(ex), OutcomeFor(ex), context.Head));
+        }
+
+        var syncLimit = Math.Min(host.Limits.MaxObjectStoreImportBytes, host.Limits.BackgroundJobThresholdBytes);
+        var tempPath = PrivateTempFile.NewPath("honua-import-object-", Path.GetExtension(context.FileName));
+        var copiedBytes = await CopyStreamAndDisposeAsync(stream, new BoundedCopyTarget(tempPath, syncLimit), cancellationToken)
+            .ConfigureAwait(false);
+        if (copiedBytes is null)
+        {
+            TryDelete(tempPath);
+            return (null, DeniedTooLarge(admitted, context.Head, $"The object stream exceeded the synchronous limit ({syncLimit} bytes)."));
+        }
+
+        return (tempPath, null);
+    }
+
+    private sealed record BoundedCopyTarget(string TempPath, long Limit);
+
+    private static async Task<long?> CopyStreamAndDisposeAsync(
+        Stream source,
+        BoundedCopyTarget target,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var file = PrivateTempFile.Create(target.TempPath, FileOptions.Asynchronous, bufferSize: 4096);
+            return await BoundedStreamCopy.CopyAsync(
+                new BoundedStreamCopyRequest(source, file, target.Limit),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            TryDelete(target.TempPath);
+            throw;
+        }
+        finally
+        {
+            await source.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static Admission DeniedTooLarge(ImportObjectLocation admitted, ImportObjectHead head, string detail)
+        => Denied(
+            admitted,
+            new ImportObjectStoreProblem
+            {
+                StatusCode = StatusCodes.Status413PayloadTooLarge,
+                Title = "Object store source is too large",
+                Detail = detail,
+                Code = ImportObjectStoreProblems.TooLarge,
+            },
+            ImportObjectStoreAudit.TooLarge,
+            head);
 
     private static Admission Denied(
         ImportObjectLocation location,
@@ -338,29 +408,6 @@ internal static partial class ImportObjectStoreCoordinator
             ImportObjectStoreProblems.Forbidden or ImportObjectStoreProblems.RequesterPays => ImportObjectStoreAudit.Forbidden,
             _ => ImportObjectStoreAudit.Failed,
         };
-
-    private static async Task<bool> CopyWithinLimitAsync(
-        Stream source,
-        Stream destination,
-        long limit,
-        CancellationToken cancellationToken)
-    {
-        var buffer = new byte[81920];
-        var total = 0L;
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-        {
-            if (read > limit - total)
-            {
-                return false;
-            }
-
-            total += read;
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-        }
-
-        return true;
-    }
 
     private static void TryDelete(string path)
     {

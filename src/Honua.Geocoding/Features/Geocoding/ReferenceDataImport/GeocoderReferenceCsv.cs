@@ -47,7 +47,7 @@ internal static class GeocoderReferenceCsv
                     if (c == '"')
                     {
                         // Escaped quote inside a quoted field.
-                        AppendBounded(field, '"', ref recordLength);
+                        recordLength = AppendBounded(field, '"', recordLength);
                         continue;
                     }
 
@@ -71,7 +71,7 @@ internal static class GeocoderReferenceCsv
                     }
                     else
                     {
-                        AppendBounded(field, c, ref recordLength);
+                        recordLength = AppendBounded(field, c, recordLength);
                     }
 
                     continue;
@@ -117,7 +117,7 @@ internal static class GeocoderReferenceCsv
                         break;
 
                     default:
-                        AppendBounded(field, c, ref recordLength);
+                        recordLength = AppendBounded(field, c, recordLength);
                         recordHasContent = true;
                         break;
                 }
@@ -141,7 +141,7 @@ internal static class GeocoderReferenceCsv
         }
     }
 
-    private static void AppendBounded(StringBuilder field, char value, ref int recordLength)
+    private static int AppendBounded(StringBuilder field, char value, int recordLength)
     {
         if (field.Length >= MaxFieldLength)
         {
@@ -156,7 +156,7 @@ internal static class GeocoderReferenceCsv
         }
 
         field.Append(value);
-        recordLength++;
+        return recordLength + 1;
     }
 
     private static void AddBoundedField(List<string> fields, StringBuilder field)

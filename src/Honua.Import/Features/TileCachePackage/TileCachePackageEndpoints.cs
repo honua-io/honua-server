@@ -121,21 +121,22 @@ internal static class TileCachePackageEndpoints
         var tempPath = PrivateTempFile.NewPath("honua-tpk-", ".tmp");
         try
         {
-            BoundedCopyResult copy;
+            long? copiedBytes;
             await using (var temp = PrivateTempFile.Create(tempPath, FileOptions.SequentialScan))
             {
-                copy = await CopyBoundedAsync(context.Request.Body, temp, maxPackageBytes, cancellationToken).ConfigureAwait(false);
+                copiedBytes = await BoundedStreamCopy.CopyAsync(
+                    new BoundedStreamCopyRequest(context.Request.Body, temp, maxPackageBytes),
+                    cancellationToken).ConfigureAwait(false);
             }
 
-            var written = copy.BytesWritten;
-            if (written == 0 && !copy.ExceededLimit)
-            {
-                return Results.BadRequest("Request body is empty; upload the package bytes as the request body.");
-            }
-
-            if (copy.ExceededLimit)
+            if (copiedBytes is not { } written)
             {
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (written == 0)
+            {
+                return Results.BadRequest("Request body is empty; upload the package bytes as the request body.");
             }
 
             var queueInBackground = !parameters.DryRun && written > BackgroundJobThresholdBytes(context);
@@ -368,31 +369,6 @@ internal static class TileCachePackageEndpoints
         }
 
         return null;
-    }
-
-    internal readonly record struct BoundedCopyResult(long BytesWritten, bool ExceededLimit);
-
-    internal static async Task<BoundedCopyResult> CopyBoundedAsync(
-        Stream source,
-        Stream destination,
-        long limit,
-        CancellationToken cancellationToken)
-    {
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-        {
-            if (read > limit - total)
-            {
-                return new BoundedCopyResult(total, ExceededLimit: true);
-            }
-
-            total += read;
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-        }
-
-        return new BoundedCopyResult(total, ExceededLimit: false);
     }
 
     internal static void TryDelete(string path)
