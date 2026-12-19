@@ -117,7 +117,10 @@ internal static partial class WebhookDeliveryHelper
 
         var initialBackoff = Math.Max(1, request.InitialBackoffMs);
         var maxBackoff = Math.Max(1, request.MaxBackoffMs);
-        var exponentialDelay = Math.Min((long)initialBackoff << (attempt - 1), maxBackoff);
+        var shift = attempt - 1;
+        var exponentialDelay = shift >= 31 || initialBackoff > (maxBackoff >> shift)
+            ? maxBackoff
+            : (long)initialBackoff << shift;
 
         if (exponentialDelay <= 1)
         {

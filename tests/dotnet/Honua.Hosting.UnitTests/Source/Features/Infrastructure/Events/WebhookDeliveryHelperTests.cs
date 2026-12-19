@@ -39,6 +39,26 @@ public sealed class WebhookDeliveryHelperTests
         Assert.InRange(delayMs, 1, 600);
     }
 
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(55)]
+    [InlineData(56)]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(100)]
+    public void ComputeBackoffDelayMilliseconds_LargeAttempt_StaysCappedAtMaxBackoff(int attempt)
+    {
+        var request = CreateRequest("evt-1") with
+        {
+            InitialBackoffMs = 500,
+            MaxBackoffMs = 30_000
+        };
+
+        var delayMs = WebhookDeliveryHelper.ComputeBackoffDelayMilliseconds(request, attempt);
+
+        Assert.InRange(delayMs, 27_000, 30_000);
+    }
+
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
     public void ComputeBackoffDelayMilliseconds_ProducesDifferentJitterForDifferentEvents()

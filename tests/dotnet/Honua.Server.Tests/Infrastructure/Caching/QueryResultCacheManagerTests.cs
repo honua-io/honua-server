@@ -51,6 +51,24 @@ public sealed class QueryResultCacheManagerTests
     }
 
     [UnitTest]
+    public async Task InvalidateAsync_WithLeadingAndTrailingWildcard_RemovesMatchingEntries()
+    {
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        using var manager = CreateManager(memoryCache, new QueryResultCacheOptions { Enabled = true });
+
+        await manager.GetOrExecuteAsync("svc:layer:42:query", () => Task.FromResult("cached"));
+        await manager.GetOrExecuteAsync("svc:layer:99:query", () => Task.FromResult("other"));
+
+        var removed = await manager.InvalidateAsync("*layer:42*");
+
+        removed.Should().Be(1);
+        var refreshed = await manager.GetOrExecuteAsync("svc:layer:42:query", () => Task.FromResult("fresh"));
+        var untouched = await manager.GetOrExecuteAsync("svc:layer:99:query", () => Task.FromResult("fresh-other"));
+        refreshed.Should().Be("fresh");
+        untouched.Should().Be("other");
+    }
+
+    [UnitTest]
     public async Task InvalidateAsync_WithCrLfPattern_SanitizesPatternInLog()
     {
         using var memoryCache = new MemoryCache(new MemoryCacheOptions());
