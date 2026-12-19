@@ -398,7 +398,7 @@ public sealed class McpPromotionResourceTests
             NullLogger<PromotionSurfaceIndexResource>.Instance, pageSize: 2);
 
         var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
+            AdminAuthorizedHttpContext(),
             "honua://deployments",
             CancellationToken.None);
 
@@ -422,7 +422,7 @@ public sealed class McpPromotionResourceTests
             NullLogger<PromotionSurfaceIndexResource>.Instance);
 
         var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
+            AdminAuthorizedHttpContext(),
             "honua://deployments",
             CancellationToken.None);
 
@@ -489,7 +489,7 @@ public sealed class McpPromotionResourceTests
             NullLogger<PromotionSurfaceIndexResource>.Instance);
 
         var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
+            AdminAuthorizedHttpContext(),
             "honua://deployments",
             CancellationToken.None);
 
@@ -587,7 +587,7 @@ public sealed class McpPromotionResourceTests
             NullLogger<PromotionSurfaceIndexResource>.Instance);
 
         var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
+            AdminAuthorizedHttpContext(),
             "honua://deployments",
             CancellationToken.None);
 

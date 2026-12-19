@@ -5,11 +5,16 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.Deployment.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Services;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
 
@@ -111,7 +116,7 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             return await ReadPublishedServiceIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
         }
 
-        return await ReadDeploymentIndexAsync(principal, uri, cancellationToken).ConfigureAwait(false);
+        return await ReadDeploymentIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<McpResourcesReadResult> ReadPublishedServiceIndexAsync(
@@ -130,9 +135,11 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         // Active subset here to match the "active published services" descriptor
         // and keep the list root consistent with what agents expect when they ask
         // for the currently-serving catalog.
-        IReadOnlyList<PublishedServiceRecord> records = _services is null
+        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        var promotionStore = PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions) ? _services : null;
+        IReadOnlyList<PublishedServiceRecord> records = promotionStore is null
             ? []
-            : await _services.ListActiveAsync(cancellationToken).ConfigureAwait(false);
+            : await promotionStore.ListActiveAsync(cancellationToken).ConfigureAwait(false);
         var active = new List<PublishedServiceRecord>(records.Count);
         for (var i = 0; i < records.Count; i++)
         {
@@ -168,9 +175,9 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             // Fetch all matching identities in one query rather than doing a
             // store round trip for every catalog service before the page cap.
             var collidingNames = new HashSet<string>(
-                _services is null
+                promotionStore is null
                     ? []
-                    : await _services.FindCollidingPublicIdsAsync(
+                    : await promotionStore.FindCollidingPublicIdsAsync(
                         catalog.Select(service => service.ServiceName).ToArray(),
                         cancellationToken).ConfigureAwait(false),
                 StringComparer.Ordinal);
@@ -209,11 +216,13 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         ?? throw new GeoprocessingNotFoundException("Promotion deployment resources are not configured.");
 
     private async Task<McpResourcesReadResult> ReadDeploymentIndexAsync(
+        HttpContext httpContext,
         System.Security.Claims.ClaimsPrincipal principal,
         string uri,
         CancellationToken cancellationToken)
     {
         McpTelemetry.EnrichActivity("ListDeployments");
+        await EnsureDeploymentReadAuthorizedAsync(httpContext, principal, cancellationToken).ConfigureAwait(false);
         await _jobService.EnsureCallerAuthorizedAsync(
                 principal, OperatorResourceType.Deployment, OperatorOperation.Read, cancellationToken)
             .ConfigureAwait(false);
@@ -250,5 +259,24 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             Items = items
         };
         return McpResourceHelpers.SingleJsonContent(uri, view, McpJsonContext.Default.McpDeploymentListView);
+    }
+
+    private static async Task EnsureDeploymentReadAuthorizedAsync(
+        HttpContext httpContext,
+        System.Security.Claims.ClaimsPrincipal principal,
+        CancellationToken cancellationToken)
+    {
+        var adminAuthorized = await OperationAdminAuthorization
+            .IsAuthorizedAsync(httpContext, principal, OperationSideEffectClass.ReadOnly, cancellationToken)
+            .ConfigureAwait(false);
+        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (!adminAuthorized || !PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: "Caller is not authorized to read deployment records.",
+                resourceType: OperatorResourceType.Deployment,
+                operation: OperatorOperation.Read);
+        }
     }
 }

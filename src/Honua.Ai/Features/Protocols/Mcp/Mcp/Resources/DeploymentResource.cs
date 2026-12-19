@@ -7,7 +7,10 @@ using Honua.Core.Features.Deployment.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Ai.Protocols.Mcp.Models;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
 
@@ -65,7 +68,8 @@ internal sealed class DeploymentResource : IMcpResource
         var adminAuthorized = await OperationAdminAuthorization
             .IsAuthorizedAsync(httpContext, principal, OperationSideEffectClass.ReadOnly, cancellationToken)
             .ConfigureAwait(false);
-        if (!adminAuthorized)
+        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (!adminAuthorized || !PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions))
         {
             throw new GeoprocessingAuthorizationException(
                 requiresAuthentication: false,

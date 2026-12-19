@@ -9,7 +9,10 @@ using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Resources;
 
@@ -69,10 +72,12 @@ internal sealed class PublishedServiceResource : IMcpResource
 
         McpLog.ResourceRead(_logger, Family, uri);
 
+        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        var canReadPromotionStore = PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions);
         PublishedServiceRecord? record;
         try
         {
-            record = _services is null
+            record = !canReadPromotionStore || _services is null
                 ? null
                 : await _services.FindByPublicIdAsync(serviceId, cancellationToken).ConfigureAwait(false);
         }
