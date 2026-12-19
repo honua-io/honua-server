@@ -30,7 +30,9 @@ internal static partial class ODataEndpoints
             .WithSummary("Get OData metadata document")
             .WithTags("OData")
             .Produces<string>(200, "application/xml")
-            .Produces(404);
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         // OData entity sets (layers as collections)
         endpoints.MapGet("/odata/Layers",
@@ -238,7 +240,11 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(201, "application/json")
             .Produces(400)
-            .Produces(404);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType);
         createFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // POST - Create a new feature for a layer
@@ -251,7 +257,11 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(201, "application/json")
             .Produces(400)
-            .Produces(404);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType);
         createLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // GET - Get a single feature
@@ -340,9 +350,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         updateFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var updateLayerFeature = endpoints.MapPatch("/odata/Layers({layerId:int})/Features({objectId:long})",
@@ -354,9 +368,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         updateLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var legacyUpdateFeature = endpoints.MapPatch("/odata/Features({layerId:int},{objectId:long})",
@@ -368,9 +386,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         legacyUpdateFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // PUT - Replace an existing feature
@@ -383,9 +405,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         replaceFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var replaceLayerFeature = endpoints.MapPut("/odata/Layers({layerId:int})/Features({objectId:long})",
@@ -397,9 +423,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         replaceLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         var legacyReplaceFeature = endpoints.MapPut("/odata/Features({layerId:int},{objectId:long})",
@@ -411,9 +441,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404)
             .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         legacyReplaceFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
         // DELETE - Delete a feature
@@ -425,7 +459,11 @@ internal static partial class ODataEndpoints
             .WithSummary("Delete a feature")
             .WithTags("OData")
             .Produces(204)
-            .Produces(404);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         deleteFeature.AllowAnonymous();
 
         var deleteLayerFeature = endpoints.MapDelete("/odata/Layers({layerId:int})/Features({objectId:long})",
@@ -436,7 +474,11 @@ internal static partial class ODataEndpoints
             .WithSummary("Delete a feature in a layer")
             .WithTags("OData")
             .Produces(204)
-            .Produces(404);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         deleteLayerFeature.AllowAnonymous();
 
         var legacyDeleteFeature = endpoints.MapDelete("/odata/Features({layerId:int},{objectId:long})",
@@ -447,7 +489,11 @@ internal static partial class ODataEndpoints
             .WithSummary("Legacy feature key format")
             .WithTags("OData")
             .Produces(204)
-            .Produces(404);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
         legacyDeleteFeature.AllowAnonymous();
 
         // The batch handler performs per-operation authorization checks so read-only

@@ -62,7 +62,12 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesTilesets")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSetsList>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/tiles/{tileMatrixSetId}", HandleGetDatasetTileset)
             .WithDisplayName("OGC API Tiles Dataset Tileset")
@@ -73,7 +78,12 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesDatasetTileset")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSet>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}", HandleGetDatasetTileItem)
             .WithDisplayName("OGC API Tiles Dataset Tile")
@@ -82,7 +92,15 @@ internal static partial class TilesEndpoints
             .WithDescription("Returns an MVT vector tile or PNG tile for the dataset and tile coordinates")
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesDatasetTile")
-            .WithSharedCacheClass(ResponseCacheClass.Tile);
+            .WithSharedCacheClass(ResponseCacheClass.Tile)
+            .Produces(200, contentType: MediaTypes.Mvt)
+            .Produces(200, contentType: MediaTypes.Png)
+            .Produces(204)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
     }
 
     private static void MapCollectionTileEndpoints(IEndpointRouteBuilder endpoints)
@@ -96,7 +114,12 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesCollectionTilesets")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSetsList>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}", HandleGetCollectionTileset)
             .WithDisplayName("OGC API Tiles Collection Tileset")
@@ -107,7 +130,12 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesCollectionTileset")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSet>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}", HandleGetCollectionTile)
             .WithDisplayName("OGC API Tiles Collection Tile")
@@ -116,7 +144,15 @@ internal static partial class TilesEndpoints
             .WithDescription("Returns an MVT vector tile or PNG tile for the specified collection and tile coordinates")
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesTile")
-            .WithSharedCacheClass(ResponseCacheClass.Tile);
+            .WithSharedCacheClass(ResponseCacheClass.Tile)
+            .Produces(200, contentType: MediaTypes.Mvt)
+            .Produces(200, contentType: MediaTypes.Png)
+            .Produces(204)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
     }
 
     private static async Task<IResult> HandleGetDatasetTilesets(

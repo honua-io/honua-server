@@ -35,6 +35,9 @@ internal static class ItemEndpoints
             .WithDescription("Lists items in a collection with optional spatial/temporal filtering")
             .WithTags("STAC")
             .Produces<StacItemCollection>(200, MediaTypes.GeoJson)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
             .Produces(404);
 
         endpoints.MapGet("/stac/collections/{collectionId}/items/{itemId}", HandleGetItem)
@@ -44,7 +47,10 @@ internal static class ItemEndpoints
             .WithDescription("Returns a single STAC item by ID")
             .WithTags("STAC")
             .Produces<StacItem>(200, MediaTypes.GeoJson)
-            .Produces(404);
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
 
         return endpoints;
     }

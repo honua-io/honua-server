@@ -37,6 +37,7 @@ internal static class CollectionEndpoints
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .WithETag()
             .Produces<StacCollectionsResponse>(200, MediaTypes.Json)
+            .Produces(400)
             .Produces(404);
 
         endpoints.MapGet("/stac/collections/{collectionId}", HandleGetCollection)
@@ -49,7 +50,11 @@ internal static class CollectionEndpoints
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .WithETag()
             .Produces<StacCollection>(200, MediaTypes.Json)
-            .Produces(404);
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
 
         // The Filter Extension (https://api.stacspec.org/v1.0.0/item-search#filter) requires both
         // of these queryables endpoints to be present.  They describe the filterable properties
@@ -62,6 +67,7 @@ internal static class CollectionEndpoints
             .WithTags("STAC")
             .Produces<QueryablesSchema>(200, MediaTypes.SchemaJson)
             .Produces<QueryablesSchema>(200, MediaTypes.Json)
+            .Produces(400)
             .Produces(404);
 
         endpoints.MapGet("/stac/collections/{collectionId}/queryables", HandleGetCollectionQueryables)
@@ -72,7 +78,11 @@ internal static class CollectionEndpoints
             .WithTags("STAC")
             .Produces<QueryablesSchema>(200, MediaTypes.SchemaJson)
             .Produces<QueryablesSchema>(200, MediaTypes.Json)
-            .Produces(404);
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
 
         return endpoints;
     }
