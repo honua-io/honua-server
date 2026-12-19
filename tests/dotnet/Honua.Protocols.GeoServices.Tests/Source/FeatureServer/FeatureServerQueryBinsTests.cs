@@ -70,6 +70,13 @@ public sealed class FeatureServerQueryBinsTests : IClassFixture<WebAppFixture>
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400);
+        error.GetProperty("details").EnumerateArray()
+            .Select(element => element.GetString())
+            .Should().Contain(detail => detail != null && detail.Contains("bin", StringComparison.OrdinalIgnoreCase));
     }
 
     [IntegrationTheory]

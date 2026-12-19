@@ -51,6 +51,11 @@ public sealed class FeatureServerGetEstimatesTests : IClassFixture<WebAppFixture
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(404);
+        error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
     }
 
     [IntegrationTest]
@@ -87,5 +92,10 @@ public sealed class FeatureServerGetEstimatesTests : IClassFixture<WebAppFixture
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(404);
+        error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
     }
 }
