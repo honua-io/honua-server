@@ -81,6 +81,12 @@ internal static partial class OgcCoverageImportEndpoints
             return;
         }
 
+        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         // Safety gate mirrors GeoServer import: explicit applyMode=true required to mutate state.
         var dryRun = request.DryRun ?? true;
         var applyMode = request.ApplyMode ?? false;

@@ -88,9 +88,9 @@ internal static partial class MigrationScannerEndpoints
             return;
         }
 
-        if (request.TimeoutSeconds is <= 0)
+        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "TimeoutSeconds must be greater than 0.", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
             return;
         }
 

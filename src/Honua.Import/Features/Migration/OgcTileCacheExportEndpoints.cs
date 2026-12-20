@@ -45,6 +45,10 @@ internal static partial class OgcTileCacheExportEndpoints
                 OgcTileCacheExportJsonContext.Default.OgcTileCacheExportApiRequest,
                 cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            throw;
+        }
         // Intentionally generic: ReadFromJsonAsync can throw JsonException, NotSupportedException,
         // or IOException for malformed/unreadable request bodies; map all of them to a 400 response.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -88,12 +92,13 @@ internal static partial class OgcTileCacheExportEndpoints
             return;
         }
 
-        var timeoutSeconds = request.RequestTimeoutSeconds ?? 30;
-        if (timeoutSeconds <= 0)
+        if (MigrationTimeoutValidation.Validate(request.RequestTimeoutSeconds, "requestTimeoutSeconds") is { } timeoutError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "requestTimeoutSeconds must be greater than zero.", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var timeoutSeconds = request.RequestTimeoutSeconds ?? 30;
 
         var allowUnsafeLocalUrls = GeoServerImportExecutionSettings.ShouldAllowUnsafeLocalUrls(context.RequestServices);
         var allowedHostSuffixes = context.RequestServices.GetAllowedMigrationServiceHostSuffixes();

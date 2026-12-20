@@ -75,6 +75,12 @@ internal static partial class OgcWcsImportEndpoints
             return;
         }
 
+        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         // Safety gate: require explicit applyMode=true when dryRun=false. Matches the
         // slice-2 coverage endpoint contract so operators must acknowledge state mutation.
         var dryRun = request.DryRun ?? true;
