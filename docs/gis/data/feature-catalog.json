@@ -23694,6 +23694,7 @@
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Register_DuplicateId_Returns409Problem",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Register_InvertedVerticalExtent_Returns400Problem",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Register_NeitherPublicNorAuth_Returns400Problem",
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Register_OneSidedVerticalExtent_Returns400Problem",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Register_PartialExtent_Returns400Problem",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Register_ValidPayload_Returns201WithDetail",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.VerticalExtent_RegisterThenUpdate_RoundTripsHeights"

@@ -176,6 +176,18 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes")]
+    public async Task Register_OneSidedVerticalExtent_Returns400Problem()
+    {
+        var request = BuildValidRequest(NewSceneId("one-height"));
+        request.Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMax = 50 };
+
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes")]
     public async Task Register_DuplicateId_Returns409Problem()
     {
         var id = NewSceneId("dup");

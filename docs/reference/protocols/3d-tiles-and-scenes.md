@@ -125,7 +125,7 @@ All routes require admin authorization and return `application/problem+json` err
 Key record fields: `id` (URL slug), `name` (globally unique), `assetRoot` (server-side directory; traversal and shell metacharacters rejected), `tilesetFileName` (default `tileset.json`), `datasetType` (`hosted_tiles` or `terrain`), `extent` (WGS 84 bbox, all four bounds or none), `crs`, `cachePolicy`, `requiresAuth`/`isPublic` (exactly one true), `allowedRoles`, `status`, `revision`.
 
 `extent` holds `xMin`, `yMin`, `xMax` and `yMax` in WGS84 degrees, and optionally `zMin`
-and `zMax` in metres above the WGS84 ellipsoid. An update
+and `zMax` in metres above the WGS84 ellipsoid; send both heights or neither. An update
 replaces the whole extent, so an update that sends an extent without heights clears them.
 
 In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/admin/scenes` with `{"id":"downtown","name":"Downtown massing model","assetRoot":"/data/scenes/downtown","isPublic":true}`.
@@ -248,7 +248,7 @@ missing or damaged can therefore be listed while its tileset link fails.
 | `core` | While 3D Tiles or I3S can be served |
 | `3d-tiles` | While `serve.3d-tiles-scene` is on |
 | `i3s` | No. The draft requires the `application/vnd.esri.i3s.json` media type on the content, and SceneServer answers `application/json`. The link is still provided and carries the draft's type. |
-| Tile matrix set classes, OpenAPI 3.0 class | No |
+| `2dtms-tiles`, `batched-3d-models-tiles`, `point-tiles`, OpenAPI 3.0 | No |
 
 These claims are covered by Honua's own tests. No OGC compliance test suite has been run
 against this surface.
