@@ -155,7 +155,14 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             // gdalmdimtranslate preserves storage order. Read only the Y coordinate
             // endpoints to bind the metadata to the actual multidimensional rows.
             var yAxisAscending = await ReadYAxisAscendingAsync(
-                new YAxisReadRequest(runner, vsiPath, result.StandardOutput, workspace, cancellationToken),
+                new YAxisReadRequest
+                {
+                    Runner = runner,
+                    VsiPath = vsiPath,
+                    MdimJson = result.StandardOutput,
+                    Workspace = workspace,
+                    JobCancellation = cancellationToken,
+                },
                 linked.Token).ConfigureAwait(false);
 
             // Best-effort convert so pixel slices resolve through the existing Zarr
@@ -168,7 +175,15 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             var vsiOut = GdalVsiPath.Build(provider, bucket, zarrRootPath, localStorageRoot);
             using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
             var convertResult = await RunConvertAsync(
-                new ConvertRequest(runner, context, vsiPath, vsiOut, workspace, cancellationToken),
+                new ConvertRequest
+                {
+                    Runner = runner,
+                    Context = context,
+                    VsiIn = vsiPath,
+                    VsiOut = vsiOut,
+                    Workspace = workspace,
+                    JobCancellation = cancellationToken,
+                },
                 linked.Token).ConfigureAwait(false);
             if (convertResult is not { Succeeded: true })
             {
@@ -236,20 +251,33 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         }
     }
 
-    private readonly record struct YAxisReadRequest(
-        IGdalCommandRunner Runner,
-        string VsiPath,
-        string MdimJson,
-        string Workspace,
-        CancellationToken JobCancellation);
+    private readonly record struct YAxisReadRequest
+    {
+        public required IGdalCommandRunner Runner { get; init; }
 
-    private readonly record struct ConvertRequest(
-        IGdalCommandRunner Runner,
-        IJobExecutionContext Context,
-        string VsiIn,
-        string VsiOut,
-        string Workspace,
-        CancellationToken JobCancellation);
+        public required string VsiPath { get; init; }
+
+        public required string MdimJson { get; init; }
+
+        public required string Workspace { get; init; }
+
+        public required CancellationToken JobCancellation { get; init; }
+    }
+
+    private readonly record struct ConvertRequest
+    {
+        public required IGdalCommandRunner Runner { get; init; }
+
+        public required IJobExecutionContext Context { get; init; }
+
+        public required string VsiIn { get; init; }
+
+        public required string VsiOut { get; init; }
+
+        public required string Workspace { get; init; }
+
+        public required CancellationToken JobCancellation { get; init; }
+    }
 
     private static async Task<bool?> ReadYAxisAscendingAsync(
         YAxisReadRequest request,

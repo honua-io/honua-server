@@ -97,42 +97,18 @@ public sealed class GdalCancellationAndSafetyTests
     public async Task Execute_JobCancelledDuringRemoteSizeProbe_Propagates()
     {
         using var jobCts = new CancellationTokenSource();
-        var runner = new FakeGdalCommandRunner((tool, _, _) =>
-        {
-            if (tool == "gdalmdimtranslate")
-            {
-                return new GdalCommandResult { ExitCode = 1, StandardError = "convert failed" };
-            }
+        var runner = NewFallbackCancelRunner("python3", jobCts);
 
-            if (tool == "python3")
-            {
-                jobCts.Cancel();
-                throw new OperationCanceledException(jobCts.Token);
-            }
-
-            return tool == "gdalinfo"
-                ? new GdalCommandResult { ExitCode = 1, StandardError = "no zarr" }
-                : new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
-        });
-
-        var scratch = GdalCli.NewScratch("honua-gdal-cancel-probe");
+        var run = PrepareCoverageRun(runner, "honua-gdal-cancel-probe", jobCts.Token);
         try
         {
-            var executor = NewExecutor(runner, scratch);
-            var job = GdalJobFactory.Job(
-                GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
-                ("provider", "AwsS3"), ("bucket", "cubes"), ("objectKey", "sst.nc"));
-
-            var context = new RecordingJobExecutionContext(job.OperationId);
-            var act = () => executor.ExecuteAsync(job, context, jobCts.Token);
-
-            await act.Should().ThrowAsync<OperationCanceledException>();
+            await run.Act.Should().ThrowAsync<OperationCanceledException>();
             runner.Invocations.Should().NotContain(i => i.Tool == "gdalmanage");
-            context.Logs.Should().NotContain(e => e.Level == Honua.Core.Features.ControlPlane.Domain.ExecutionLogLevel.Warning);
+            run.Context.Logs.Should().NotContain(e => e.Level == Honua.Core.Features.ControlPlane.Domain.ExecutionLogLevel.Warning);
         }
         finally
         {
-            GdalCli.CleanupScratch(scratch);
+            GdalCli.CleanupScratch(run.Scratch);
         }
     }
 
@@ -140,45 +116,47 @@ public sealed class GdalCancellationAndSafetyTests
     public async Task Execute_JobCancelledDuringRemoteScratchCopy_Propagates()
     {
         using var jobCts = new CancellationTokenSource();
-        var runner = new FakeGdalCommandRunner((tool, _, _) =>
+        var runner = NewFallbackCancelRunner("gdalmanage", jobCts);
+
+        var run = PrepareCoverageRun(runner, "honua-gdal-cancel-copy", jobCts.Token);
+        try
         {
-            if (tool == "gdalmdimtranslate")
-            {
-                return new GdalCommandResult { ExitCode = 1, StandardError = "convert failed" };
-            }
+            await run.Act.Should().ThrowAsync<OperationCanceledException>();
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(run.Scratch);
+        }
+    }
 
-            if (tool == "python3")
-            {
-                return new GdalCommandResult { ExitCode = 0, StandardOutput = "1024\n" };
-            }
-
-            if (tool == "gdalmanage")
+    private static FakeGdalCommandRunner NewFallbackCancelRunner(string cancelOnTool, CancellationTokenSource jobCts)
+        => new((tool, _, _) =>
+        {
+            if (tool == cancelOnTool)
             {
                 jobCts.Cancel();
                 throw new OperationCanceledException(jobCts.Token);
             }
 
-            return tool == "gdalinfo"
-                ? new GdalCommandResult { ExitCode = 1, StandardError = "no zarr" }
-                : new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson };
+            return tool switch
+            {
+                "gdalmdimtranslate" => new GdalCommandResult { ExitCode = 1, StandardError = "convert failed" },
+                "python3" => new GdalCommandResult { ExitCode = 0, StandardOutput = "1024\n" },
+                "gdalinfo" => new GdalCommandResult { ExitCode = 1, StandardError = "no zarr" },
+                _ => new GdalCommandResult { ExitCode = 0, StandardOutput = GdalMdimInfoJson },
+            };
         });
 
-        var scratch = GdalCli.NewScratch("honua-gdal-cancel-copy");
-        try
-        {
-            var executor = NewExecutor(runner, scratch);
-            var job = GdalJobFactory.Job(
-                GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
-                ("provider", "AwsS3"), ("bucket", "cubes"), ("objectKey", "sst.nc"));
-
-            var act = () => executor.ExecuteAsync(job, new RecordingJobExecutionContext(job.OperationId), jobCts.Token);
-
-            await act.Should().ThrowAsync<OperationCanceledException>();
-        }
-        finally
-        {
-            GdalCli.CleanupScratch(scratch);
-        }
+    private static (string Scratch, RecordingJobExecutionContext Context, Func<Task<Honua.Core.Features.ControlPlane.Abstractions.JobExecutionResult>> Act)
+        PrepareCoverageRun(IGdalCommandRunner runner, string scratchPrefix, CancellationToken token)
+    {
+        var scratch = GdalCli.NewScratch(scratchPrefix);
+        var executor = NewExecutor(runner, scratch);
+        var job = GdalJobFactory.Job(
+            GdalMultidimCoverageMetadataJobExecutor.HandledProcessId,
+            ("provider", "AwsS3"), ("bucket", "cubes"), ("objectKey", "sst.nc"));
+        var context = new RecordingJobExecutionContext(job.OperationId);
+        return (scratch, context, () => executor.ExecuteAsync(job, context, token));
     }
 
     [UnitTest]
@@ -328,37 +306,48 @@ public sealed class GdalCancellationAndSafetyTests
     }
 
     [UnitTest]
+    public async Task CopyIfWithinCapAsync_PreCancelledToolToken_ReturnsTimeoutFailure()
+    {
+        using var timeoutCts = new CancellationTokenSource();
+        timeoutCts.Cancel();
+        var runner = new FakeGdalCommandRunner((_, _, _) =>
+            throw new InvalidOperationException("No subprocess should run when tool timeout already expired."));
+
+        var scratch = GdalCli.NewScratch("honua-gdal-pretimeout-probe");
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            var request = new RemoteScratchCopyRequest
+            {
+                Runner = runner,
+                Context = new RecordingJobExecutionContext("op-pretimeout"),
+                SourcePath = "/vsis3/cubes/sst.nc",
+                Workspace = scratch,
+                MaxBytes = 4096,
+            };
+
+            var (path, result) = await GdalRemoteScratchCopy.CopyIfWithinCapAsync(request, timeoutCts.Token);
+
+            path.Should().BeNull();
+            result.Should().NotBeNull();
+            result!.StandardError.Should().Contain("timed out");
+            runner.Invocations.Should().BeEmpty();
+        }
+        finally
+        {
+            GdalCli.CleanupScratch(scratch);
+        }
+    }
+
+    [UnitTest]
     public async Task GdalVsiStatScript_DashPrefixedSourcePath_ExitsNonZeroWithoutCallingGeneralCmdLineProcessor()
     {
         var scratch = GdalCli.NewScratch("honua-gdal-stat-script");
         Directory.CreateDirectory(scratch);
         try
         {
-            var stubDir = Path.Join(scratch, "osgeo");
-            Directory.CreateDirectory(stubDir);
-            await File.WriteAllTextAsync(
-                Path.Join(stubDir, "__init__.py"),
-                string.Empty);
-            await File.WriteAllTextAsync(
-                Path.Join(stubDir, "gdal.py"),
-                "import sys\n"
-                + "VSI_STAT_EXISTS_FLAG = 1\n"
-                + "VSI_STAT_SIZE_FLAG = 2\n"
-                + "def UseExceptions(): pass\n"
-                + "def GeneralCmdLineProcessor(argv): raise AssertionError('GeneralCmdLineProcessor must not be called')\n"
-                + "def VSIStatL(path, flags): raise AssertionError('VSIStatL must not be called for option-like path')\n");
-
-            var scriptPath = Path.Join(AppContext.BaseDirectory, "Scripts", "gdal_vsi_stat.py");
-            var startInfo = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "python3",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            startInfo.ArgumentList.Add(scriptPath);
-            startInfo.ArgumentList.Add("--optfile");
-            startInfo.Environment["PYTHONPATH"] = scratch;
+            await WriteGdalStubPackageAsync(scratch);
+            var startInfo = CreateVsiStatProcessStartInfo(scratch, "--optfile");
 
             using var process = System.Diagnostics.Process.Start(startInfo)!;
             var stderr = await process.StandardError.ReadToEndAsync();
@@ -371,5 +360,35 @@ public sealed class GdalCancellationAndSafetyTests
         {
             GdalCli.CleanupScratch(scratch);
         }
+    }
+
+    private static async Task WriteGdalStubPackageAsync(string scratch)
+    {
+        var stubDir = Path.Join(scratch, "osgeo");
+        Directory.CreateDirectory(stubDir);
+        await File.WriteAllTextAsync(Path.Join(stubDir, "__init__.py"), string.Empty);
+        await File.WriteAllTextAsync(
+            Path.Join(stubDir, "gdal.py"),
+            "import sys\n"
+            + "VSI_STAT_EXISTS_FLAG = 1\n"
+            + "VSI_STAT_SIZE_FLAG = 2\n"
+            + "def UseExceptions(): pass\n"
+            + "def GeneralCmdLineProcessor(argv): raise AssertionError('GeneralCmdLineProcessor must not be called')\n"
+            + "def VSIStatL(path, flags): raise AssertionError('VSIStatL must not be called for option-like path')\n");
+    }
+
+    private static System.Diagnostics.ProcessStartInfo CreateVsiStatProcessStartInfo(string pythonPath, string sourcePath)
+    {
+        var startInfo = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "python3",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add(Path.Join(AppContext.BaseDirectory, "Scripts", "gdal_vsi_stat.py"));
+        startInfo.ArgumentList.Add(sourcePath);
+        startInfo.Environment["PYTHONPATH"] = pythonPath;
+        return startInfo;
     }
 }

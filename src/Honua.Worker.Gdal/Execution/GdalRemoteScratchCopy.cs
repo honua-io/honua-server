@@ -54,12 +54,12 @@ internal static class GdalRemoteScratchCopy
         RemoteScratchCopyRequest request,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var scriptPath = Path.Join(request.Workspace, StatScript);
         File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", StatScript), scriptPath, overwrite: true);
         var args = new List<string> { scriptPath, request.SourcePath };
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             await GdalCommandLog.LogCommandAsync(request.Context, "python3", args, request.Workspace, cancellationToken).ConfigureAwait(false);
             var result = await request.Runner.RunAsync("python3", args, request.Workspace, cancellationToken).ConfigureAwait(false);
             if (!result.Succeeded)
