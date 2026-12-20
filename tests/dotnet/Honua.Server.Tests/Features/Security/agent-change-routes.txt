@@ -387,6 +387,7 @@ PUT /api/v{version:apiVersion}/admin/services/{serviceName}/layers/{serviceLayer
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/layers/{serviceLayerIndex:int}/protocols/
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/mapserver
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/protocols
+PUT /api/v{version:apiVersion}/admin/services/{serviceName}/settings-caps
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/timeinfo
 PUT /api/v{version:apiVersion}/admin/share/exports/{exportId}
 PUT /api/v{version:apiVersion}/admin/users/{id}/roles
