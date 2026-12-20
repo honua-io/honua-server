@@ -67,4 +67,60 @@ public sealed class GeodesicBufferAntimeridianTests
         GeodesicGeometryOperations.ComputeGeodesicAreaSquareMeters(buffered)
             .Should().BeApproximately(expectedArea, expectedArea * 0.03);
     }
+
+    [UnitTest]
+    public async Task SplitAtAntimeridian_HugeFiniteEnvelope_RejectsUnsupportedWrapRange()
+    {
+        var huge = Wgs84.ToGeometry(new Envelope(-1e12, 1e12, -10.0, 10.0));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        var act = async () => await Task.Run(() => GeodesicGeometryOperations.SplitAtAntimeridian(huge, cts.Token))
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    [UnitTest]
+    public async Task SplitAtAntimeridian_NonFiniteEnvelope_RejectsUnsupportedWrapRange()
+    {
+        var coords = new[]
+        {
+            new Coordinate(double.NegativeInfinity, 0.0),
+            new Coordinate(0.0, 10.0),
+            new Coordinate(double.PositiveInfinity, 0.0),
+            new Coordinate(double.NegativeInfinity, 0.0)
+        };
+        var nonFinite = Wgs84.CreatePolygon(coords);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        var act = async () => await Task.Run(() => GeodesicGeometryOperations.SplitAtAntimeridian(nonFinite, cts.Token))
+            .WaitAsync(TimeSpan.FromSeconds(2));
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    [UnitTest]
+    public void BufferGeodesic_PolarPointWithMaxDistance_RejectsOversizedWrapRange()
+    {
+        var polar = Wgs84.CreatePoint(new Coordinate(0.0, 89.9));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        var act = () => GeodesicGeometryOperations.BufferGeodesic(
+            polar, GeodesicGeometryOperations.MaxGeodesicBufferMeters, cts.Token);
+
+        act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [UnitTest]
+    public void BufferGeodesic_PolarPointWithSupportedDistance_ReturnsNormalizedLongitudeBounds()
+    {
+        var polar = Wgs84.CreatePoint(new Coordinate(179.5, 89.8));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+
+        var buffered = GeodesicGeometryOperations.BufferGeodesic(polar, 15_000.0, cts.Token);
+
+        buffered.IsEmpty.Should().BeFalse();
+        buffered.EnvelopeInternal.MinX.Should().BeGreaterThanOrEqualTo(-180.0);
+        buffered.EnvelopeInternal.MaxX.Should().BeLessThanOrEqualTo(180.0);
+    }
 }

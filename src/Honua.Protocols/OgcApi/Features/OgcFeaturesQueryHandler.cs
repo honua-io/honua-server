@@ -116,6 +116,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var parameters = new OgcFeaturesQueryParameters
             {
                 Request = request,
+                FieldAliases = publication.FieldAliases,
                 Filter = filter,
                 Limit = limit,
                 Offset = offset,
@@ -130,7 +131,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var input = registeredQuery is null
                 ? await OgcFeaturesQueryInput.ResolveAsync(parameters, resource, cancellationToken).ConfigureAwait(false)
                 : OgcFeaturesQueryInput.FromRegisteredQuery(parameters, registeredQuery);
-            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, input.CallerResource);
+            var callerResource = input.CallerResource;
+            var exposedFields = input.ExposedFields;
+            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, callerResource, exposedFields);
             if (validationError is not null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
@@ -178,18 +181,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var effectiveOffset = query.Offset ?? 0;
             SignalOffsetCap(context.Response, effectiveOffset, effectiveLimit);
             var projectedProperties = query.OutFields?.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
+            query = EnsureGmlOutFields(WidenOutFieldsForComputed(query, exposedFields), callerResource, outputFormat);
             var hiddenFields = GetHiddenFields(resource);
-            if (query.OutFields == null && string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
-            {
-                // Keep the request projection separate so default GML can still stream.
-                query = query with
-                {
-                    OutFields = resource.SchemaFields
-                        .Where(field => !field.Hidden && field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
-                        .Select(field => field.Name)
-                        .ToImmutableArray()
-                };
-            }
             if (!string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
                 query.OutFields is { } storageFields && resource.FindPrimaryIdField() is { } identifier &&
                 !storageFields.Contains(identifier.Name, StringComparer.OrdinalIgnoreCase))
@@ -204,6 +197,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var adHocSpatial = SharedCacheResponse.ExcludeIfAdHocSpatial(context, query, filter);
             var requiresCachedRepresentation = !adHocSpatial && ResponseCacheUtilities.ShouldCache(context, _cacheOptions);
             var allowStreaming = hasCompatibleStreamingStore &&
+                                 !exposedFields.HasAliasesOrComputed &&
                                  (string.Equals(outputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) ||
                                  (string.Equals(outputFormat, MediaTypes.Json, StringComparison.OrdinalIgnoreCase) && !requiresCachedRepresentation) ||
                                  (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
@@ -347,6 +341,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             GeoJsonFeatureBaseBuilder.PreparedSchema? featureSchema = null;
             var canUseRawGeoJsonFastPath = omitExactNumberMatched &&
                                            useNativeGeoJson &&
+                                           !exposedFields.HasAliasesOrComputed &&
                                            outputAxisOrder == AxisOrder.EastNorth &&
                                            projectedProperties == null &&
                                            !includeFeatureLinks &&
@@ -365,7 +360,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
             {
                 pagedRawResult = await rawGeoJsonFeatureStore.QueryGeoJsonRawPageAsync(layerId, query, cancellationToken);
             }
-            else if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
+            else if (!exposedFields.HasAliasesOrComputed &&
+                string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
                 featureReader is IGmlFeatureStore gmlFeatureStore)
             {
                 gmlResult = await gmlFeatureStore.QueryGmlAsync(layerId, query, cancellationToken);
@@ -378,14 +374,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     {
                         ImmutableArray<Link>? links = linkTemplate?.Build(
                             OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(
-                            feature,
-                            resource,
-                            outputAxisOrder,
-                            _geometryServices,
-                            projectedProperties,
-                            links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
+                        return ToOgcFeature(feature, new OgcFeatureProjection
+                        {
+                            Resource = resource,
+                            AxisOrder = outputAxisOrder,
+                            GeometryServices = _geometryServices,
+                            ProjectedProperties = projectedProperties,
+                            Links = links,
+                            Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
+                            ExposedFields = exposedFields
+                        });
                     })
                     .ToArray();
             }
@@ -401,14 +399,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     {
                         ImmutableArray<Link>? links = linkTemplate?.Build(
                             OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(
-                            feature,
-                            resource,
-                            outputAxisOrder,
-                            _geometryServices,
-                            projectedProperties,
-                            links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false));
+                        return ToOgcFeature(feature, new OgcFeatureProjection
+                        {
+                            Resource = resource,
+                            AxisOrder = outputAxisOrder,
+                            GeometryServices = _geometryServices,
+                            ProjectedProperties = projectedProperties,
+                            Links = links,
+                            Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
+                            ExposedFields = exposedFields
+                        });
                     })
                     .ToArray();
             }
@@ -419,6 +419,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
             var directFeatureWrite = featureItems.HasValue &&
+                !exposedFields.HasAliasesOrComputed &&
                 (featureResult.HasValue || resource.ReadGeometryType() == MetadataV2GeometryType.Point) &&
                 CanUseDirectFeatureWrite(outputFormat, linkTemplate);
             if (featureItems.HasValue && !directFeatureWrite)
@@ -430,7 +431,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     GeometryServices = _geometryServices,
                     ProjectedProperties = projectedProperties,
                     LinkTemplate = linkTemplate,
-                    Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
+                    Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
+                    ExposedFields = exposedFields
                 });
             }
             stopwatch.Stop();
@@ -529,8 +531,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             if (string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
-                var csvSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-                var fieldNames = ResolveCsvFieldNames(csvSchema, projectedProperties);
+                var fieldNames = ResolveExposedCsvFieldNames(callerResource, projectedProperties, exposedFields);
                 var csv = OgcResponseFormatter.BuildCsvResponse(features, fieldNames, resource.FindPrimaryIdField()?.Name);
                 return Results.Text(csv, MediaTypes.Csv);
             }
@@ -739,123 +740,102 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var hiddenIdAttribute = OgcFeaturesResponseHelpers.ResolveHiddenPrimaryIdAttributeName(resource);
             context.Response.Headers["Content-Crs"] = FormatContentCrs(crsDefinition.Uri);
 
-            if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) &&
-                featureReader is IGmlFeatureStore gmlFeatureStore)
+            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+                .ConfigureAwait(false);
+            var exposedFields = OgcExposedFieldMapping.For(callerResource, publication.FieldAliases);
+
+            var responseFeatureId = await QuerySingleItemGmlIfNativeAsync(new SingleItemGmlInput
             {
-                var query = new FeatureQuery
-                {
-                    ObjectIds = ImmutableArray.Create(objectId),
-                    OutFields = ResolveCsvFieldNames(resource, null).ToImmutableArray(),
-                    PublicIdAttributeName = hiddenIdAttribute,
-                    Limit = 1,
-                    SpatialReferenceSrid = resourceSrid,
-                    OutputSrid = crsDefinition.Srid,
-                    OutputAxisOrder = crsDefinition.AxisOrder
-                };
-                var gmlResult = await gmlFeatureStore.QueryGmlAsync(layerId, query, cancellationToken);
+                Store = !exposedFields.HasAliasesOrComputed &&
+                        string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase)
+                    ? featureReader as IGmlFeatureStore
+                    : null,
+                LayerId = layerId,
+                ObjectId = objectId,
+                Resource = resource,
+                HiddenIdAttribute = hiddenIdAttribute,
+                ResourceSrid = resourceSrid,
+                CrsDefinition = crsDefinition
+            }, cancellationToken).ConfigureAwait(false);
+            if (responseFeatureId is { Handled: true } gmlOutcome)
+            {
                 stopwatch.Stop();
                 OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
-                if (gmlResult.Items.IsDefaultOrEmpty)
+                if (gmlOutcome.Result is null)
                 {
                     return StandardErrorHelpers.CreateNotFound(context, $"Feature '{featureId}' not found.");
                 }
 
                 HonuaTelemetry.SetSuccess(featureActivity, 1);
-                var gml = OgcResponseFormatter.BuildGmlSingleFeature(gmlResult.Items[0], crsDefinition.Uri, crsDefinition.AxisOrder, GetHiddenFields(resource));
-                return Results.Text(gml, MediaTypes.Gml);
+                return gmlOutcome.Result;
             }
 
-            Feature responseFeature;
-            Feature entityFeature;
-            if (crsDefinition.Srid == resourceSrid)
+            var loadedFeatures = await LoadSingleItemFeaturesAsync(new SingleItemLoadInput
             {
-                var loaded = resolvedFeature.Value.IsStorageSnapshot && hiddenIdAttribute is null
-                    ? resolvedFeature.Value.Feature
-                    : await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                        featureReader, layerId, resource, objectId, crsDefinition, cancellationToken).ConfigureAwait(false);
-                if (!loaded.HasValue)
-                {
-                    stopwatch.Stop();
-                    return StandardErrorHelpers.CreateInternalServerError(context, "Feature response could not be projected.");
-                }
-
-                responseFeature = loaded.Value;
-                entityFeature = responseFeature;
-            }
-            else
+                ResolvedFeature = resolvedFeature.Value,
+                FeatureReader = featureReader,
+                LayerId = layerId,
+                Resource = resource,
+                ObjectId = objectId,
+                HiddenIdAttribute = hiddenIdAttribute,
+                ResourceSrid = resourceSrid,
+                CrsDefinition = crsDefinition
+            }, cancellationToken).ConfigureAwait(false);
+            if (loadedFeatures.ErrorKind != SingleItemLoadError.None)
             {
-                // Hash the storage row that this projection was read from. A later
-                // GetAsync can observe a newer write and would let If-Match accept a
-                // payload the client never saw.
-                var consistent = await OgcFeaturesResponseHelpers.LoadProjectedConsistentWithStorageAsync(
-                    new OgcFeatureReadTarget
-                    {
-                        FeatureReader = featureReader,
-                        LayerId = layerId,
-                        Resource = resource,
-                        ObjectId = objectId
-                    },
-                    crsDefinition,
-                    cancellationToken).ConfigureAwait(false);
-                if (consistent.Status == ConsistentFeatureReadStatus.NotFound || consistent.Response is null)
-                {
-                    stopwatch.Stop();
-                    return StandardErrorHelpers.CreateInternalServerError(context, "Feature response could not be projected.");
-                }
-
-                if (consistent.Status != ConsistentFeatureReadStatus.Found || consistent.Storage is null)
-                {
-                    stopwatch.Stop();
-                    return StandardErrorHelpers.CreateServiceUnavailable(
-                        context,
-                        "The feature changed while it was being read. Retry the request.",
-                        retryAfterSeconds: 1);
-                }
-
-                responseFeature = consistent.Response.Value;
-                entityFeature = consistent.Storage.Value;
+                stopwatch.Stop();
+                return loadedFeatures.ErrorKind == SingleItemLoadError.Retry
+                    ? StandardErrorHelpers.CreateServiceUnavailable(
+                        context, "The feature changed while it was being read. Retry the request.", retryAfterSeconds: 1)
+                    : StandardErrorHelpers.CreateInternalServerError(context, "Feature response could not be projected.");
             }
+
+            var responseFeature = loadedFeatures.Response;
+            var entityFeature = loadedFeatures.Entity;
 
             stopwatch.Stop();
             OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
             var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService, resource.HiddenSchemaFieldNames());
 
-            var responseFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(responseFeature, resource);
-            ImmutableArray<Link>? featureLinks = _ogcFeaturesOptions.IncludeFeatureLinks
-                ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl).Build(responseFeatureId)
-                : null;
-            var ogcFeature = ToOgcFeature(responseFeature, resource, crsDefinition.AxisOrder, _geometryServices, null, featureLinks);
-
-            if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
+            var ogcFeature = BuildSingleItemOgcFeature(new SingleItemOgcFeatureInput
             {
-                var gml = OgcResponseFormatter.BuildGmlSingleFeature(ogcFeature, crsDefinition.Uri, crsDefinition.AxisOrder);
-                return Results.Text(gml, MediaTypes.Gml);
-            }
+                ResponseFeature = responseFeature,
+                LinkTemplate = _ogcFeaturesOptions.IncludeFeatureLinks
+                    ? OgcFeatureLinkTemplate.Create(request, new(collectionId, outputFormat), cacheBaseUrl)
+                    : null,
+                Resource = resource,
+                AxisOrder = crsDefinition.AxisOrder,
+                ExposedFields = exposedFields
+            });
 
-            if (string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
-                var csvSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-                var fieldNames = ResolveCsvFieldNames(csvSchema, null);
-                var csv = OgcResponseFormatter.BuildCsvResponse([ogcFeature], fieldNames, resource.FindPrimaryIdField()?.Name);
-                return Results.Text(csv, MediaTypes.Csv);
+                return FormatSingleItemTextResult(new SingleItemTextFormat
+                {
+                    Feature = ogcFeature,
+                    OutputFormat = outputFormat,
+                    CrsDefinition = crsDefinition,
+                    CallerResource = callerResource,
+                    Resource = resource,
+                    ExposedFields = exposedFields
+                });
             }
 
             if (cacheableFormat)
             {
-                var contentType = string.Equals(outputFormat, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase)
-                    ? MediaTypes.GeoJson
-                    : MediaTypes.Json;
-                var payload = JsonSerializer.SerializeToUtf8Bytes(ogcFeature, OgcJsonContext.Default.GeoJsonFeature);
-                // Emit the canonical feature version token as the ETag across HTTP protocols;
-                // cached entries are already keyed separately per output format and CRS.
-                var cachedResponse = new CachedResponse(payload, contentType, entityETag);
-                if (canCache && cacheKey != null && ResponseCacheUtilities.ShouldCache(context, _cacheOptions))
+                var cachedResult = await CreateCachedSingleItemResultAsync(new SingleItemCacheInput
                 {
-                    await _responseCache.SetAsync(cacheKey, cachedResponse, cacheTtl, cancellationToken);
-                }
-
+                    Context = context,
+                    OgcFeature = ogcFeature,
+                    OutputFormat = outputFormat,
+                    EntityETag = entityETag,
+                    CanCache = canCache,
+                    CacheKey = cacheKey,
+                    CacheTtl = cacheTtl
+                }, cancellationToken).ConfigureAwait(false);
                 HonuaTelemetry.SetSuccess(featureActivity, 1);
-                return ResponseCacheUtilities.CreateResultFromCachedResponse(context, cachedResponse, _etagService);
+                return cachedResult;
             }
 
             HonuaTelemetry.SetSuccess(featureActivity, 1);
@@ -885,40 +865,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             ? _cacheOptions.GetQueryTtlWithJitter()
             : TimeSpan.Zero;
     }
-
-    private static GeoJsonFeature ToOgcFeature(
-        Feature feature,
-        MetadataV2Object resource,
-        AxisOrder axisOrder,
-        OgcFeaturesGeometryServices geometryServices,
-        ImmutableHashSet<string>? projectedProperties = null,
-        ImmutableArray<Link>? links = null,
-        GeoJsonFeatureBaseBuilder.PreparedSchema? schema = null)
-        => OmitHiddenIdentifierProperty(OgcGeoJsonFeatureBuilder.Create(
-            feature,
-            resource,
-            axisOrder,
-            geometryServices,
-            projectedProperties,
-            links: links,
-            schema: schema), resource, schema);
-
-    private static GeoJsonFeature ToOgcFeature(
-        EncodedGeoJsonFeature feature,
-        MetadataV2Object resource,
-        AxisOrder axisOrder,
-        OgcFeaturesGeometryServices geometryServices,
-        ImmutableHashSet<string>? projectedProperties = null,
-        ImmutableArray<Link>? links = null,
-        GeoJsonFeatureBaseBuilder.PreparedSchema? schema = null)
-        => OmitHiddenIdentifierProperty(OgcGeoJsonFeatureBuilder.Create(
-            feature,
-            resource,
-            axisOrder,
-            geometryServices,
-            projectedProperties,
-            links: links,
-            schema: schema), resource, schema);
 
     private static GeoJsonFeature OmitHiddenIdentifierProperty(
         GeoJsonFeature feature,

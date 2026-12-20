@@ -104,7 +104,7 @@ internal static partial class OgcClassicCqlFilter
             expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
                 parseResult.Expression,
                 publicResource,
-                propertyName => WfsPropertyNameResolver.Resolve(publicResource, propertyName, allowGeometryAlias: true));
+                propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(publicResource, propertyName) { AllowGeometryAlias = true }));
             expression = services.Service.Normalize(expression, publicResource);
         }
         catch (ArgumentException ex)

@@ -281,12 +281,15 @@ internal static class ImageServerCogStatistics
             var extent = metadata.Extent;
             return new PixelRange
             {
-                MinCol = Math.Clamp((int)Math.Ceiling(((extent.XMin - bounds.XMin) / spanX * metadata.TileWidth) - 0.5), 0, metadata.TileWidth),
-                MaxCol = Math.Clamp((int)Math.Ceiling(((extent.XMax - bounds.XMin) / spanX * metadata.TileWidth) - 0.5), 0, metadata.TileWidth),
-                MinRow = Math.Clamp((int)Math.Ceiling(((bounds.YMax - extent.YMax) / spanY * metadata.TileHeight) - 0.5), 0, metadata.TileHeight),
-                MaxRow = Math.Clamp((int)Math.Ceiling(((bounds.YMax - extent.YMin) / spanY * metadata.TileHeight) - 0.5), 0, metadata.TileHeight),
+                MinCol = ClampToPixelBound(Math.Ceiling(((extent.XMin - bounds.XMin) / spanX * metadata.TileWidth) - 0.5), metadata.TileWidth),
+                MaxCol = ClampToPixelBound(Math.Ceiling(((extent.XMax - bounds.XMin) / spanX * metadata.TileWidth) - 0.5), metadata.TileWidth),
+                MinRow = ClampToPixelBound(Math.Ceiling(((bounds.YMax - extent.YMax) / spanY * metadata.TileHeight) - 0.5), metadata.TileHeight),
+                MaxRow = ClampToPixelBound(Math.Ceiling(((bounds.YMax - extent.YMin) / spanY * metadata.TileHeight) - 0.5), metadata.TileHeight),
             };
         }
+
+        private static int ClampToPixelBound(double value, int upperBound)
+            => double.IsNaN(value) || value <= 0d ? 0 : value >= upperBound ? upperBound : (int)value;
 
         private static RasterExtent[] CollectOverlappingExtents(CogRegistration[] earlier, TileBounds bounds)
         {

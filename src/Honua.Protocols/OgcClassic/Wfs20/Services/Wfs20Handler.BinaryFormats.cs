@@ -16,6 +16,7 @@ internal sealed partial class Wfs20Handler
     {
         public required WfsFeatureTypeDescriptor Descriptor { get; init; }
         public required FeatureQuery Query { get; init; }
+        public ImmutableArray<string>? RequestedOutFields { get; init; }
         public required ImmutableArray<Feature> Rows { get; init; }
         public required FeatureBinaryExportFormat Format { get; init; }
         public required FeatureBinaryExportOrder Ordering { get; init; }
@@ -102,15 +103,16 @@ internal sealed partial class Wfs20Handler
 
         var exporter = ResolveBinaryExporter(options.Context, options.NormalizedFormat);
         var descriptor = options.SelectedTypes[0];
-        var rows = planSet.Plans.Length == 0
+        var plan = planSet.Plans.FirstOrDefault();
+        var rows = plan is null
             ? []
-            : await QuerySourceRowsAsync(planSet.Plans[0], planSet.Plans[0].Query, cancellationToken).ConfigureAwait(false);
-        var query = planSet.Plans.Length == 0 ? new FeatureQuery() : planSet.Plans[0].Query;
+            : await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
         var request = await BuildBinaryExportRequestAsync(
             new BinaryExportBuildInput
             {
                 Descriptor = descriptor,
-                Query = query,
+                Query = plan?.Query ?? new FeatureQuery(),
+                RequestedOutFields = plan?.RequestedOutFields,
                 Rows = rows,
                 Format = format,
                 Ordering = options.Ordering
@@ -133,7 +135,7 @@ internal sealed partial class Wfs20Handler
         BinaryExportBuildInput input,
         CancellationToken cancellationToken)
     {
-        var fields = GetProjectedAttributeFields(input.Descriptor.Resource, input.Query).ToArray();
+        var fields = GetProjectedAttributeFields(input.Descriptor.Resource, input.RequestedOutFields ?? input.Query.OutFields).ToArray();
         var srid = input.Query.OutputSrid ?? input.Descriptor.Resource.Spatial?.SpatialReference?.ResolveSrid() ?? 4326;
         var crs = await _crsRegistry.ResolveBySridAsync(srid, cancellationToken).ConfigureAwait(false);
 

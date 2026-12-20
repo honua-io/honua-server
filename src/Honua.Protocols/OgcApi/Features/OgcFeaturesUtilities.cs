@@ -218,24 +218,41 @@ internal static class OgcFeaturesUtilities
 
     public static BadRequest<string>? ValidateItemsQueryParameters(
         HttpRequest request,
-        MetadataV2Object resource)
-        => ValidateCollectionQueryParameters(request, resource, AllowedQueryParameters.Items);
+        MetadataV2Object resource,
+        OgcExposedFieldMapping exposedFields)
+        => ValidateCollectionQueryParameters(
+            request,
+            resource,
+            new CollectionQueryValidation(AllowedQueryParameters.Items, exposedFields));
 
     public static BadRequest<string>? ValidateAggregateQueryParameters(
         HttpRequest request,
         MetadataV2Object resource)
-        => ValidateCollectionQueryParameters(request, resource, AllowedQueryParameters.Aggregate);
+        => ValidateCollectionQueryParameters(
+            request,
+            resource,
+            new CollectionQueryValidation(AllowedQueryParameters.Aggregate, OgcExposedFieldMapping.For(resource)));
+
+    private readonly record struct CollectionQueryValidation(
+        FrozenSet<string> OperationParameters,
+        OgcExposedFieldMapping ExposedFields);
 
     private static BadRequest<string>? ValidateCollectionQueryParameters(
         HttpRequest request,
         MetadataV2Object resource,
-        FrozenSet<string> operationParameters)
+        CollectionQueryValidation validation)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(resource);
 
-        var allowed = new HashSet<string>(operationParameters, StringComparer.OrdinalIgnoreCase);
-        allowed.UnionWith(resource.SchemaFields.Where(IsSimpleQueryableField).Select(field => field.Name));
+        var allowed = new HashSet<string>(validation.OperationParameters, StringComparer.OrdinalIgnoreCase);
+        foreach (var field in resource.SchemaFields)
+        {
+            if (IsSimpleQueryableField(field) && !OgcExposedFieldMapping.IsComputed(field))
+            {
+                allowed.Add(validation.ExposedFields.ExposedNameOf(field));
+            }
+        }
 
         var validator = request.HttpContext.RequestServices.GetRequiredService<ICommonQueryValidator>();
         var error = QueryParameterValidationHelpers.GetValidationError(

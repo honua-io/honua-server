@@ -32,6 +32,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public FeatureIdFormat IdFormat { get; init; }
         public OgcFeatureLinkTemplate? LinkTemplate { get; init; }
         public GeoJsonFeatureBaseBuilder.PreparedSchema? Schema { get; init; }
+        internal OgcExposedFieldMapping? ExposedFields { get; init; }
     }
 
     private sealed class DirectFeatureWritePlan
@@ -66,14 +67,16 @@ internal sealed partial class OgcFeaturesQueryHandler
     {
         var featureLinks = context.LinkTemplate?.Build(
             OgcFeatureIdentifierResolver.FormatPublicId(feature, context.Resource));
-        return ToOgcFeature(
-            feature,
-            context.Resource,
-            context.AxisOrder,
-            context.GeometryServices,
-            context.ProjectedProperties,
-            featureLinks,
-            context.Schema);
+        return ToOgcFeature(feature, new OgcFeatureProjection
+        {
+            Resource = context.Resource,
+            AxisOrder = context.AxisOrder,
+            GeometryServices = context.GeometryServices,
+            ProjectedProperties = context.ProjectedProperties,
+            Links = featureLinks,
+            Schema = context.Schema,
+            ExposedFields = context.ExposedFields
+        });
     }
 
     internal static OgcCollectionPayload CreateDirectFeatureCollectionPayload(

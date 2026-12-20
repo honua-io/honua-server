@@ -106,6 +106,30 @@ public static class RasterWorkEstimators
         };
     }
 
+    public static RasterWorkEstimate ForWarpedCogTile(WarpedCogWorkInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input.Metadata);
+        var metadata = input.Metadata;
+        var bands = Math.Max(1, metadata.BandCount);
+        var bytesPerSample = Math.Max(1, metadata.BitsPerSample / 8);
+        var sourceCells = SaturatingMultiply(Math.Max(1, metadata.TileWidth), Math.Max(1, metadata.TileHeight));
+        var tileCount = Math.Max(1, input.TileCount);
+        var sourceDecodedBytes = SaturatingMultiply(SaturatingMultiply(sourceCells, tileCount), SaturatingMultiply(bands, bytesPerSample));
+        var outputCells = SaturatingMultiply(Math.Max(1, input.OutputWidth), Math.Max(1, input.OutputHeight));
+
+        return new RasterWorkEstimate
+        {
+            Surface = RasterSurface.Cog,
+            Operation = "tile",
+            OutputCells = outputCells,
+            Sources = 1,
+            Bands = bands,
+            DecodedBytes = SaturatingAdd(sourceDecodedBytes, SaturatingMultiply(outputCells, SaturatingMultiply(bands, DefaultRgbaBytesPerPixel))),
+            ObjectRangeBytes = Math.Max(0L, input.CompressedRangeBytes),
+            RangeCount = Math.Max(1, input.RangeCount)
+        };
+    }
+
     private static long ComputeSubsetCells(ZarrSubsetRequest request)
     {
         long cells = 1;
@@ -210,4 +234,19 @@ public readonly record struct GridRenderWorkInput
     public GridRenderWorkInput()
     {
     }
+}
+
+public readonly record struct WarpedCogWorkInput
+{
+    public required CogMetadata Metadata { get; init; }
+
+    public required long CompressedRangeBytes { get; init; }
+
+    public required int TileCount { get; init; }
+
+    public required int RangeCount { get; init; }
+
+    public required int OutputWidth { get; init; }
+
+    public required int OutputHeight { get; init; }
 }

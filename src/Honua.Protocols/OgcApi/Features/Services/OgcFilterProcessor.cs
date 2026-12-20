@@ -21,6 +21,17 @@ namespace Honua.Protocols.Ogc.Api.Features.Services;
 
 internal sealed record BoundingBox(double MinX, double MinY, double MaxX, double MaxY);
 
+internal sealed class OgcFilterRequest
+{
+    public required HttpRequest Request { get; init; }
+    public required MetadataV2Object Resource { get; init; }
+    public string? Filter { get; init; }
+    public string? Bbox { get; init; }
+    public string? Datetime { get; init; }
+    public string? Crs { get; init; }
+    public OgcExposedFieldMapping? ExposedFields { get; init; }
+}
+
 internal sealed partial class OgcFilterProcessor
 {
     private const string InvalidCqlFilterPrefix = "Invalid CQL filter";
@@ -80,15 +91,20 @@ internal sealed partial class OgcFilterProcessor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    private readonly record struct CqlFilterInput(
+        HttpRequest Request, OgcExposedFieldMapping ExposedFields, string? Filter);
+
     public async Task<FilterProcessingResult> ProcessFiltersAsync(
-        HttpRequest request,
-        MetadataV2Object resource,
-        string? filter,
-        string? bbox,
-        string? datetime,
-        string? crs,
+        OgcFilterRequest filterRequest,
         CancellationToken cancellationToken)
     {
+        var request = filterRequest.Request;
+        var resource = filterRequest.Resource;
+        var filter = filterRequest.Filter;
+        var bbox = filterRequest.Bbox;
+        var datetime = filterRequest.Datetime;
+        var crs = filterRequest.Crs;
+        var exposed = filterRequest.ExposedFields ?? OgcExposedFieldMapping.For(resource);
         try
         {
             var filterLang = OgcCommonUtilities.GetQueryValue(request, "filter-lang");
@@ -168,26 +184,16 @@ internal sealed partial class OgcFilterProcessor
             FilterExpression? filterExpression = null;
             string? combinedFilter = null;
 
-            if (string.Equals(filterLangResult.ResolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase))
+            var cqlResult = ParseAndRewriteCqlFilter(
+                new CqlFilterInput(request, exposed, filter),
+                filterLangResult.ResolvedLanguage);
+            if (!cqlResult.IsSuccess)
             {
-                var jsonResult = ProcessCql2JsonFilter(filter, request, resource);
-                if (!jsonResult.IsSuccess)
-                {
-                    return FilterProcessingResult.Failure(jsonResult.ErrorMessage!);
-                }
-                filterExpression = jsonResult.FilterExpression;
-                combinedFilter = jsonResult.CombinedFilter;
+                return FilterProcessingResult.Failure(cqlResult.ErrorMessage!);
             }
-            else
-            {
-                var textResult = ProcessCql2TextFilter(filter, request, resource);
-                if (!textResult.IsSuccess)
-                {
-                    return FilterProcessingResult.Failure(textResult.ErrorMessage!);
-                }
-                filterExpression = textResult.FilterExpression;
-                combinedFilter = textResult.CombinedFilter;
-            }
+
+            filterExpression = cqlResult.FilterExpression;
+            combinedFilter = cqlResult.CombinedFilter;
 
             if (filterExpression != null)
             {
@@ -265,11 +271,32 @@ internal sealed partial class OgcFilterProcessor
         }
     }
 
-    private CqlFilterResult ProcessCql2JsonFilter(
-        string? filter,
-        HttpRequest request,
-        MetadataV2Object resource)
+    private CqlFilterResult ParseAndRewriteCqlFilter(
+        CqlFilterInput cqlInput,
+        string resolvedLanguage)
     {
+        var parsed = string.Equals(resolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase)
+            ? ProcessCql2JsonFilter(cqlInput)
+            : ProcessCql2TextFilter(cqlInput);
+        if (!parsed.IsSuccess || parsed.FilterExpression is null)
+        {
+            return parsed;
+        }
+
+        var exposed = cqlInput.ExposedFields;
+        var computedFilterField = exposed.FindComputedFieldInFilter(parsed.FilterExpression);
+        if (computedFilterField is not null)
+        {
+            return CqlFilterResult.Failure(
+                $"{InvalidCqlFilterPrefix}: Computed field '{computedFilterField}' is not filterable.");
+        }
+
+        return CqlFilterResult.Success(exposed.RewriteFilter(parsed.FilterExpression), parsed.CombinedFilter);
+    }
+
+    private CqlFilterResult ProcessCql2JsonFilter(CqlFilterInput input)
+    {
+        var filter = input.Filter;
         FilterExpression? jsonFilterExpression = null;
         var jsonParseResult = _filterExpressionService.Parse(FilterLanguage.Cql2Json, filter);
         if (!jsonParseResult.IsSuccess)
@@ -279,7 +306,7 @@ internal sealed partial class OgcFilterProcessor
 
         jsonFilterExpression = jsonParseResult.Expression;
 
-        var queryableResult = TryBuildCombinedFilter(null, request, resource);
+        var queryableResult = TryBuildCombinedFilter(input with { Filter = null });
         if (!queryableResult.IsSuccess)
         {
             return CqlFilterResult.Failure(queryableResult.ErrorMessage!);
@@ -300,12 +327,9 @@ internal sealed partial class OgcFilterProcessor
         return CqlFilterResult.Success(finalExpression, combinedFilter);
     }
 
-    private CqlFilterResult ProcessCql2TextFilter(
-        string? filter,
-        HttpRequest request,
-        MetadataV2Object resource)
+    private CqlFilterResult ProcessCql2TextFilter(CqlFilterInput input)
     {
-        var combinedResult = TryBuildCombinedFilter(filter, request, resource);
+        var combinedResult = TryBuildCombinedFilter(input);
         if (!combinedResult.IsSuccess)
         {
             return CqlFilterResult.Failure(combinedResult.ErrorMessage!);
@@ -351,11 +375,10 @@ internal sealed partial class OgcFilterProcessor
         return FilterLanguageResult.Failure($"Unsupported filter language '{filterLang}'.");
     }
 
-    private static CombinedFilterResult TryBuildCombinedFilter(
-        string? filter,
-        HttpRequest request,
-        MetadataV2Object resource)
+    private static CombinedFilterResult TryBuildCombinedFilter(CqlFilterInput input)
     {
+        var filter = input.Filter;
+        var request = input.Request;
         var fragments = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(filter))
@@ -380,10 +403,15 @@ internal sealed partial class OgcFilterProcessor
                 continue;
             }
 
-            var field = resource.SchemaFields.FirstOrDefault(f => f.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
+            var field = input.ExposedFields.FindField(key);
             if (field == null)
             {
                 return CombinedFilterResult.Failure($"Unknown query parameter: {key}");
+            }
+
+            if (OgcExposedFieldMapping.IsComputed(field))
+            {
+                return CombinedFilterResult.Failure($"Computed field '{key}' is not filterable.");
             }
 
             if (!OgcFeaturesUtilities.IsSimpleQueryableField(field))
