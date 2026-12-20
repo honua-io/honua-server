@@ -262,7 +262,8 @@ public sealed class FeatureBinaryExporterTests
                 new Coordinate(-122.3, 37.9),
                 new Coordinate(-122.4, 37.9),
                 new Coordinate(-122.4, 37.8)
-            ])) { SRID = 4326 },
+            ]))
+            { SRID = 4326 },
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
         };
 
