@@ -27,7 +27,7 @@ internal sealed partial class McpAgentUsageTracker
 
     private static readonly Counter<long> UsageBytes = HonuaTelemetry.Meter.CreateCounter<long>(
         "honua.mcp.agent.usage.bytes",
-        unit: "By",
+        unit: "bytes",
         description: "Bytes returned by MCP agent tool invocations by tool and protocol family.");
 
     private readonly object _gate = new();
