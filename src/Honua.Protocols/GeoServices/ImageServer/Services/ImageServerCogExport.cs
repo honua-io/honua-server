@@ -398,12 +398,9 @@ internal static class ImageServerCogExport
         }
 
         private static int FirstTile(double position, int count)
-            => ClampToTileIndex(Math.Floor(position + EdgeTolerance), count);
+            => TileMath.ClampToTileIndex(Math.Floor(position + EdgeTolerance), count);
 
         private static int LastTile(double position, int count)
-            => ClampToTileIndex(Math.Ceiling(position - EdgeTolerance) - 1d, count);
-
-        private static int ClampToTileIndex(double value, int count)
-            => double.IsNaN(value) || value <= 0d ? 0 : value >= count - 1 ? count - 1 : (int)value;
+            => TileMath.ClampToTileIndex(Math.Ceiling(position - EdgeTolerance) - 1d, count);
     }
 }

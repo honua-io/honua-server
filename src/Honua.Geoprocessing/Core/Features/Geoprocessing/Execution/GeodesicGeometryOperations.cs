@@ -278,10 +278,19 @@ internal static class GeodesicGeometryOperations
 
     private static (int FirstWorld, int LastWorld)? ResolveWrapBandRange(Envelope envelope)
     {
-        if (envelope.IsNull
-            || !double.IsFinite(envelope.MinX)
-            || !double.IsFinite(envelope.MaxX)
-            || (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0))
+        if (envelope.IsNull)
+        {
+            return null;
+        }
+
+        if (!double.IsFinite(envelope.MinX) || !double.IsFinite(envelope.MaxX))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(envelope),
+                "Antimeridian wrap range requires finite longitude bounds.");
+        }
+
+        if (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0)
         {
             return null;
         }
@@ -295,7 +304,9 @@ internal static class GeodesicGeometryOperations
             || firstWorld > lastWorld
             || lastWorld - firstWorld > MaxWrapBands)
         {
-            return null;
+            throw new ArgumentOutOfRangeException(
+                nameof(envelope),
+                $"Antimeridian wrap range exceeds the maximum supported {MaxWrapBands} world bands.");
         }
 
         return ((int)firstWorld, (int)lastWorld);

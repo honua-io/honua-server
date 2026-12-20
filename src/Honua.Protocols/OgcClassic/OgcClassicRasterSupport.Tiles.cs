@@ -373,10 +373,10 @@ internal static partial class OgcClassicRasterSupport
         var count = 1 << zoom;
         var span = CogWorldSpan / count;
         var origin = CogWorldSpan / 2;
-        var minX = ClampToTileIndex(Math.Floor(((extent.XMin + origin) / span) + CogEdgeTolerance), count);
-        var maxX = ClampToTileIndex(Math.Ceiling(((extent.XMax + origin) / span) - CogEdgeTolerance) - 1d, count);
-        var minY = ClampToTileIndex(Math.Floor(((origin - extent.YMax) / span) + CogEdgeTolerance), count);
-        var maxY = ClampToTileIndex(Math.Ceiling(((origin - extent.YMin) / span) - CogEdgeTolerance) - 1d, count);
+        var minX = TileMath.ClampToTileIndex(Math.Floor(((extent.XMin + origin) / span) + CogEdgeTolerance), count);
+        var maxX = TileMath.ClampToTileIndex(Math.Ceiling(((extent.XMax + origin) / span) - CogEdgeTolerance) - 1d, count);
+        var minY = TileMath.ClampToTileIndex(Math.Floor(((origin - extent.YMax) / span) + CogEdgeTolerance), count);
+        var maxY = TileMath.ClampToTileIndex(Math.Ceiling(((origin - extent.YMin) / span) - CogEdgeTolerance) - 1d, count);
         var xCount = (long)maxX - minX + 1;
         var yCount = (long)maxY - minY + 1;
         if (xCount <= 0 || yCount <= 0)
@@ -398,7 +398,4 @@ internal static partial class OgcClassicRasterSupport
 
         return tiles;
     }
-
-    private static int ClampToTileIndex(double value, int count)
-        => double.IsNaN(value) || value <= 0d ? 0 : value >= count - 1 ? count - 1 : (int)value;
 }
