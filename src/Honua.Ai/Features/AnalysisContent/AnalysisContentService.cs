@@ -1289,21 +1289,32 @@ internal sealed partial class AnalysisContentService(
 
     private static bool ContainsUserInfoUrl(string value)
     {
-        var schemeEnd = value.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd < 0)
+        var searchStart = 0;
+        while (searchStart < value.Length)
         {
-            return false;
+            var schemeEnd = value.IndexOf("://", searchStart, StringComparison.Ordinal);
+            if (schemeEnd < 0)
+            {
+                return false;
+            }
+
+            var authority = value.AsSpan(schemeEnd + 3);
+            var pathStart = authority.IndexOfAny("/?# ");
+            if (pathStart >= 0)
+            {
+                authority = authority[..pathStart];
+            }
+
+            var at = authority.IndexOf('@');
+            if (at > 0 && authority[..at].Contains(':'))
+            {
+                return true;
+            }
+
+            searchStart = schemeEnd + 3;
         }
 
-        var authority = value.AsSpan(schemeEnd + 3);
-        var pathStart = authority.IndexOfAny("/?# ");
-        if (pathStart >= 0)
-        {
-            authority = authority[..pathStart];
-        }
-
-        var at = authority.IndexOf('@');
-        return at > 0 && authority[..at].Contains(':');
+        return false;
     }
 
     private static string? SanitizePhase(string? value)

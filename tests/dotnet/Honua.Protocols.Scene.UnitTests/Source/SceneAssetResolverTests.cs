@@ -176,6 +176,22 @@ public sealed class SceneAssetResolverTests : IDisposable
         error.Should().Be(SceneAssetResolutionError.NotFound);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(".honua-hydration")]
+    [InlineData(".honua-manifest")]
+    [InlineData(".HONUA-HYDRATION")]
+    [InlineData(".HONUA-MANIFEST")]
+    public void TryResolve_InternalHydrationControlFiles_RejectsAsInvalidPath(string controlFile)
+    {
+        File.WriteAllText(Path.Join(_root, controlFile), "secret-dataset-id|scenes/test/prefix");
+
+        var ok = SceneAssetResolver.TryResolve(Dataset(), controlFile, out _, out var error);
+
+        ok.Should().BeFalse();
+        error.Should().Be(SceneAssetResolutionError.InvalidPath);
+    }
+
     [UnitTest]
     public void TryResolve_AssetRootWithTrailingSeparator_ResolvesValidAsset()
     {

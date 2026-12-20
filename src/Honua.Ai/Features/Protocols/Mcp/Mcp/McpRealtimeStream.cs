@@ -175,7 +175,14 @@ internal sealed class RealtimeStreamSubscription : IAsyncDisposable
             var completed = writer.TryComplete(error);
             if (error is not null)
             {
-                closed.Cancel();
+                try
+                {
+                    closed.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Stream teardown already disposed the cancellation source.
+                }
             }
             return completed;
         }

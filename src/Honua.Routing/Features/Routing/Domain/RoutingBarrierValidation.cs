@@ -191,10 +191,6 @@ public static class RoutingBarrierValidation
             }
 
             ordinateCount++;
-            if (ordinateCount >= 2)
-            {
-                break;
-            }
         }
 
         if (ordinateCount < 2)

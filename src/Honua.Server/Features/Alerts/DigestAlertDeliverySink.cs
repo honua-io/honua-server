@@ -244,7 +244,10 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
         // crashing the background flush loop.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            await MarkBatchFailedAsync(batchItems, dispatchStore, now, retryable: true, ex.Message, cancellationToken).ConfigureAwait(false);
+            var error = ex is HttpRequestException
+                ? "Digest delivery failed."
+                : "Digest delivery could not be completed.";
+            await MarkBatchFailedAsync(batchItems, dispatchStore, now, retryable: true, error, cancellationToken).ConfigureAwait(false);
         }
     }
 

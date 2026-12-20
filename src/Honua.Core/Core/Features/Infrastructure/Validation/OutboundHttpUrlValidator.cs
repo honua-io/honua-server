@@ -245,8 +245,11 @@ public static class OutboundHttpUrlValidator
         => addresses.Length == 0 || addresses.Any(IsPrivateOrReservedAddress);
 
     public static bool IsLocalhostHostName(string host)
-        => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
-           || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+    {
+        var normalized = host.TrimEnd('.');
+        return string.Equals(normalized, "localhost", StringComparison.OrdinalIgnoreCase)
+               || normalized.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool IsPrivateOrReservedAddress(IPAddress address)
     {

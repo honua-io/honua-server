@@ -555,3 +555,5 @@ All certification results must follow the standardized evidence specification in
 | 1.5.1 | 2026-12-10 | Remove the planned desktop GSR client lane and its stub row; the matrix plans only the BI lanes (#10896) |
 
 The current REST stub lane is `geoservices-rest-stub`. Historical baseline envelopes retain their original lane identity; a successful run under the new identity has not yet been recorded.
+
+For the draft 2027.1 additive fixture expansion spec (separate from the frozen v1 contract), see [Client Certification Fixture Expansion v2](CLIENT_CERTIFICATION_FIXTURE_EXPANSION_V2.md).

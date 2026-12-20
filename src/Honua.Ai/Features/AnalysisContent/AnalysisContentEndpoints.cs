@@ -535,7 +535,7 @@ internal static partial class AnalysisContentEndpoints
             return true;
         }
 
-        if (Enum.TryParse(value, ignoreCase: true, out AnalysisContentKind parsed))
+        if (Enum.TryParse(value, ignoreCase: true, out AnalysisContentKind parsed) && Enum.IsDefined(parsed))
         {
             kind = parsed;
             return true;
@@ -552,7 +552,7 @@ internal static partial class AnalysisContentEndpoints
             return true;
         }
 
-        if (Enum.TryParse(value, ignoreCase: true, out AnalysisContentLifecycle parsed))
+        if (Enum.TryParse(value, ignoreCase: true, out AnalysisContentLifecycle parsed) && Enum.IsDefined(parsed))
         {
             lifecycle = parsed;
             return true;

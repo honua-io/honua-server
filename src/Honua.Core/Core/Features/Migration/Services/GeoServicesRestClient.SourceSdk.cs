@@ -5,6 +5,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Sdk.GeoServices.FeatureServer;
 using Honua.Sdk.GeoServices.FeatureServer.Exceptions;
@@ -203,8 +204,9 @@ internal sealed partial class GeoServicesRestClient
 
         var now = DateTimeOffset.UtcNow;
         var maxExpiry = now.AddMinutes(50);
-        var expiresAt = parsed.Expires is > 0
-            ? DateTimeOffset.FromUnixTimeMilliseconds(parsed.Expires.Value).AddMinutes(-2)
+        var expiresAt = parsed.Expires is { } expires
+            && expires is > 0 and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+            ? DateTimeOffset.FromUnixTimeMilliseconds(expires).AddMinutes(-2)
             : now.AddMinutes(45);
         return new CachedGeoServicesToken(parsed.Token.Trim(), expiresAt > maxExpiry ? maxExpiry : expiresAt);
     }

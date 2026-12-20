@@ -115,6 +115,24 @@ public sealed class SourceExecutorTests
         status.Should().Be(ExecutionJobStatus.Failed);
     }
 
+    [UnitTest]
+    public async Task CsvSource_NonFiniteLonLat_ProducesNullGeometryInsteadOfFailingSerialization()
+    {
+        var executor = new CsvSourceExecutor(Options());
+        const string inline = "name,lon,lat\nbad,NaN,20\ninf,Infinity,10\nhuge,1e400,5\nok,10,20\n";
+
+        var (status, uri) = await RunAsync(
+            executor, CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        features.Should().HaveCount(4);
+        features[0].Geometry.Should().BeNull();
+        features[1].Geometry.Should().BeNull();
+        features[2].Geometry.Should().BeNull();
+        features[3].Geometry.Should().BeOfType<Point>();
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

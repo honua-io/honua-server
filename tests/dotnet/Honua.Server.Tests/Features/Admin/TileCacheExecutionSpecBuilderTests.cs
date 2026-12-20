@@ -383,4 +383,24 @@ public sealed class TileCacheExecutionSpecBuilderTests
         TileCacheExecutionSpecBuilder.TryParse(parameters, out _, out _, out var error).Should().BeFalse();
         error.Should().Contain("compression");
     }
+
+    [UnitTheory]
+    [InlineData("NaN,0,1,1")]
+    [InlineData("0,NaN,1,1")]
+    [InlineData("0,0,Infinity,1")]
+    [InlineData("-Infinity,0,1,1")]
+    public void TryParse_NonFiniteBbox_Fails(string bbox)
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [TileCacheJobParameterKeys.Operation] = "seed",
+            [TileCacheJobParameterKeys.LayerId] = "3",
+            [TileCacheJobParameterKeys.Bbox] = bbox
+        };
+
+        var parsed = TileCacheExecutionSpecBuilder.TryParse(parameters, out _, out _, out var error);
+
+        parsed.Should().BeFalse();
+        error.Should().Contain("finite");
+    }
 }

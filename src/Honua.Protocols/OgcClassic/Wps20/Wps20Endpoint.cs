@@ -382,22 +382,22 @@ internal static partial class Wps20Endpoint
             return Exception("InvalidParameterValue", "The conformance echo requires exactly one input.", "input");
         }
         var input = request.Inputs.Values.Single();
-        if (input.Kind == EchoValueKind.Complex && input.Id == "boundingBoxInput")
+        if (input.Kind is EchoValueKind.Complex or EchoValueKind.ComplexText && input.Id == "boundingBoxInput")
         {
-            var box = ValidateEchoBoundingBox(XElement.Parse($"<data>{input.Value}</data>"));
+            var box = ValidateEchoBoundingBox(ParseEchoBoundingBoxElement(input));
             input = input with { Kind = EchoValueKind.BoundingBox, Value = box.ToString(SaveOptions.DisableFormatting) };
         }
         var output = request.Outputs.SingleOrDefault();
         var outputId = output?.Id ?? input.Kind switch
         {
-            EchoValueKind.Complex => "complexOutput",
+            EchoValueKind.Complex or EchoValueKind.ComplexText => "complexOutput",
             EchoValueKind.BoundingBox => "boundingBoxOutput",
             _ => "literalOutput"
         };
         var transmission = output?.Transmission ?? "value";
         var allowedOutputId = input.Kind switch
         {
-            EchoValueKind.Complex => "complexOutput",
+            EchoValueKind.Complex or EchoValueKind.ComplexText => "complexOutput",
             EchoValueKind.BoundingBox => "boundingBoxOutput",
             _ => "literalOutput"
         };
@@ -596,6 +596,10 @@ internal static partial class Wps20Endpoint
             var token = echo.Store(value, outputId, "value", "raw");
             var href = X(echo.BuildPublicUrl(context, $"/wps/conformance/results/{token}"));
             body = $"<wps:Reference xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimeType=\"{X(value.MimeType ?? "text/plain")}\" xlink:href=\"{href}\"/>";
+        }
+        else if (value.Kind == EchoValueKind.ComplexText)
+        {
+            body = $"<wps:Data mimeType=\"{X(value.MimeType ?? "text/xml")}\">{X(value.Value)}</wps:Data>";
         }
         else if (value.Kind is EchoValueKind.Complex or EchoValueKind.BoundingBox)
         {
@@ -865,9 +869,11 @@ internal static partial class Wps20Endpoint
             var value = data.HasElements
                 ? SerializeXmlDataValue(data)
                 : data.Value;
-            var kind = !data.HasElements && !string.Equals(name, "complexInput", StringComparison.OrdinalIgnoreCase) && !string.Equals(name, "boundingBoxInput", StringComparison.OrdinalIgnoreCase)
-                ? EchoValueKind.Literal
-                : EchoValueKind.Complex;
+            var isComplexInput = string.Equals(name, "complexInput", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "boundingBoxInput", StringComparison.OrdinalIgnoreCase);
+            var kind = data.HasElements
+                ? EchoValueKind.Complex
+                : isComplexInput ? EchoValueKind.ComplexText : EchoValueKind.Literal;
             var mimeType = data.Attribute("mimeType")?.Value ?? (kind == EchoValueKind.Literal ? "text/plain" : "text/xml");
             AddInput(inputs, name, new EchoInput(name ?? string.Empty, kind, value, mimeType));
             return;
@@ -884,6 +890,25 @@ internal static partial class Wps20Endpoint
         catch (InvalidOperationException)
         {
             throw new WpsRequestException("InvalidParameterValue", "Each input requires a bounded identifier and literal value.", "input");
+        }
+    }
+
+    private static XElement ParseEchoBoundingBoxElement(EchoInput input)
+    {
+        if (input.Kind != EchoValueKind.Complex)
+        {
+            throw new WpsRequestException("InvalidParameterValue", "The bounding box requires a two-dimensional OWS CRS84 value.", "boundingBoxInput");
+        }
+
+        try
+        {
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using var reader = XmlReader.Create(new StringReader($"<data>{input.Value}</data>"), settings);
+            return XElement.Load(reader, LoadOptions.None);
+        }
+        catch (XmlException)
+        {
+            throw new WpsRequestException("InvalidParameterValue", "The bounding box requires a two-dimensional OWS CRS84 value.", "boundingBoxInput");
         }
     }
 

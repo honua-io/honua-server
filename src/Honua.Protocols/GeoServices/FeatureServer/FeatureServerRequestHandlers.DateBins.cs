@@ -299,6 +299,12 @@ internal static partial class FeatureServerEndpoints
                     originElement.ValueKind == JsonValueKind.Number &&
                     originElement.TryGetInt64(out var originMs))
                 {
+                    if (originMs is < ExactAttributeValues.MinEpochMilliseconds or > ExactAttributeValues.MaxUtcEpochMilliseconds)
+                    {
+                        error = "fixedBin.origin is out of range.";
+                        return false;
+                    }
+
                     origin = DateTimeOffset.FromUnixTimeMilliseconds(originMs);
                 }
 

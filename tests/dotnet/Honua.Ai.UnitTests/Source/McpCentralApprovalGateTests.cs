@@ -39,6 +39,7 @@ public sealed class McpCentralApprovalGateTests
     public void EveryRegisteredTool_SideEffectClassMatchesReadOnlyAnnotation()
     {
         var tools = McpTaxonomyAlignmentTests.BuildAllRegisteredToolsForTest();
+        tools.Should().NotBeEmpty();
 
         foreach (var tool in tools)
         {

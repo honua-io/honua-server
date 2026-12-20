@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Middleware;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Server.Tests.Features.Protocols.GeoServices.NAServer;
@@ -277,7 +278,10 @@ public sealed class RoutingUtilityServiceTests : IClassFixture<NAServerEndpointT
                 }
             ]
         };
-        var provider = new TestMetadataV2GraphProvider(graph, "routing-collision");
+        var provider = new TestMetadataV2GraphProvider(
+            graph,
+            "routing-collision",
+            ambientSchemaAccessor: static () => SchemaContext.AmbientCurrentSchema);
         var fixture = new WebAppFixture().ConfigureServices(services =>
         {
             services.RemoveAll<IMetadataV2GraphProvider>();

@@ -34,8 +34,6 @@ public sealed class AdminPlatformScopeGuardTests
     [
         // Read-only /version and anonymous /capabilities build-metadata handshake.
         "src/Honua.Server/Features/Admin/AdminInfoEndpoints.cs",
-        // Stateless outbound URL discovery probe; accesses no host-global store.
-        "src/Honua.Server/Features/Admin/ExternalServiceDiscoveryEndpoints.cs",
         // Read-only edition feature and capability catalog overview.
         "src/Honua.Server/Features/Admin/FeatureOverviewEndpoints.cs",
         // Tenant-scoped layer publishing; uses ISecureConnectionRegistry only for read-only name-to-id resolution.

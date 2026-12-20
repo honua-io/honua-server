@@ -93,7 +93,8 @@ internal static class StacItemIdWhereBuilder
                 literal = bigInteger.ToString(CultureInfo.InvariantCulture);
                 return true;
             case MetadataV2FieldType.Double or MetadataV2FieldType.Float
-                when double.TryParse(itemId, NumberStyles.Float, CultureInfo.InvariantCulture, out var floatingPoint):
+                when double.TryParse(itemId, NumberStyles.Float, CultureInfo.InvariantCulture, out var floatingPoint)
+                     && double.IsFinite(floatingPoint):
                 literal = floatingPoint.ToString("R", CultureInfo.InvariantCulture);
                 return true;
             case MetadataV2FieldType.String or MetadataV2FieldType.Uuid or MetadataV2FieldType.Unknown:

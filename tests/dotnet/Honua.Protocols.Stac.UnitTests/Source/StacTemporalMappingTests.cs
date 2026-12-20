@@ -61,4 +61,22 @@ public sealed class StacTemporalMappingTests
         filter!.Value.PropertyName.Should().Be("TIMESTAMP");
         collection.Extent.Temporal.Interval.Single().Should().OnlyContain(value => value != null);
     }
+
+    [Fact]
+    public void OutOfRangeEpochTimestamp_IsIgnoredWithoutThrowing()
+    {
+        using var jsonDoc = System.Text.Json.JsonDocument.Parse("99999999999999999");
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "timestamp", Type = MetadataV2FieldType.DateTime }]
+        };
+        object[] badValues = [long.MaxValue, long.MinValue, 1e20, double.NaN, jsonDoc.RootElement.Clone()];
+
+        foreach (var bad in badValues)
+        {
+            var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("timestamp", bad));
+            var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), 0, "https://example.test");
+            item.Properties!["honua:datetime_source"].Should().Be("unknown");
+        }
+    }
 }

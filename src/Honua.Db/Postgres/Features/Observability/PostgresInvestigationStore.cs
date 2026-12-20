@@ -245,9 +245,9 @@ internal sealed class PostgresInvestigationStore : IInvestigationStore
             insert.Parameters.AddWithValue("investigation_id", NpgsqlDbType.Text, investigationId);
             insert.Parameters.AddWithValue("event_ref", NpgsqlDbType.Text, eventRef);
             insert.Parameters.AddWithValue("event_kind", NpgsqlDbType.Smallint, (short)eventKind);
-            insert.Parameters.AddWithValue("occurred_at", NpgsqlDbType.TimestampTz, occurredAt);
+            insert.Parameters.AddWithValue("occurred_at", NpgsqlDbType.TimestampTz, occurredAt.ToUniversalTime());
             insert.Parameters.AddWithValue("note", NpgsqlDbType.Text, (object?)note ?? DBNull.Value);
-            insert.Parameters.AddWithValue("created_at", NpgsqlDbType.TimestampTz, createdAt);
+            insert.Parameters.AddWithValue("created_at", NpgsqlDbType.TimestampTz, createdAt.ToUniversalTime());
             insert.Parameters.AddWithValue("created_by", NpgsqlDbType.Text, actor);
             _ = await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }

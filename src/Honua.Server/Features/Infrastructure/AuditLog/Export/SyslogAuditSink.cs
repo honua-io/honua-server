@@ -47,13 +47,13 @@ internal sealed class SyslogAuditSink : IAuditSink
             {
                 throw;
             }
-            catch (SocketException ex)
+            catch (SocketException)
             {
-                return AuditSinkResult.TransientFailure($"{SinkType} socket error: {ex.Message}");
+                return AuditSinkResult.TransientFailure($"{SinkType} socket error.");
             }
-            catch (IOException ex)
+            catch (IOException)
             {
-                return AuditSinkResult.TransientFailure($"{SinkType} I/O error: {ex.Message}");
+                return AuditSinkResult.TransientFailure($"{SinkType} I/O error.");
             }
         }
 
