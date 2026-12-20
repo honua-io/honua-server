@@ -33,4 +33,6 @@ public sealed record TileMatrixSetEntry
     public required bool IsGeographic { get; init; }
 
     public required bool IsBuiltIn { get; init; }
+
+    public string[]? OrderedAxes { get; init; }
 }

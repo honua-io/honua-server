@@ -54,6 +54,10 @@ internal sealed class EventHubPublisher : IEventHubPublisher
         {
             return new EventHubPublishResult(false, true, "Event Hub transient error.");
         }
+        catch (EventHubsException)
+        {
+            return new EventHubPublishResult(false, false, "Event Hub delivery rejected.");
+        }
         catch (UnauthorizedAccessException)
         {
             return new EventHubPublishResult(false, false, "Event Hub authorization failed.");

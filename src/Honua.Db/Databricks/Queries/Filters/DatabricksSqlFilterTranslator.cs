@@ -4,15 +4,23 @@
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 
 namespace Honua.Db.Databricks.Queries.Filters;
 
-internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitorBase
+internal sealed class DatabricksSqlFilterTranslator : SqlFilterExpressionVisitorBase, ISqlFilterTranslator
 {
     public DatabricksSqlFilterTranslator()
         : base(DatabricksSqlDialect.Instance)
     {
+    }
+
+    public SqlFragment Translate(FilterExpression filter, MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(resource);
+        return Translate(filter, FilterTranslationContext.FromResource(resource));
     }
 
     protected override string TranslateBinary(BinaryExpression binary, FilterTranslationContext context)

@@ -42,6 +42,14 @@ public sealed partial class LayerPublishingIntegrationTests
             var layer = await PublishLayerAsync(SourceRelationRequest(relation, namedKey));
             TrackPublishedLayer(layer);
 
+            if (relationKind is "VIEW" or "MATERIALIZED VIEW")
+            {
+                var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+                snapshot.Graph.StorageBindings
+                    .Single(binding => binding.StorageLayerId == layer.LayerId)
+                    .StorageType.Should().Be(Honua.Core.Features.Metadata.Domain.V2.MetadataV2StorageType.SqlView);
+            }
+
             using var items = JsonDocument.Parse(await ReadOgcItemsAsync("limit=10"));
             items.RootElement.GetProperty("features").EnumerateArray()
                 .Select(feature => feature.GetProperty("properties").GetProperty("name").GetString())
@@ -50,6 +58,32 @@ public sealed partial class LayerPublishingIntegrationTests
         finally
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync(DropSourceRelationDdl(relationKind, relation));
+        }
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishView_WithoutIntegerKey_IsRejectedWithValidationError()
+    {
+        var relation = $"relation_{Guid.NewGuid():N}";
+        try
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
+                CREATE TABLE public.{relation}_base (code text PRIMARY KEY, name text, geom geometry(Point, 4326));
+                INSERT INTO public.{relation}_base VALUES ('a', 'first', ST_SetSRID(ST_Point(1, 1), 4326));
+                CREATE VIEW public.{relation} AS SELECT code, name, geom FROM public.{relation}_base;
+                """);
+
+            var (status, payload) = await PostPublishLayerAsync(SourceRelationRequest(relation, "code"));
+
+            status.Should().Be(HttpStatusCode.BadRequest, payload);
+            payload.Should().Contain("integer");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(DropSourceRelationDdl("VIEW", relation));
         }
     }
 

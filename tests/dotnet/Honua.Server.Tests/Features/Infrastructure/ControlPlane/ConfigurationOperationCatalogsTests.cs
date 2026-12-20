@@ -214,6 +214,12 @@ public sealed class ConfigurationOperationCatalogsTests
         var workload = await registry.GetAsync("geoprocessing-aws-batch");
 
         workload.Should().NotBeNull();
+        workload!.WorkloadId.Should().Be("geoprocessing-aws-batch");
+        workload.TargetKind.Should().Be(global::Honua.Core.Features.ControlPlane.Domain.BatchComputeTargetKind.AwsBatch);
+        workload.Backend.Should().Be("honua-aws-batch");
+        workload.WorkloadName.Should().Be("Geoprocessing (AWS Batch)");
+        workload.Parameters["batch.job_queue_arn"].Should().Be("arn:aws:batch:us-east-1:123:job-queue/honua-gp");
+        workload.Parameters["batch.job_definition_arn"].Should().Be("arn:aws:batch:us-east-1:123:job-definition/honua-gp:1");
     }
 
     [Fact]

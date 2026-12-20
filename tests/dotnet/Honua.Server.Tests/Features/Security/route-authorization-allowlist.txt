@@ -411,9 +411,12 @@ anonymous POST /rest/services/{serviceId}/VersionManagementServer/versionInfos
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/alter
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/delete
+anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/differences
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/post
+anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/purgeLock
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts
+anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/restoreRows
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/startEditing
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/startReading
 anonymous POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/stopEditing

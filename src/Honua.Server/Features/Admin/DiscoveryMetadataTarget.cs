@@ -92,6 +92,7 @@ internal sealed record DiscoveryMetadataTarget(
         Fees = request.Fees is null ? null : NormalizeText(request.Fees),
         AccessConstraints = request.AccessConstraints is null ? null : NormalizeText(request.AccessConstraints),
         ContactPoint = request.ContactPoint is null ? null : ApplyContactPoint(null, request.ContactPoint),
+        Links = request.Links ?? [],
     };
 
     public static DiscoveryContactPoint? ToContactPointResponse(MetadataV2ContactPoint? contactPoint)
@@ -113,16 +114,21 @@ internal sealed record DiscoveryMetadataTarget(
             Title = request.TitleSpecified ? request.Title : metadata.Title,
             Description = request.DescriptionSpecified ? request.Description : metadata.Description,
             Keywords = request.KeywordsSpecified ? request.Keywords ?? [] : metadata.Keywords,
-            License = request.License is null ? metadata.License : NormalizeLicense(request.License),
-            Attribution = request.Attribution is null ? metadata.Attribution : NormalizeText(request.Attribution),
-            Publisher = request.Publisher is null ? metadata.Publisher : NormalizeText(request.Publisher),
-            Fees = request.Fees is null ? metadata.Fees : NormalizeText(request.Fees),
-            AccessConstraints = request.AccessConstraints is null
-                ? metadata.AccessConstraints
-                : NormalizeText(request.AccessConstraints),
-            ContactPoint = request.ContactPoint is null
-                ? metadata.ContactPoint
-                : ApplyContactPoint(metadata.ContactPoint, request.ContactPoint),
+            Themes = request.HasThemes ? request.Themes! : metadata.Themes,
+            Language = request.HasLanguage ? NormalizeText(request.Language) : metadata.Language,
+            License = request.HasLicense
+                ? (request.License is null ? null : NormalizeLicense(request.License))
+                : metadata.License,
+            Attribution = request.HasAttribution ? NormalizeText(request.Attribution) : metadata.Attribution,
+            Publisher = request.HasPublisher ? NormalizeText(request.Publisher) : metadata.Publisher,
+            Fees = request.HasFees ? NormalizeText(request.Fees) : metadata.Fees,
+            AccessConstraints = request.HasAccessConstraints
+                ? NormalizeText(request.AccessConstraints)
+                : metadata.AccessConstraints,
+            ContactPoint = request.HasContactPoint
+                ? ApplyContactPoint(metadata.ContactPoint, request.ContactPoint)
+                : metadata.ContactPoint,
+            Links = request.HasLinks ? request.Links! : metadata.Links,
             CustomFields = request.CustomFields is null
                 ? metadata.CustomFields
                 : CloneCustomFields(request.CustomFields),
@@ -145,12 +151,12 @@ internal sealed record DiscoveryMetadataTarget(
 
     private static MetadataV2ContactPoint? ApplyContactPoint(
         MetadataV2ContactPoint? current,
-        DiscoveryContactPoint requested)
+        DiscoveryContactPoint? requested)
     {
-        var name = NormalizeText(requested.Name);
-        var email = NormalizeText(requested.Email);
-        var url = NormalizeText(requested.Url);
-        var phone = NormalizeText(requested.Phone);
+        var name = NormalizeText(requested?.Name);
+        var email = NormalizeText(requested?.Email);
+        var url = NormalizeText(requested?.Url);
+        var phone = NormalizeText(requested?.Phone);
         if (name is null && email is null && url is null && phone is null)
         {
             return current?.AdditionalProperties is { Count: > 0 }

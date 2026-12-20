@@ -83,6 +83,50 @@ public sealed class McpPaginationTests
     }
 
     [UnitTest]
+    public void Page_WithMaxPageSizeAndPositiveOffset_DoesNotOverflowOrAllocateHugeList()
+    {
+        var items = Enumerable.Range(0, 3).ToList();
+        var cursor = Convert.ToBase64String(Encoding.UTF8.GetBytes("l1:1")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        var page = McpPagination.Page(items, cursor, int.MaxValue, out var nextCursor);
+
+        page.Should().Equal(1, 2);
+        nextCursor.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ToolsList_DefaultWorkflowViewWithValidOffsetCursor_DoesNotOverflow()
+    {
+        var surface = new McpDataAccessSurface(
+            tools: [new StubTool("honua_list_layers"), new StubTool("honua_describe_layer"), new StubTool("honua_query_features")],
+            resources: [],
+            logger: NullLogger<McpDataAccessSurface>.Instance);
+        var cursor = Convert.ToBase64String(Encoding.UTF8.GetBytes("l1:1")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+        var response = await DispatchAsync(
+            surface,
+            "{\"jsonrpc\":\"2.0\",\"id\":\"t1\",\"method\":\"tools/list\",\"params\":{\"cursor\":\"" + cursor + "\"}}",
+            McpTestFactory.AuthenticatedHttpContext());
+
+        response.Should().NotBeNull();
+        response!.Error.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void WorkflowViewAndRequestKey_WithLoneSurrogateString_FailCleanly()
+    {
+        using var doc = JsonDocument.Parse("{\"view\":\"\\uD800\"}");
+        Honua.Ai.Protocols.Mcp.Views.McpWorkflowViewNegotiation
+            .TryReadRequestedView(doc.RootElement, out var view, out var error)
+            .Should().BeFalse();
+        view.Should().BeNull();
+        error.Should().NotBeNullOrWhiteSpace();
+
+        McpSessionManager.TryRequestKey(doc.RootElement.GetProperty("view"), out var key).Should().BeFalse();
+        key.Should().BeEmpty();
+    }
+
+    [UnitTest]
     public void Chunk_BinaryContentIsAtomicAndBounded()
     {
         IReadOnlyList<McpResourceContent> contents =

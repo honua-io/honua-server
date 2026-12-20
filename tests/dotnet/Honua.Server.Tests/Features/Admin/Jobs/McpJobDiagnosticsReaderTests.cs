@@ -287,6 +287,12 @@ public sealed class McpJobDiagnosticsReaderTests
         public Task<ConsoleJobDiagnostics?> GetDiagnosticsAsync(HttpContext context, string jobId, int? eventLimit, string? eventCursor, CancellationToken cancellationToken)
             => GetDiagnosticsAsync(context.User, string.Empty, jobId, eventLimit, eventCursor, cancellationToken);
 
+        public Task<ConsoleJobDiagnosticBundleExportResult?> ExportDiagnosticBundleAsync(
+            HttpContext context,
+            ConsoleJobDiagnosticBundleExportParams export,
+            CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
         public Task<ConsoleJobListResponse> ListAsync(HttpContext context, ConsoleJobQueryRequest request, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 

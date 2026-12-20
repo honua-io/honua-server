@@ -4,6 +4,7 @@
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.TestKit.Attributes;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 
@@ -205,5 +206,15 @@ public sealed class GeoServicesJsonFormatReaderTests
 
         await act.Should().ThrowAsync<InvalidDataException>()
             .WithMessage("*vertex count*");
+    }
+
+    [UnitTheory]
+    [InlineData("""{"geometryType":"esriGeometryPolygon","features":[{"geometry":{"rings":[123]}}]}""")]
+    [InlineData("""{"geometryType":"esriGeometryPolyline","features":[{"geometry":{"paths":["bad"]}}]}""")]
+    public async Task ReadStreamingAsync_NonArrayRingOrPathElement_ThrowsInvalidDataException(string json)
+    {
+        var act = async () => await ReadAsync(json);
+
+        await act.Should().ThrowAsync<InvalidDataException>();
     }
 }

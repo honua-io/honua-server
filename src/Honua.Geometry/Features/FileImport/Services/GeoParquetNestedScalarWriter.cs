@@ -20,6 +20,8 @@ internal sealed class GeoParquetNestedScalarWriter
     private const long NanosecondsPerSecond = 1_000_000_000;
     private const long NanosecondsPerTick = 100;
     private const long SecondsPerDay = 86_400;
+    private const long MinUnixSeconds = -62_135_596_800L;
+    private const long MaxUnixSeconds = 253_402_300_799L;
     private const int MaxDecimalPrecision = 1000;
 
     private readonly (int Precision, int Scale)? _decimal;
@@ -190,6 +192,10 @@ internal sealed class GeoParquetNestedScalarWriter
         {
             seconds--;
             fraction += unitsPerSecond;
+        }
+        if (seconds is < MinUnixSeconds or > MaxUnixSeconds)
+        {
+            throw new InvalidDataException("GeoParquet timestamp value is out of range.");
         }
         var prefix = DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
         var nanoseconds = fraction * (NanosecondsPerSecond / unitsPerSecond);

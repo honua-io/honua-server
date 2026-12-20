@@ -498,6 +498,15 @@ internal sealed partial class FeatureServerEditsHandler(
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateFromException(httpContext, ex);
         }
+        catch (VersionLockedException ex)
+        {
+            FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
+            scope.RecordException(ex);
+            return StandardErrorHelpers.CreateConflict(
+                httpContext,
+                ex.Message,
+                ["Another editor holds an active edit session on this branch version."]);
+        }
         // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
         // 500 rather than letting an unmapped provider/store exception crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -1160,15 +1169,19 @@ internal sealed partial class FeatureServerEditsHandler(
 
         editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions);
 
+        var httpContext = _httpContextAccessor.HttpContext
+            ?? throw new InvalidOperationException("HttpContext is required for FeatureServer edit dispatch.");
+
         // Thread the resolved branch version onto the canonical edit batch. A null/DEFAULT context
         // leaves the byte-identical non-versioned write path unchanged (ADR-0051).
         if (versionContext is { IsDefault: false })
         {
-            editBatch = editBatch with { VersionContext = versionContext };
+            editBatch = editBatch with
+            {
+                VersionContext = versionContext,
+                CallerOwner = VersionSessionOwner.TryResolve(httpContext).Owner,
+            };
         }
-
-        var httpContext = _httpContextAccessor.HttpContext
-            ?? throw new InvalidOperationException("HttpContext is required for FeatureServer edit dispatch.");
         // Per-row geometry-change semantics: read the request-intent flags captured by
         // ProcessAdd/UpdateOperationsAsync BEFORE BuildFeatureFromGeoServicesAsync merged
         // the request with the existing row. Deriving from editBatch.Updates[i].Geometry
@@ -1225,6 +1238,11 @@ internal sealed partial class FeatureServerEditsHandler(
             // This exception is safe to classify only at the provider dispatch boundary. Catching
             // it at the outer request boundary would also match a post-commit invalidator or plugin
             // hook and could release a reservation after rows were already committed.
+            writeOutcome.MayHaveCommitted = false;
+            throw;
+        }
+        catch (VersionLockedException)
+        {
             writeOutcome.MayHaveCommitted = false;
             throw;
         }

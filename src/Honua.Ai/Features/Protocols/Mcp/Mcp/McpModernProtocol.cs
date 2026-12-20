@@ -154,8 +154,17 @@ internal static class McpModernProtocol
     internal static string? ReadString(JsonElement element, string name)
     {
         if (element.ValueKind != JsonValueKind.Object
-            || !element.TryGetProperty(name, out var value)
-            || value.ValueKind != JsonValueKind.String)
+            || !element.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return TryGetString(value);
+    }
+
+    internal static string? TryGetString(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String)
         {
             return null;
         }

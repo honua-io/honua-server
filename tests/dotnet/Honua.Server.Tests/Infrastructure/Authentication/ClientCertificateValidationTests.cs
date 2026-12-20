@@ -476,9 +476,7 @@ public sealed class ClientCertificateValidationTests
 
         var result = await act.Should().NotThrowAsync();
         result.Subject.Succeeded.Should().BeFalse();
-        result.Subject.ErrorCode.Should().BeOneOf(
-            ClientCertificateValidationErrorCode.MissingIdentity,
-            ClientCertificateValidationErrorCode.UnmappedIdentity);
+        result.Subject.ErrorCode.Should().Be(ClientCertificateValidationErrorCode.MissingIdentity);
     }
 
     [Fact]
