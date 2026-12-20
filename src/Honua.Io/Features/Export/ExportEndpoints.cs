@@ -777,7 +777,7 @@ internal static partial class ExportEndpoints
         _ => ExportGeometryType.None
     };
 
-    private static ExportFieldType MapFieldType(MetadataV2FieldType fieldType) => fieldType switch
+    internal static ExportFieldType MapFieldType(MetadataV2FieldType fieldType) => fieldType switch
     {
         MetadataV2FieldType.String => ExportFieldType.String,
         MetadataV2FieldType.Integer => ExportFieldType.Integer,
