@@ -17,9 +17,9 @@ internal static class AdminLayerTableTargetResolver
     public static Resolution ResolvePostgresTable(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, int storageLayerId)
     {
         var binding = FindStorageBinding(snapshot, resource, storageLayerId);
-        if (binding is null || binding.StorageType != MetadataV2StorageType.RelationalTable)
+        if (binding is null || binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
         {
-            return new(null, $"Layer {storageLayerId} is not stored in a relational table.");
+            return new(null, $"Layer {storageLayerId} is not stored in a relational table or SQL view.");
         }
 
         var connection = FindConnection(snapshot, binding);

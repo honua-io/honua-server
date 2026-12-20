@@ -285,6 +285,11 @@ internal static partial class SnowflakeFeatureQueryBuilder
         {
             sb.Append(" LIMIT ").Append(Math.Max(0, query.Limit.Value).ToString(CultureInfo.InvariantCulture));
         }
+        else if (offset > 0)
+        {
+            // Snowflake SQL requires a LIMIT clause before OFFSET; LIMIT NULL means unbounded.
+            sb.Append(" LIMIT NULL");
+        }
 
         if (offset > 0)
         {

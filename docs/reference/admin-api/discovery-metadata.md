@@ -19,20 +19,22 @@ All routes require admin authentication. See [Authentication](../../guides/secur
 | GET | `/api/v1/admin/metadata/layers/{storageLayerId}/discovery` | Read a layer's discovery metadata |
 | PUT | `/api/v1/admin/metadata/layers/{storageLayerId}/discovery` | Replace a layer's title, description, keywords and custom fields |
 
-A read returns `etag`, `entityId`, `title`, `description`, `keywords`, `license`, `attribution`, `publisher`, `contactPoint` (`name`, `email`, `url`, `phone`), `fees`, `accessConstraints`, `customFields`, the `customFieldSchemas` that apply to the item, `affectedPublications` (every publication whose catalog entries change when you save), and the ten most recent `recentHistory` entries.
+A read returns `etag`, `entityId`, `title`, `description`, `keywords`, `themes`, `language`, `license`, `attribution`, `publisher`, `contactPoint` (`name`, `email`, `url`, `phone`), `fees`, `accessConstraints`, `links` (`href`, `rel`, `type`, `title`, `hreflang`, `managedBy`), `customFields`, the `customFieldSchemas` that apply to the item, `affectedPublications` (every publication whose catalog entries change when you save), and the ten most recent `recentHistory` entries.
 
 A write must send the `etag` from the read. If anything in the metadata changed since that read, the write returns `409` with "Metadata changed. Reload before saving."; read again and reapply your edit. Other limits, each answered with `400`:
 
 - `etag` is required.
 - `title` is at most 512 characters and `description` at most 16,384. Neither may contain control characters other than tab, carriage return and line feed.
-- `keywords` holds at most 100 nonempty keywords of at most 256 characters each.
+- `keywords` and `themes` each hold at most 100 nonempty entries of at most 256 characters each.
+- `language` is at most 64 characters and cannot contain control characters other than tab, carriage return and line feed.
 - `license` must be a canonical SPDX expression or `proprietary` (at most 256 characters).
 - `attribution` (at most 512 characters) and `publisher` (at most 256 characters) cannot contain control characters.
 - `fees` and `accessConstraints` are at most 4,096 characters each and cannot contain control characters other than tab, carriage return and line feed.
 - `contactPoint.name` is at most 256 characters; `contactPoint.email` must have non-empty local and domain parts; `contactPoint.url` must be an absolute HTTP(S) URL without credentials (at most 2,048 characters); `contactPoint.phone` must be a dialable telephone number (at most 64 characters).
+- `links` holds at most 100 non-null link objects, each with required `href` and `rel`; links whose relation is `license` or `describedby` must use absolute HTTP(S) URLs without credentials (at most 2,048 characters).
 - Every key in `customFields` must be declared by a custom field schema that applies to the item, and its value must match that schema.
 
-A write replaces the item's `title`, `description` and `keywords`: a field you leave out is cleared, so send back every value from the read that you want to keep. `license`, `attribution`, `publisher`, `fees`, `accessConstraints`, `contactPoint`, and `customFields` preserve stored values when omitted: send an empty string `""` to clear a text field, `{}` to clear `contactPoint`, or `{}` to clear `customFields`. Twelve writes sent at once with the same `etag` save exactly one; the others get `409`. Each save moves the item's metadata date (ISO `dateStamp`, DCAT `dct:modified`), so harvesters pick up the edit; a service save also moves the date on every dataset record under the service, because those records carry its license, contact and constraints, and a layer title also renames publications that still carry the layer's previous title.
+Omitting a field preserves its stored value. An explicit `null` clears `title`, `description`, `keywords`, `language`, `license`, `attribution`, `publisher`, `fees`, `accessConstraints`, or `contactPoint`; an empty string `""` also clears optional text fields, `{}` clears `contactPoint` or `customFields`, and `[]` clears `themes` or `links`. Sending `null` for `themes` or `links` returns `400`. Twelve writes sent at once with the same `etag` save exactly one; the others get `409`. Each save moves the item's metadata date (ISO `dateStamp`, DCAT `dct:modified`), so harvesters pick up the edit; a service save also moves the date on every dataset record under the service, because those records carry its license, contact and constraints, and a layer title also renames publications that still carry the layer's previous title.
 
 An unknown service name or layer ID returns `404`.
 

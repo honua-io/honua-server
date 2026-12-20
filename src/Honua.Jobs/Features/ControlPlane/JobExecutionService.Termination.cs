@@ -14,6 +14,27 @@ internal sealed partial class JobExecutionService
 
     private sealed record JobTermination(string OperationId, string WorkerId, ExecutionJobStatus Status, string Reason);
 
+    private sealed record UnfinalizedSuccess(ExecutionJobRecord Running, string WorkerId, string? PartitionLeaseId);
+
+    private async Task<string> HandleUnfinalizedSuccessAsync(UnfinalizedSuccess outcome)
+    {
+        // Always hand back a succeeded job still owned by this worker so heartbeat expiry cannot
+        // mark it Failed after the pump stops, while avoiding lease-lost semantics when unleased.
+        var leaseLost = outcome.PartitionLeaseId is not null;
+        var reason = leaseLost
+            ? "Exclusive partition lease was lost before finalization."
+            : "Finalization conflicted with concurrent job updates.";
+        await AbandonJobAsync(
+                outcome.Running,
+                outcome.WorkerId,
+                reason,
+                CancellationToken.None,
+                forceRequeue: true,
+                requeueDelayOverride: leaseLost ? _partitionLeaseContentionDelay : null)
+            .ConfigureAwait(false);
+        return reason;
+    }
+
     private async Task TerminateJobAsync(JobTermination termination, CancellationToken cancellationToken)
     {
         var job = await GetTerminableJobAsync(termination, cancellationToken).ConfigureAwait(false);

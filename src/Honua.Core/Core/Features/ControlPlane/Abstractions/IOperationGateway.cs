@@ -99,6 +99,8 @@ public sealed record OperationGatewayResult
     public string? ExecutionOperationId { get; init; }
 
     public string? Message { get; init; }
+
+    public IReadOnlyList<string> BlockingReasons { get; init; } = [];
 }
 
 public interface IOperationGateway

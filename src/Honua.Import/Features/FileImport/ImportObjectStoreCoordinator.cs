@@ -353,7 +353,7 @@ internal static partial class ImportObjectStoreCoordinator
             TargetSrid = command.TargetSrid,
             SourceLayer = command.SourceLayer,
             LoadMode = command.LoadMode,
-            KeyColumns = command.KeyField is { } keyField ? [keyField] : [],
+            KeyColumns = ImportEndpoints.SplitKeyColumns(command.KeyField),
             ObjectStoreUri = location.SourceUri,
             ObjectStoreETag = head.ETag,
             ObjectStoreConnectionId = location.Connection.Id.ToString(),

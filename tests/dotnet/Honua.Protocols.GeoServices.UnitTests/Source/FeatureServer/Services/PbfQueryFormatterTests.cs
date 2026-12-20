@@ -220,12 +220,15 @@ public sealed partial class PbfQueryFormatterTests
         var feature = Feature.Create(1, CreatePointWkb(0, 0), attrs);
         var result = QueryResult<Feature>.Create(1, [feature]);
 
-        var act = () => _sut.FormatAsPbf(
+        var (payload, _) = _sut.FormatAsPbf(
             result, layer, returnGeometry: false, outputSrid: null,
             returnZ: false, returnM: false, geometryPrecision: null,
             maxAllowableOffset: null, outFields: null);
 
-        act.Should().NotThrow();
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        var outputFeature = GetFirstLengthDelimitedField(featureResult, 15);
+        var nameAttribute = GetFirstLengthDelimitedField(outputFeature, 1, 1);
+        GetFirstVarintField(nameAttribute, 10).Should().Be(1UL, "null string attribute must be encoded as null value field 10");
     }
 
     [Fact]
@@ -259,6 +262,10 @@ public sealed partial class PbfQueryFormatterTests
             maxAllowableOffset: null, outFields: null);
 
         response.Length.Should().BeGreaterThan(0);
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(response, 2), 1);
+        GetFirstVarintField(GetFirstLengthDelimitedField(featureResult, 13, 0), 2).Should().Be(6, "objectid OID field");
+        GetFirstVarintField(GetFirstLengthDelimitedField(featureResult, 13, 1), 2).Should().Be(4, "name String field");
+        System.Text.Encoding.UTF8.GetString(response).Should().Contain("Honolulu");
     }
 
     // ── Geometry encoding ──────────────────────────────────────
@@ -543,12 +550,14 @@ public sealed partial class PbfQueryFormatterTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
         var result = QueryResult<Feature>.Create(1, [feature]);
 
-        var act = () => _sut.FormatAsPbf(
+        var (payload, _) = _sut.FormatAsPbf(
             result, layer, returnGeometry: true, outputSrid: null,
             returnZ: false, returnM: false, geometryPrecision: null,
             maxAllowableOffset: null, outFields: null);
 
-        act.Should().NotThrow();
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        GetFirstVarintField(featureResult, 7).Should().Be(3UL, "polygon layer geometryType must be esriGeometryPolygon (3)");
+        GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(featureResult, 15), 2).Should().NotBeEmpty();
     }
 
     [Fact]
@@ -571,12 +580,14 @@ public sealed partial class PbfQueryFormatterTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
         var result = QueryResult<Feature>.Create(1, [feature]);
 
-        var act = () => _sut.FormatAsPbf(
+        var (payload, _) = _sut.FormatAsPbf(
             result, layer, returnGeometry: true, outputSrid: null,
             returnZ: false, returnM: false, geometryPrecision: null,
             maxAllowableOffset: null, outFields: null);
 
-        act.Should().NotThrow();
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        GetFirstVarintField(featureResult, 7).Should().Be(2UL, "polyline layer geometryType must be esriGeometryPolyline (2)");
+        GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(featureResult, 15), 2).Should().NotBeEmpty();
     }
 
     [Fact]
@@ -587,12 +598,15 @@ public sealed partial class PbfQueryFormatterTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
         var result = QueryResult<Feature>.Create(1, [feature]);
 
-        var act = () => _sut.FormatAsPbf(
+        var (payload, _) = _sut.FormatAsPbf(
             result, layer, returnGeometry: true, outputSrid: null,
             returnZ: false, returnM: false, geometryPrecision: null,
             maxAllowableOffset: null, outFields: null);
 
-        act.Should().NotThrow();
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        var outputFeature = GetFirstLengthDelimitedField(featureResult, 15);
+        outputFeature.Should().NotBeEmpty();
+        GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 0), 6).Should().Be(1UL, "objectid attribute must still be encoded when geometry is null");
     }
 
     // ── outFields filtering ────────────────────────────────────
@@ -711,12 +725,14 @@ public sealed partial class PbfQueryFormatterTests
         var layer = CreatePointLayer();
         var result = CreateSinglePointResult();
 
-        var act = () => _sut.FormatAsPbf(
+        var (payload, _) = _sut.FormatAsPbf(
             result, layer, returnGeometry: true, outputSrid: 3857,
             returnZ: false, returnM: false, geometryPrecision: null,
             maxAllowableOffset: null, outFields: null);
 
-        act.Should().NotThrow();
+        var featureResult = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        var spatialRef = GetFirstLengthDelimitedField(featureResult, 8);
+        GetFirstVarintField(spatialRef, 1).Should().Be(3857UL, "output spatialReference wkid must match requested outputSrid");
     }
 
     [Fact]

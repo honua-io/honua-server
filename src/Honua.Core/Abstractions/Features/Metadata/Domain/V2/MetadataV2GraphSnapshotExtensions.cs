@@ -342,7 +342,7 @@ public static class MetadataV2GraphSnapshotExtensions
 
         var binding = snapshot.Graph.StorageBindings.SingleOrDefault(b =>
             b.StorageLayerId == storageLayerId && b.ResourceId == resource.Metadata.Id);
-        if (binding is null || binding.StorageType != MetadataV2StorageType.RelationalTable)
+        if (binding is null || binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
         {
             return null;
         }

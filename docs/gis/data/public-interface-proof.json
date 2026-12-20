@@ -1938,7 +1938,10 @@
         "VersionManagementServer::inspectConflicts",
         "VersionManagementServer::resolveConflicts",
         "VersionManagementServer::post",
-        "VersionManagementServer::jobStatus"
+        "VersionManagementServer::jobStatus",
+        "VersionManagementServer::differences",
+        "VersionManagementServer::restoreRows",
+        "VersionManagementServer::purgeLock"
       ],
       "proofs": [
         {

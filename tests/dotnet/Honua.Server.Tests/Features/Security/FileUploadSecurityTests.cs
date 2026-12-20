@@ -127,6 +127,7 @@ public sealed class FileUploadSecurityTests
         var result = FileUploadSecurity.SanitizeFileName(input);
 
         // Assert
+        result.Should().Be("file.txt");
         result.Should().NotContain("..");
         result.Should().NotContain("/");
         result.Should().NotContain("\\");
@@ -143,12 +144,14 @@ public sealed class FileUploadSecurityTests
         var result = FileUploadSecurity.SanitizeFileName(input);
 
         // Assert
+        result.Should().NotBeNullOrWhiteSpace().And.EndWith(".txt");
         result.Should().NotContain("<");
         result.Should().NotContain(">");
         result.Should().NotContain(":");
         result.Should().NotContain("\"");
         result.Should().NotContain("|");
         result.Should().NotContain("?");
+        result.Should().NotContain("*");
     }
 
     [IntegrationTest]

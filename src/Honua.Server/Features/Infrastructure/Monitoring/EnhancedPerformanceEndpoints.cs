@@ -297,7 +297,9 @@ internal static partial class EnhancedPerformanceEndpoints
             }
 
             ExceptionSeverity? minSeverity = null;
-            if (!string.IsNullOrEmpty(severity) && Enum.TryParse<ExceptionSeverity>(severity, true, out var parsedSeverity))
+            if (!string.IsNullOrEmpty(severity) &&
+                Enum.TryParse<ExceptionSeverity>(severity, true, out var parsedSeverity) &&
+                Enum.IsDefined(parsedSeverity))
             {
                 minSeverity = parsedSeverity;
             }

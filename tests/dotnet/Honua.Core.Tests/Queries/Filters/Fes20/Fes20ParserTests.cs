@@ -840,6 +840,29 @@ public sealed class Fes20ParserTests
         act.Should().Throw<Fes20ParseException>().WithMessage("*srsDimension*");
     }
 
+    [UnitTheory]
+    [InlineData("EPSG:0")]
+    [InlineData("EPSG:-4326")]
+    [InlineData("urn:ogc:def:crs:EPSG::0")]
+    [InlineData("urn:ogc:def:crs:EPSG::-4326")]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/0")]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/-4326")]
+    public void ParseFilter_NonPositiveSrsName_ThrowsParseException(string srsName)
+    {
+        var filterXml = $"""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <fes:Intersects>
+                <fes:ValueReference>geom</fes:ValueReference>
+                <gml:Point srsName="{srsName}"><gml:pos>0 5</gml:pos></gml:Point>
+              </fes:Intersects>
+            </fes:Filter>
+            """;
+
+        var act = () => Fes20Parser.ParseFilter(filterXml);
+
+        act.Should().Throw<Fes20ParseException>().WithMessage("*srsName*");
+    }
+
     private static LineString ParseLine(string gmlLineString)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">

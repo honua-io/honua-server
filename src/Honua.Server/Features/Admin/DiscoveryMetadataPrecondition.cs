@@ -62,6 +62,8 @@ internal static class DiscoveryMetadataPrecondition
         writer.WriteString("title", metadata.Title);
         writer.WriteString("description", metadata.Description);
         WriteStringArray(writer, "keywords", metadata.Keywords);
+        WriteStringArray(writer, "themes", metadata.Themes);
+        writer.WriteString("language", metadata.Language);
         writer.WriteString("license", metadata.License);
         writer.WriteString("attribution", metadata.Attribution);
         writer.WriteString("publisher", metadata.Publisher);
@@ -69,7 +71,26 @@ internal static class DiscoveryMetadataPrecondition
         writer.WriteString("accessConstraints", metadata.AccessConstraints);
         writer.WriteString("updatedAt", metadata.UpdatedAt?.ToString("O", CultureInfo.InvariantCulture));
         WriteContactPoint(writer, metadata.ContactPoint);
+        WriteLinks(writer, metadata.Links);
         WriteCustomFields(writer, metadata.CustomFields);
+    }
+
+    private static void WriteLinks(Utf8JsonWriter writer, IReadOnlyList<MetadataV2Link> links)
+    {
+        writer.WriteStartArray("links");
+        foreach (var link in links)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("href", link.Href);
+            writer.WriteString("rel", link.Rel);
+            writer.WriteString("type", link.Type);
+            writer.WriteString("title", link.Title);
+            writer.WriteString("hreflang", link.Hreflang);
+            writer.WriteString("managedBy", link.ManagedBy);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
     }
 
     private static void WriteContactPoint(Utf8JsonWriter writer, MetadataV2ContactPoint? contact)
