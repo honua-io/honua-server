@@ -157,44 +157,59 @@ public sealed class GpDiagnosticBundleExporterTests
             Identity = BuildIdentity(),
             Release = BuildRelease(),
             Lifecycle = BuildLifecycle(now),
-            Attempt = new ConsoleJobDiagnosticAttempt
-            {
-                Number = 1,
-                MaxAttempts = 1,
-                Retry = new ConsoleJobDiagnosticRetry { Allowed = false, WouldRepeat = "would not retry" },
-            },
-            Worker = new ConsoleJobDiagnosticWorker
-            {
-                HeartbeatIntervalSeconds = 30,
-                HeartbeatTimeoutSeconds = 90,
-                Liveness = "finished",
-                LivenessReason = "job is Failed",
-            },
-            Failure = new ConsoleJobDiagnosticFailure
-            {
-                Message = "gdalwarp failed",
-                Classification = "execution_failed",
-                Recovery = "fix the input",
-            },
+            Attempt = BuildAttempt(),
+            Worker = BuildWorker(),
+            Failure = BuildFailure(),
             Steps = [],
             Events = BuildEvents(now),
-            Artifacts = new ConsoleJobDiagnosticArtifacts
-            {
-                State = "none",
-                Items = [],
-                AvailableCount = 0,
-                ExpiredCount = 0,
-                UnavailableCount = 0,
-            },
-            Evidence = new ConsoleJobDiagnosticEvidence
-            {
-                Missing = ["release.dependencyLockDigest: not recorded"],
-                Truncated = [],
-                Notes = [],
-            },
+            Artifacts = BuildArtifacts(),
+            Evidence = BuildEvidence(),
             Links = BuildLinks(),
         };
     }
+
+    private static ConsoleJobDiagnosticAttempt BuildAttempt()
+        => new()
+        {
+            Number = 1,
+            MaxAttempts = 1,
+            Retry = new ConsoleJobDiagnosticRetry { Allowed = false, WouldRepeat = "would not retry" },
+        };
+
+    private static ConsoleJobDiagnosticWorker BuildWorker()
+        => new()
+        {
+            HeartbeatIntervalSeconds = 30,
+            HeartbeatTimeoutSeconds = 90,
+            Liveness = "finished",
+            LivenessReason = "job is Failed",
+        };
+
+    private static ConsoleJobDiagnosticFailure BuildFailure()
+        => new()
+        {
+            Message = "gdalwarp failed",
+            Classification = "execution_failed",
+            Recovery = "fix the input",
+        };
+
+    private static ConsoleJobDiagnosticArtifacts BuildArtifacts()
+        => new()
+        {
+            State = "none",
+            Items = [],
+            AvailableCount = 0,
+            ExpiredCount = 0,
+            UnavailableCount = 0,
+        };
+
+    private static ConsoleJobDiagnosticEvidence BuildEvidence()
+        => new()
+        {
+            Missing = ["release.dependencyLockDigest: not recorded"],
+            Truncated = [],
+            Notes = [],
+        };
 
     private static ConsoleJobDiagnosticIdentity BuildIdentity()
         => new()

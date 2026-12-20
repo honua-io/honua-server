@@ -36,7 +36,14 @@ internal sealed partial class ConsoleJobService
             .ConfigureAwait(false);
         return projection is null
             ? null
-            : BuildExportResult(projection, new(job, export.Request, actor, inputExport, mode));
+            : BuildExportResult(projection, new BundleBuildState
+            {
+                Job = job,
+                Request = export.Request,
+                Actor = actor,
+                InputExport = inputExport,
+                Mode = mode,
+            });
     }
 
     private Task<ConsoleJobDiagnostics?> LoadDiagnosticsForBundleAsync(
@@ -179,12 +186,14 @@ internal sealed partial class ConsoleJobService
         string[] InputIds,
         string? Actor);
 
-    private readonly record struct BundleBuildState(
-        ExecutionJobRecord Job,
-        ConsoleJobDiagnosticBundleRequest Request,
-        string? Actor,
-        GpDiagnosticInputExportRequest? InputExport,
-        DiagnosticInputExportMode Mode);
+    private readonly record struct BundleBuildState
+    {
+        public required ExecutionJobRecord Job { get; init; }
+        public required ConsoleJobDiagnosticBundleRequest Request { get; init; }
+        public string? Actor { get; init; }
+        public GpDiagnosticInputExportRequest? InputExport { get; init; }
+        public required DiagnosticInputExportMode Mode { get; init; }
+    }
 
     [LoggerMessage(117008, LogLevel.Information, "Exported GP diagnostic bundle for job {JobId}; includeInputData={IncludeInputData}, includedInputCount={IncludedInputCount}, authorizedBy={AuthorizedBy}")]
     private static partial void DiagnosticBundleExported(
