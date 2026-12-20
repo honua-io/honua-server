@@ -139,7 +139,7 @@ public sealed partial class CapabilityManifestEndpointTests
         writers.Should().HaveCount(13);
         writers.Where(capability => capability.GetProperty("supported").GetBoolean())
             .Select(capability => capability.GetProperty("id").GetString()).Should().BeEquivalentTo(
-                "format.write.csv", "format.write.shapefile", "format.write.geopackage", "format.write.geoparquet");
+                "format.write.csv", "format.write.geojson", "format.write.shapefile", "format.write.geopackage", "format.write.geoparquet");
         foreach (var writer in writers)
         {
             var supported = writer.GetProperty("supported").GetBoolean();

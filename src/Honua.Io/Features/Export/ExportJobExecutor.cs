@@ -280,6 +280,12 @@ internal sealed class ExportJobExecutor(
                     var writtenCount = await CsvExportWriter.WriteAsync(stream, features, job.Fields, cancellationToken).ConfigureAwait(false);
                     return new ExportFileResult($"{basePath}.csv", writtenCount, []);
                 }
+            case BuiltInExportFormat.GeoJson:
+                {
+                    await using var stream = File.Create($"{basePath}.geojson");
+                    var writtenCount = await GeoJsonExportWriter.WriteAsync(stream, features, job.Fields, cancellationToken).ConfigureAwait(false);
+                    return new ExportFileResult($"{basePath}.geojson", writtenCount, []);
+                }
             case BuiltInExportFormat.Shapefile:
                 {
                     await using var stream = File.Create($"{basePath}.zip");
@@ -343,6 +349,7 @@ internal sealed class ExportJobExecutor(
     private static string GetContentType(string format) => format.ToLowerInvariant() switch
     {
         "csv" => "text/csv",
+        "geojson" => GeoJsonOutputFormat.Instance.MediaType,
         "shapefile" => "application/zip",
         "gpkg" => "application/geopackage+sqlite3",
         "geoparquet" or "parquet" or BuiltInExportFormats.GeoParquet11Token => GeoParquetFeatureWriter.ContentType,
