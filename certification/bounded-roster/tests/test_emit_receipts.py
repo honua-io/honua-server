@@ -65,14 +65,10 @@ _DELETE = object()
 
 
 class EmitterTests(unittest.TestCase):
-    def build(
-        self,
-        observations: list[dict],
-        wire: list[dict],
-        *,
-        candidate_overrides: dict | None = None,
-        requirements_override: dict | None = None,
-    ) -> tuple[dict, dict]:
+    def build(self, observations: list[dict], wire: list[dict], options: dict | None = None) -> tuple[dict, dict]:
+        opts = options or {}
+        candidate_overrides = opts.get("candidate_overrides")
+        requirements_override = opts.get("requirements_override")
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory)
             (run / "observations" / "lanes").mkdir(parents=True)
@@ -185,24 +181,10 @@ class EmitterTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.build([observation(test_case_id="client-cert/pystac-client/stac/not-governed")], [])
 
-    def test_emits_v2_receipt_and_digest_and_stays_admissible_by_client_interop_verifier(self):
-        receipts, _ = self.build([observation()], [
-            wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search?limit=3")])
-        envelope, result = self.only_result(receipts)
-        requirements = json.loads(REQUIREMENTS.read_text(encoding="utf-8"))
-        row = next(r for r in requirements["requirements"] if TEST_ID in (r.get("test_ids") or ()))
-
-        v2 = result["evidence_receipt"]
-        self.assertEqual("honua.certification-evidence-receipt/v2", v2["schema"])
-        self.assertEqual("pass", v2["result"])
-        self.assertEqual({facet: "pass" for facet in row["scenario_facets"]}, v2["facets"])
-        identity = v2["identity"]
+    def _assert_v2_identity(self, identity: dict, row: dict, req_revision: str) -> None:
         self.assertEqual(row["maturity"], identity["maturity"])
         self.assertEqual(row["required_tier"], identity["required_tier"])
-        self.assertEqual(
-            requirements["requirements_source_denominator_revision"],
-            identity["requirements_revision"],
-        )
+        self.assertEqual(req_revision, identity["requirements_revision"])
         self.assertEqual(CUT_AT, identity["candidate_cut_at"])
         self.assertEqual({"run_id": "roster-test"}, identity["producer_run"])
         self.assertEqual(SOURCE_SHA, identity["source_sha"])
@@ -211,6 +193,19 @@ class EmitterTests(unittest.TestCase):
         self.assertEqual(row["fixture_revision"].replace("{source_sha}", SOURCE_SHA), identity["fixture_revision"])
         self.assertEqual(row["contract_revision"], identity["contract_revision"])
         self.assertEqual(row["auth_policy_revision"], identity["auth_policy_revision"])
+
+    def test_emits_v2_receipt_and_digest_and_stays_admissible_by_client_interop_verifier(self):
+        receipts, _ = self.build([observation()], [
+            wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search?limit=3")])
+        _, result = self.only_result(receipts)
+        requirements = json.loads(REQUIREMENTS.read_text(encoding="utf-8"))
+        row = next(r for r in requirements["requirements"] if TEST_ID in (r.get("test_ids") or ()))
+
+        v2 = result["evidence_receipt"]
+        self.assertEqual("honua.certification-evidence-receipt/v2", v2["schema"])
+        self.assertEqual("pass", v2["result"])
+        self.assertEqual({facet: "pass" for facet in row["scenario_facets"]}, v2["facets"])
+        self._assert_v2_identity(v2["identity"], row, requirements["requirements_source_denominator_revision"])
         expected_digest = "sha256:" + hashlib.sha256(emit.canonical_bytes(v2)).hexdigest()
         self.assertEqual(expected_digest, result["evidence_digest"])
         payload = json.loads(base64.b64decode(v2["payload_base64"]))
@@ -218,10 +213,8 @@ class EmitterTests(unittest.TestCase):
         self.assertEqual("http://honua:5000/stac/search?limit=3", payload["request_url"])
 
         candidate = {
-            "source_sha": SOURCE_SHA,
-            "image_digest": DIGEST,
-            "cut_at": verifier.parse_timestamp(CUT_AT, "cut_at"),
-            "producer_source_sha": PRODUCER_SHA,
+            "source_sha": SOURCE_SHA, "image_digest": DIGEST,
+            "cut_at": verifier.parse_timestamp(CUT_AT, "cut_at"), "producer_source_sha": PRODUCER_SHA,
         }
         admitted, rejected = verifier.admit_receipts(requirements, list(receipts.items()), candidate)
         self.assertEqual({}, rejected)
@@ -244,7 +237,7 @@ class EmitterTests(unittest.TestCase):
                 else:
                     row = next(r for r in reqs["requirements"] if TEST_ID in (r.get("test_ids") or ()))
                     row[field] = value
-                receipts_b, _ = self.build([observation()], base_wire, requirements_override=reqs)
+                receipts_b, _ = self.build([observation()], base_wire, {"requirements_override": reqs})
                 _, res_b = self.only_result(receipts_b)
                 self.assertNotEqual(res_a["evidence_digest"], res_b["evidence_digest"])
 
@@ -263,14 +256,14 @@ class EmitterTests(unittest.TestCase):
                 row = next(r for r in reqs["requirements"] if TEST_ID in (r.get("test_ids") or ()))
                 row[field] = ""
                 with self.assertRaises(ValueError):
-                    self.build([observation()], base_wire, requirements_override=reqs)
+                    self.build([observation()], base_wire, {"requirements_override": reqs})
 
         for bad_rev in ("", "   ", "bad revision with spaces", None):
             with self.subTest(bad_rev=bad_rev):
                 reqs = copy.deepcopy(json.loads(REQUIREMENTS.read_text(encoding="utf-8")))
                 reqs["requirements_source_denominator_revision"] = bad_rev
                 with self.assertRaises(ValueError):
-                    self.build([observation()], base_wire, requirements_override=reqs)
+                    self.build([observation()], base_wire, {"requirements_override": reqs})
 
         for bad_cut in (_DELETE, "", "2026-09-16T20:00:00", "2026-09-16T22:00:00Z"):
             with self.subTest(bad_cut=bad_cut):
@@ -278,7 +271,7 @@ class EmitterTests(unittest.TestCase):
                     self.build(
                         [observation()],
                         base_wire,
-                        candidate_overrides={"cut_at": bad_cut},
+                        {"candidate_overrides": {"cut_at": bad_cut}},
                     )
 
         with self.assertRaises(ValueError):
