@@ -113,80 +113,68 @@ def _derive_operation_caveats(entry: dict[str, Any]) -> list[str]:
     return caveats
 
 
+def _build_operation_note(entry: dict[str, Any], catalog: dict[str, str]) -> dict[str, Any]:
+    key = entry["key"]
+    maturity = entry.get("maturity") or {}
+    safe_id = key.replace(".", "/")
+    return {
+        "schema": NOTE_SCHEMA_CONST,
+        "kind": "operation",
+        "id": key,
+        "title": entry.get("displayName") or key,
+        "source_catalog": catalog,
+        "declared_capabilities": _derive_declared_capabilities(entry),
+        "stable_urls": {"metadata": f"/api/v1/capabilities/{safe_id}/agents", "mcp_resource": f"honua://operations/{safe_id}/agents"},
+        "query_patterns": [{"protocol": "mcp", "description": "Inspect live availability before calling the operation.", "command": "honua_list_capabilities"}],
+        "caveats": _derive_operation_caveats(entry),
+        "operation_details": {
+            "capability_key": key, "category": entry.get("category") or "General",
+            "edition": entry.get("edition") or "Community", "status": entry.get("status"),
+            "maturity_implemented": int(maturity.get("implemented") or 0),
+            "maturity_experimental": int(maturity.get("experimental") or 0),
+            "entry_count": int(entry.get("entryCount") or 0),
+        },
+    }
+
+
 def generate_operation_notes(matrix_path: Path = DEFAULT_MATRIX_PATH) -> list[dict[str, Any]]:
     matrix, digest = load_capability_matrix(matrix_path)
     try:
         rel_catalog = matrix_path.resolve().relative_to(ROOT.resolve()).as_posix()
     except ValueError:
         rel_catalog = matrix_path.name
-
-    notes: list[dict[str, Any]] = []
-    for entry in sorted(matrix["capabilities"], key=lambda item: item["key"]):
-        key = entry["key"]
-        maturity = entry.get("maturity") or {}
-        implemented = int(maturity.get("implemented") or 0)
-        experimental = int(maturity.get("experimental") or 0)
-        entry_count = int(entry.get("entryCount") or 0)
-        safe_id = key.replace(".", "/")
-        notes.append(
-            {
-                "schema": NOTE_SCHEMA_CONST,
-                "kind": "operation",
-                "id": key,
-                "title": entry.get("displayName") or key,
-                "source_catalog": {
-                    "path": rel_catalog,
-                    "sha256": digest,
-                },
-                "declared_capabilities": _derive_declared_capabilities(entry),
-                "stable_urls": {
-                    "metadata": f"/api/v1/capabilities/{safe_id}/agents",
-                    "mcp_resource": f"honua://operations/{safe_id}/agents",
-                },
-                "query_patterns": [
-                    {
-                        "protocol": "mcp",
-                        "description": "Inspect live availability before calling the operation.",
-                        "command": "honua_list_capabilities",
-                    }
-                ],
-                "caveats": _derive_operation_caveats(entry),
-                "operation_details": {
-                    "capability_key": key,
-                    "category": entry.get("category") or "General",
-                    "edition": entry.get("edition") or "Community",
-                    "status": entry.get("status"),
-                    "maturity_implemented": implemented,
-                    "maturity_experimental": experimental,
-                    "entry_count": entry_count,
-                },
-            }
-        )
-    return notes
+    catalog = {"path": rel_catalog, "sha256": digest}
+    return [_build_operation_note(entry, catalog) for entry in sorted(matrix["capabilities"], key=lambda item: item["key"])]
 
 
-def validate_note(note: dict[str, Any]) -> None:
-    if not isinstance(note, dict):
-        raise ValueError("agent note must be a JSON object")
-    _reject_forbidden_keys(note)
+def _validate_layer_details(details: Any) -> None:
+    if not isinstance(details, dict):
+        raise ValueError("kind='layer' requires layer_details")
+    allowed = {"storage_srid", "reprojection_policy", "id_allocation", "fields", "license", "attribution"}
+    required = {"storage_srid", "reprojection_policy", "id_allocation", "fields"}
+    if set(details) - allowed or required - set(details):
+        raise ValueError("layer_details has missing or unknown fields")
+    if not _is_int(details["storage_srid"]) or details["storage_srid"] < 1:
+        raise ValueError("layer_details.storage_srid must be a positive integer")
+    if not isinstance(details["fields"], list):
+        raise ValueError("layer_details.fields must be a list")
+    for idx, field in enumerate(details["fields"]):
+        if not isinstance(field, dict) or set(field) != {"name", "type", "nullable"} or not isinstance(field["nullable"], bool):
+            raise ValueError(f"layer_details.fields[{idx}] is invalid")
 
-    unknown = set(note) - (REQUIRED_TOP_KEYS | OPTIONAL_TOP_KEYS)
-    if unknown:
-        raise ValueError(f"unknown note properties: {sorted(unknown)}")
-    missing = REQUIRED_TOP_KEYS - set(note)
-    if missing:
-        raise ValueError(f"missing required note properties: {sorted(missing)}")
 
-    if note["schema"] != NOTE_SCHEMA_CONST:
-        raise ValueError(f"schema must equal {NOTE_SCHEMA_CONST}")
-    kind = note["kind"]
-    if kind not in {"layer", "operation"}:
-        raise ValueError(f"kind must be 'layer' or 'operation', got {kind!r}")
-    if not isinstance(note["id"], str) or not ID_RE.fullmatch(note["id"]):
-        raise ValueError("id is invalid")
-    if not isinstance(note["title"], str) or not note["title"]:
-        raise ValueError("title must be a non-empty string")
+def _validate_operation_details(details: Any) -> None:
+    if not isinstance(details, dict):
+        raise ValueError("kind='operation' requires operation_details")
+    allowed = {"capability_key", "category", "edition", "status", "maturity_implemented", "maturity_experimental", "entry_count"}
+    if set(details) - allowed or (allowed - {"status"}) - set(details):
+        raise ValueError("operation_details has missing or unknown fields")
+    for field in ("maturity_implemented", "maturity_experimental", "entry_count"):
+        if not _is_int(details[field]) or details[field] < 0:
+            raise ValueError(f"operation_details.{field} must be a non-negative integer")
 
+
+def _validate_note_common(note: dict[str, Any]) -> None:
     catalog = note["source_catalog"]
     if not isinstance(catalog, dict) or set(catalog) != {"path", "sha256"}:
         raise ValueError("source_catalog must contain exactly path and sha256")
@@ -194,13 +182,9 @@ def validate_note(note: dict[str, Any]) -> None:
         raise ValueError("source_catalog.path must be non-empty")
     if not isinstance(catalog["sha256"], str) or not SHA256_RE.fullmatch(catalog["sha256"]):
         raise ValueError("source_catalog.sha256 must be a lowercase sha256 digest")
-
     caps = note["declared_capabilities"]
-    if not isinstance(caps, list) or not caps or not all(isinstance(c, str) and c for c in caps):
-        raise ValueError("declared_capabilities must be a non-empty list of strings")
-    if len(set(caps)) != len(caps):
-        raise ValueError("declared_capabilities must contain unique values")
-
+    if not isinstance(caps, list) or not caps or not all(isinstance(c, str) and c for c in caps) or len(set(caps)) != len(caps):
+        raise ValueError("declared_capabilities must be a non-empty list of unique strings")
     urls = note["stable_urls"]
     if not isinstance(urls, dict) or set(urls) != {"metadata", "mcp_resource"}:
         raise ValueError("stable_urls must contain exactly metadata and mcp_resource")
@@ -208,56 +192,31 @@ def validate_note(note: dict[str, Any]) -> None:
         raise ValueError("stable_urls.metadata must be a sanitized absolute path")
     if not isinstance(urls["mcp_resource"], str) or not MCP_URI_RE.fullmatch(urls["mcp_resource"]):
         raise ValueError("stable_urls.mcp_resource must match honua://...")
-
-    patterns = note["query_patterns"]
-    if not isinstance(patterns, list):
-        raise ValueError("query_patterns must be a list")
-    for idx, pat in enumerate(patterns):
-        if not isinstance(pat, dict) or set(pat) != {"protocol", "description", "command"}:
-            raise ValueError(f"query_patterns[{idx}] is invalid")
-
-    caveats = note["caveats"]
-    if not isinstance(caveats, list) or not all(isinstance(c, str) for c in caveats):
+    if not isinstance(note["query_patterns"], list) or any(not isinstance(p, dict) or set(p) != {"protocol", "description", "command"} for p in note["query_patterns"]):
+        raise ValueError("query_patterns entries must contain protocol, description, and command")
+    if not isinstance(note["caveats"], list) or not all(isinstance(c, str) for c in note["caveats"]):
         raise ValueError("caveats must be a list of strings")
 
-    if kind == "layer":
-        details = note.get("layer_details")
-        if not isinstance(details, dict):
-            raise ValueError("kind='layer' requires layer_details")
-        allowed_layer = {"storage_srid", "reprojection_policy", "id_allocation", "fields", "license", "attribution"}
-        required_layer = {"storage_srid", "reprojection_policy", "id_allocation", "fields"}
-        if set(details) - allowed_layer or required_layer - set(details):
-            raise ValueError("layer_details has missing or unknown fields")
-        if not _is_int(details["storage_srid"]) or details["storage_srid"] < 1:
-            raise ValueError("layer_details.storage_srid must be a positive integer")
-        if not isinstance(details["fields"], list):
-            raise ValueError("layer_details.fields must be a list")
-        for idx, field in enumerate(details["fields"]):
-            if (
-                not isinstance(field, dict)
-                or set(field) != {"name", "type", "nullable"}
-                or not isinstance(field["nullable"], bool)
-            ):
-                raise ValueError(f"layer_details.fields[{idx}] is invalid")
-    else:
-        details = note.get("operation_details")
-        if not isinstance(details, dict):
-            raise ValueError("kind='operation' requires operation_details")
-        allowed_op = {
-            "capability_key",
-            "category",
-            "edition",
-            "status",
-            "maturity_implemented",
-            "maturity_experimental",
-            "entry_count",
-        }
-        required_op = allowed_op - {"status"}
-        if set(details) - allowed_op or required_op - set(details):
-            raise ValueError("operation_details has missing or unknown fields")
-        for field in ("maturity_implemented", "maturity_experimental", "entry_count"):
-            if not _is_int(details[field]) or details[field] < 0:
-                raise ValueError(f"operation_details.{field} must be a non-negative integer")
+
+def validate_note(note: dict[str, Any]) -> None:
+    if not isinstance(note, dict):
+        raise ValueError("agent note must be a JSON object")
+    _reject_forbidden_keys(note)
+    unknown, missing = set(note) - (REQUIRED_TOP_KEYS | OPTIONAL_TOP_KEYS), REQUIRED_TOP_KEYS - set(note)
+    if unknown:
+        raise ValueError(f"unknown note properties: {sorted(unknown)}")
+    if missing:
+        raise ValueError(f"missing required note properties: {sorted(missing)}")
+    if note["schema"] != NOTE_SCHEMA_CONST:
+        raise ValueError(f"schema must equal {NOTE_SCHEMA_CONST}")
+    if note["kind"] not in {"layer", "operation"}:
+        raise ValueError(f"kind must be 'layer' or 'operation', got {note['kind']!r}")
+    if not isinstance(note["id"], str) or not ID_RE.fullmatch(note["id"]):
+        raise ValueError("id is invalid")
+    if not isinstance(note["title"], str) or not note["title"]:
+        raise ValueError("title must be a non-empty string")
+    _validate_note_common(note)
+    (_validate_layer_details(note.get("layer_details")) if note["kind"] == "layer" else _validate_operation_details(note.get("operation_details")))
 
 
 def check_operation_drift(note: dict[str, Any], matrix_path: Path = DEFAULT_MATRIX_PATH) -> None:
