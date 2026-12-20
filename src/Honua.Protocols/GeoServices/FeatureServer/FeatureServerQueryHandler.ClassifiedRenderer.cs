@@ -517,15 +517,14 @@ internal sealed partial class FeatureServerQueryHandler
         return rows.ToImmutable();
     }
 
-    private static double[] BuildEqualIntervalBreaks(double min, double max, int breakCount)
+    internal static double[] BuildEqualIntervalBreaks(double min, double max, int breakCount)
     {
+        var span = max - min;
+        var step = double.IsFinite(span) ? span / breakCount : (max / breakCount) - (min / breakCount);
+        if (!double.IsFinite(step)) return [max];
         var breaks = new double[breakCount];
-        var step = (max - min) / breakCount;
         for (var i = 0; i < breakCount; i++)
-        {
             breaks[i] = i == breakCount - 1 ? max : min + (step * (i + 1));
-        }
-
         return breaks;
     }
 
@@ -591,7 +590,7 @@ internal sealed partial class FeatureServerQueryHandler
         return [.. breaks];
     }
 
-    private static double[] BuildNaturalBreaks(double[] sortedValues, int breakCount)
+    internal static double[] BuildNaturalBreaks(double[] sortedValues, int breakCount)
     {
         if (sortedValues.Length > MaxNaturalBreaksInputCount)
         {
@@ -634,6 +633,7 @@ internal sealed partial class FeatureServerQueryHandler
                 sum += value;
                 sumSquares += value * value;
                 var variance = sumSquares - ((sum * sum) / count);
+                if (!double.IsFinite(variance)) return BuildEqualIntervalBreaks(sortedValues[0], sortedValues[^1], breakCount);
                 var i4 = lowerClassLimit - 1;
                 if (i4 != 0)
                 {
@@ -661,9 +661,7 @@ internal sealed partial class FeatureServerQueryHandler
             k = id;
         }
 
-        // Deduplicate ascending boundaries. Not a Where(): the predicate compares
-        // each value against the last *accumulated* result (result[^1]), a
-        // stateful consecutive-dedup rather than a filter over `breaks`.
+        // Stateful consecutive deduplication of ascending boundaries.
         var result = new List<double>(breakCount);
         foreach (var value in (breaks).Where(value => result.Count == 0 || value > result[^1]))
         {
@@ -787,16 +785,14 @@ internal sealed partial class FeatureServerQueryHandler
     private static object? GetStat(IReadOnlyDictionary<string, object?> stats, string alias)
         => stats.TryGetValue(alias, out var value) ? value : null;
 
-    private static double? ToDouble(object? value)
+    internal static double? ToDouble(object? value)
     {
         switch (value)
         {
             case null:
                 return null;
-            case double d:
-                return d;
-            case float f:
-                return f;
+            case double d: return double.IsFinite(d) ? d : null;
+            case float f: return double.IsFinite(f) ? f : null;
             case decimal m:
                 return (double)m;
             case long l:
@@ -808,7 +804,7 @@ internal sealed partial class FeatureServerQueryHandler
             case byte b:
                 return b;
             case string str when double.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed):
-                return parsed;
+                return double.IsFinite(parsed) ? parsed : null;
             default:
                 return null;
         }

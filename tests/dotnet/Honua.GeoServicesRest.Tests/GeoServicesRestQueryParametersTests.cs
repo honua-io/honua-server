@@ -202,4 +202,24 @@ public class GeoServicesRestQueryParametersTests
 
         Assert.Equal(ServiceUrl + "/3?f=json", url);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildFeatureQueryUrl_SimpleEnvelopeWithMissingBound_ThrowsNotSupportedException()
+    {
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create(
+                geometry: [1],
+                spatialRelationship: SpatialRelationship.Intersects,
+                isSimpleEnvelope: true,
+                envelopeMinX: 0,
+                envelopeMinY: 0,
+                envelopeMaxX: null,
+                envelopeMaxY: 10)
+        };
+
+        Assert.Throws<NotSupportedException>(() =>
+            GeoServicesRestQueryParameters.BuildFeatureQueryUrl(ServiceUrl, 0, query, token: null));
+    }
 }

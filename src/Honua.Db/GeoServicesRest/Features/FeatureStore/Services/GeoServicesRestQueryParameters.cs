@@ -170,7 +170,8 @@ internal static class GeoServicesRestQueryParameters
             || spatial.EnvelopeMaxX is not double maxX
             || spatial.EnvelopeMaxY is not double maxY)
         {
-            return;
+            throw new NotSupportedException(
+                "GeoServices REST federated provider requires all four envelope bounds when IsSimpleEnvelope is true.");
         }
 
         if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY))

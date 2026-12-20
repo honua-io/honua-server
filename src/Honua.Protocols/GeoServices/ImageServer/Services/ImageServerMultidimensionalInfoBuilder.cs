@@ -197,12 +197,16 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
             return values;
         }
 
-        var step = (max - min) / (count - 1);
+        var span = max - min;
+        var step = double.IsFinite(span) ? span / (count - 1) : (max / (count - 1)) - (min / (count - 1));
+        if (!double.IsFinite(step))
+        {
+            return null;
+        }
+
         for (var i = 0; i < count; i++)
         {
-            // Anchor the final value exactly on max to avoid floating-point drift at the
-            // inclusive upper bound.
-            values[i] = i == count - 1 ? max : min + (step * i);
+            values[i] = i == 0 ? min : i == count - 1 ? max : min + (step * i);
         }
 
         return values;

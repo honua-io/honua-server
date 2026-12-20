@@ -2459,7 +2459,7 @@ internal static partial class FeatureServerEndpoints
         return false;
     }
 
-    private static ReplicaState ToReplicaState(ReplicaRecord record) => new(
+    internal static ReplicaState ToReplicaState(ReplicaRecord record) => new(
         record.ReplicaId,
         record.ReplicaName,
         record.ServiceId,
@@ -2468,10 +2468,10 @@ internal static partial class FeatureServerEndpoints
         record.CreatedAt,
         record.OwnerId)
     {
-        LastSyncTime = record.LastSyncTime,
-        LastSyncGeneration = record.LastSyncGeneration,
+        LastSyncTime = record.LastSyncTime, LastSyncGeneration = record.LastSyncGeneration,
         UploadBaseGeneration = record.UploadBaseGeneration,
-        ScopeDefinition = record.ScopeDefinition
+        ScopeDefinition = record.ScopeDefinition,
+        StorageLayerIds = record.StorageLayerIds
     };
 
     private static string ResolveReplicaOwner(HttpContext context)

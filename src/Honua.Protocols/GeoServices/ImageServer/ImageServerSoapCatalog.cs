@@ -345,7 +345,7 @@ internal static partial class ImageServerSoapEndpoints
                 new XElement("LatestWKID", latestWkid)));
     }
 
-    private static bool TryBuildAttributeValue(
+    internal static bool TryBuildAttributeValue(
         object? value,
         string fieldType,
         string fieldName,
@@ -487,7 +487,7 @@ internal static partial class ImageServerSoapEndpoints
     {
         switch (value)
         {
-            case long parsed:
+            case long parsed when parsed is >= -62_135_596_800_000L and <= 253_402_300_799_999L:
                 epoch = parsed;
                 return true;
             case int parsed:
