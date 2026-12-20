@@ -346,4 +346,15 @@ public sealed class ClassificationAlgorithmsTests
         breaks.Should().HaveCount(1);
         breaks[0].Should().BeInRange(3d, 100d);
     }
+
+    [UnitTest]
+    public void NaturalBreaks_TightClustersWithLargeOffset_SeparatesClustersAccurately()
+    {
+        double[] values = [100000000, 100000000.1, 100000000.2, 100000001, 100000001.1, 100000001.2];
+
+        var breaks = ClassificationAlgorithms.NaturalBreaks(values, 2);
+
+        breaks.Should().HaveCount(1);
+        breaks[0].Should().BeInRange(100000000.2, 100000001d);
+    }
 }

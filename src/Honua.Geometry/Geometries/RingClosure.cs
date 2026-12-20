@@ -86,6 +86,11 @@ public static class RingClosure
             var member = geometry.GetGeometryN(index);
             if (member is Polygon polygon)
             {
+                if (polygon.IsEmpty)
+                {
+                    continue;
+                }
+
                 foreach (var ring in polygon.InteriorRings.Prepend(polygon.ExteriorRing))
                 {
                     if (ring.Coordinates.Select(coordinate => (coordinate.X, coordinate.Y)).Distinct().Count() < 3)

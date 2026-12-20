@@ -762,13 +762,13 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             throw new ArgumentException($"{functionName} requires 2 or 3 arguments.");
         }
 
-        var start = CastInteger(args[1]);
+        var start = ClampInteger(args[1]);
         if (args.Length == 2)
         {
             return $"SUBSTRING({args[0]}, {start})";
         }
 
-        var length = CastInteger(args[2]);
+        var length = ClampInteger(args[2]);
         return $"SUBSTRING({args[0]}, {start}, {length})";
     }
 
@@ -1121,6 +1121,9 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
 
     private static string CastInteger(string sql)
         => $"({sql})::int";
+
+    private static string ClampInteger(string sql)
+        => $"GREATEST(LEAST(({sql})::numeric, {int.MaxValue}), {int.MinValue})::int";
 
     private string GetGeometryColumnExpression(FilterTranslationContext context)
     {

@@ -546,4 +546,36 @@ public sealed class GeometrySpecParsersWave3Tests
 
         result.Should().Equal(wkb);
     }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void RingClosure_CloseWkbRings_ClosesUnclosedPolygonAlongsideEmptyPolygonInNestedCollection()
+    {
+        // GeometryCollection(GeometryCollection(POLYGON EMPTY), unclosed triangle)
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write((byte)1);
+        writer.Write(7u); // outer GeometryCollection
+        writer.Write(2u);
+        writer.Write((byte)1);
+        writer.Write(7u); // inner GeometryCollection
+        writer.Write(1u);
+        writer.Write((byte)1);
+        writer.Write(3u); // POLYGON EMPTY
+        writer.Write(0u);
+        writer.Write((byte)1);
+        writer.Write(3u); // unclosed triangle Polygon
+        writer.Write(1u);
+        writer.Write(3u);
+        writer.Write(0d); writer.Write(0d);
+        writer.Write(10d); writer.Write(0d);
+        writer.Write(5d); writer.Write(5d);
+        var wkb = stream.ToArray();
+
+        var result = RingClosure.CloseWkbRings(wkb);
+
+        var repaired = new WKBReader().Read(result);
+        repaired.GetGeometryN(1).Should().BeOfType<Polygon>()
+            .Which.ExteriorRing.IsClosed.Should().BeTrue();
+    }
 }

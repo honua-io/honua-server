@@ -86,27 +86,29 @@ internal static class ClassificationAlgorithms
     private static int[,] ComputeJenksClassIndices(double[] sorted, int k)
     {
         var n = sorted.Length;
-        var scale = Math.Max(Math.Abs(sorted[0]), Math.Abs(sorted[^1]));
+        var origin = (sorted[0] * 0.5d) + (sorted[^1] * 0.5d);
+        var halfSpan = (sorted[^1] * 0.5d) - (sorted[0] * 0.5d);
+        var scale = double.IsFinite(halfSpan) && halfSpan > 0d
+            ? halfSpan
+            : Math.Max(Math.Abs(sorted[0]), Math.Abs(sorted[^1]));
         var ssd = new double[n + 1, k + 1];
         var classIndex = new int[n + 1, k + 1];
         InitializeSsd(ssd, n, k);
 
-        var (cumSum, cumSqSum) = BuildCumulativeSums(sorted, scale);
+        var sums = BuildCumulativeSums(sorted, origin, scale);
         for (var i = 1; i <= n; i++)
         {
-            var mean = cumSum[i] / i;
-            ssd[i, 1] = cumSqSum[i] - (cumSum[i] * mean);
+            var mean = sums.CumSum[i] / i;
+            ssd[i, 1] = Math.Max(0d, sums.CumSqSum[i] - (sums.CumSum[i] * mean));
         }
 
-        FillJenksMatrix(new JenksWorkspace(cumSum, cumSqSum, ssd, classIndex));
+        FillJenksMatrix(new JenksWorkspace(sums, ssd, classIndex));
         return classIndex;
     }
 
-    private readonly record struct JenksWorkspace(
-        double[] CumSum,
-        double[] CumSqSum,
-        double[,] Ssd,
-        int[,] ClassIndex);
+    private readonly record struct JenksSums(double[] CumSum, double[] CumSqSum);
+
+    private readonly record struct JenksWorkspace(JenksSums Sums, double[,] Ssd, int[,] ClassIndex);
 
     private static void InitializeSsd(double[,] ssd, int n, int k)
     {
@@ -121,24 +123,24 @@ internal static class ClassificationAlgorithms
         ssd[0, 0] = 0;
     }
 
-    private static (double[] CumSum, double[] CumSqSum) BuildCumulativeSums(double[] sorted, double scale)
+    private static JenksSums BuildCumulativeSums(double[] sorted, double origin, double scale)
     {
         var n = sorted.Length;
         var cumSum = new double[n + 1];
         var cumSqSum = new double[n + 1];
         for (var i = 0; i < n; i++)
         {
-            var normalized = scale > 0d ? sorted[i] / scale : 0d;
+            var normalized = scale > 0d ? (sorted[i] - origin) / scale : 0d;
             cumSum[i + 1] = cumSum[i] + normalized;
             cumSqSum[i + 1] = cumSqSum[i] + (normalized * normalized);
         }
 
-        return (cumSum, cumSqSum);
+        return new JenksSums(cumSum, cumSqSum);
     }
 
     private static void FillJenksMatrix(JenksWorkspace state)
     {
-        var n = state.CumSum.Length - 1;
+        var n = state.Sums.CumSum.Length - 1;
         var k = state.Ssd.GetLength(1) - 1;
         for (var j = 2; j <= k; j++)
         {
@@ -154,9 +156,9 @@ internal static class ClassificationAlgorithms
         for (var m = j - 1; m < i; m++)
         {
             var count = i - m;
-            var sum = state.CumSum[i] - state.CumSum[m];
-            var sqSum = state.CumSqSum[i] - state.CumSqSum[m];
-            var variance = sqSum - (sum * (sum / count));
+            var sum = state.Sums.CumSum[i] - state.Sums.CumSum[m];
+            var sqSum = state.Sums.CumSqSum[i] - state.Sums.CumSqSum[m];
+            var variance = Math.Max(0d, sqSum - (sum * (sum / count)));
             var cost = state.Ssd[m, j - 1] + variance;
             if (cost < state.Ssd[i, j])
             {

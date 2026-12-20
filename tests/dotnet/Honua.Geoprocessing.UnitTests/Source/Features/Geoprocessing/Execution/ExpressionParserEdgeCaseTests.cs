@@ -21,7 +21,7 @@ public sealed class ExpressionParserEdgeCaseTests
     [InlineData("a == a")]
     public void Evaluate_NaNComparison_ReturnsFalse(string expression)
     {
-        var context = new MapContext { ["a"] = double.NaN };
+        var context = new ExpressionEngineTests.MapContext { ["a"] = double.NaN };
 
         ExpressionEngine.Evaluate(expression, context).Should().Be(false);
     }
@@ -29,14 +29,14 @@ public sealed class ExpressionParserEdgeCaseTests
     [UnitTest]
     public void Evaluate_ZeroTypedNumericFields_AreFalsy()
     {
-        ExpressionEngine.Evaluate("i ? 1 : 0", new MapContext { ["i"] = 0 }).Should().Be(0d);
-        ExpressionEngine.Evaluate("l ? 1 : 0", new MapContext { ["l"] = 0L }).Should().Be(0d);
-        ExpressionEngine.Evaluate("s ? 1 : 0", new MapContext { ["s"] = (short)0 }).Should().Be(0d);
-        ExpressionEngine.Evaluate("b ? 1 : 0", new MapContext { ["b"] = (byte)0 }).Should().Be(0d);
-        ExpressionEngine.Evaluate("f ? 1 : 0", new MapContext { ["f"] = 0f }).Should().Be(0d);
-        ExpressionEngine.Evaluate("m ? 1 : 0", new MapContext { ["m"] = 0m }).Should().Be(0d);
-        ExpressionEngine.Evaluate("i ? 1 : 0", new MapContext { ["i"] = 1 }).Should().Be(1d);
-        ExpressionEngine.Evaluate("m ? 1 : 0", new MapContext { ["m"] = 1m }).Should().Be(1d);
+        ExpressionEngine.Evaluate("i ? 1 : 0", new ExpressionEngineTests.MapContext { ["i"] = 0 }).Should().Be(0d);
+        ExpressionEngine.Evaluate("l ? 1 : 0", new ExpressionEngineTests.MapContext { ["l"] = 0L }).Should().Be(0d);
+        ExpressionEngine.Evaluate("s ? 1 : 0", new ExpressionEngineTests.MapContext { ["s"] = (short)0 }).Should().Be(0d);
+        ExpressionEngine.Evaluate("b ? 1 : 0", new ExpressionEngineTests.MapContext { ["b"] = (byte)0 }).Should().Be(0d);
+        ExpressionEngine.Evaluate("f ? 1 : 0", new ExpressionEngineTests.MapContext { ["f"] = 0f }).Should().Be(0d);
+        ExpressionEngine.Evaluate("m ? 1 : 0", new ExpressionEngineTests.MapContext { ["m"] = 0m }).Should().Be(0d);
+        ExpressionEngine.Evaluate("i ? 1 : 0", new ExpressionEngineTests.MapContext { ["i"] = 1 }).Should().Be(1d);
+        ExpressionEngine.Evaluate("m ? 1 : 0", new ExpressionEngineTests.MapContext { ["m"] = 1m }).Should().Be(1d);
     }
 
     [UnitTheory]
@@ -58,17 +58,5 @@ public sealed class ExpressionParserEdgeCaseTests
     public void TryToNumber_NonFiniteStringLiteral_ReturnsFalse(string raw)
     {
         ExpressionValues.TryToNumber(raw, out _).Should().BeFalse();
-    }
-
-    private sealed class MapContext : IExpressionContext
-    {
-        private readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);
-
-        public object? this[string key]
-        {
-            set => _values[key] = value;
-        }
-
-        public bool TryGetField(string name, out object? value) => _values.TryGetValue(name, out value);
     }
 }
