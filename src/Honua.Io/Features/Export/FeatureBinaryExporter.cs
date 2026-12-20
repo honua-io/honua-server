@@ -12,6 +12,13 @@ namespace Honua.Io.Export;
 
 internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logger) : IFeatureBinaryExporter
 {
+    private sealed record BinaryWriterInput(
+        FeatureBinaryExportRequest Request,
+        Stream Output,
+        ExportField[] Fields,
+        ExportGeometryType GeometryType,
+        IAsyncEnumerable<Feature> Features);
+
     public Task<FeatureBinaryExportResult> WriteAsync(
         FeatureBinaryExportRequest request,
         Stream output,
@@ -22,34 +29,38 @@ internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logge
 
         var fields = MapFields(request.Fields);
         var geometryType = MapGeometryType(request.GeometryType);
+        var objectIdField = ExportObjectIds.ResolveExportedFieldName(request.Resource, fields);
+        var prepared = ExportObjectIds.Fill(request.Features, objectIdField);
+        var input = new BinaryWriterInput(request, output, fields, geometryType, prepared);
 
         return request.Format switch
         {
-            FeatureBinaryExportFormat.Shapefile => WriteShapefileAsync(request, output, fields, geometryType, cancellationToken),
-            FeatureBinaryExportFormat.GeoPackage => WriteGeoPackageAsync(request, output, fields, geometryType, cancellationToken),
+            FeatureBinaryExportFormat.Shapefile => WriteShapefileAsync(input, cancellationToken),
+            FeatureBinaryExportFormat.GeoPackage => WriteGeoPackageAsync(input, cancellationToken),
             FeatureBinaryExportFormat.FlatGeobuf => WriteFlatGeobufAsync(request, output, cancellationToken),
             _ => throw new NotSupportedException($"Unsupported binary export format '{request.Format}'.")
         };
     }
 
     private async Task<FeatureBinaryExportResult> WriteShapefileAsync(
-        FeatureBinaryExportRequest request,
-        Stream output,
-        ExportField[] fields,
-        ExportGeometryType geometryType,
+        BinaryWriterInput input,
         CancellationToken cancellationToken)
     {
         var result = await ShapefileExportWriter
-            .WriteAsync(output, request.Features, fields, geometryType, request.PrjWkt, logger, cancellationToken)
+            .WriteAsync(
+                input.Output,
+                input.Features,
+                input.Fields,
+                input.GeometryType,
+                input.Request.PrjWkt,
+                logger,
+                cancellationToken)
             .ConfigureAwait(false);
         return new FeatureBinaryExportResult("application/zip", ".zip", result.WrittenCount);
     }
 
     private async Task<FeatureBinaryExportResult> WriteGeoPackageAsync(
-        FeatureBinaryExportRequest request,
-        Stream output,
-        ExportField[] fields,
-        ExportGeometryType geometryType,
+        BinaryWriterInput input,
         CancellationToken cancellationToken)
     {
         var scratchDir = Path.Join(Path.GetTempPath(), "honua-export", Guid.NewGuid().ToString("N"));
@@ -58,12 +69,20 @@ internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logge
         try
         {
             var result = await GeoPackageExportWriter
-                .WriteAsync(gpkgPath, request.Features, fields, geometryType, request.Srid, request.SrsName, request.PrjWkt, cancellationToken)
+                .WriteAsync(
+                    gpkgPath,
+                    input.Features,
+                    input.Fields,
+                    input.GeometryType,
+                    input.Request.Srid,
+                    input.Request.SrsName,
+                    input.Request.PrjWkt,
+                    cancellationToken)
                 .ConfigureAwait(false);
             result.OutOfRange.LogIfAny(logger, "GeoPackage");
 
             await using var fileStream = File.OpenRead(gpkgPath);
-            await fileStream.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+            await fileStream.CopyToAsync(input.Output, cancellationToken).ConfigureAwait(false);
             return new FeatureBinaryExportResult("application/geopackage+sqlite3", ".gpkg", result.WrittenCount);
         }
         finally
@@ -83,23 +102,18 @@ internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logge
             collected.Add(feature);
         }
 
-        var metadataFields = request.Fields
-            .Select(field => new MetadataV2Field { Name = field.Name, Type = field.Type, Nullable = field.Nullable })
-            .ToArray();
-        var resource = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = request.LayerName, Name = request.LayerName },
-            Type = MetadataV2ObjectType.FeatureDataset,
-            SchemaFields = metadataFields
-        };
+        var order = request.Ordering == FeatureBinaryExportOrder.PreserveInput
+            ? FlatGeobufFeatureWriter.OutputOrder.PreserveInput
+            : FlatGeobufFeatureWriter.OutputOrder.SpatialIndex;
         var bytes = FlatGeobufFeatureWriter.Write(
             collected,
             new FlatGeobufFeatureWriter.ExportOptions
             {
-                Resource = resource,
+                Resource = request.Resource,
                 Query = new FeatureQuery { IncludeZ = true, IncludeM = true },
-                ProjectedFields = metadataFields,
+                ProjectedFields = request.Fields,
                 OutputSrid = request.Srid,
+                Order = order,
                 Logger = logger
             },
             cancellationToken);
@@ -126,34 +140,16 @@ internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logge
         }
     }
 
-    private static ExportField[] MapFields(IReadOnlyList<FeatureBinaryExportField> fields)
+    private static ExportField[] MapFields(IReadOnlyList<MetadataV2Field> fields)
     {
         var mapped = new ExportField[fields.Count];
         for (var i = 0; i < fields.Count; i++)
         {
-            mapped[i] = new ExportField(fields[i].Name, MapFieldType(fields[i].Type), fields[i].Nullable);
+            mapped[i] = new ExportField(fields[i].Name, ExportEndpoints.MapFieldType(fields[i].Type), fields[i].Nullable);
         }
 
         return mapped;
     }
-
-    private static ExportFieldType MapFieldType(MetadataV2FieldType type)
-        => type switch
-        {
-            MetadataV2FieldType.String => ExportFieldType.String,
-            MetadataV2FieldType.Integer => ExportFieldType.Integer,
-            MetadataV2FieldType.BigInteger => ExportFieldType.BigInteger,
-            MetadataV2FieldType.Double => ExportFieldType.Double,
-            MetadataV2FieldType.Float => ExportFieldType.Float,
-            MetadataV2FieldType.Boolean => ExportFieldType.Boolean,
-            MetadataV2FieldType.DateTime => ExportFieldType.DateTime,
-            MetadataV2FieldType.Date => ExportFieldType.Date,
-            MetadataV2FieldType.Time => ExportFieldType.Time,
-            MetadataV2FieldType.Json => ExportFieldType.Json,
-            MetadataV2FieldType.Binary => ExportFieldType.Binary,
-            MetadataV2FieldType.Uuid => ExportFieldType.Uuid,
-            _ => ExportFieldType.Unknown
-        };
 
     private static ExportGeometryType MapGeometryType(MetadataV2GeometryType type)
         => type switch

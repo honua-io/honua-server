@@ -257,8 +257,13 @@ internal sealed partial class Wfs20Handler
                     maxFeatures,
                     0,
                     0);
-                return isHitsRequest
-                    ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
+                if (isHitsRequest)
+                {
+                    return CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation);
+                }
+
+                return MapBinaryFormat(normalizedFormat) is not null
+                    ? await BuildEmptyBinaryExportResultAsync(context, normalizedFormat, selectedTypes, cancellationToken)
                     : CreateEmptyFeatureCollectionResult(normalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
             }
 
@@ -309,7 +314,10 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata, context), cancellationToken);
+            return await FormatPlanSetResultAsync(
+                planSet,
+                new PlanFormatOptions(normalizedFormat, responseMetadata, context, selectedTypes, !string.IsNullOrWhiteSpace(sortBy)),
+                cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -448,8 +456,13 @@ internal sealed partial class Wfs20Handler
                 0,
                 0,
                 pagingTypeNames);
-            return request.IsHitsRequest
-                ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
+            if (request.IsHitsRequest)
+            {
+                return CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation);
+            }
+
+            return MapBinaryFormat(request.NormalizedFormat) is not null
+                ? await BuildEmptyBinaryExportResultAsync(context, request.NormalizedFormat, [.. selectedTypes], cancellationToken)
                 : CreateEmptyFeatureCollectionResult(request.NormalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
         }
 
@@ -481,14 +494,16 @@ internal sealed partial class Wfs20Handler
 
         return await FormatPlanSetResultAsync(
             planSet,
-            new PlanFormatOptions(request.NormalizedFormat, responseMetadata, context),
+            new PlanFormatOptions(request.NormalizedFormat, responseMetadata, context, [.. selectedTypes], !string.IsNullOrWhiteSpace(request.SortBy)),
             cancellationToken);
     }
 
     private readonly record struct PlanFormatOptions(
         string NormalizedFormat,
         FeatureCollectionResponseMetadata ResponseMetadata,
-        HttpContext Context);
+        HttpContext Context,
+        ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes,
+        bool HasExplicitSort = false);
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,

@@ -13,15 +13,21 @@ public enum FeatureBinaryExportFormat
     FlatGeobuf
 }
 
-public sealed record FeatureBinaryExportField(string Name, MetadataV2FieldType Type, bool Nullable);
+public enum FeatureBinaryExportOrder
+{
+    SpatialIndex,
+    PreserveInput
+}
 
 public sealed class FeatureBinaryExportRequest
 {
     public required FeatureBinaryExportFormat Format { get; init; }
 
+    public required MetadataV2Object Resource { get; init; }
+
     public required string LayerName { get; init; }
 
-    public required IReadOnlyList<FeatureBinaryExportField> Fields { get; init; }
+    public required IReadOnlyList<MetadataV2Field> Fields { get; init; }
 
     public required MetadataV2GeometryType GeometryType { get; init; }
 
@@ -30,6 +36,8 @@ public sealed class FeatureBinaryExportRequest
     public string? SrsName { get; init; }
 
     public string? PrjWkt { get; init; }
+
+    public FeatureBinaryExportOrder Ordering { get; init; } = FeatureBinaryExportOrder.SpatialIndex;
 
     public required IAsyncEnumerable<Feature> Features { get; init; }
 }

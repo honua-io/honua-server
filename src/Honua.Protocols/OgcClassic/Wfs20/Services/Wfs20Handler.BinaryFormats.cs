@@ -12,28 +12,63 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private static bool TryMapBinaryFormat(string normalizedFormat, out FeatureBinaryExportFormat format)
+    private readonly record struct BinaryExportBuildInput(
+        WfsFeatureTypeDescriptor Descriptor,
+        FeatureQuery Query,
+        ImmutableArray<Feature> Rows,
+        FeatureBinaryExportFormat Format,
+        FeatureBinaryExportOrder Ordering);
+
+    private readonly record struct BinaryExportWriteInput(
+        string LayerName,
+        FeatureBinaryExportRequest Request,
+        IFeatureBinaryExporter Exporter);
+
+    private static FeatureBinaryExportFormat? MapBinaryFormat(string normalizedFormat)
     {
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Shapefile, StringComparison.OrdinalIgnoreCase))
         {
-            format = FeatureBinaryExportFormat.Shapefile;
-            return true;
+            return FeatureBinaryExportFormat.Shapefile;
         }
 
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.GeoPackage, StringComparison.OrdinalIgnoreCase))
         {
-            format = FeatureBinaryExportFormat.GeoPackage;
-            return true;
+            return FeatureBinaryExportFormat.GeoPackage;
         }
 
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.FlatGeobuf, StringComparison.OrdinalIgnoreCase))
         {
-            format = FeatureBinaryExportFormat.FlatGeobuf;
-            return true;
+            return FeatureBinaryExportFormat.FlatGeobuf;
         }
 
-        format = default;
-        return false;
+        return null;
+    }
+
+    private async Task<IResult> BuildEmptyBinaryExportResultAsync(
+        HttpContext context,
+        string normalizedFormat,
+        ImmutableArray<WfsFeatureTypeDescriptor> selectedTypes,
+        CancellationToken cancellationToken)
+    {
+        var format = MapBinaryFormat(normalizedFormat)
+            ?? throw new WfsQueryException("InvalidParameterValue", $"Unsupported output format '{normalizedFormat}'.", "outputFormat");
+        if (selectedTypes.Length != 1)
+        {
+            throw new WfsQueryException(
+                "InvalidParameterValue",
+                $"Output format '{normalizedFormat}' requires a single feature type per request.",
+                "typeNames");
+        }
+
+        var exporter = ResolveBinaryExporter(context, normalizedFormat);
+        var descriptor = selectedTypes[0];
+        var request = await BuildBinaryExportRequestAsync(
+            new BinaryExportBuildInput(descriptor, new FeatureQuery(), [], format, FeatureBinaryExportOrder.SpatialIndex),
+            cancellationToken).ConfigureAwait(false);
+        var (result, _) = await WriteBinaryExportResultAsync(
+            new BinaryExportWriteInput(descriptor.LocalName, request, exporter),
+            cancellationToken).ConfigureAwait(false);
+        return result;
     }
 
     private async Task<(IResult Result, int ReturnedCount)> BuildBinaryExportResultAsync(
@@ -41,18 +76,9 @@ internal sealed partial class Wfs20Handler
         PlanFormatOptions options,
         CancellationToken cancellationToken)
     {
-        var (format, exporter) = ResolveBinaryExportTarget(planSet, options);
-        var plan = planSet.Plans[0];
-        var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
-        var request = await BuildBinaryExportRequestAsync(plan, rows, format, cancellationToken).ConfigureAwait(false);
-        return await WriteBinaryExportResultAsync(plan.Descriptor.LocalName, request, exporter, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static (FeatureBinaryExportFormat Format, IFeatureBinaryExporter Exporter) ResolveBinaryExportTarget(
-        LayerQueryPlanSet planSet,
-        PlanFormatOptions options)
-    {
-        if (planSet.Plans.Length != 1)
+        var format = MapBinaryFormat(options.NormalizedFormat)
+            ?? throw new WfsQueryException("InvalidParameterValue", $"Unsupported output format '{options.NormalizedFormat}'.", "outputFormat");
+        if (options.SelectedTypes.Length != 1)
         {
             throw new WfsQueryException(
                 "InvalidParameterValue",
@@ -60,58 +86,64 @@ internal sealed partial class Wfs20Handler
                 "typeNames");
         }
 
-        if (!TryMapBinaryFormat(options.NormalizedFormat, out var format))
-        {
-            throw new WfsQueryException(
-                "InvalidParameterValue",
-                $"Unsupported output format '{options.NormalizedFormat}'.",
-                "outputFormat");
-        }
+        var exporter = ResolveBinaryExporter(options.Context, options.NormalizedFormat);
+        var descriptor = options.SelectedTypes[0];
+        var rows = planSet.Plans.Length == 0
+            ? []
+            : await QuerySourceRowsAsync(planSet.Plans[0], planSet.Plans[0].Query, cancellationToken).ConfigureAwait(false);
+        var query = planSet.Plans.Length == 0 ? new FeatureQuery() : planSet.Plans[0].Query;
+        var ordering = options.HasExplicitSort
+            ? FeatureBinaryExportOrder.PreserveInput
+            : FeatureBinaryExportOrder.SpatialIndex;
 
-        var exporter = options.Context.RequestServices.GetService<IFeatureBinaryExporter>()
-            ?? throw new WfsQueryException(
-                "OperationNotSupported",
-                $"Output format '{options.NormalizedFormat}' is not available in this server configuration.",
-                "outputFormat");
-
-        return (format, exporter);
+        var request = await BuildBinaryExportRequestAsync(
+            new BinaryExportBuildInput(descriptor, query, rows, format, ordering),
+            cancellationToken).ConfigureAwait(false);
+        return await WriteBinaryExportResultAsync(
+            new BinaryExportWriteInput(descriptor.LocalName, request, exporter),
+            cancellationToken).ConfigureAwait(false);
     }
 
+    private static IFeatureBinaryExporter ResolveBinaryExporter(HttpContext context, string normalizedFormat)
+        => context.RequestServices.GetService<IFeatureBinaryExporter>()
+           ?? throw new WfsQueryException(
+               "OperationNotSupported",
+               $"Output format '{normalizedFormat}' is not available in this server configuration.",
+               "outputFormat");
+
     private async Task<FeatureBinaryExportRequest> BuildBinaryExportRequestAsync(
-        LayerQueryPlan plan,
-        ImmutableArray<Feature> rows,
-        FeatureBinaryExportFormat format,
+        BinaryExportBuildInput input,
         CancellationToken cancellationToken)
     {
-        var fields = BuildBinaryExportFields(plan.Descriptor.Resource, plan.Query);
-        var srid = plan.Query.OutputSrid ?? plan.Descriptor.Resource.Spatial?.SpatialReference?.ResolveSrid() ?? 4326;
+        var fields = GetProjectedAttributeFields(input.Descriptor.Resource, input.Query).ToArray();
+        var srid = input.Query.OutputSrid ?? input.Descriptor.Resource.Spatial?.SpatialReference?.ResolveSrid() ?? 4326;
         var crs = await _crsRegistry.ResolveBySridAsync(srid, cancellationToken).ConfigureAwait(false);
 
         return new FeatureBinaryExportRequest
         {
-            Format = format,
-            LayerName = plan.Descriptor.LocalName,
+            Format = input.Format,
+            Resource = input.Descriptor.Resource,
+            LayerName = input.Descriptor.LocalName,
             Fields = fields,
-            GeometryType = plan.Descriptor.Resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None,
+            GeometryType = input.Descriptor.Resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None,
             Srid = srid,
             SrsName = $"EPSG:{srid}",
             PrjWkt = crs?.Wkt,
-            Features = AsAsyncEnumerable(rows, cancellationToken)
+            Ordering = input.Ordering,
+            Features = AsAsyncEnumerable(input.Rows, cancellationToken)
         };
     }
 
     private static async Task<(IResult Result, int ReturnedCount)> WriteBinaryExportResultAsync(
-        string layerName,
-        FeatureBinaryExportRequest request,
-        IFeatureBinaryExporter exporter,
+        BinaryExportWriteInput input,
         CancellationToken cancellationToken)
     {
         var stream = new MemoryStream();
         try
         {
-            var result = await exporter.WriteAsync(request, stream, cancellationToken).ConfigureAwait(false);
+            var result = await input.Exporter.WriteAsync(input.Request, stream, cancellationToken).ConfigureAwait(false);
             stream.Position = 0;
-            var fileName = $"{SanitizeBinaryFileName(layerName)}{result.FileExtension}";
+            var fileName = $"{SanitizeBinaryFileName(input.LayerName)}{result.FileExtension}";
             return (Results.Stream(stream, result.ContentType, fileName), checked((int)result.WrittenCount));
         }
         catch (InvalidOperationException ex)
@@ -124,18 +156,6 @@ internal sealed partial class Wfs20Handler
             await stream.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-    }
-
-    private static List<FeatureBinaryExportField> BuildBinaryExportFields(MetadataV2Object resource, FeatureQuery query)
-    {
-        var projected = GetProjectedAttributeFields(resource, query);
-        var fields = new List<FeatureBinaryExportField>();
-        foreach (var field in projected)
-        {
-            fields.Add(new FeatureBinaryExportField(field.Name, field.Type, field.Nullable));
-        }
-
-        return fields;
     }
 
     private static string SanitizeBinaryFileName(string name)
