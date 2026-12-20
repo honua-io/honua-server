@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
+using Honua.TestKit.Attributes;
 using Honua.TestKit.Formats;
 using Xunit;
 
@@ -158,6 +159,64 @@ public class ZarrTileSlicePlannerTests
         // time axis is dimension 0; 2026-01-03 is the 3rd sample (index 2).
         request.Start[0].Should().Be(2);
         request.Stop[0].Should().Be(3);
+    }
+
+    [UnitTest]
+    public async Task TryPlan_TileMuchWiderThanCoverage_ClampsToFullGridWithoutIntOverflow()
+    {
+        var metadata = await BuildMetadataAsync(
+            ZarrFixtureBuilder.BuildGroupedZlib(
+                root: "tiles/overflow",
+                rows: 8,
+                cols: 8,
+                chunkRows: 4,
+                chunkCols: 4,
+                sample: (r, c) => r + c,
+                srid: 4326,
+                xMin: 0,
+                yMin: 0,
+                xMax: 8,
+                yMax: 8),
+            "tiles/overflow");
+
+        var bounds = new ZarrTileBounds(-1e12, -1e12, 1e12, 1e12);
+        var ok = ZarrTileSlicePlanner.TryPlan(
+            metadata, variable: null, bounds, datetime: null, verticalIndex: null,
+            maxOutputBytes: 1024 * 1024, out var slice, out var error);
+
+        ok.Should().BeTrue(error);
+        slice!.Plan.Request.Start[1].Should().Be(0);
+        slice.Plan.Request.Stop[1].Should().Be(8);
+        slice.Plan.Request.Start[0].Should().Be(0);
+        slice.Plan.Request.Stop[0].Should().Be(8);
+    }
+
+    [UnitTest]
+    public async Task TryPlan_NonFiniteTileBounds_IsRejected()
+    {
+        var metadata = await BuildMetadataAsync(
+            ZarrFixtureBuilder.BuildGroupedZlib(
+                root: "tiles/nan",
+                rows: 8,
+                cols: 8,
+                chunkRows: 4,
+                chunkCols: 4,
+                sample: (r, c) => r + c,
+                srid: 4326,
+                xMin: 0,
+                yMin: 0,
+                xMax: 8,
+                yMax: 8),
+            "tiles/nan");
+
+        var ok = ZarrTileSlicePlanner.TryPlan(
+            metadata, variable: null, new ZarrTileBounds(double.NaN, 0, 8, 8),
+            datetime: null, verticalIndex: null, maxOutputBytes: 1024 * 1024,
+            out var slice, out var error);
+
+        ok.Should().BeFalse();
+        slice.Should().BeNull();
+        error.Should().NotBeNullOrWhiteSpace();
     }
 
     private static async Task<ZarrStoreMetadata> BuildMetadataAsync(System.Collections.Generic.Dictionary<string, byte[]> objects, string root)

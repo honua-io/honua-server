@@ -63,12 +63,13 @@ public static class ZarrDimensionSliceResolver
         var axis = metadata.Axes.FirstOrDefault(a => string.Equals(a.Name, dimensionName, StringComparison.OrdinalIgnoreCase));
         if (axis is not null)
         {
-            if (!CfCoordinateAxisIndexer.TryResolveIndexRange(axis, coordinate, coordinate, out var low, out _, out var axisError))
+            var resolved = CfCoordinateAxisIndexer.ResolveIndexRange(axis, coordinate, coordinate);
+            if (!resolved.Succeeded)
             {
-                error = axisError;
+                error = resolved.Error;
                 return false;
             }
-            index = low;
+            index = resolved.LowInclusive;
             return true;
         }
 

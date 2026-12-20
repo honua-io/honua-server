@@ -59,6 +59,8 @@ public static partial class EndpointRegistry
         new("GET", "/rest/services/{serviceId}/MapServer/WMS"),
         new("GET", "/ogc/services/{serviceId}/wmts"),
         new("GET", "/ogc/services/{serviceId}/wms"),
+        new("GET", "/ogc/wms"),
+        new("GET", "/ogc/wmts"),
         new("GET", "/ogc/services/{serviceId}/wcs"),
         new("GET", "/rest/services/{serviceId}/ImageServer/WCS"),
         new("GET", "/ogc/wcs/{serviceId}"),

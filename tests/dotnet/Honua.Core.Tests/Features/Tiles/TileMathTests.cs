@@ -104,4 +104,21 @@ public class TileMathTests
         bounds.XMax.Should().Be(xMax);
         bounds.YMax.Should().Be(yMax);
     }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(double.NaN, 8, 0)]
+    [InlineData(double.NegativeInfinity, 8, 0)]
+    [InlineData(-1.5, 8, 0)]
+    [InlineData(0.0, 8, 0)]
+    [InlineData(3.9, 8, 3)]
+    [InlineData(7.0, 8, 7)]
+    [InlineData(100.0, 8, 7)]
+    [InlineData(double.PositiveInfinity, 8, 7)]
+    [InlineData(5.0, 1, 0)]
+    [InlineData(5.0, 0, 0)]
+    public void ClampToTileIndex_BoundaryAndNonFiniteInputs_ClampsSafely(double value, int count, int expected)
+    {
+        TileMath.ClampToTileIndex(value, count).Should().Be(expected);
+    }
 }
