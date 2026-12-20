@@ -7,6 +7,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Exports;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters.Fes20;
@@ -263,7 +264,14 @@ internal sealed partial class Wfs20Handler
                 }
 
                 return MapBinaryFormat(normalizedFormat) is not null
-                    ? await BuildEmptyBinaryExportResultAsync(context, normalizedFormat, selectedTypes, cancellationToken)
+                    ? await BuildEmptyBinaryExportResultAsync(
+                        new EmptyBinaryExportInput
+                        {
+                            Context = context,
+                            NormalizedFormat = normalizedFormat,
+                            SelectedTypes = selectedTypes
+                        },
+                        cancellationToken)
                     : CreateEmptyFeatureCollectionResult(normalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
             }
 
@@ -316,7 +324,14 @@ internal sealed partial class Wfs20Handler
 
             return await FormatPlanSetResultAsync(
                 planSet,
-                new PlanFormatOptions(normalizedFormat, responseMetadata, context, selectedTypes, !string.IsNullOrWhiteSpace(sortBy)),
+                new PlanFormatOptions
+                {
+                    NormalizedFormat = normalizedFormat,
+                    ResponseMetadata = responseMetadata,
+                    Context = context,
+                    SelectedTypes = selectedTypes,
+                    Ordering = ResolveBinaryExportOrder(sortBy)
+                },
                 cancellationToken);
         }
         catch (WfsQueryException ex)
@@ -462,7 +477,14 @@ internal sealed partial class Wfs20Handler
             }
 
             return MapBinaryFormat(request.NormalizedFormat) is not null
-                ? await BuildEmptyBinaryExportResultAsync(context, request.NormalizedFormat, [.. selectedTypes], cancellationToken)
+                ? await BuildEmptyBinaryExportResultAsync(
+                    new EmptyBinaryExportInput
+                    {
+                        Context = context,
+                        NormalizedFormat = request.NormalizedFormat,
+                        SelectedTypes = [.. selectedTypes]
+                    },
+                    cancellationToken)
                 : CreateEmptyFeatureCollectionResult(request.NormalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
         }
 
@@ -494,16 +516,30 @@ internal sealed partial class Wfs20Handler
 
         return await FormatPlanSetResultAsync(
             planSet,
-            new PlanFormatOptions(request.NormalizedFormat, responseMetadata, context, [.. selectedTypes], !string.IsNullOrWhiteSpace(request.SortBy)),
+            new PlanFormatOptions
+            {
+                NormalizedFormat = request.NormalizedFormat,
+                ResponseMetadata = responseMetadata,
+                Context = context,
+                SelectedTypes = [.. selectedTypes],
+                Ordering = ResolveBinaryExportOrder(request.SortBy)
+            },
             cancellationToken);
     }
 
-    private readonly record struct PlanFormatOptions(
-        string NormalizedFormat,
-        FeatureCollectionResponseMetadata ResponseMetadata,
-        HttpContext Context,
-        ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes,
-        bool HasExplicitSort = false);
+    private sealed class PlanFormatOptions
+    {
+        public required string NormalizedFormat { get; init; }
+        public required FeatureCollectionResponseMetadata ResponseMetadata { get; init; }
+        public required HttpContext Context { get; init; }
+        public required ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes { get; init; }
+        public FeatureBinaryExportOrder Ordering { get; init; } = FeatureBinaryExportOrder.SpatialIndex;
+    }
+
+    private static FeatureBinaryExportOrder ResolveBinaryExportOrder(string? sortBy)
+        => string.IsNullOrWhiteSpace(sortBy)
+            ? FeatureBinaryExportOrder.SpatialIndex
+            : FeatureBinaryExportOrder.PreserveInput;
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,

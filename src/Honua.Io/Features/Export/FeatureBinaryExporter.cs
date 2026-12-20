@@ -12,12 +12,14 @@ namespace Honua.Io.Export;
 
 internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logger) : IFeatureBinaryExporter
 {
-    private sealed record BinaryWriterInput(
-        FeatureBinaryExportRequest Request,
-        Stream Output,
-        ExportField[] Fields,
-        ExportGeometryType GeometryType,
-        IAsyncEnumerable<Feature> Features);
+    private sealed class BinaryWriterInput
+    {
+        public required FeatureBinaryExportRequest Request { get; init; }
+        public required Stream Output { get; init; }
+        public required ExportField[] Fields { get; init; }
+        public required ExportGeometryType GeometryType { get; init; }
+        public required IAsyncEnumerable<Feature> Features { get; init; }
+    }
 
     public Task<FeatureBinaryExportResult> WriteAsync(
         FeatureBinaryExportRequest request,
@@ -31,7 +33,14 @@ internal sealed class FeatureBinaryExporter(ILogger<FeatureBinaryExporter> logge
         var geometryType = MapGeometryType(request.GeometryType);
         var objectIdField = ExportObjectIds.ResolveExportedFieldName(request.Resource, fields);
         var prepared = ExportObjectIds.Fill(request.Features, objectIdField);
-        var input = new BinaryWriterInput(request, output, fields, geometryType, prepared);
+        var input = new BinaryWriterInput
+        {
+            Request = request,
+            Output = output,
+            Fields = fields,
+            GeometryType = geometryType,
+            Features = prepared
+        };
 
         return request.Format switch
         {

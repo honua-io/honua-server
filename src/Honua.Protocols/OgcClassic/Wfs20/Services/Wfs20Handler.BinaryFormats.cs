@@ -12,12 +12,21 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private readonly record struct BinaryExportBuildInput(
-        WfsFeatureTypeDescriptor Descriptor,
-        FeatureQuery Query,
-        ImmutableArray<Feature> Rows,
-        FeatureBinaryExportFormat Format,
-        FeatureBinaryExportOrder Ordering);
+    private sealed class BinaryExportBuildInput
+    {
+        public required WfsFeatureTypeDescriptor Descriptor { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required ImmutableArray<Feature> Rows { get; init; }
+        public required FeatureBinaryExportFormat Format { get; init; }
+        public required FeatureBinaryExportOrder Ordering { get; init; }
+    }
+
+    private sealed class EmptyBinaryExportInput
+    {
+        public required HttpContext Context { get; init; }
+        public required string NormalizedFormat { get; init; }
+        public required ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes { get; init; }
+    }
 
     private readonly record struct BinaryExportWriteInput(
         string LayerName,
@@ -45,25 +54,30 @@ internal sealed partial class Wfs20Handler
     }
 
     private async Task<IResult> BuildEmptyBinaryExportResultAsync(
-        HttpContext context,
-        string normalizedFormat,
-        ImmutableArray<WfsFeatureTypeDescriptor> selectedTypes,
+        EmptyBinaryExportInput input,
         CancellationToken cancellationToken)
     {
-        var format = MapBinaryFormat(normalizedFormat)
-            ?? throw new WfsQueryException("InvalidParameterValue", $"Unsupported output format '{normalizedFormat}'.", "outputFormat");
-        if (selectedTypes.Length != 1)
+        var format = MapBinaryFormat(input.NormalizedFormat)
+            ?? throw new WfsQueryException("InvalidParameterValue", $"Unsupported output format '{input.NormalizedFormat}'.", "outputFormat");
+        if (input.SelectedTypes.Length != 1)
         {
             throw new WfsQueryException(
                 "InvalidParameterValue",
-                $"Output format '{normalizedFormat}' requires a single feature type per request.",
+                $"Output format '{input.NormalizedFormat}' requires a single feature type per request.",
                 "typeNames");
         }
 
-        var exporter = ResolveBinaryExporter(context, normalizedFormat);
-        var descriptor = selectedTypes[0];
+        var exporter = ResolveBinaryExporter(input.Context, input.NormalizedFormat);
+        var descriptor = input.SelectedTypes[0];
         var request = await BuildBinaryExportRequestAsync(
-            new BinaryExportBuildInput(descriptor, new FeatureQuery(), [], format, FeatureBinaryExportOrder.SpatialIndex),
+            new BinaryExportBuildInput
+            {
+                Descriptor = descriptor,
+                Query = new FeatureQuery(),
+                Rows = [],
+                Format = format,
+                Ordering = FeatureBinaryExportOrder.SpatialIndex
+            },
             cancellationToken).ConfigureAwait(false);
         var (result, _) = await WriteBinaryExportResultAsync(
             new BinaryExportWriteInput(descriptor.LocalName, request, exporter),
@@ -92,12 +106,15 @@ internal sealed partial class Wfs20Handler
             ? []
             : await QuerySourceRowsAsync(planSet.Plans[0], planSet.Plans[0].Query, cancellationToken).ConfigureAwait(false);
         var query = planSet.Plans.Length == 0 ? new FeatureQuery() : planSet.Plans[0].Query;
-        var ordering = options.HasExplicitSort
-            ? FeatureBinaryExportOrder.PreserveInput
-            : FeatureBinaryExportOrder.SpatialIndex;
-
         var request = await BuildBinaryExportRequestAsync(
-            new BinaryExportBuildInput(descriptor, query, rows, format, ordering),
+            new BinaryExportBuildInput
+            {
+                Descriptor = descriptor,
+                Query = query,
+                Rows = rows,
+                Format = format,
+                Ordering = options.Ordering
+            },
             cancellationToken).ConfigureAwait(false);
         return await WriteBinaryExportResultAsync(
             new BinaryExportWriteInput(descriptor.LocalName, request, exporter),
