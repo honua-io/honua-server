@@ -3,10 +3,13 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.StagedUploads.Abstractions;
+using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Tests.Shared;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -18,6 +21,7 @@ namespace Honua.Server.Tests.Features.StagedUploads;
 [Operation(Operations.Import)]
 public sealed class StagedUploadRestartTests : IAsyncLifetime
 {
+    private const string LeaseHolder = "scene-job";
     private static readonly byte[] _content = "abcdefghij"u8.ToArray();
     private readonly RecordingLoggerProvider _logs = new();
     private readonly WebAppFixture _fixture;
@@ -54,7 +58,10 @@ public sealed class StagedUploadRestartTests : IAsyncLifetime
 
         await _fixture.RestartHostAsync();
         using var later = new UploadSessionClient(_fixture.CreateAdminClient());
-        (await later.CompleteSessionAsync(id)).Reference.Should().Be(reference);
+        var replayed = await later.CompleteSessionAsync(id);
+        replayed.Reference.Should().Be(reference);
+        await _fixture.GetService<IStagedArtifactLeases>().ClaimAsync(
+            new StagedArtifactClaim(reference, replayed.Submitter, LeaseHolder), TimeSpan.FromMinutes(1));
         await StateAndLogsShouldHoldNoLocationAsync();
     }
 
@@ -96,14 +103,9 @@ public sealed class StagedUploadRestartTests : IAsyncLifetime
     {
         var root = _fixture.GetService<IOptions<LocalStorageOptions>>().Value.ResolveBasePath();
         var tables = _fixture.GetService<StagedUploadDatabase>();
-        await using var command = _fixture.Postgres.DataSource.CreateCommand($"""
-            SELECT concat_ws(' ',
-                (SELECT string_agg(to_jsonb(s)::text, ' ') FROM {tables.Sessions} s),
-                (SELECT string_agg(to_jsonb(p)::text, ' ') FROM {tables.Parts} p))
-            """);
-        var rows = (string)(await command.ExecuteScalarAsync())!;
+        var rows = await StagedUploadSchema.DumpRowsAsync(_fixture.Postgres.DataSource, tables);
 
-        rows.Should().Contain("terrain.las").And.NotContain(root).And.NotContain("://");
+        rows.Should().Contain("terrain.las").And.Contain(LeaseHolder).And.NotContain(root).And.NotContain("://");
         _logs.Messages.Where(message => message.Contains("staged", StringComparison.OrdinalIgnoreCase))
             .Should().NotContain(message => message.Contains(root));
     }

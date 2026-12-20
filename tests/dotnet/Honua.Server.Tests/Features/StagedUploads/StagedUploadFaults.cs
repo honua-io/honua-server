@@ -43,24 +43,49 @@ internal sealed class InterceptedSessionStore(IStagedUploadSessionStore inner) :
         => inner.AbortAsync(key, tombstoneRetention, cancellationToken);
 }
 
-internal sealed class FailingDeletes(IStagedContentStore inner) : IStagedContentStore
+internal abstract class DelegatingContentStore(IStagedContentStore inner) : IStagedContentStore
 {
     public Task<StagedContentWrite> WritePartAsync(Guid sessionId, StagedPartContent part, CancellationToken cancellationToken = default)
         => inner.WritePartAsync(sessionId, part, cancellationToken);
 
-    public Task<StagedContentWrite> AssembleAsync(
+    public virtual Task<StagedContentWrite> AssembleAsync(
         Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default)
         => inner.AssembleAsync(sessionId, parts, cancellationToken);
 
     public Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
         => inner.OpenReadAsync(sessionId, storageKey, cancellationToken);
 
-    public Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default) => throw Unavailable();
+    public virtual Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
+        => inner.DeleteAsync(sessionId, storageKey, cancellationToken);
 
-    public Task DeleteAllExceptAsync(Guid sessionId, string retainedStorageKey, CancellationToken cancellationToken = default)
+    public virtual Task DeleteAllExceptAsync(Guid sessionId, string retainedStorageKey, CancellationToken cancellationToken = default)
+        => inner.DeleteAllExceptAsync(sessionId, retainedStorageKey, cancellationToken);
+
+    public virtual Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default)
+        => inner.DeleteAllAsync(sessionId, cancellationToken);
+}
+
+internal sealed class CountingAssemblies(IStagedContentStore inner) : DelegatingContentStore(inner)
+{
+    public int Assemblies { get; private set; }
+
+    public override Task<StagedContentWrite> AssembleAsync(
+        Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default)
+    {
+        Assemblies++;
+        return base.AssembleAsync(sessionId, parts, cancellationToken);
+    }
+}
+
+internal sealed class FailingDeletes(IStagedContentStore inner) : DelegatingContentStore(inner)
+{
+    public override Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
         => throw Unavailable();
 
-    public Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default) => throw Unavailable();
+    public override Task DeleteAllExceptAsync(Guid sessionId, string retainedStorageKey, CancellationToken cancellationToken = default)
+        => throw Unavailable();
+
+    public override Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default) => throw Unavailable();
 
     private static StagedUploadException Unavailable()
         => new(StagedUploadFailure.StorageUnavailable, "Staged upload storage is unavailable.");

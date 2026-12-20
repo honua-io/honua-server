@@ -812,6 +812,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Abort_Repeated_Returns204AndClosesTheSession",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.EveryRoute_ForAnotherAdministrator_IsNotFound",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_StorageFailure_RetriesUntilTheFilesAreGone",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Maintenance_TombstoneEnded_RemovesLateFilesAndTheSession"
       ],
@@ -24049,7 +24050,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_NewThenRepeated_Returns201Then200WithTheSameSession",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_UnacceptableRequest_ReturnsTheStableCode",
-        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_WithoutCredentials_IsUnauthorized"
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Create_WithoutCredentials_IsUnauthorized",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.HostWithoutAContentStore_MapsNoRouteAndRunsNoSweep"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -24066,11 +24068,14 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_AllParts_ReturnsTheSameReferenceEveryTime",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadEndpointTests.Complete_WrongDigestOrForbiddenContent_IsRejected",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadHostingTests.ComposedHost_SweepsAbortedUploadsAndLeasesPublishedOnes",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_AfterAPermanentFailure_ClosesTheSessionWithoutAssemblingAgain",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CompetitorWithoutTheLease_LosesAndRemovesItsCopy",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_ConcurrentReplicas_ReturnOneReferenceAndOneFile",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CrashAfterTheCommit_KeepsTheContentAndReplaysTheReference",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_CrashBeforeTheCommit_CanBeRetried",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_MissingPartsOrWrongDigest_LeavesNoContent",
+        "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Complete_PartFileLost_FailsAsLostAndLeavesTheSessionToTheCaller",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Lease_HeldPastExpiry_KeepsTheArtifactReadable",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadProcessingTests.Lease_InvalidReferenceOrDuration_IsRefused",
         "Honua.Server.Tests.Features.StagedUploads.StagedUploadRestartTests.InterruptedUpload_AfterServerRestart_ResumesAndReplaysTheReference",

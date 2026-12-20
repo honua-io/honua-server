@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.StagedUploads;
@@ -64,7 +65,7 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
-    private async Task DeleteExpiredLeasesAsync(StagedUploadQuery query)
+    private async Task DeleteExpiredLeasesAsync(PostgresCommandContext query)
     {
         await using var command = query.Command($"""
             DELETE FROM {database.Leases} WHERE ctid IN (
@@ -75,7 +76,7 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
         await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<Guid[]> LockDueSessionsAsync(StagedUploadQuery query)
+    private async Task<Guid[]> LockDueSessionsAsync(PostgresCommandContext query)
     {
         await using var command = query.Command($"""
             SELECT session_id FROM {database.Sessions} AS session

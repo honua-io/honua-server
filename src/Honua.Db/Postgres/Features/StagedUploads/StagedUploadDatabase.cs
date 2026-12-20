@@ -19,23 +19,23 @@ internal sealed class StagedUploadDatabase(IAdoNetDatabaseConnectionProvider con
 
     public string Leases { get; } = SchemaSearchPath.QualifyTable("staged_artifact_leases", schema);
 
-    public async Task<T> ReadAsync<T>(Func<StagedUploadQuery, Task<T>> query, CancellationToken cancellationToken)
+    public async Task<T> ReadAsync<T>(Func<PostgresCommandContext, Task<T>> query, CancellationToken cancellationToken)
     {
         await using var connectionOwner = await connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await query(new StagedUploadQuery(connectionOwner.RequireNpgsqlConnection(), null, cancellationToken)).ConfigureAwait(false);
+        return await query(new PostgresCommandContext(connectionOwner.RequireNpgsqlConnection(), null, cancellationToken)).ConfigureAwait(false);
     }
 
-    public async Task<T> InTransactionAsync<T>(Func<StagedUploadQuery, Task<T>> work, CancellationToken cancellationToken)
+    public async Task<T> InTransactionAsync<T>(Func<PostgresCommandContext, Task<T>> work, CancellationToken cancellationToken)
     {
         await using var connectionOwner = await connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var result = await work(new StagedUploadQuery(connection, transaction, cancellationToken)).ConfigureAwait(false);
+        var result = await work(new PostgresCommandContext(connection, transaction, cancellationToken)).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return result;
     }
 
-    public async Task<StagedUploadSession> ReadSessionAsync(StagedUploadQuery query, StagedUploadSessionKey key, string locking)
+    public async Task<StagedUploadSession> ReadSessionAsync(PostgresCommandContext query, StagedUploadSessionKey key, string locking)
     {
         await using var command = query.Command($"""
             SELECT session_id, owner_id, idempotency_key, file_name, media_type, size_bytes, content_sha256, part_size_bytes,
@@ -79,10 +79,4 @@ internal sealed class StagedUploadDatabase(IAdoNetDatabaseConnectionProvider con
         CompletedAt = reader.IsDBNull(11) ? null : new DateTimeOffset(reader.GetDateTime(11)),
         ContentKey = reader.IsDBNull(12) ? null : reader.GetString(12),
     };
-}
-
-internal readonly record struct StagedUploadQuery(
-    NpgsqlConnection Connection, NpgsqlTransaction? Transaction, CancellationToken CancellationToken)
-{
-    public NpgsqlCommand Command(string sql) => new(sql, Connection, Transaction);
 }

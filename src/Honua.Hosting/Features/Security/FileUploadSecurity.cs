@@ -415,7 +415,7 @@ internal static class FileUploadSecurity
         {
             throw;
         }
-        catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
+        catch (Exception caughtException) when (caughtException is not (OutOfMemoryException or IOException))
         {
             // If we can't read as text, report it as invalid to be safe.
             // Binary files should not reach this method (IsTextFile check filters them).

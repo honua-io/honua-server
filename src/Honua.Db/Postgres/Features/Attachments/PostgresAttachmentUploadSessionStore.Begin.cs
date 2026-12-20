@@ -20,7 +20,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         var digest = Fingerprint(request);
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
-        var database = new SessionDatabase(connection, null, cancellationToken);
+        var database = new PostgresCommandContext(connection, null, cancellationToken);
         await InsertSessionAsync(database, request, digest).ConfigureAwait(false);
         var key = await FindSessionKeyAsync(database, request).ConfigureAwait(false);
         var stored = await ReadSessionAsync(database, key, "").ConfigureAwait(false);
@@ -31,7 +31,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         return stored.Session;
     }
 
-    private async Task InsertSessionAsync(SessionDatabase database, AttachmentUploadRequest request, byte[] digest)
+    private async Task InsertSessionAsync(PostgresCommandContext database, AttachmentUploadRequest request, byte[] digest)
     {
         await using var command = database.Command($"""
             INSERT INTO {_sessions} (session_id, owner_id, service_id, layer_id, feature_id, operation,
@@ -56,7 +56,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await command.ExecuteNonQueryAsync(database.CancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<AttachmentUploadSessionKey> FindSessionKeyAsync(SessionDatabase database, AttachmentUploadRequest request)
+    private async Task<AttachmentUploadSessionKey> FindSessionKeyAsync(PostgresCommandContext database, AttachmentUploadRequest request)
     {
         await using var command = database.Command($"""
             SELECT session_id FROM {_sessions} WHERE owner_id = @owner AND service_id = @service

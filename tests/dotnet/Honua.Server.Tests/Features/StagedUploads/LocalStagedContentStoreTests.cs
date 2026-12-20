@@ -9,6 +9,7 @@ using Honua.FileStorage;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 

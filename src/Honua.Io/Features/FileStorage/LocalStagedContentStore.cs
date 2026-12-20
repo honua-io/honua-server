@@ -35,7 +35,7 @@ internal sealed partial class LocalStagedContentStore(
         {
             foreach (var part in parts)
             {
-                await using var content = OpenForRead(sessionId, part.StorageKey);
+                await using var content = OpenPart(sessionId, part.StorageKey);
                 await writer.AppendAsync(content, part.SizeBytes, cancellationToken).ConfigureAwait(false);
             }
         }, cancellationToken);
@@ -174,6 +174,20 @@ internal sealed partial class LocalStagedContentStore(
             Share = FileShare.Read | FileShare.Delete,
             Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
         });
+
+    private FileStream OpenPart(Guid sessionId, string storageKey)
+    {
+        try
+        {
+            return OpenForRead(sessionId, storageKey);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            StorageFailed(logger, sessionId, exception.GetType().Name);
+            throw new StagedUploadException(
+                StagedUploadFailure.ContentLost, "An uploaded part is no longer stored. Abort this session and start a new one.");
+        }
+    }
 
     private string SessionDirectory(Guid sessionId) => Path.Join(_root, sessionId.ToString("N"));
 

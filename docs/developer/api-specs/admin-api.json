@@ -27391,7 +27391,7 @@
             }
           },
           "410": {
-            "description": "The session has expired (`upload.expired`).",
+            "description": "The session has expired (`upload.expired`), or an uploaded part is no longer stored (`upload.content_lost`); abort the session and start a new one.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27401,7 +27401,7 @@
             }
           },
           "422": {
-            "description": "The file does not match its digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`).",
+            "description": "The file does not match its digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`). The session is closed and its parts are discarded.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -59921,6 +59921,7 @@
                   "upload.digest_mismatch",
                   "upload.size_mismatch",
                   "upload.content_rejected",
+                  "upload.content_lost",
                   "upload.storage_unavailable"
                 ]
               },

@@ -85,12 +85,16 @@ internal sealed class StagedUploadSchema : IAsyncDisposable
     }
 
     // Every stored value as text, for asserting what never enters durable state.
-    public Task<string> DumpRowsAsync() => ScalarAsync<string>("""
-        SELECT concat_ws(' ',
-            (SELECT string_agg(to_jsonb(s)::text, ' ') FROM {schema}.staged_upload_sessions s),
-            (SELECT string_agg(to_jsonb(p)::text, ' ') FROM {schema}.staged_upload_parts p),
-            (SELECT string_agg(to_jsonb(l)::text, ' ') FROM {schema}.staged_artifact_leases l))
-        """);
+    public static async Task<string> DumpRowsAsync(NpgsqlDataSource dataSource, StagedUploadDatabase tables)
+    {
+        await using var command = dataSource.CreateCommand($"""
+            SELECT concat_ws(' ',
+                (SELECT string_agg(to_jsonb(s)::text, ' ') FROM {tables.Sessions} s),
+                (SELECT string_agg(to_jsonb(p)::text, ' ') FROM {tables.Parts} p),
+                (SELECT string_agg(to_jsonb(l)::text, ' ') FROM {tables.Leases} l))
+            """);
+        return (string)(await command.ExecuteScalarAsync())!;
+    }
 
     public async ValueTask DisposeAsync() => await _fixture.DropSchemaAsync(_schema);
 

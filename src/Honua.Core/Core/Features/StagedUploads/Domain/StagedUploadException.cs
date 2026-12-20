@@ -17,6 +17,7 @@ public enum StagedUploadFailure
     DigestMismatch,
     SizeMismatch,
     ContentRejected,
+    ContentLost,
     LeaseNotHeld,
     StorageUnavailable,
 }

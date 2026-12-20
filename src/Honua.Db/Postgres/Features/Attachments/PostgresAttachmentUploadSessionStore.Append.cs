@@ -24,7 +24,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
-        var database = new SessionDatabase(connection, transaction, cancellationToken);
+        var database = new PostgresCommandContext(connection, transaction, cancellationToken);
         var session = (await ReadSessionAsync(database, chunk.Key, "FOR UPDATE").ConfigureAwait(false)).Session;
         EnsureUploading(session);
         if (chunk.Content.Length > session.Request.MaxChunkBytes)
@@ -44,7 +44,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         return session;
     }
 
-    private async Task CheckRetryAsync(SessionDatabase database, AttachmentUploadChunk chunk)
+    private async Task CheckRetryAsync(PostgresCommandContext database, AttachmentUploadChunk chunk)
     {
         await using var command = database.Command($"SELECT content, content_sha256 FROM {_chunks} WHERE session_id = @session AND offset_bytes = @offset");
         command.Parameters.AddWithValue("session", chunk.Key.SessionId);
@@ -58,7 +58,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         }
     }
 
-    private async Task AppendNewChunkAsync(SessionDatabase database, AttachmentUploadChunk chunk, AttachmentUploadSession session)
+    private async Task AppendNewChunkAsync(PostgresCommandContext database, AttachmentUploadChunk chunk, AttachmentUploadSession session)
     {
         if (chunk.OffsetBytes != session.NextOffsetBytes || chunk.Content.Length > session.Request.ExpectedSize - session.NextOffsetBytes)
         {
@@ -83,7 +83,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken).ConfigureAwait(false);
-        var database = new SessionDatabase(connection, transaction, cancellationToken);
+        var database = new PostgresCommandContext(connection, transaction, cancellationToken);
         var session = (await ReadSessionAsync(database, key, "FOR UPDATE").ConfigureAwait(false)).Session;
         if (session.State != AttachmentUploadState.Uploading)
         {

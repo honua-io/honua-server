@@ -34,7 +34,7 @@ internal sealed class StagedUploadCompleter(
         {
             return await PublishUnderLeaseAsync(key, cancellationToken).ConfigureAwait(false);
         }
-        catch (StagedUploadException)
+        catch (StagedUploadException exception) when (!IsPermanent(exception.Failure))
         {
             // Another completion may have won while this one ran, and its cleanup removes the parts this one was reading.
             if (await FindPublishedAsync(key, cancellationToken).ConfigureAwait(false) is { } winner)
@@ -95,11 +95,29 @@ internal sealed class StagedUploadCompleter(
             throw new StagedUploadException(StagedUploadFailure.Incomplete, "Some parts have not been uploaded.");
         }
 
-        var assembled = await content.AssembleAsync(key.SessionId, session.Parts, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await PublishPartsAsync(session, cancellationToken).ConfigureAwait(false);
+        }
+        catch (StagedUploadException exception) when (IsPermanent(exception.Failure))
+        {
+            // Aborting fails with InvalidState if another completion has already published this upload.
+            await sessions.AbortAsync(key, options.Value.TombstoneRetention, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    // Acknowledged parts never change, so these failures would repeat on every attempt.
+    private static bool IsPermanent(StagedUploadFailure failure)
+        => failure is StagedUploadFailure.SizeMismatch or StagedUploadFailure.DigestMismatch or StagedUploadFailure.ContentRejected;
+
+    private async Task<StagedArtifactReference> PublishPartsAsync(StagedUploadSession session, CancellationToken cancellationToken)
+    {
+        var assembled = await content.AssembleAsync(session.SessionId, session.Parts, cancellationToken).ConfigureAwait(false);
         var completed = await CommitAsync(session, assembled, cancellationToken).ConfigureAwait(false);
         if (completed.ContentKey != assembled.StorageKey)
         {
-            await content.DiscardAsync(key.SessionId, assembled.StorageKey).ConfigureAwait(false);
+            await content.DiscardAsync(session.SessionId, assembled.StorageKey).ConfigureAwait(false);
         }
 
         return StagedArtifactReference.For(completed);

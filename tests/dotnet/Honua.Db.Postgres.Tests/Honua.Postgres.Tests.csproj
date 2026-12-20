@@ -31,6 +31,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadAssertions.cs" Link="Shared/StagedUploadAssertions.cs" />
     <Compile Include="../Shared/StagedUploadSupport/StagedUploadSchema.cs" Link="Shared/StagedUploadSchema.cs" />
   </ItemGroup>
 

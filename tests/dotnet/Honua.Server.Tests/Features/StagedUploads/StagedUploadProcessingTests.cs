@@ -18,6 +18,7 @@ using Honua.TestKit.Helpers;
 using Honua.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
@@ -122,6 +123,35 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    public async Task Complete_AfterAPermanentFailure_ClosesTheSessionWithoutAssemblingAgain()
+    {
+        var key = await UploadAllPartsAsync(StagedUploadSchema.Request(_content) with { Sha256 = new byte[32] });
+        var content = new CountingAssemblies(NewContentStore());
+        var completer = NewCompleter(_schema.NewSessionStore(), content: content);
+
+        await ShouldFailAsync(() => completer.CompleteAsync(key, default), StagedUploadFailure.DigestMismatch);
+        await ShouldFailAsync(() => completer.CompleteAsync(key, default), StagedUploadFailure.InvalidState);
+
+        content.Assemblies.Should().Be(1);
+        await NewMaintenance().RunOnceAsync();
+        FileNames(string.Empty).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    public async Task Complete_PartFileLost_FailsAsLostAndLeavesTheSessionToTheCaller()
+    {
+        var key = await UploadAllPartsAsync();
+        _root.EnumerateFiles("part-2.*", SearchOption.AllDirectories).Single().Delete();
+
+        await ShouldFailAsync(() => NewCompleter(_schema.NewSessionStore()).CompleteAsync(key, default), StagedUploadFailure.ContentLost);
+
+        FileNames("content.").Should().BeEmpty();
+        (await _schema.NewSessionStore().GetAsync(key)).State.Should().Be(StagedUploadState.Uploading);
+    }
+
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
     public async Task UploadPart_CrashAfterTheAcknowledgement_IsReplayedWithoutASecondFile()
     {
@@ -214,8 +244,9 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
     private StagedUploadService NewService(IStagedUploadSessionStore sessions)
         => new(sessions, NewContentStore(), _options, Options.Create(new LimitsOptions()));
 
-    private StagedUploadCompleter NewCompleter(IStagedUploadSessionStore sessions, ILeaseStore? leases = null)
-        => new(sessions, NewContentStore(), _options, Options.Create(new FileUploadSecurityOptions()), leases ?? _leases);
+    private StagedUploadCompleter NewCompleter(
+        IStagedUploadSessionStore sessions, ILeaseStore? leases = null, IStagedContentStore? content = null)
+        => new(sessions, content ?? NewContentStore(), _options, Options.Create(new FileUploadSecurityOptions()), leases ?? _leases);
 
     private StagedUploadMaintenance NewMaintenance(IStagedContentStore? content = null)
         => new(_schema.NewCleanupStore(), content ?? NewContentStore(), _options);
@@ -264,7 +295,4 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
 
     private IEnumerable<string> FileNames(string prefix)
         => _root.EnumerateFiles($"{prefix}*", SearchOption.AllDirectories).Select(file => file.Name);
-
-    private static async Task ShouldFailAsync(Func<Task> action, StagedUploadFailure failure)
-        => (await Assert.ThrowsAsync<StagedUploadException>(action)).Failure.Should().Be(failure);
 }

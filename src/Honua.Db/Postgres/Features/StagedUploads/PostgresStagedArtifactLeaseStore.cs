@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 
 namespace Honua.Db.Postgres.Features.StagedUploads;
 
@@ -15,7 +16,12 @@ internal sealed class PostgresStagedArtifactLeaseStore(StagedUploadDatabase data
         => database.InTransactionAsync(async query =>
         {
             var session = await database.ReadSessionAsync(query, hold.Session, SessionLock).ConfigureAwait(false);
-            EnsureArtifactAvailable(session.State);
+            // An artifact cannot be swept while it is leased, so a resumed holder keeps it past expiry.
+            if (!await HoldsLiveLeaseAsync(query, hold).ConfigureAwait(false))
+            {
+                EnsureArtifactAvailable(session.State);
+            }
+
             await using var command = query.Command($"""
                 INSERT INTO {database.Leases} (session_id, holder_id, expires_at)
                 VALUES (@session, @holder, clock_timestamp() + @duration)
@@ -59,15 +65,18 @@ internal sealed class PostgresStagedArtifactLeaseStore(StagedUploadDatabase data
         => database.ReadAsync(async query =>
         {
             var session = await database.ReadSessionAsync(query, hold.Session, StagedUploadDatabase.NoLock).ConfigureAwait(false);
-            await using var command = query.Command($"""
-                SELECT EXISTS (SELECT 1 FROM {database.Leases}
-                    WHERE session_id = @session AND holder_id = @holder AND expires_at > clock_timestamp())
-                """);
-            Bind(command, hold);
-            return await command.ExecuteScalarAsync(query.CancellationToken).ConfigureAwait(false) is true
-                ? session
-                : throw LeaseNotHeld();
+            return await HoldsLiveLeaseAsync(query, hold).ConfigureAwait(false) ? session : throw LeaseNotHeld();
         }, cancellationToken);
+
+    private async Task<bool> HoldsLiveLeaseAsync(PostgresCommandContext query, StagedArtifactHold hold)
+    {
+        await using var command = query.Command($"""
+            SELECT EXISTS (SELECT 1 FROM {database.Leases}
+                WHERE session_id = @session AND holder_id = @holder AND expires_at > clock_timestamp())
+            """);
+        Bind(command, hold);
+        return await command.ExecuteScalarAsync(query.CancellationToken).ConfigureAwait(false) is true;
+    }
 
     private static void Bind(Npgsql.NpgsqlCommand command, StagedArtifactHold hold)
     {

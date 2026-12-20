@@ -140,6 +140,7 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
         var mismatched = (await UploadSessionClient.ReadSessionAsync(created)).SessionId;
         await PutPartsAsync(client, mismatched, 1, 2, 3);
         await ShouldFailAsync(await client.CompleteAsync(mismatched), HttpStatusCode.UnprocessableEntity, "upload.digest_mismatch");
+        await ShouldFailAsync(await client.CompleteAsync(mismatched), HttpStatusCode.Conflict, "upload.invalid_state");
 
         var script = "<script>x</script>"u8.ToArray();
         using var scripted = await client.CreateAsync(

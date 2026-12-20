@@ -40,6 +40,7 @@ internal static class StagedUploadProblems
         StagedUploadFailure.DigestMismatch => (StatusCodes.Status422UnprocessableEntity, "Digest mismatch", "upload.digest_mismatch"),
         StagedUploadFailure.SizeMismatch => (StatusCodes.Status422UnprocessableEntity, "Size mismatch", "upload.size_mismatch"),
         StagedUploadFailure.ContentRejected => (StatusCodes.Status422UnprocessableEntity, "Content rejected", "upload.content_rejected"),
+        StagedUploadFailure.ContentLost => (StatusCodes.Status410Gone, "Uploaded content lost", "upload.content_lost"),
         StagedUploadFailure.StorageUnavailable =>
             (StatusCodes.Status503ServiceUnavailable, "Upload storage unavailable", "upload.storage_unavailable"),
         _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, "Unknown staged upload failure."),

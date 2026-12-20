@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.StagedUploads.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 
 namespace Honua.Db.Postgres.Features.StagedUploads;
 
@@ -29,7 +30,7 @@ internal sealed partial class PostgresStagedUploadSessionStore
             return new StagedUploadBeginning(session with { Parts = parts }, IsReplay: !created);
         }, cancellationToken);
 
-    private async Task<bool> InsertSessionAsync(StagedUploadQuery query, NewSession session)
+    private async Task<bool> InsertSessionAsync(PostgresCommandContext query, NewSession session)
     {
         await using var command = query.Command($"""
             INSERT INTO {database.Sessions} (session_id, owner_id, idempotency_key, request_sha256, file_name,
@@ -51,7 +52,7 @@ internal sealed partial class PostgresStagedUploadSessionStore
         return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false) == 1;
     }
 
-    private async Task<Guid> FindReplayedSessionAsync(StagedUploadQuery query, StagedUploadRequest request, byte[] fingerprint)
+    private async Task<Guid> FindReplayedSessionAsync(PostgresCommandContext query, StagedUploadRequest request, byte[] fingerprint)
     {
         await using var command = query.Command(
             $"SELECT session_id, request_sha256 FROM {database.Sessions} WHERE owner_id = @owner AND idempotency_key = @key");

@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.StagedUploads;
@@ -73,7 +74,7 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
-    private async Task InsertPartAsync(StagedUploadQuery query, Guid sessionId, StagedUploadPart part)
+    private async Task InsertPartAsync(PostgresCommandContext query, Guid sessionId, StagedUploadPart part)
     {
         await using var command = query.Command($"""
             INSERT INTO {database.Parts} (session_id, part_number, size_bytes, content_sha256, storage_key)
@@ -88,7 +89,7 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
         await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<StagedUploadPart> ReadPartAsync(StagedUploadQuery query, Guid sessionId, int number)
+    private async Task<StagedUploadPart> ReadPartAsync(PostgresCommandContext query, Guid sessionId, int number)
     {
         await using var command = query.Command($"{SelectParts()} AND part_number = @number");
         command.Parameters.AddWithValue("session", sessionId);
@@ -99,7 +100,7 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
             : throw new StagedUploadException(StagedUploadFailure.InvalidState, "The uploaded part was not recorded.");
     }
 
-    private async Task<IReadOnlyList<StagedUploadPart>> ReadPartsAsync(StagedUploadQuery query, Guid sessionId)
+    private async Task<IReadOnlyList<StagedUploadPart>> ReadPartsAsync(PostgresCommandContext query, Guid sessionId)
     {
         await using var command = query.Command($"{SelectParts()} ORDER BY part_number");
         command.Parameters.AddWithValue("session", sessionId);

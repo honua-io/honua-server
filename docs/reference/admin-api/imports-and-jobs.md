@@ -69,7 +69,7 @@ An upload session sends one large file in parts and publishes it as an immutable
 3. After an interruption, get the session and send only the parts missing from `acknowledgedParts`.
 4. Complete the session. Repeating the request returns the same reference.
 
-The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. After a digest mismatch on completion, abort the session and start again with a new key.
+The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. If the completed file has the wrong digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`), the server closes the session and discards its parts; start again with a new key. If an uploaded part is no longer stored (`upload.content_lost`), abort the session first, then start again with a new key.
 
 | Setting | Default | Meaning |
 |---|---|---|

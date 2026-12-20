@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
 using Honua.TestKit.Attributes;
+using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
@@ -54,7 +55,7 @@ public abstract class StagedContentStoreContractTests
         var part = await WritePartAsync(1, "abcd"u8.ToArray());
         await Store.DeleteAsync(_sessionId, part.StorageKey);
 
-        await ShouldFailAsync(() => Store.AssembleAsync(_sessionId, [ToPart(1, part)]), StagedUploadFailure.StorageUnavailable);
+        await ShouldFailAsync(() => Store.AssembleAsync(_sessionId, [ToPart(1, part)]), StagedUploadFailure.ContentLost);
     }
 
     [UnitTest]
@@ -85,9 +86,6 @@ public abstract class StagedContentStoreContractTests
 
     protected Task<StagedContentWrite> WritePartAsync(int number, byte[] content, long? declaredBytes = null)
         => Store.WritePartAsync(_sessionId, new StagedPartContent(number, declaredBytes ?? content.Length, new MemoryStream(content)));
-
-    protected static async Task ShouldFailAsync(Func<Task> action, StagedUploadFailure failure)
-        => (await Assert.ThrowsAsync<StagedUploadException>(action)).Failure.Should().Be(failure);
 
     private static StagedUploadPart ToPart(int number, StagedContentWrite write)
         => new(number, write.SizeBytes, write.Sha256, write.StorageKey);

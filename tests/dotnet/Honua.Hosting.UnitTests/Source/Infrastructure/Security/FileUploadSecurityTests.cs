@@ -293,6 +293,40 @@ public class FileUploadSecurityTests
         _output.WriteLine($"Sanitized '{dangerousName}' to '{sanitizedName}'");
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    [SecurityTest]
+    public async Task ScanContentAsync_StorageFailsDuringTheTextScan_PropagatesTheFailure()
+    {
+        var open = FailAfterTheSignatureRead();
+
+        await Assert.ThrowsAsync<IOException>(
+            () => FileUploadSecurity.ScanContentAsync("notes.html", scanLimit: 4, () => Task.FromResult(open())));
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    [SecurityTest]
+    public async Task ValidateFileContentAsync_StorageFailsDuringTheTextScan_FailsClosed()
+    {
+        var result = await FileUploadSecurity.ValidateFileContentAsync(
+            "notes.html", "text/html", fileSize: 4, FailAfterTheSignatureRead(), maxScanSizeBytes: null);
+
+        Assert.False(result.IsValid);
+    }
+
+    private static Func<Stream> FailAfterTheSignatureRead()
+    {
+        var opened = 0;
+        return () => opened++ == 0 ? new MemoryStream("text"u8.ToArray()) : new UnreadableStream();
+    }
+
+    private sealed class UnreadableStream : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => throw new IOException("storage went away");
+    }
+
     private static FormFile CreateMockFormFile(string fileName, string contentType, byte[] content)
     {
         // Ownership transfers to the returned FormFile, which the caller uses/disposes as needed.

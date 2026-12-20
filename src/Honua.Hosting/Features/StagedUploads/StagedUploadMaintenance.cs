@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Hosting;
 using Honua.Core.Features.StagedUploads;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
@@ -11,7 +12,7 @@ namespace Honua.Infrastructure.StagedUploads;
 // Files are always deleted before the row that names them forgets them, so a crash at any step
 // leaves work the next sweep repeats. Cleanup starts from rows and never lists the storage root.
 internal sealed class StagedUploadMaintenance(
-    IStagedUploadCleanupStore cleanups, IStagedContentStore content, IOptions<StagedUploadOptions> options)
+    IStagedUploadCleanupStore cleanups, IStagedContentStore content, IOptions<StagedUploadOptions> options) : IPeriodicMaintenance
 {
     public async Task RunOnceAsync(CancellationToken cancellationToken = default)
     {

@@ -7,6 +7,7 @@ using Honua.Core.Features.StagedUploads.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.Tests.Shared;
+using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Db.Postgres.Tests.Features.StagedUploads;
 
@@ -33,6 +34,21 @@ public sealed class StagedArtifactLeaseStoreTests(PostgresFixture fixture) : IAs
             StagedUploadFailure.NotFound);
         await _schema.ExpireSessionAsync(published.Session.SessionId);
         await ShouldFailAsync(() => leases.ClaimAsync(published, _duration), StagedUploadFailure.Expired);
+    }
+
+    [IntegrationTest]
+    public async Task Claim_AfterExpiry_IsKeptByTheLiveHolderAndRefusedToOthers()
+    {
+        var hold = new StagedArtifactHold(await PublishAsync("resumed"), "job");
+        var leases = _schema.NewLeaseStore();
+        await leases.ClaimAsync(hold, _duration);
+        await _schema.ExpireSessionAsync(hold.Session.SessionId);
+
+        (await leases.ClaimAsync(hold, _duration)).ContentKey.Should().Be("content.1");
+        await ShouldFailAsync(() => leases.ClaimAsync(hold with { HolderId = "late-job" }, _duration), StagedUploadFailure.Expired);
+
+        await _schema.ExpireLeasesAsync();
+        await ShouldFailAsync(() => leases.ClaimAsync(hold, _duration), StagedUploadFailure.Expired);
     }
 
     [IntegrationTest]
@@ -120,7 +136,4 @@ public sealed class StagedArtifactLeaseStoreTests(PostgresFixture fixture) : IAs
         await _schema.NewSessionStore().CompleteAsync(key, new StagedUploadCompletion("content.1", StagedUploadSchema.Retention));
         return key;
     }
-
-    private static async Task ShouldFailAsync(Func<Task> action, StagedUploadFailure failure)
-        => (await Assert.ThrowsAsync<StagedUploadException>(action)).Failure.Should().Be(failure);
 }

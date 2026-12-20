@@ -8,6 +8,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.Tests.Shared;
 using Npgsql;
+using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Db.Postgres.Tests.Features.StagedUploads;
 
@@ -158,7 +159,4 @@ public sealed class StagedUploadSessionStoreTests(PostgresFixture fixture) : IAs
 
     private static StagedUploadSessionKey KeyOf(StagedUploadBeginning beginning)
         => new(StagedUploadSchema.Owner, beginning.Session.SessionId);
-
-    private static async Task ShouldFailAsync(Func<Task> action, StagedUploadFailure failure)
-        => (await Assert.ThrowsAsync<StagedUploadException>(action)).Failure.Should().Be(failure);
 }
