@@ -9,9 +9,12 @@ using Amazon.S3.Model;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.TestKit;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -63,7 +66,9 @@ public sealed class SceneObjectOriginLocalStackTests(LocalStackFixture localStac
             .UseSetting("FileStorage:AwsS3:ServiceUrl", localStack.ServiceUrl)
             .UseSetting("FileStorage:AwsS3:ForcePathStyle", "true")
             .UseSetting("FileStorage:AwsS3:AccessKeyId", LocalStackFixture.AccessKeyId)
-            .UseSetting("FileStorage:AwsS3:SecretAccessKey", LocalStackFixture.SecretAccessKey));
+            .UseSetting("FileStorage:AwsS3:SecretAccessKey", LocalStackFixture.SecretAccessKey))
+            .ConfigureServices(static services => services
+                .AddSingleton<ILicenseStatusProvider>(new TestLicenseEntitlementService(HonuaEdition.Pro)));
         await _server.InitializeAsync();
         await RegisterAsync();
     }
@@ -104,6 +109,17 @@ public sealed class SceneObjectOriginLocalStackTests(LocalStackFixture localStac
         unchanged.StatusCode.Should().Be(HttpStatusCode.NotModified);
         head.Content.Headers.ContentLength.Should().Be(TileBytes.Length);
         Directory.Exists(_assetRoot).Should().BeFalse("serving a tile must not download the scene");
+    }
+
+    [SkippableFact]
+    public async Task GetOpenUsdStage_FreshReplica_FillsTheAssetRootFromObjectStorage()
+    {
+        Skip.IfNot(localStack.Available, "LocalStack Community not available (Docker daemon absent).");
+
+        using var stage = await GetAsync("exports/openusd/stage.usda");
+
+        stage.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await File.ReadAllBytesAsync(Path.Join(_assetRoot, Tile))).Should().Equal(TileBytes);
     }
 
     [SkippableFact]

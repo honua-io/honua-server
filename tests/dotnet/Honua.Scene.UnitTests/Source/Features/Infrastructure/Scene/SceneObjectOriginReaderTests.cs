@@ -172,12 +172,11 @@ public sealed class SceneObjectOriginReaderTests : IDisposable
     }
 
     [UnitTest]
-    public async Task OpenReadAsync_OverBudgetOrOutOfBounds_IsRefusedBeforeReadingContent()
+    public async Task OpenReadAsync_OverlongOrOutOfBoundsRange_IsRefusedBeforeReadingContent()
     {
         var storage = StoreWith(Payload);
-        var reader = Reader(storage, new SceneObjectOriginOptions { MaxSingleAssetBytes = 512, MaxRangeReadBytes = 256 });
+        var reader = Reader(storage, new SceneObjectOriginOptions { MaxRangeReadBytes = 256 });
 
-        (await OpenAsync(reader, StoredScene())).Read.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
         (await OpenAsync(reader, StoredScene(), new SceneByteRange(0, 300))).Read.Status
             .Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
         (await OpenAsync(reader, StoredScene(), new SceneByteRange(5000, 10))).Read.Status

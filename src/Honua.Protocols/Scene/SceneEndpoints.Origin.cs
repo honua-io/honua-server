@@ -60,15 +60,16 @@ internal static partial class SceneEndpoints
 
         var maxRangeBytes = context.RequestServices
             .GetRequiredService<IOptions<SceneObjectOriginOptions>>().Value.RangeReadCeilingBytes;
-        var outcome = ReadRequestedRange(asset, out var range);
-        if (outcome is SceneByteRangeOutcome.Unsatisfiable)
+        var requested = ReadRequestedRange(asset);
+        if (requested.Outcome is ByteRangeOutcome.Unsatisfiable)
         {
             return RangeNotSatisfiable(asset);
         }
 
         // Every range client must accept a full response, so a range above the read ceiling is ignored, not refused.
-        var usesRange = outcome is SceneByteRangeOutcome.Satisfiable && range.Length <= maxRangeBytes;
-        return await StreamOriginAssetAsync(asset, usesRange ? range : null, cancellationToken).ConfigureAwait(false);
+        var usesRange = requested.Outcome is ByteRangeOutcome.Satisfiable && requested.Length <= maxRangeBytes;
+        SceneByteRange? range = usesRange ? new SceneByteRange(requested.Start, requested.Length) : null;
+        return await StreamOriginAssetAsync(asset, range, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<OriginAsset?> FindOriginAssetAsync(
@@ -112,18 +113,14 @@ internal static partial class SceneEndpoints
         return Results.Empty;
     }
 
-    private static SceneByteRangeOutcome ReadRequestedRange(OriginAsset asset, out SceneByteRange range)
+    private static RequestedByteRange ReadRequestedRange(OriginAsset asset)
     {
         var headers = asset.Context.Request.Headers;
         var requested = headers[HeaderNames.Range].ToString();
-        if (string.IsNullOrWhiteSpace(requested)
-            || !RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag)))
-        {
-            range = default;
-            return SceneByteRangeOutcome.NotApplicable;
-        }
-
-        return SceneByteRangeParser.Parse(requested, asset.Metadata.ContentLength, out range);
+        return string.IsNullOrWhiteSpace(requested)
+            || !RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag))
+                ? RequestedByteRange.NotApplicable
+                : RequestedByteRange.Parse(requested, asset.Metadata.ContentLength);
     }
 
     private static IResult RangeNotSatisfiable(OriginAsset asset)

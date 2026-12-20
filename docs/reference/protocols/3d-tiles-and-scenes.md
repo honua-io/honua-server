@@ -81,7 +81,7 @@ The server always streams the bytes itself. It never redirects to the bucket or 
 | Several ranges, a malformed range, or an object-store range longer than `Scenes:ObjectOrigin:MaxRangeReadBytes` (16 MiB) | `200` with the whole asset |
 | `If-Range` with an old or weak `ETag` | `200` with the whole asset |
 | `If-None-Match` or `If-Modified-Since`, asset unchanged | `304` |
-| Asset larger than `Scenes:ObjectOrigin:MaxSingleAssetBytes` (128 MiB) in the object store, without a range | `413` |
+| No range | `200` with the whole asset, at any size |
 | Object replaced while the server was reading it | `503` with `Retry-After` and `Cache-Control: no-store` |
 
 Changing `assetRoot` through the admin API points the scene at files you manage, so the scene stops using its published objects.

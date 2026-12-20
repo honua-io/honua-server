@@ -2,13 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Protocols.Scene;
+using Honua.Infrastructure.Caching;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 
-namespace Honua.Server.Tests.Features.Protocols.Scene;
+namespace Honua.Server.Tests.Features.Caching;
 
-[Protocol(TestProtocols.Scene)]
-public sealed class SceneByteRangeParserTests
+[Protocol(TestProtocols.TestQuality)]
+public sealed class RequestedByteRangeTests
 {
     [UnitTheory]
     [InlineData("bytes=0-374", 0, 374)]
@@ -17,10 +18,12 @@ public sealed class SceneByteRangeParserTests
     [InlineData("bytes=-5000", 0, 999)]
     [InlineData("bytes=900-5000", 900, 999)]
     [InlineData("bytes=999-9223372036854775807", 999, 999)]
-    public void Parse_SatisfiableRange_IsClampedToTheAsset(string header, long start, long end)
+    public void Parse_SatisfiableRange_IsClampedToTheRepresentation(string header, long start, long end)
     {
-        SceneByteRangeParser.Parse(header, 1000, out var range).Should().Be(SceneByteRangeOutcome.Satisfiable);
-        (range.Start, range.End).Should().Be((start, end));
+        var range = RequestedByteRange.Parse(header, 1000);
+
+        range.Should().Be(new RequestedByteRange(ByteRangeOutcome.Satisfiable, start, end));
+        range.Length.Should().Be(end - start + 1);
     }
 
     [UnitTheory]
@@ -28,8 +31,8 @@ public sealed class SceneByteRangeParserTests
     [InlineData("bytes=-0", 1000)]
     [InlineData("bytes=0-10", 0)]
     [InlineData("bytes=-10", 0)]
-    public void Parse_RangeOutsideTheAsset_IsUnsatisfiable(string header, long totalSize)
-        => SceneByteRangeParser.Parse(header, totalSize, out _).Should().Be(SceneByteRangeOutcome.Unsatisfiable);
+    public void Parse_RangeOutsideTheRepresentation_IsUnsatisfiable(string header, long totalSize)
+        => RequestedByteRange.Parse(header, totalSize).Outcome.Should().Be(ByteRangeOutcome.Unsatisfiable);
 
     [UnitTheory]
     [InlineData("bytes=200-100")]
@@ -38,5 +41,5 @@ public sealed class SceneByteRangeParserTests
     [InlineData("bytes")]
     [InlineData("")]
     public void Parse_MalformedOrMultipleRanges_AreNotApplicable(string header)
-        => SceneByteRangeParser.Parse(header, 1000, out _).Should().Be(SceneByteRangeOutcome.NotApplicable);
+        => RequestedByteRange.Parse(header, 1000).Outcome.Should().Be(ByteRangeOutcome.NotApplicable);
 }

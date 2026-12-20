@@ -81,7 +81,6 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status412PreconditionFailed)
-            .Produces(StatusCodes.Status413PayloadTooLarge)
             .Produces(StatusCodes.Status416RangeNotSatisfiable)
             .Produces(StatusCodes.Status500InternalServerError)
             .Produces(StatusCodes.Status503ServiceUnavailable);
@@ -140,7 +139,6 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status412PreconditionFailed)
-            .Produces(StatusCodes.Status413PayloadTooLarge)
             .Produces(StatusCodes.Status416RangeNotSatisfiable)
             .Produces(StatusCodes.Status500InternalServerError)
             .Produces(StatusCodes.Status503ServiceUnavailable);

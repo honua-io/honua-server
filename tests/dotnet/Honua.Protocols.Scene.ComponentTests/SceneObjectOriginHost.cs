@@ -25,7 +25,7 @@ internal sealed class SceneObjectOriginHost : IAsyncDisposable, ISceneDatasetReg
     internal const string AdminKey = "Component-Scene-Only-8!Yq";
     internal const string SigningKey = "component-scene-signing-key-aBcD1234ZxYw";
 
-    private static readonly string FixtureRoot = SceneFixturePaths.ResolveFixtureRoot();
+    private static readonly string FixtureRoot = SceneFixtureRoots.Resolve("i3s-production");
 
     private readonly ActivityListener _activities;
     private ComponentTestHost _host = null!;
@@ -79,8 +79,13 @@ internal sealed class SceneObjectOriginHost : IAsyncDisposable, ISceneDatasetReg
     public Task EnsureLocalAsync(SceneDataset scene, CancellationToken cancellationToken = default)
     {
         HydratedScenes.Enqueue(scene.Id);
-        Directory.CreateDirectory(scene.AssetRoot);
-        File.Copy(Path.Join(FixtureRoot, scene.TilesetFileName), Path.Join(scene.AssetRoot, scene.TilesetFileName), overwrite: true);
+        foreach (var file in Directory.EnumerateFiles(FixtureRoot, "*", SearchOption.AllDirectories))
+        {
+            var destination = Path.Join(scene.AssetRoot, Path.GetRelativePath(FixtureRoot, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination, overwrite: true);
+        }
+
         return Task.CompletedTask;
     }
 

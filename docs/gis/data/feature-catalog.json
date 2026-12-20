@@ -16874,6 +16874,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.SceneRoutes_HydrateOnlyForFileReadersAndOnlyAfterAuthorization",
         "Honua.Server.Tests.Features.Protocols.Scene.I3sSceneServerEndpointTests.GetNodeAttribute_AtScenesAlias_ReturnsObjectIdAttributeFile"
       ],
       "security_tests": [],
@@ -16889,6 +16890,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.SceneRoutes_HydrateOnlyForFileReadersAndOnlyAfterAuthorization",
         "Honua.Server.Tests.Features.Protocols.Scene.I3sSceneServerEndpointTests.GetNodeGeometry_AtScenesAlias_ReturnsTranscodedI3sBuffer"
       ],
       "security_tests": [],
@@ -17024,6 +17026,7 @@
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginAccessTests.GetSceneAsset_ValidEnvelope_IsProxiedAndNeverShared",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_ConditionalAndHeadRequests_ReadNoContent",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_FreshReplica_ServesOnlyTheRequestedObject",
+        "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_GeneratedTileLargerThanAnImportedOneMayBe_IsServedWhole",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_IfRange_ResumesOnlyTheCurrentRevision",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_MissingInternalOrTraversingPath_IsRefused",
         "Honua.Protocols.Scene.ComponentTests.SceneObjectOriginEndpointTests.GetSceneAsset_RangeItDoesNotHonour_ReturnsTheWholeAsset",

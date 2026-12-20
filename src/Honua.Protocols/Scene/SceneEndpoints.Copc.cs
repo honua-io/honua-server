@@ -102,9 +102,10 @@ internal static partial class SceneEndpoints
         if (!string.IsNullOrWhiteSpace(headers[HeaderNames.Range])
             && RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag)))
         {
-            return ReadRequestedRange(asset, out var range) is SceneByteRangeOutcome.Satisfiable
-                && range.Length <= originOptions.RangeReadCeilingBytes
-                ? await StreamOriginAssetAsync(asset, range, cancellationToken).ConfigureAwait(false)
+            var requested = ReadRequestedRange(asset);
+            return requested.Outcome is ByteRangeOutcome.Satisfiable && requested.Length <= originOptions.RangeReadCeilingBytes
+                ? await StreamOriginAssetAsync(asset, new SceneByteRange(requested.Start, requested.Length), cancellationToken)
+                    .ConfigureAwait(false)
                 : RangeNotSatisfiable(asset);
         }
 

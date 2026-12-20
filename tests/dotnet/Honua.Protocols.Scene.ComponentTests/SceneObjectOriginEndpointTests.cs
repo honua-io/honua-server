@@ -13,6 +13,7 @@ namespace Honua.Protocols.Scene.ComponentTests;
 public sealed class SceneObjectOriginEndpointTests : IAsyncLifetime
 {
     private const string Tile = "tiles/deep/0.b3dm";
+    private const int ArchiveEntryLimitBytes = 128 * 1024 * 1024;
     private static readonly byte[] TileBytes = [.. Enumerable.Range(0, 200).Select(i => (byte)i)];
     private SceneObjectOriginHost _host = null!;
 
@@ -86,6 +87,20 @@ public sealed class SceneObjectOriginEndpointTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentRange.Should().BeNull();
         (await response.Content.ReadAsByteArrayAsync()).Should().Equal(TileBytes);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
+    public async Task GetSceneAsset_GeneratedTileLargerThanAnImportedOneMayBe_IsServedWhole()
+    {
+        _host.Put("content.glb", new byte[ArchiveEntryLimitBytes + 1]);
+
+        using var response = await _host.Client.GetAsync("/scenes/city/content.glb", HttpCompletionOption.ResponseHeadersRead);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await using var body = await response.Content.ReadAsStreamAsync();
+        (await CountBytesAsync(body)).Should().Be(ArchiveEntryLimitBytes + 1);
     }
 
     [IntegrationTheory]
@@ -211,10 +226,14 @@ public sealed class SceneObjectOriginEndpointTests : IAsyncLifetime
 
     [IntegrationTheory]
     [InlineData("/scenes/{0}/SceneServer", true)]
+    [InlineData("/scenes/{0}/SceneServer/layers/0/nodes/1/geometries/0", true)]
+    [InlineData("/scenes/{0}/SceneServer/layers/0/nodes/1/attributes/f_0/0", true)]
     [InlineData("/scenes/{0}/exports/openusd/stage.usda", true)]
     [InlineData("/scenes/{0}/tileset.json", false)]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /scenes/{sceneId}/SceneServer")]
+    [Endpoint("GET /scenes/{sceneId}/SceneServer/layers/{layerId:int}/nodes/{nodeId:int}/geometries/{geometryId:int}")]
+    [Endpoint("GET /scenes/{sceneId}/SceneServer/layers/{layerId:int}/nodes/{nodeId:int}/attributes/{fieldKey}/{attributeId:int}")]
     public async Task SceneRoutes_HydrateOnlyForFileReadersAndOnlyAfterAuthorization(string route, bool hydrates)
     {
         _host.Put("tileset.json", "{}");
@@ -226,6 +245,18 @@ public sealed class SceneObjectOriginEndpointTests : IAsyncLifetime
         using var served = await _host.Client.GetAsync(string.Format(null, route, "city"));
         served.StatusCode.Should().Be(HttpStatusCode.OK);
         _host.HydratedScenes.IsEmpty.Should().Be(!hydrates);
+    }
+
+    private static async Task<long> CountBytesAsync(Stream body)
+    {
+        var buffer = new byte[81_920];
+        long total = 0;
+        while (await body.ReadAsync(buffer) is > 0 and var read)
+        {
+            total += read;
+        }
+
+        return total;
     }
 
     private Task<HttpResponseMessage> SendAsync(params (string Name, string Value)[] headers)

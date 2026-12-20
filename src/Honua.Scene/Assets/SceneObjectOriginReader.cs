@@ -93,7 +93,7 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             return SceneObjectAssetReadResult.InvalidPath("Invalid scene asset path.");
         }
 
-        if (ValidateRangeAndBudget(metadata, range) is { } rejected)
+        if (RefuseUnreadableRange(metadata, range) is { } rejected)
         {
             return rejected;
         }
@@ -237,17 +237,11 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             slice?.Start,
             slice?.End);
 
-    private SceneObjectAssetReadResult? ValidateRangeAndBudget(SceneObjectAssetMetadata metadata, SceneByteRange? range)
+    private SceneObjectAssetReadResult? RefuseUnreadableRange(SceneObjectAssetMetadata metadata, SceneByteRange? range)
     {
         if (range is not { } slice)
         {
-            var maxAsset = Math.Max(1, _options.MaxSingleAssetBytes);
-            return metadata.ContentLength <= maxAsset
-                ? null
-                : SceneObjectAssetReadResult.ByteBudgetExceeded(
-                    metadata,
-                    string.Create(CultureInfo.InvariantCulture,
-                        $"Scene asset size ({metadata.ContentLength} bytes) exceeds the {maxAsset}-byte direct-stream budget."));
+            return null;
         }
 
         if (slice.Start >= metadata.ContentLength)
