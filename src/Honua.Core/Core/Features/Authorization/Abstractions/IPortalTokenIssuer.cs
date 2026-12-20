@@ -33,7 +33,10 @@ public sealed record PortalTokenIntrospection(
     string PrincipalId,
     IReadOnlyList<string> Roles,
     string? TenantId,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt)
+{
+    public IReadOnlyList<string> Permissions { get; init; } = [];
+}
 
 public sealed record PortalTokenIssueRequest(
     string PrincipalId,

@@ -209,7 +209,10 @@ internal sealed partial class PortalTokenIssuer(
             record.PrincipalId,
             ResolveRoles(record),
             record.TenantId,
-            record.ExpiresAt);
+            record.ExpiresAt)
+        {
+            Permissions = record.Permissions ?? [],
+        };
     }
 
     public async Task RevokeAsync(string tokenReference, CancellationToken cancellationToken)
@@ -475,9 +478,27 @@ internal sealed partial class PortalTokenIssuer(
     }
 
     private static IEnumerable<Claim> AuthenticationTypeClaims(PortalTokenRecord record, string[] roles)
-        => LayerWriteKeyGrants(record, roles) is { } grants
-            ? LayerWriteKeyClaims(record, grants)
-            : [new Claim("auth_type", AuthTypeClaimValue)];
+    {
+        if (LayerWriteKeyGrants(record, roles) is { } keyGrants)
+        {
+            return LayerWriteKeyClaims(record, keyGrants);
+        }
+
+        return record.Source is { Kind: PortalCredentialSourceKind.OAuthClient } && record.Permissions is { } scopeGrants
+            ? OAuthClientGrantClaims(roles, scopeGrants)
+            : [PortalTokenTypeClaim()];
+    }
+
+    private static Claim PortalTokenTypeClaim() => new("auth_type", AuthTypeClaimValue);
+
+    // A write grant needs the layer-scoped write markers that every write check reads.
+    private static IEnumerable<Claim> OAuthClientGrantClaims(string[] roles, string[] grants)
+    {
+        Claim[] typeClaims = roles.Contains(LayerScopedWriteKey.Role, StringComparer.Ordinal)
+            ? LayerScopedWriteKey.AuthorityMarkerClaims()
+            : [PortalTokenTypeClaim()];
+        return [.. typeClaims, .. LayerScopedWriteKey.KeyClaims(keyId: null, keyName: null, grants)];
+    }
 
     // A managed-key token owns what the key owns when presented directly, which is keyed by the key's id.
     private static string Subject(PortalTokenRecord record)
@@ -583,7 +604,7 @@ internal sealed class PortalTokenRecord
 
     public bool? TenantRequiresClaimsMappingEntitlement { get; init; }
 
-    // Resource grants of the layer-scoped write key the token was minted from; null for every other token.
+    // Grants of the layer-scoped write key or OAuth client scopes the token was minted from; null for every other token.
     public string[]? Permissions { get; init; }
 
     public required PortalTokenClientType ClientType { get; init; }

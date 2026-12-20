@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.ComponentModel.DataAnnotations;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Infrastructure.Validation;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
@@ -174,13 +175,19 @@ internal static partial class OAuthClientEndpoints
 
     private static async Task<Results<Ok<ApiResponse<OAuthScopeResponse>>, BadRequest<ApiResponse<object>>>> HandleDefineScope(
         DefineOAuthScopeRequest request,
-        [FromServices] IOAuthScopeCatalogue catalogue,
-        [FromServices] ILogger<OAuthClientEndpointsLog> logger,
-        HttpContext context)
+        [AsParameters] DefineOAuthScopeServices services)
     {
+        var (catalogue, graphProvider, logger, context) =
+            (services.Catalogue, services.GraphProvider, services.Logger, services.Context);
         if (!TryValidateDefineScopeRequest(request, out var validationMessage))
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(validationMessage));
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        if (AdminApiKeyGrantVocabulary.Refusal(request.Permissions ?? [], snapshot) is { } grantRefusal)
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(grantRefusal));
         }
 
         var defined = await catalogue.DefineAsync(
@@ -328,9 +335,17 @@ internal static partial class OAuthClientEndpoints
             return false;
         }
 
-        if (request.Permissions is not null && request.Permissions.Any(string.IsNullOrWhiteSpace))
+        if (AdminApiKeyGrantVocabulary.FormRefusal(request.Permissions ?? []) is { } formRefusal)
         {
-            validationMessage = "Validation failed: permission labels are required";
+            validationMessage = formRefusal;
+            return false;
+        }
+
+        // Geoprocessing admits an execute grant only from a stored API key.
+        if (request.Permissions?.Any(static permission =>
+                permission.Trim().StartsWith(LayerScopedWriteKey.ExecutePermissionPrefix, StringComparison.OrdinalIgnoreCase)) == true)
+        {
+            validationMessage = "Validation failed: a scope cannot confer an execute grant; use an API key to run a process";
             return false;
         }
 
@@ -393,4 +408,18 @@ internal static partial class OAuthClientEndpoints
     [LoggerMessage(EventId = 4573, Level = LogLevel.Information,
         Message = "Deleted OAuth scope '{Scope}'")]
     private static partial void LogScopeDeleted(ILogger logger, string scope);
+}
+
+internal sealed class DefineOAuthScopeServices
+{
+    [FromServices]
+    public IOAuthScopeCatalogue Catalogue { get; init; } = null!;
+
+    [FromServices]
+    public IMetadataV2GraphProvider GraphProvider { get; init; } = null!;
+
+    [FromServices]
+    public ILogger<OAuthClientEndpoints.OAuthClientEndpointsLog> Logger { get; init; } = null!;
+
+    public HttpContext Context { get; init; } = null!;
 }

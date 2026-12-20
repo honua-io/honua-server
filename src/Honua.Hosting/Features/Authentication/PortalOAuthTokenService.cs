@@ -233,16 +233,22 @@ internal sealed partial class PortalOAuthTokenService(
             .ResolveGrantAsync(requestedScope, client.AllowedScopes, cancellationToken)
             .ConfigureAwait(false);
 
+        if (!OAuthClientScopeAuthority.IsGrantable(grant.GrantedPermissions))
+        {
+            return PortalOAuthTokenResult.Failure("invalid_scope", "The requested scope cannot be granted to a client.");
+        }
+
         var grantedScope = grant.GrantedScopes.Count > 0
             ? string.Join(' ', grant.GrantedScopes)
             : null;
 
         return await MintClientCredentialsTokenAsync(
             principalId: client.ClientId,
-            roles: grant.GrantedPermissions,
+            roles: OAuthClientScopeAuthority.ResolveRoles(grant.GrantedPermissions),
             clientIp: clientIp,
             grantedScope: grantedScope,
             cancellationToken,
+            permissions: grant.GrantedPermissions,
             source: new PortalCredentialSource(
                 PortalCredentialSourceKind.OAuthClient,
                 Reference: client.Id.ToString("D"),
@@ -256,7 +262,8 @@ internal sealed partial class PortalOAuthTokenService(
         string clientIp,
         string? grantedScope,
         CancellationToken cancellationToken,
-        PortalCredentialSource? source = null)
+        PortalCredentialSource? source = null,
+        IReadOnlyList<string>? permissions = null)
     {
         var ttlMinutes = ResolveExpirationMinutes(requested: null);
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(ttlMinutes);
@@ -275,7 +282,10 @@ internal sealed partial class PortalOAuthTokenService(
                 BindingValue: clientIp,
                 ExpiresAt: expiresAt,
                 IsClientCredentials: true,
-                Source: source),
+                Source: source)
+            {
+                Permissions = permissions ?? [],
+            },
             cancellationToken).ConfigureAwait(false);
 
         var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds);
