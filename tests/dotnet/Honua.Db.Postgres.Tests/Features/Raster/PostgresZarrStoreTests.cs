@@ -42,18 +42,7 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
             // Simulate process restart with a brand-new store instance over the same PostgreSQL schema.
             var restartedStore = CreateStore(schema);
             var loaded = await restartedStore.GetAsync(created.Id);
-            loaded.Should().NotBeNull();
-            loaded!.LayerId.Should().Be(LayerId);
-            loaded.Name.Should().Be("Sea surface temperature");
-            loaded.Description.Should().Be("Hourly v3 store");
-            loaded.Provider.Should().Be(CloudStorageProvider.AwsS3);
-            loaded.Bucket.Should().Be("climate-bucket");
-            loaded.RootPath.Should().Be("sst/v3.zarr");
-            loaded.MetadataScannedAt.Should().NotBeNull();
-            loaded.Metadata.Should().NotBeNull();
-            loaded.Metadata!.Srid.Should().Be(4326);
-            loaded.Metadata.Arrays.Should().HaveCount(metadata.Arrays.Length);
-            AssertAllFillValues(loaded.Metadata.Arrays);
+            AssertLoadedRegistration(loaded, metadata);
 
             (await restartedStore.ListByLayerAsync(LayerId)).Should().ContainSingle()
                 .Which.Id.Should().Be(created.Id);
@@ -66,6 +55,22 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         {
             await fixture.DropSchemaAsync(schema);
         }
+    }
+
+    private static void AssertLoadedRegistration(ZarrRegistration? loaded, ZarrStoreMetadata metadata)
+    {
+        loaded.Should().NotBeNull();
+        loaded!.LayerId.Should().Be(LayerId);
+        loaded.Name.Should().Be("Sea surface temperature");
+        loaded.Description.Should().Be("Hourly v3 store");
+        loaded.Provider.Should().Be(CloudStorageProvider.AwsS3);
+        loaded.Bucket.Should().Be("climate-bucket");
+        loaded.RootPath.Should().Be("sst/v3.zarr");
+        loaded.MetadataScannedAt.Should().NotBeNull();
+        loaded.Metadata.Should().NotBeNull();
+        loaded.Metadata!.Srid.Should().Be(4326);
+        loaded.Metadata.Arrays.Should().HaveCount(metadata.Arrays.Length);
+        AssertAllFillValues(loaded.Metadata.Arrays);
     }
 
     private static void AssertAllFillValues(ZarrArrayMetadata[] arrays)
