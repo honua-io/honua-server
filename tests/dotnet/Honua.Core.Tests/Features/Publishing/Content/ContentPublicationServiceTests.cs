@@ -241,6 +241,85 @@ public sealed class ContentPublicationServiceTests
         moved.ContentHash.Should().Be("hash-b");
     }
 
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_NamingTheSameReferencesAfterARename_StillKeepsTheDocument()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest
+            {
+                Kind = ContentPublicationKind.App,
+                RouteSlug = "renamed-app",
+                SourceContentId = "source-a",
+                SourcePackageId = "package-a",
+                ContentVersionId = "version-a",
+                AppManifestId = "manifest-v1",
+                AppBundleArtifactId = "bundle-v1",
+                ContentPayload = "v1",
+            },
+            Actor,
+            null);
+        var publicationId = published.Route.PublicationId;
+
+        await service.RepublishAsync(publicationId, new RepublishContentRequest { Title = "Renamed" }, Actor, null);
+        await service.RepublishAsync(publicationId, new RepublishContentRequest { SourceContentId = "source-a" }, Actor, null);
+
+        var latest = await service.GetVersionAsync(publicationId, "3");
+        latest!.ContentPayload.Should().Be("v1");
+        latest.ContentHash.Should().Be(ContentPublicationCrypto.Sha256Hex("v1"));
+        latest.SourceContentId.Should().Be("source-a");
+        latest.SourcePackageId.Should().Be("package-a");
+        latest.ContentVersionId.Should().Be("version-a");
+        latest.AppManifestId.Should().Be("manifest-v1");
+        latest.AppBundleArtifactId.Should().Be("bundle-v1");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_AddingAReferenceTheDocumentLacked_KeepsTheDocument()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = "annotated-map", ContentPayload = "v1" }, Actor, null);
+
+        await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { SourceContentId = "source-a" }, Actor, null);
+
+        var annotated = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        annotated!.ContentPayload.Should().Be("v1");
+        annotated.SourceContentId.Should().Be("source-a");
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Update)]
+    [InlineData("manifest-v2", null)]
+    [InlineData(null, "bundle-v2")]
+    public async Task Republish_WithANewAppManifestOrBundle_DoesNotServeTheEarlierDocument(string? manifestId, string? bundleId)
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest
+            {
+                Kind = ContentPublicationKind.App,
+                RouteSlug = "upgraded-app",
+                AppManifestId = "manifest-v1",
+                AppBundleArtifactId = "bundle-v1",
+                ContentPayload = "v1",
+            },
+            Actor,
+            null);
+
+        await service.RepublishAsync(
+            published.Route.PublicationId,
+            new RepublishContentRequest { AppManifestId = manifestId, AppBundleArtifactId = bundleId },
+            Actor,
+            null);
+
+        var upgraded = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        upgraded!.ContentPayload.Should().BeNull();
+        upgraded.ContentHash.Should().BeNull();
+    }
+
     [UnitTheory]
     [Operation(Operations.Create)]
     [InlineData("../admin", "routeSlug cannot be used. A route slug is 1 to 200 characters")]
