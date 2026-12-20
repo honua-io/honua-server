@@ -364,10 +364,9 @@ internal static partial class FeatureServerEndpoints
     private static ImmutableArray<StatisticDefinition> BindToSchemaFields(
         MetadataV2Object resource,
         ImmutableArray<StatisticDefinition> validatedStatistics)
-        => [.. validatedStatistics.Select(statistic => statistic with
-        {
-            FieldType = resource.FindVisibleSchemaField(statistic.OnStatisticField)?.Type ?? MetadataV2FieldType.BigInteger
-        })];
+        => [.. validatedStatistics.Select(statistic => resource.FindVisibleSchemaField(statistic.OnStatisticField) is { } field
+            ? statistic with { OnStatisticField = field.Name, FieldType = field.Type }
+            : statistic with { FieldType = MetadataV2FieldType.BigInteger })];
 
     private static bool TryBuildAnalyticsFeatureQuery(
         HttpContext context,

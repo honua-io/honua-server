@@ -172,28 +172,25 @@ internal sealed partial class FeatureQueryBuilder
 
         var fieldLower = fieldName.ToLowerInvariant();
 
-        if (fieldLower is DatabaseSchema.ObjectIdColumn or DatabaseSchema.ObjectIdColumnAlt ||
-            fieldLower is DatabaseSchema.IdColumn && !orderBy.FieldType.HasValue)
+        if (fieldLower is DatabaseSchema.ObjectIdColumn or DatabaseSchema.ObjectIdColumnAlt)
         {
             return DatabaseSchema.ObjectIdColumn;
         }
 
-        if (fieldLower is "created_at" or "updated_at")
+        // A field type marks a declared schema field, whose value is an attribute even when it shares
+        // its name with a row column.
+        if (!orderBy.FieldType.HasValue)
         {
-            return fieldLower;
-        }
-
-        if (fieldLower is DatabaseSchema.LayerIdColumnAlt or DatabaseSchema.LayerIdColumn)
-        {
-            return DatabaseSchema.LayerIdColumn;
+            return fieldLower switch
+            {
+                DatabaseSchema.IdColumn => DatabaseSchema.ObjectIdColumn,
+                "created_at" or "updated_at" => fieldLower,
+                DatabaseSchema.LayerIdColumnAlt or DatabaseSchema.LayerIdColumn => DatabaseSchema.LayerIdColumn,
+                _ => BuildAttributeValueExpression(fieldName, ref paramIndex, parameters)
+            };
         }
 
         var attributeValue = BuildAttributeValueExpression(fieldName, ref paramIndex, parameters);
-
-        if (!orderBy.FieldType.HasValue)
-        {
-            return attributeValue;
-        }
 
         return orderBy.FieldType.Value switch
         {
