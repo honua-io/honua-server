@@ -368,8 +368,8 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
             await using var create = dataSource.CreateCommand($"CREATE SCHEMA {schemaName}");
             await create.ExecuteNonQueryAsync();
             using var stream = typeof(PostgresCapabilitiesOmissionStore).Assembly
-                .GetManifestResourceStream("Honua.Server.Migrations.269_CreateCapabilitiesOmissions.sql")
-                ?? throw new InvalidOperationException("Migration 269_CreateCapabilitiesOmissions.sql was not embedded.");
+                .GetManifestResourceStream("Honua.Server.Migrations.273_CreateCapabilitiesOmissions.sql")
+                ?? throw new InvalidOperationException("Migration 273_CreateCapabilitiesOmissions.sql was not embedded.");
             using var reader = new StreamReader(stream);
             var sql = (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", schemaName, StringComparison.Ordinal);
             await using var migrate = dataSource.CreateCommand(sql);

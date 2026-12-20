@@ -14,6 +14,13 @@ internal static class CoreEndpoints
 {
     public static IEndpointRouteBuilder MapCoreEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        MapLandingAndConformance(endpoints);
+        MapOpenApiSpec(endpoints);
+        return endpoints;
+    }
+
+    private static void MapLandingAndConformance(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/ogc/tiles", HandleGetLandingPage)
             .WithDisplayName("OGC API Tiles Landing Page")
             .WithName("OgcTilesLandingPage")
@@ -22,7 +29,9 @@ internal static class CoreEndpoints
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesLandingPage")
             .Produces<LandingPage>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/conformance", HandleGetConformance)
             .WithDisplayName("OGC API Tiles Conformance")
@@ -32,8 +41,13 @@ internal static class CoreEndpoints
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesConformance")
             .Produces<ConformanceDeclaration>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(406);
+    }
 
+    private static void MapOpenApiSpec(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/ogc/tiles/openapi.json", HandleGetOpenApiSpec)
             .WithDisplayName("OGC API Tiles OpenAPI Specification")
             .WithName("OgcTilesOpenApiSpec")
@@ -43,9 +57,9 @@ internal static class CoreEndpoints
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .CacheOutput("OgcTilesOpenApi")
             .Produces<object>(200, MediaTypes.OpenApi)
-            .Produces(404);
-
-        return endpoints;
+            .Produces(400)
+            .Produces(404)
+            .Produces(406);
     }
 
     private static IResult HandleGetLandingPage(HttpContext context, string? f)

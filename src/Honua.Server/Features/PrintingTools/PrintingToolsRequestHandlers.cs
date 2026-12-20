@@ -252,8 +252,8 @@ internal static partial class PrintingToolsRequestHandlers
                 Limit = MaxFeaturesPerLayer
             };
             // Render this layer's features directly onto the composite canvas
-            using var opacityPaint = resolved.OperationalLayer.Opacity is double opacity and < 1.0
-                ? new SKPaint { Color = SKColors.White.WithAlpha((byte)(opacity * 255)) }
+            using var opacityPaint = ResolveLayerOpacityAlpha(resolved.OperationalLayer.Opacity) is byte alpha
+                ? new SKPaint { Color = SKColors.White.WithAlpha(alpha) }
                 : null;
             var restoreCount = opacityPaint is null ? canvas.Save() : canvas.SaveLayer(opacityPaint);
             var source = new LayerFeatureSource
@@ -679,11 +679,31 @@ internal static partial class PrintingToolsRequestHandlers
             : null;
     }
 
+    internal static byte? ResolveLayerOpacityAlpha(double? rawOpacity)
+    {
+        if (rawOpacity is not double opacity || !double.IsFinite(opacity) || opacity >= 1.0)
+        {
+            return null;
+        }
+
+        return (byte)(Math.Clamp(opacity, 0.0, 1.0) * 255);
+    }
+
     internal static string? ValidateWebMapExtent(WebMapDefinition webMap)
     {
         var extent = webMap.MapOptions?.Extent;
         if (extent is null)
             return "Web map definition must include mapOptions.extent.";
+
+        if (!double.IsFinite(extent.Xmin) || !double.IsFinite(extent.Ymin) ||
+            !double.IsFinite(extent.Xmax) || !double.IsFinite(extent.Ymax))
+            return "Web map extent coordinates must be finite numbers.";
+
+        if (extent.Xmin >= extent.Xmax || extent.Ymin >= extent.Ymax)
+            return "Web map extent must have xmin < xmax and ymin < ymax.";
+
+        if (webMap.MapOptions?.Scale is double scale && !double.IsFinite(scale))
+            return "Web map scale must be a finite number.";
 
         var sr = extent.SpatialReference;
         // If a spatial reference is provided with only WKT (no WKID), we cannot

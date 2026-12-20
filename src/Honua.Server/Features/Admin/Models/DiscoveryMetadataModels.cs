@@ -17,7 +17,8 @@ public sealed record DiscoveryContactPoint
     public string? Phone { get; init; }
 }
 
-// An omitted title, description or keyword list keeps the stored value; an explicit null clears it.
+// An omitted field keeps the stored value; explicit null clears optional scalar, text and contactPoint fields; empty arrays clear themes and links.
+[JsonConverter(typeof(DiscoveryMetadataUpdateRequestJsonConverter))]
 public sealed record DiscoveryMetadataUpdateRequest
 {
     private readonly string? _title;
@@ -26,6 +27,15 @@ public sealed record DiscoveryMetadataUpdateRequest
     private readonly bool _descriptionSpecified;
     private readonly string[]? _keywords;
     private readonly bool _keywordsSpecified;
+    private readonly string[]? _themes;
+    private readonly string? _language;
+    private readonly string? _license;
+    private readonly string? _attribution;
+    private readonly string? _publisher;
+    private readonly DiscoveryContactPoint? _contactPoint;
+    private readonly string? _fees;
+    private readonly string? _accessConstraints;
+    private readonly MetadataV2Link[]? _links;
 
     public required string Etag { get; init; }
 
@@ -70,23 +80,113 @@ public sealed record DiscoveryMetadataUpdateRequest
 
     public IReadOnlyDictionary<string, JsonElement>? CustomFields { get; init; }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? License { get; init; }
+    internal bool HasThemes { get; private set; }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Attribution { get; init; }
+    public string[]? Themes
+    {
+        get => _themes;
+        init
+        {
+            _themes = value;
+            HasThemes = true;
+        }
+    }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Publisher { get; init; }
+    internal bool HasLanguage { get; private set; }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DiscoveryContactPoint? ContactPoint { get; init; }
+    public string? Language
+    {
+        get => _language;
+        init
+        {
+            _language = value;
+            HasLanguage = true;
+        }
+    }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Fees { get; init; }
+    internal bool HasLicense { get; private set; }
 
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? AccessConstraints { get; init; }
+    public string? License
+    {
+        get => _license;
+        init
+        {
+            _license = value;
+            HasLicense = true;
+        }
+    }
+
+    internal bool HasAttribution { get; private set; }
+
+    public string? Attribution
+    {
+        get => _attribution;
+        init
+        {
+            _attribution = value;
+            HasAttribution = true;
+        }
+    }
+
+    internal bool HasPublisher { get; private set; }
+
+    public string? Publisher
+    {
+        get => _publisher;
+        init
+        {
+            _publisher = value;
+            HasPublisher = true;
+        }
+    }
+
+    internal bool HasContactPoint { get; private set; }
+
+    public DiscoveryContactPoint? ContactPoint
+    {
+        get => _contactPoint;
+        init
+        {
+            _contactPoint = value;
+            HasContactPoint = true;
+        }
+    }
+
+    internal bool HasFees { get; private set; }
+
+    public string? Fees
+    {
+        get => _fees;
+        init
+        {
+            _fees = value;
+            HasFees = true;
+        }
+    }
+
+    internal bool HasAccessConstraints { get; private set; }
+
+    public string? AccessConstraints
+    {
+        get => _accessConstraints;
+        init
+        {
+            _accessConstraints = value;
+            HasAccessConstraints = true;
+        }
+    }
+
+    internal bool HasLinks { get; private set; }
+
+    public MetadataV2Link[]? Links
+    {
+        get => _links;
+        init
+        {
+            _links = value;
+            HasLinks = true;
+        }
+    }
 }
 
 public sealed record DiscoveryMetadataResponse
@@ -96,12 +196,15 @@ public sealed record DiscoveryMetadataResponse
     public string? Title { get; init; }
     public string? Description { get; init; }
     public IReadOnlyList<string> Keywords { get; init; } = [];
+    public IReadOnlyList<string> Themes { get; init; } = [];
+    public string? Language { get; init; }
     public string? License { get; init; }
     public string? Attribution { get; init; }
     public string? Publisher { get; init; }
     public DiscoveryContactPoint? ContactPoint { get; init; }
     public string? Fees { get; init; }
     public string? AccessConstraints { get; init; }
+    public IReadOnlyList<MetadataV2Link> Links { get; init; } = [];
     public IReadOnlyList<DiscoveryPublicationImpact> AffectedPublications { get; init; } = [];
     public IReadOnlyDictionary<string, JsonElement> CustomFields { get; init; } = new Dictionary<string, JsonElement>();
     public IReadOnlyList<MetadataV2CustomFieldSchema> CustomFieldSchemas { get; init; } = [];
@@ -165,6 +268,9 @@ public sealed record MetadataCustomFieldSchemasUpdateRequest
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(DiscoveryContactPoint))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(MetadataV2Link[]))]
+[JsonSerializable(typeof(IReadOnlyDictionary<string, JsonElement>))]
 [JsonSerializable(typeof(DiscoveryMetadataUpdateRequest))]
 [JsonSerializable(typeof(ApiResponse<DiscoveryMetadataResponse>))]
 [JsonSerializable(typeof(ApiResponse<MetadataFieldHistoryResponse>))]

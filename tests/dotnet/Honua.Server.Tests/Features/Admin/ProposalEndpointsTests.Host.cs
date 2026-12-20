@@ -41,6 +41,8 @@ public sealed partial class ProposalEndpointsTests
 
         internal RecordingExecutor Executor { get; } = new();
 
+        internal RecordingDeployExecutor DeployExecutor { get; } = new();
+
         internal AdminAuthEndpointsTests.StubHttpClientFactory IdentityProvider { get; } = AdminAuthEndpointsTests.CreateStubFactory();
 
         internal WebAppFixture Fixture { get; }
@@ -64,6 +66,7 @@ public sealed partial class ProposalEndpointsTests
         {
             Ladder.Tier = GuardrailTier.RequiresApproval;
             Executor.Reset();
+            DeployExecutor.Reset();
             Notifier.Reset();
             ProposalStore.AdvanceVersionOnNextClaim = false;
             IdentityProvider.IdTokenOverride = null;
@@ -91,8 +94,9 @@ public sealed partial class ProposalEndpointsTests
             services.AddSingleton<IGuardrailLadder>(Ladder);
             services.AddSingleton<IProposalNotifier>(Notifier);
             services.AddSingleton<IOperationExecutor>(Executor);
+            services.AddSingleton<IOperationExecutor>(DeployExecutor);
             services.AddSingleton<IOperationExecutorCatalog>(
-                new TestExecutorCatalog([OperationClass.AdminConfigChange]));
+                new TestExecutorCatalog([OperationClass.AdminConfigChange, OperationClass.Deploy]));
             services.AddSingleton<IOperationGateway, Honua.ControlPlane.OperationGateway>();
             // Registered after the sign-in helper's fixed per-host address, so this one wins.
             PerClientAddress.Register(services);
@@ -154,6 +158,42 @@ public sealed partial class ProposalEndpointsTests
             Executed = true;
             ExecutionCount++;
             return Task.FromResult<string?>("exec-1");
+        }
+    }
+
+    internal sealed class RecordingDeployExecutor : IOperationExecutor
+    {
+        public Func<OperationGatewayRequest, Task<OperationProposalPlan?>>? PlanOverride { get; set; }
+
+        public Func<OperationGatewayRequest, string?, Task<string?>>? ExecuteOverride { get; set; }
+
+        public int ExecutionCount { get; private set; }
+
+        public void Reset()
+        {
+            PlanOverride = null;
+            ExecuteOverride = null;
+            ExecutionCount = 0;
+        }
+
+        public OperationClass OperationClass => OperationClass.Deploy;
+
+        public Task<OperationProposalPlan?> PlanAsync(
+            OperationGatewayRequest request,
+            CancellationToken cancellationToken = default)
+            => PlanOverride is null
+                ? Task.FromResult<OperationProposalPlan?>(new OperationProposalPlan { Summary = "stub deploy plan" })
+                : PlanOverride(request);
+
+        public Task<string?> ExecuteAsync(
+            OperationGatewayRequest request,
+            string? executionPayload,
+            CancellationToken cancellationToken = default)
+        {
+            ExecutionCount++;
+            return ExecuteOverride is null
+                ? Task.FromResult<string?>("deploy-exec-1")
+                : ExecuteOverride(request, executionPayload);
         }
     }
 

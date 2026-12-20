@@ -131,16 +131,21 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
                 _connectionPoolMetrics?.RecordConnectionAcquisitionFailure(ex.GetType().Name);
             }
 
-            if (connection is not null)
+            try
             {
-                await connection.DisposeAsync().ConfigureAwait(false);
+                if (connection is not null)
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
             }
-
-            // The connection never served any work, so do not feed a (near-zero)
-            // lease duration into the adaptive concurrency controller — that would
-            // bias the EWMA downward and nudge the limit upward exactly when the
-            // database is unhealthy. Release the slot without recording metrics.
-            ReleaseOneSlot(0);
+            finally
+            {
+                // The connection never served any work, so do not feed a (near-zero)
+                // lease duration into the adaptive concurrency controller — that would
+                // bias the EWMA downward and nudge the limit upward exactly when the
+                // database is unhealthy. Release the slot without recording metrics.
+                ReleaseOneSlot(0);
+            }
             throw;
         }
         finally

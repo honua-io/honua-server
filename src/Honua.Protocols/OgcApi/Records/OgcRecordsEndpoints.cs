@@ -110,7 +110,8 @@ internal static partial class OgcRecordsEndpoints
             .WithTags("OGC API Records")
             .Produces<OgcRecordFeature>(200, MediaTypes.GeoJson)
             .Produces(400)
-            .Produces(404);
+            .Produces(404)
+            .Produces(406);
 
         return endpoints;
     }

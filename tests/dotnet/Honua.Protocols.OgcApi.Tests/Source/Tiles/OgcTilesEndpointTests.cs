@@ -516,13 +516,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     public async Task GetTile_ReturnsMvtOrNoContent()
     {
         var response = await _fixture.Client.GetAsync("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -561,8 +559,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
         // (documented divergence in TilesEndpoints.cs).
         var response = await _fixture.Client.GetAsync(
             "/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?subset=" + Uri.EscapeDataString("Z(100)"));
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -572,8 +573,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     {
         var response = await _fixture.Client.GetAsync(
             "/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?subset=" + Uri.EscapeDataString("elevation(100:300)"));
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -607,8 +611,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     {
         var response = await _fixture.Client.GetAsync(
             "/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?datetime=2023-01-02T00:00:00Z");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -617,13 +624,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     public async Task GetDatasetTile_ReturnsMvtOrNoContent()
     {
         var response = await GetDatasetTileAsync("/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections=0", MediaTypes.Mvt);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -653,12 +658,11 @@ public sealed class OgcTilesEndpointTests : IAsyncLifetime
     {
         // The dataset tileset is a map tileset advertising only image/png.
         var response = await _fixture.Client.GetAsync("/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections=0");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]

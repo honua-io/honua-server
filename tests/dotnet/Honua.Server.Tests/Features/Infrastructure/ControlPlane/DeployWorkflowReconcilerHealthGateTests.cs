@@ -32,9 +32,7 @@ public sealed class DeployWorkflowReconcilerHealthGateTests
 
         updated.Should().NotBeNull();
         backend.RollbackCalls.Should().Be(1, "an unhealthy synthetic health probe must trigger the backend rollback");
-        updated!.Status.Should().BeOneOf(
-            WorkflowOperationStatus.RollbackRequested,
-            WorkflowOperationStatus.RolledBack);
+        updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         updated.CurrentPhase.Should().Contain("health probe is unhealthy");
     }
 
@@ -55,7 +53,7 @@ public sealed class DeployWorkflowReconcilerHealthGateTests
 
         updated.Should().NotBeNull();
         backend.RollbackCalls.Should().Be(0, "a healthy synthetic health probe must not trigger a rollback");
-        updated!.Status.Should().NotBe(WorkflowOperationStatus.RollbackRequested);
+        updated!.Status.Should().Be(WorkflowOperationStatus.Reconciling);
     }
 
     [Fact]
@@ -86,9 +84,7 @@ public sealed class DeployWorkflowReconcilerHealthGateTests
         updated.Should().NotBeNull();
         backend.PromoteCalls.Should().Be(0, "a release that fails the golden-query correctness gate must not auto-promote");
         backend.RollbackCalls.Should().Be(1, "a corrupt-but-healthy release must roll back via the golden-query gate");
-        updated!.Status.Should().BeOneOf(
-            WorkflowOperationStatus.RollbackRequested,
-            WorkflowOperationStatus.RolledBack);
+        updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         updated.CurrentPhase.Should().Contain("golden-query correctness gate");
     }
 
@@ -116,7 +112,7 @@ public sealed class DeployWorkflowReconcilerHealthGateTests
 
         updated.Should().NotBeNull();
         backend.RollbackCalls.Should().Be(0, "a release that passes the golden-query gate must not roll back on correctness grounds");
-        updated!.Status.Should().NotBe(WorkflowOperationStatus.RollbackRequested);
+        updated!.Status.Should().Be(WorkflowOperationStatus.Reconciling);
     }
 
     // ---- traffic exposure, bounded evidence and controller restart ----
@@ -210,7 +206,7 @@ public sealed class DeployWorkflowReconcilerHealthGateTests
 
         backend.PromoteCalls.Should().Be(0, "a candidate that never received traffic must never be activated");
         backend.RollbackCalls.Should().Be(1, "the stalled rollout is aborted through the backend rather than left waiting");
-        updated!.Status.Should().BeOneOf(WorkflowOperationStatus.RollbackRequested, WorkflowOperationStatus.RolledBack);
+        updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         updated.CurrentPhase.Should().Contain("never observed receiving traffic");
         updated.Deploy!.TrafficExposedAt.Should().BeNull();
     }
@@ -248,7 +244,7 @@ public sealed class DeployWorkflowReconcilerHealthGateTests
 
         backend.PromoteCalls.Should().Be(0);
         backend.RollbackCalls.Should().Be(1);
-        escalated!.Status.Should().BeOneOf(WorkflowOperationStatus.RollbackRequested, WorkflowOperationStatus.RolledBack);
+        escalated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         escalated.CurrentPhase.Should().Contain("evidence remained unavailable");
     }
 

@@ -18,6 +18,7 @@ internal static class GltfModelNormalizer
     private const uint GlbVersion = 2;
     private const uint JsonChunkType = 0x4E4F534A;
     private const uint BinChunkType = 0x004E4942;
+    internal const int MaxEmbeddedBufferBytes = 64 * 1024 * 1024;
 
     public static NormalizedModelResult NormalizeToGlb(
         byte[] sourceBytes,
@@ -265,9 +266,30 @@ internal static class GltfModelNormalizer
         bufferObj["byteLength"] = binaryBuffer.Length;
 
         var rawJson = Encoding.UTF8.GetBytes(rootObj.ToJsonString());
-        var paddedJsonLen = (rawJson.Length + 3) / 4 * 4;
-        var paddedBinLen = (binaryBuffer.Length + 3) / 4 * 4;
-        var totalLength = 12 + 8 + paddedJsonLen + 8 + paddedBinLen;
+        var glb = PackGlb(rawJson, binaryBuffer);
+
+        var validated = ValidateGlb(glb, cancellationToken);
+        return validated with { SourceFormat = "gltf" };
+    }
+
+    private static byte[] PackGlb(byte[] rawJson, byte[] binaryBuffer)
+    {
+        int paddedJsonLen;
+        int paddedBinLen;
+        int totalLength;
+        try
+        {
+            paddedJsonLen = checked((rawJson.Length + 3) / 4 * 4);
+            paddedBinLen = checked((binaryBuffer.Length + 3) / 4 * 4);
+            totalLength = checked(12 + 8 + paddedJsonLen + 8 + paddedBinLen);
+        }
+        catch (OverflowException ex)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF buffer exceeds supported size.",
+                ex);
+        }
+
         var glb = new byte[totalLength];
 
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(0, 4), GlbMagic);
@@ -283,9 +305,7 @@ internal static class GltfModelNormalizer
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(binOffset, 4), (uint)paddedBinLen);
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(binOffset + 4, 4), BinChunkType);
         binaryBuffer.CopyTo(glb, binOffset + 8);
-
-        var validated = ValidateGlb(glb, cancellationToken);
-        return validated with { SourceFormat = "gltf" };
+        return glb;
     }
 
     private static void ValidateEmbeddedImages(JsonObject rootObj)
@@ -320,9 +340,20 @@ internal static class GltfModelNormalizer
             return null;
         }
 
+        var maxEncodedLength = 4L * ((MaxEmbeddedBufferBytes + 2L) / 3L);
+        if (uri.Length - comma - 1 > maxEncodedLength)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF buffer exceeds the {MaxEmbeddedBufferBytes}-byte limit.");
+        }
+
         try
         {
-            return Convert.FromBase64String(uri[(comma + 1)..]);
+            var decoded = Convert.FromBase64String(uri[(comma + 1)..]);
+            return decoded.Length <= MaxEmbeddedBufferBytes
+                ? decoded
+                : throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Embedded glTF buffer exceeds the {MaxEmbeddedBufferBytes}-byte limit.");
         }
         catch (FormatException)
         {

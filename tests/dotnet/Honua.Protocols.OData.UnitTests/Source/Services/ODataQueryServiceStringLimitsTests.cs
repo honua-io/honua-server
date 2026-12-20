@@ -66,4 +66,37 @@ public sealed class ODataQueryServiceStringLimitsTests
 
         matched.Should().ContainSingle();
     }
+
+    [UnitTest]
+    public void ApplyBasicFilter_SubstringWithNonFiniteBound_ThrowsArgumentException()
+    {
+        var service = CreateService();
+        var rows = new[]
+        {
+            new Dictionary<string, object?> { ["Name"] = "abcdef" }
+        };
+
+        var act = () => service.ApplyBasicFilter(rows, "substring(Name, 1e500, 2) eq 'ab'").ToArray();
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
+    [InlineData("substring(Name, 1e308, 2) eq ''")]
+    [InlineData("substring(Name, 1, 1e308) eq 'bcdef'")]
+    [InlineData("substring(Name, 3, 4294967296) eq 'def'")]
+    public void ApplyBasicFilter_SubstringWithHugeFiniteBound_ClampsWithoutOverflow(string filter)
+    {
+        var service = CreateService();
+        var rows = new[]
+        {
+            new Dictionary<string, object?> { ["Name"] = "abcdef" }
+        };
+
+        var matched = service.ApplyBasicFilter(rows, filter).ToArray();
+
+        matched.Should().ContainSingle();
+    }
 }

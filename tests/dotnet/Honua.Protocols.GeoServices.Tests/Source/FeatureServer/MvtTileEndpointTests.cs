@@ -30,26 +30,25 @@ public class MvtTileEndpointTests : IClassFixture<WebAppFixture>
         // Act - Get tile at zoom 1, covering most of the world
         var response = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt");
 
-        // Assert - Should return either OK with content or NoContent if empty
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
-            var content = await response.Content.ReadAsByteArrayAsync();
-            content.Should().NotBeEmpty();
-        }
+        // Assert - the seeded layer has features inside this tile, so it is never empty
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
+        var content = await response.Content.ReadAsByteArrayAsync();
+        content.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task GetTile_WithWhereClause_ReturnsFilteredTile()
     {
-        // Act - Get tile with WHERE clause filter
-        var response = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt?where=name='Test'");
+        // Act - a where clause matching a seeded feature keeps it; one matching nothing empties the tile
+        var matching = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt?where=name='Fifth Feature'");
+        var unmatched = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt?where=name='no-such-feature'");
 
         // Assert
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        matching.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await matching.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
+        unmatched.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     [IntegrationTest]
@@ -95,7 +94,7 @@ public class MvtTileEndpointTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt");
 
         // Assert
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // /tiles requires authentication on this fixture, so the tile is never stored by any cache.
         response.Headers.CacheControl.Should().NotBeNull();
@@ -110,8 +109,8 @@ public class MvtTileEndpointTests : IClassFixture<WebAppFixture>
         // Act - Get high zoom tile (should have no simplification)
         var response = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/15/16384/16384.mvt");
 
-        // Assert - High zoom may return empty if no features in that specific tile
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        // Assert - no seeded feature lies in this tile (lon 0, lat 0), so the tile is empty
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     [IntegrationTest]
@@ -121,13 +120,7 @@ public class MvtTileEndpointTests : IClassFixture<WebAppFixture>
         // Act - Get low zoom tile (should have geometry simplification)
         var response = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/5/15/15.mvt");
 
-        // Assert
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsByteArrayAsync();
-            content.Should().NotBeEmpty();
-        }
+        // Assert - the tile covers lon -11.25..0, lat 0..5.6, where nothing is seeded
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 }

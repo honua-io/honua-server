@@ -25,6 +25,8 @@ internal static class CustomCodeCapabilityRedemptionEndpoints
     private const string StartDeadlineParameter = "env.HONUA_JOB_START_DEADLINE";
     private const int CodeLength = 64;
     private const int MaximumCasAttempts = 8;
+    private const long MinUnixSeconds = -62_135_596_800L;
+    private const long MaxUnixSeconds = 253_402_300_799L;
 
     private enum Redeemability
     {
@@ -111,6 +113,7 @@ internal static class CustomCodeCapabilityRedemptionEndpoints
             || job.NextRetryAt is not null
             || !job.Spec.Parameters.TryGetValue(StartDeadlineParameter, out var deadline)
             || !long.TryParse(deadline, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            || seconds is < MinUnixSeconds or > MaxUnixSeconds
             || now > DateTimeOffset.FromUnixTimeSeconds(seconds))
         {
             return Redeemability.Expired;

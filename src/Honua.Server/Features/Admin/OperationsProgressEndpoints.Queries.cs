@@ -128,7 +128,7 @@ internal static partial class OperationsProgressEndpoints
 
         if (!string.IsNullOrEmpty(type))
         {
-            if (!Enum.TryParse<OperationType>(type, true, out var parsedType))
+            if (!Enum.TryParse<OperationType>(type, true, out var parsedType) || !Enum.IsDefined(parsedType))
             {
                 return ProblemDetailsHelpers.CreateAdminProblem(
                     StatusCodes.Status400BadRequest,
@@ -151,7 +151,7 @@ internal static partial class OperationsProgressEndpoints
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        if (!Enum.TryParse<OperationType>(operationType, true, out var parsedType))
+        if (!Enum.TryParse<OperationType>(operationType, true, out var parsedType) || !Enum.IsDefined(parsedType))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
                 StatusCodes.Status400BadRequest,

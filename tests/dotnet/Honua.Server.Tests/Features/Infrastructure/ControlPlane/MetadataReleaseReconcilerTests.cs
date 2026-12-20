@@ -102,6 +102,36 @@ public sealed class MetadataReleaseReconcilerTests
         harness.Etl.Calls.Should().Be(0);
     }
 
+    [UnitTest]
+    public void PrepareForward_UndefinedNumericFieldType_DefaultsToString()
+    {
+        var executor = new MetadataReleaseScriptExecutor(NullLogger<MetadataReleaseScriptExecutor>.Instance);
+        var plan = ReleaseHarness.Plan() with
+        {
+            Script = new MetadataReleaseScript
+            {
+                ScriptId = "script-numeric-type",
+                ForwardOperations =
+                [
+                    new MetadataReleaseScriptOperation
+                    {
+                        Kind = MetadataReleaseScriptOperationKind.AddColumn,
+                        ResourceSemanticId = "parcels",
+                        FieldName = "custom_field",
+                        FieldType = "999",
+                        Nullable = true
+                    }
+                ]
+            }
+        };
+
+        var result = executor.PrepareForward(plan, ReleaseHarness.BaselineGraph());
+        var field = result.Graph.Resources.Single(r => r.Metadata.Id == "parcels")
+            .SchemaFields.Single(f => f.Name == "custom_field");
+
+        field.Type.Should().Be(MetadataV2FieldType.String);
+    }
+
     [Fact]
     public async Task PreparationFailure_ConflictingExistingField_IsRejectedNotOverwritten()
     {
@@ -662,7 +692,7 @@ public sealed class MetadataReleaseReconcilerTests
                 or WorkflowOperationStatus.RolledBack
                 or WorkflowOperationStatus.ManualInterventionRequired;
 
-        private static MetadataV2Graph BaselineGraph()
+        public static MetadataV2Graph BaselineGraph()
             => new TestMetadataV2GraphBuilder()
                 .WithEnvironment("staging")
                 .AddResource(

@@ -493,7 +493,7 @@ public sealed class AuditFixGeoServicesBatch2Tests
         ctx.Response.Body.Position = 0;
         using var doc = await JsonDocument.ParseAsync(ctx.Response.Body);
         doc.RootElement.TryGetProperty("error", out var err).Should().BeTrue();
-        err.GetProperty("code").GetInt32().Should().BeOneOf(401, 403, 499);
+        err.GetProperty("code").GetInt32().Should().Be(499, "anonymous access to a protected secondary DEM layer must require a token (GeoServices 499)");
         await rasterStore.DidNotReceive().ReadClippedBandVectorsAsync(
             999, Arg.Any<long[]>(), Arg.Any<RasterMergeStrategy>(), Arg.Any<byte[]>(), Arg.Any<int?>(), Arg.Any<int[]?>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }

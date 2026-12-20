@@ -148,7 +148,7 @@ internal static partial class SecureConnectionEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {validationError}"));
             }
 
-            if (!Enum.TryParse<SslMode>(request.SslMode, true, out var parsedSslMode))
+            if (!Enum.TryParse<SslMode>(request.SslMode, true, out var parsedSslMode) || !Enum.IsDefined(parsedSslMode))
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid SSL mode"));
             }
@@ -431,7 +431,7 @@ internal static partial class SecureConnectionEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Validation failed: {validationError}"));
             }
 
-            if (!Enum.TryParse<SslMode>(request.SslMode, true, out var parsedSslMode))
+            if (!Enum.TryParse<SslMode>(request.SslMode, true, out var parsedSslMode) || !Enum.IsDefined(parsedSslMode))
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid SSL mode"));
             }
@@ -770,7 +770,7 @@ internal static partial class SecureConnectionEndpoints
             var sslMode = existing.SslMode;
             if (!string.IsNullOrWhiteSpace(request.SslMode))
             {
-                if (!Enum.TryParse<SslMode>(request.SslMode, true, out var parsedSslMode))
+                if (!Enum.TryParse<SslMode>(request.SslMode, true, out var parsedSslMode) || !Enum.IsDefined(parsedSslMode))
                 {
                     return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid SSL mode"));
                 }

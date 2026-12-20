@@ -57512,11 +57512,44 @@
           }
         }
       },
+      "DiscoveryLink": {
+        "type": "object",
+        "required": [
+          "href",
+          "rel"
+        ],
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "License and describedby links require absolute HTTP(S) URLs without credentials, at most 2048 characters."
+          },
+          "rel": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "hreflang": {
+            "type": "string",
+            "nullable": true
+          },
+          "managedBy": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "DiscoveryMetadataUpdateRequest": {
         "type": "object",
         "required": [
           "etag"
         ],
+        "description": "ETag-guarded descriptive metadata update. Omitted fields preserve stored values. Explicit null clears title, description, keywords, language, license, attribution, publisher, contactPoint, fees and accessConstraints. Empty strings clear optional text fields; an empty object {} clears contactPoint; empty arrays clear themes and links. Explicit null for themes or links is rejected with 400.",
         "properties": {
           "etag": {
             "type": "string",
@@ -57542,39 +57575,63 @@
               "maxLength": 256
             }
           },
+          "themes": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "description": "Theme labels. Omit to preserve the stored value; send an empty array [] to clear."
+          },
+          "language": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 64,
+            "description": "Language tag. Omit to preserve the stored value; send an empty string or null to clear."
+          },
           "license": {
             "type": "string",
             "nullable": true,
             "maxLength": 256,
-            "description": "Canonical SPDX license expression or 'proprietary'. Omit to preserve the stored value; send an empty string to clear."
+            "description": "Canonical SPDX license expression or 'proprietary'. Omit to preserve the stored value; send an empty string or null to clear."
           },
           "attribution": {
             "type": "string",
             "nullable": true,
             "maxLength": 512,
-            "description": "Attribution text. Omit to preserve the stored value; send an empty string to clear."
+            "description": "Attribution text. Omit to preserve the stored value; send an empty string or null to clear."
           },
           "publisher": {
             "type": "string",
             "nullable": true,
             "maxLength": 256,
-            "description": "Publisher organization or steward name. Omit to preserve the stored value; send an empty string to clear."
+            "description": "Publisher organization or steward name. Omit to preserve the stored value; send an empty string or null to clear."
           },
           "contactPoint": {
             "$ref": "#/components/schemas/DiscoveryContactPoint",
-            "description": "Contact point published in capabilities documents. Omit to preserve the stored value; send an empty object {} to clear."
+            "description": "Contact point published in capabilities documents. Omit to preserve the stored value; send an empty object {} or null to clear."
           },
           "fees": {
             "type": "string",
             "nullable": true,
             "maxLength": 4096,
-            "description": "Fees statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
+            "description": "Fees statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string or null to clear."
           },
           "accessConstraints": {
             "type": "string",
             "nullable": true,
             "maxLength": 4096,
-            "description": "Access constraints statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string to clear."
+            "description": "Access constraints statement published in OGC capabilities documents. Omit to preserve the stored value; send an empty string or null to clear."
+          },
+          "links": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryLink"
+            },
+            "description": "Discovery links. Omit to preserve the stored value; send an empty array [] to clear."
           }
         }
       },
@@ -57615,6 +57672,16 @@
               "type": "string"
             }
           },
+          "themes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": "string",
+            "nullable": true
+          },
           "license": {
             "type": "string",
             "nullable": true
@@ -57637,6 +57704,12 @@
           "accessConstraints": {
             "type": "string",
             "nullable": true
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryLink"
+            }
           },
           "affectedPublications": {
             "type": "array",

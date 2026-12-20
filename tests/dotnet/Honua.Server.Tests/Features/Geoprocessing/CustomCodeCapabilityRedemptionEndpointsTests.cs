@@ -146,6 +146,23 @@ public sealed class CustomCodeCapabilityRedemptionEndpointsTests : IAsyncLifetim
 
     [IntegrationTest]
     [Endpoint("POST /api/geoprocessing/jobs/{jobId}/attempts/{attempt}/capability")]
+    public async Task Redeem_WithOutOfRangeStartDeadline_IsGone()
+    {
+        var record = Job(ExecutionJobStatus.Running, DateTimeOffset.UtcNow.AddMinutes(10));
+        var parameters = new Dictionary<string, string>(record.Spec.Parameters)
+        {
+            ["env.HONUA_JOB_START_DEADLINE"] = "999999999999999"
+        };
+        _records[JobId] = record with { Spec = record.Spec with { Parameters = parameters } };
+
+        using var response = await RedeemAsync(RedeemPath, Code);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Gone);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(Capability);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/geoprocessing/jobs/{jobId}/attempts/{attempt}/capability")]
     public async Task Redeem_ConcurrentRequests_ReleaseTheCapabilityExactlyOnce()
     {
         var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => RedeemAsync(RedeemPath, Code)));

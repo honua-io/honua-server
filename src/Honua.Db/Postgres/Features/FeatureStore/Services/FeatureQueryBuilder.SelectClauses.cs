@@ -40,7 +40,6 @@ internal sealed partial class FeatureQueryBuilder
         List<object> parameters)
     {
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, query);
-        var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
 
         if (ShouldComputeDistance(spatialFilter))
         {
@@ -49,11 +48,13 @@ internal sealed partial class FeatureQueryBuilder
             GuardVersionedReadSupported(query, "select-with-distance");
             var geographyOperand = _geometryProcessor.GetGeographyOperand(geometryStorageType, query.SpatialReferenceSrid);
             var distanceParamExpression = BuildDistanceSelectOperand(spatialFilter!.Value, query, isKnnQuery, ref paramIndex, parameters);
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
         else
         {
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
             if (query.Distinct)
             {
@@ -82,18 +83,19 @@ internal sealed partial class FeatureQueryBuilder
         List<object> parameters)
     {
         var geometrySelect = _geometryProcessor.GetGeometryGmlExpression(geometryStorageType, query);
-        var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
 
         if (ShouldComputeDistance(spatialFilter))
         {
             GuardVersionedReadSupported(query, "select-gml-with-distance");
             var geographyOperand = _geometryProcessor.GetGeographyOperand(geometryStorageType, query.SpatialReferenceSrid);
             var distanceParamExpression = BuildDistanceSelectOperand(spatialFilter!.Value, query, isKnnQuery, ref paramIndex, parameters);
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
         else
         {
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS geometry, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
@@ -110,18 +112,19 @@ internal sealed partial class FeatureQueryBuilder
         List<object> parameters)
     {
         var geometrySelect = _geometryProcessor.GetGeometryGeoJsonExpression(geometryStorageType, query);
-        var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
 
         if (ShouldComputeDistance(spatialFilter))
         {
             GuardVersionedReadSupported(query, "select-geojson-with-distance");
             var geographyOperand = _geometryProcessor.GetGeographyOperand(geometryStorageType, query.SpatialReferenceSrid);
             var distanceParamExpression = BuildDistanceSelectOperand(spatialFilter!.Value, query, isKnnQuery, ref paramIndex, parameters);
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
         else
         {
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS geometry, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
@@ -138,18 +141,19 @@ internal sealed partial class FeatureQueryBuilder
         List<object> parameters)
     {
         var geometrySelect = _geometryProcessor.GetGeometryGeoJsonExpression(geometryStorageType, query);
-        var (publicIdSelect, attributesSelect) = BuildRawAttributeSelectExpressions(query, ref paramIndex, parameters);
 
         if (ShouldComputeDistance(spatialFilter))
         {
             GuardVersionedReadSupported(query, "select-raw-geojson-with-distance");
             var geographyOperand = _geometryProcessor.GetGeographyOperand(geometryStorageType, query.SpatialReferenceSrid);
             var distanceParamExpression = BuildDistanceSelectOperand(spatialFilter!.Value, query, isKnnQuery, ref paramIndex, parameters);
+            var (publicIdSelect, attributesSelect) = BuildRawAttributeSelectExpressions(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {publicIdSelect} AS public_id, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
         else
         {
+            var (publicIdSelect, attributesSelect) = BuildRawAttributeSelectExpressions(query, ref paramIndex, parameters);
             var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS geometry, {publicIdSelect} AS public_id, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");
@@ -166,18 +170,19 @@ internal sealed partial class FeatureQueryBuilder
         List<object> parameters)
     {
         var geometrySelect = _geometryProcessor.GetGeometryKmlExpression(geometryStorageType, query);
-        var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
 
         if (ShouldComputeDistance(spatialFilter))
         {
             GuardVersionedReadSupported(query, "select-kml-with-distance");
             var geographyOperand = _geometryProcessor.GetGeographyOperand(geometryStorageType, query.SpatialReferenceSrid);
             var distanceParamExpression = BuildDistanceSelectOperand(spatialFilter!.Value, query, isKnnQuery, ref paramIndex, parameters);
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS {FeatureQueryEncoding.GeometryColumn}, {attributesSelect} AS {DatabaseSchema.AttributesColumn}, ST_Distance({geographyOperand}, {distanceParamExpression}) as {FeatureQueryEncoding.InternalDistanceColumn} FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
         }
         else
         {
+            var attributesSelect = BuildAttributesSelectExpression(query, ref paramIndex, parameters);
             var featureSource = BuildVersionedFeatureSource(query, "features", ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture,
                 $"SELECT {DatabaseSchema.ObjectIdColumn}, {geometrySelect} AS geometry, {attributesSelect} AS {DatabaseSchema.AttributesColumn} FROM {featureSource} WHERE {DatabaseSchema.LayerIdColumn} = $1");

@@ -391,6 +391,11 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
         // BlobTraits.Metadata is requested, so populating the full CloudFile costs no extra round
         // trips. includeMetadata is therefore accepted for interface parity but always honoured.
         _ = includeMetadata;
+        if (maxResults <= 0)
+        {
+            return [];
+        }
+
         var prefix = CloudStoragePath.BuildPrefix(folder, _options.BlobPrefix);
         var results = new List<CloudFile>();
 

@@ -50,4 +50,10 @@ internal static partial class OgcClassicLog
         Level = LogLevel.Warning,
         Message = "OGC WMTS capabilities: skipping legend for layer {LayerId} ({LayerName}); style resolution failed")]
     public static partial void LegendSkipped(ILogger logger, int layerId, string layerName, Exception? exception = null);
+
+    [LoggerMessage(
+        EventId = 5647,
+        Level = LogLevel.Warning,
+        Message = "WMS FILTER translation failed for dataset {DatasetId}: {Reason}")]
+    public static partial void WmsFilterTranslationFailed(ILogger logger, string datasetId, string reason);
 }
