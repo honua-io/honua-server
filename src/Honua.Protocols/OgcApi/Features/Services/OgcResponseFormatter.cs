@@ -107,13 +107,13 @@ internal static partial class OgcResponseFormatter
                 {
                     if (root.TryGetProperty("numberMatched", out var matched))
                     {
-                        sb.Append($"<div class=\"stat\"><div class=\"label\">Matched</div><div class=\"value\">{matched}</div></div>");
+                        sb.Append($"<div class=\"stat\"><div class=\"label\">Matched</div><div class=\"value\">{WebUtility.HtmlEncode(matched.ToString())}</div></div>");
                         hasStats = true;
                     }
 
                     if (root.TryGetProperty("numberReturned", out var returned))
                     {
-                        sb.Append($"<div class=\"stat\"><div class=\"label\">Returned</div><div class=\"value\">{returned}</div></div>");
+                        sb.Append($"<div class=\"stat\"><div class=\"label\">Returned</div><div class=\"value\">{WebUtility.HtmlEncode(returned.ToString())}</div></div>");
                         hasStats = true;
                     }
                 }
@@ -141,7 +141,7 @@ internal static partial class OgcResponseFormatter
                     var href = link.TryGetProperty("href", out var hrefProp) ? hrefProp.GetString() : null;
                     var rel = link.TryGetProperty("rel", out var relProp) ? relProp.GetString() : null;
                     var linkTitle = link.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
-                    if (string.IsNullOrEmpty(href))
+                    if (string.IsNullOrEmpty(href) || !OgcCommonUtilities.IsSafeHtmlHref(href))
                     {
                         continue;
                     }
@@ -498,7 +498,7 @@ internal static partial class OgcResponseFormatter
             // Fall back to simple representation
         }
 
-        return $"{indent}<gml:Point srsName=\"{srsName}\"><gml:pos>{coordinatesJson}</gml:pos></gml:Point>";
+        return $"{indent}<gml:Point srsName=\"{srsName}\"><gml:pos>{OutputText.EscapeXml(coordinatesJson)}</gml:pos></gml:Point>";
     }
 
     private static (List<string> Positions, int Dimension) ExtractGmlPositions(JsonElement ring)

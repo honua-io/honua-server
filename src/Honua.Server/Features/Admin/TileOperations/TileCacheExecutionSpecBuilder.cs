@@ -204,7 +204,8 @@ internal static class TileCacheExecutionSpecBuilder
             var values = new double[4];
             for (var i = 0; i < 4; i++)
             {
-                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
+                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i])
+                    || !double.IsFinite(values[i]))
                 {
                     error = "invalid tile-cache parameter 'bbox'; values must be finite numbers";
                     return false;
