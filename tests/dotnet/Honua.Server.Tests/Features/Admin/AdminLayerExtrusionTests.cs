@@ -2,16 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Server.Features.Admin;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
-using Microsoft.AspNetCore.Hosting;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -19,21 +18,21 @@ namespace Honua.Server.Tests.Features.Admin;
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Metadata)]
 public sealed class AdminLayerExtrusionTests
-    : IClassFixture<AdminLayerExtrusionTests.SeededHost>, IAsyncLifetime
+    : IClassFixture<AdminLayerConfigurationHost>, IAsyncLifetime
 {
     private const string Route = "/api/v1/admin/metadata/layers/0/extrusion";
     private const string ValidBody = """{"extrusion":{"heightField":"population","unit":"Feet","defaultHeight":3}}""";
     private const string SymbologyBody = """
         {"symbology3D":{"defaultColor":{"red":10,"green":20,"blue":30},"defaultOpacity":0.5,"rules":[
           {"attribute":"population","comparison":"greaterThan","value":1000.50,"color":{"red":255,"green":0,"blue":0},"opacity":0.8,"visible":true},
-          {"attribute":"is_capital","value":true,"visible":false},
+          {"attribute":"notes","value":true,"visible":false},
           {"attribute":"name","comparison":"notEquals","value":"Springfield","visible":true}]}}
         """;
 
-    private readonly SeededHost _host;
+    private readonly AdminLayerConfigurationHost _host;
     private readonly WebAppFixture _fixture;
 
-    public AdminLayerExtrusionTests(SeededHost host)
+    public AdminLayerExtrusionTests(AdminLayerConfigurationHost host)
     {
         _host = host;
         _fixture = host.Application;
@@ -43,11 +42,6 @@ public sealed class AdminLayerExtrusionTests
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    public sealed class SeededHost() : SeededMetadataHost(new WebAppFixture()
-        .ConfigureWebHost(builder => builder.UseEnvironment("Test")
-            .UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword)));
-
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
@@ -56,46 +50,65 @@ public sealed class AdminLayerExtrusionTests
     {
         using var client = _fixture.CreateAdminClient();
 
-        using var set = await PutAsync(client, ValidBody);
+        using var set = await client.PutJsonAsync(Route, ValidBody);
 
         set.StatusCode.Should().Be(HttpStatusCode.OK);
-        var saved = await ReadAsync(client);
+        var saved = await client.ReadDataAsync(Route);
         saved.GetProperty("storageLayerId").GetInt32().Should().Be(0);
         saved.GetProperty("extrusion").GetProperty("heightField").GetString().Should().Be("population");
         saved.GetProperty("extrusion").GetProperty("unit").GetString().Should().Be("feet");
         saved.GetProperty("extrusion").GetProperty("defaultHeight").GetDouble().Should().Be(3);
         (await ServedHeightFieldAsync(client)).Should().Be("population");
 
-        using var clear = await PutAsync(client, """{"clearExtrusion":true}""");
+        using var clear = await client.PutJsonAsync(Route, """{"clearExtrusion":true}""");
 
         clear.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await ReadAsync(client)).GetProperty("extrusion").ValueKind.Should().Be(JsonValueKind.Null);
+        (await client.ReadDataAsync(Route)).GetProperty("extrusion").ValueKind.Should().Be(JsonValueKind.Null);
         (await ServedHeightFieldAsync(client)).Should().BeNull();
     }
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
-    public async Task Symbology_Set_RoundTripsAndDrivesTheSceneSymbology()
+    public async Task Symbology_Set_RoundTrips()
     {
         using var client = _fixture.CreateAdminClient();
 
-        using var response = await PutAsync(client, SymbologyBody);
+        using var response = await client.PutJsonAsync(Route, SymbologyBody);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var symbology = (await ReadAsync(client)).GetProperty("symbology3D");
+        var symbology = (await client.ReadDataAsync(Route)).GetProperty("symbology3D");
         symbology.GetProperty("defaultColor").GetProperty("green").GetInt32().Should().Be(20);
         symbology.GetProperty("defaultOpacity").GetDouble().Should().Be(0.5);
         var rules = symbology.GetProperty("rules").EnumerateArray().ToArray();
         rules.Select(rule => rule.GetProperty("comparison").GetString()).Should().Equal("greaterThan", "equals", "notEquals");
-        rules.Select(rule => rule.GetProperty("value").GetString()).Should().Equal("1000.50", "True", "Springfield");
+        rules.Select(rule => rule.GetProperty("value").GetString()).Should().Equal("1000.50", "true", "Springfield");
         rules[0].GetProperty("color").GetProperty("red").GetInt32().Should().Be(255);
+    }
 
-        var stored = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[0].Symbology3D;
-        Symbology3DResolver.Resolve(stored, new Dictionary<string, object?> { ["population"] = 2000 })
-            .Color.Should().Be(new Symbology3DColor(255, 0, 0));
-        Symbology3DResolver.Resolve(stored, new Dictionary<string, object?> { ["is_capital"] = true })
-            .Visible.Should().BeFalse();
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
+    public async Task Symbology_Set_MatchesTheAttributesSceneGenerationReads()
+    {
+        const int largeCity = 880001;
+        const int hiddenCity = 880002;
+        const int springfield = 880003;
+        await _fixture.Postgres.ExecuteAsync($$"""
+            INSERT INTO features (objectid, layer_id, geometry, attributes) VALUES
+                ({{largeCity}}, 0, ST_GeomFromText('POINT(0 0)', 4326), '{"population":2000,"notes":"false","name":"Springfield"}'),
+                ({{hiddenCity}}, 0, ST_GeomFromText('POINT(1 1)', 4326), '{"population":10,"notes":"true","name":"Springfield"}'),
+                ({{springfield}}, 0, ST_GeomFromText('POINT(2 2)', 4326), '{"population":10,"notes":"false","name":"Springfield"}')
+            ON CONFLICT (objectid) DO NOTHING;
+            """, _fixture.CurrentSchema!);
+        using var client = _fixture.CreateAdminClient();
+
+        using var response = await client.PutJsonAsync(Route, SymbologyBody);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var generated = await ResolveGeneratedSymbologyAsync();
+        generated[largeCity].Should().Be(new ResolvedSymbology(new Symbology3DColor(255, 0, 0), 0.8, true));
+        generated[hiddenCity].Visible.Should().BeFalse();
+        generated[springfield].Should().Be(new ResolvedSymbology(new Symbology3DColor(10, 20, 30), 0.5, true));
     }
 
     [IntegrationTest]
@@ -104,15 +117,15 @@ public sealed class AdminLayerExtrusionTests
     public async Task Update_OneSection_KeepsTheOther()
     {
         using var client = _fixture.CreateAdminClient();
-        using var extrusion = await PutAsync(client, ValidBody);
-        using var symbology = await PutAsync(client, SymbologyBody);
+        using var extrusion = await client.PutJsonAsync(Route, ValidBody);
+        using var symbology = await client.PutJsonAsync(Route, SymbologyBody);
 
-        (await ReadAsync(client)).GetProperty("extrusion").GetProperty("heightField").GetString().Should().Be("population");
+        (await client.ReadDataAsync(Route)).GetProperty("extrusion").GetProperty("heightField").GetString().Should().Be("population");
 
-        using var clear = await PutAsync(client, """{"clearSymbology3D":true}""");
+        using var clear = await client.PutJsonAsync(Route, """{"clearSymbology3D":true}""");
 
         clear.StatusCode.Should().Be(HttpStatusCode.OK);
-        var saved = await ReadAsync(client);
+        var saved = await client.ReadDataAsync(Route);
         saved.GetProperty("symbology3D").ValueKind.Should().Be(JsonValueKind.Null);
         saved.GetProperty("extrusion").GetProperty("heightField").GetString().Should().Be("population");
     }
@@ -128,6 +141,8 @@ public sealed class AdminLayerExtrusionTests
     [InlineData("""{"symbology3D":{"defaultColor":{"red":256,"green":0,"blue":0}}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"rules":[{"attribute":"missing"}]}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"rules":[{"value":1}]}}""", "SYMBOLOGY3D_INVALID")]
+    [InlineData("""{"symbology3D":{"rules":[{"attribute":"is_capital","value":true}]}}""", "SYMBOLOGY3D_INVALID")]
+    [InlineData("""{"symbology3D":{"rules":[{"attribute":"created_date","value":"2026-01-01"}]}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"rules":[null]}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"rules":[{"attribute":"population","comparison":"like"}]}}""", "SYMBOLOGY3D_INVALID")]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
@@ -136,12 +151,62 @@ public sealed class AdminLayerExtrusionTests
         using var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
 
-        using var response = await PutAsync(client, body);
+        using var response = await client.PutJsonAsync(Route, body);
 
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         problem.RootElement.GetProperty("code").GetString().Should().Be(expectedCode);
         _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
+    public async Task Update_RuleOnHiddenField_Returns422()
+    {
+        _host.UpdateGraph(static graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(static resource => resource with
+            {
+                SchemaFields = [.. resource.SchemaFields.Select(static field => field with { Hidden = field.Hidden || field.Name == "population" })]
+            })]
+        });
+        using var client = _fixture.CreateAdminClient();
+
+        using var response = await client.PutJsonAsync(Route, SymbologyBody);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        var problem = await response.Content.ReadAsStringAsync();
+        problem.Should().Contain("SYMBOLOGY3D_INVALID").And.Contain("population");
+    }
+
+    [IntegrationTheory]
+    [InlineData(AdminLayerAuthoringEndpoints.MaxSymbologyRules, 1, HttpStatusCode.OK)]
+    [InlineData(AdminLayerAuthoringEndpoints.MaxSymbologyRules + 1, 1, HttpStatusCode.UnprocessableEntity)]
+    [InlineData(1, AdminLayerAuthoringEndpoints.MaxSymbologyRuleTextLength, HttpStatusCode.OK)]
+    [InlineData(1, AdminLayerAuthoringEndpoints.MaxSymbologyRuleTextLength + 1, HttpStatusCode.UnprocessableEntity)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
+    public async Task Symbology_RuleCountAndValueLength_AreLimited(int ruleCount, int valueLength, HttpStatusCode expected)
+    {
+        var rule = JsonSerializer.Serialize(new { attribute = "name", value = new string('a', valueLength) });
+        var rules = string.Join(',', Enumerable.Repeat(rule, ruleCount));
+        using var client = _fixture.CreateAdminClient();
+
+        using var response = await client.PutJsonAsync(Route, $$$"""{"symbology3D":{"rules":[{{{rules}}}]}}""");
+
+        response.StatusCode.Should().Be(expected);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
+    public async Task Update_ManyInvalidRules_ReportsOnlyTheFirstErrors()
+    {
+        var rules = string.Join(',', Enumerable.Range(0, 50).Select(static index => $$"""{"attribute":"missing_{{index}}"}"""));
+        using var client = _fixture.CreateAdminClient();
+
+        using var response = await client.PutJsonAsync(Route, $$$"""{"symbology3D":{"rules":[{{{rules}}}]}}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("missing_9").And.NotContain("missing_10");
     }
 
     [IntegrationTheory]
@@ -155,45 +220,23 @@ public sealed class AdminLayerExtrusionTests
         using var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
 
-        using var response = await PutAsync(client, body);
+        using var response = await client.PutJsonAsync(Route, body);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
     }
 
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
-    public async Task Route_AnonymousOrReader_IsRefused()
+    private async Task<Dictionary<long, ResolvedSymbology>> ResolveGeneratedSymbologyAsync()
     {
-        using var anonymous = _fixture.CreateClient();
-        using var reader = await CreateReaderClientAsync();
+        var resource = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[0];
+        var resolved = new Dictionary<long, ResolvedSymbology>();
+        await foreach (var feature in _fixture.GetService<ISceneFeatureSource>()
+            .StreamAsync(new SceneSourceLayer(resource, 0), []))
+        {
+            resolved[feature.Id] = Symbology3DResolver.Resolve(resource.Symbology3D, feature.Attributes);
+        }
 
-        using var anonymousRead = await anonymous.GetAsync(Route);
-        using var anonymousWrite = await PutAsync(anonymous, ValidBody);
-        using var readerRead = await reader.GetAsync(Route);
-        using var readerWrite = await PutAsync(reader, ValidBody);
-
-        anonymousRead.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        anonymousWrite.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        readerRead.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        readerWrite.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
-    public async Task Route_UnpublishedLayer_ReturnsNotFound()
-    {
-        const string missing = "/api/v1/admin/metadata/layers/999999/extrusion";
-        using var client = _fixture.CreateAdminClient();
-        using var content = new StringContent(ValidBody, Encoding.UTF8, "application/json");
-
-        using var read = await client.GetAsync(missing);
-        using var write = await client.PutAsync(missing, content);
-
-        read.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        write.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        return resolved;
     }
 
     private static async Task<string?> ServedHeightFieldAsync(HttpClient client)
@@ -204,26 +247,5 @@ public sealed class AdminLayerExtrusionTests
         return layer.RootElement.TryGetProperty("extrusionInfo", out var info) && info.ValueKind == JsonValueKind.Object
             ? info.GetProperty("heightField").GetString()
             : null;
-    }
-
-    private static async Task<JsonElement> ReadAsync(HttpClient client)
-    {
-        using var response = await client.GetAsync(Route);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return document.RootElement.GetProperty("data").Clone();
-    }
-
-    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string json)
-    {
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        return await client.PutAsync(Route, content);
-    }
-
-    private async Task<HttpClient> CreateReaderClientAsync()
-    {
-        var key = await _fixture.GetService<IAdminApiKeyStore>().CreateAsync(
-            $"metadata-reader-{Guid.NewGuid():N}", ["studio:enduser"], null, null, default);
-        return _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
     }
 }

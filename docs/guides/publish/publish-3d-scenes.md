@@ -77,7 +77,7 @@ The same route stores the layer's 3D symbology. Generated tiles use the color, o
 }
 ```
 
-`comparison` is `equals` (default), `notEquals`, `greaterThan`, `greaterThanOrEqual`, `lessThan` or `lessThanOrEqual`. Values are returned as text. `"clearSymbology3D": true` removes the stored symbology, and an invalid block returns `422` with code `SYMBOLOGY3D_INVALID`. Scenes that are already generated keep their look until you generate them again.
+`comparison` is `equals` (default), `notEquals`, `greaterThan`, `greaterThanOrEqual`, `lessThan` or `lessThanOrEqual`. Values are returned as text. A rule's `attribute` must be a visible integer, bigInteger, double, float or string field, because generated scenes carry no others. A layer takes at most 256 rules, and each attribute and value at most 256 characters. Generation skips a rule whose field was hidden later or is left out of `includeAttributes`, and reports it in `warnings`. `"clearSymbology3D": true` removes the stored symbology, and an invalid block returns `422` with code `SYMBOLOGY3D_INVALID`. Scenes that are already generated keep their look until you generate them again.
 
 ### 3. Host an existing tileset (alternative to generation)
 

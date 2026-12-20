@@ -40,6 +40,7 @@ internal static partial class AdminLayerAuthoringEndpoints
             throw new LayerConfigurationValidationException("defaultHeight must be finite.");
         ThrowIfRefused(LayerExtrusionAuthoring.RefuseInvalidExtrusion(request.Extrusion, resource));
 
+        ThrowIfOverSymbologyLimits(request.Symbology3D?.Rules ?? []);
         var symbology = request.Symbology3D is { } document ? ToSymbology(document) : resource.Symbology3D;
         if (request.Symbology3D is not null)
             ThrowIfRefused(LayerExtrusionAuthoring.RefuseInvalidSymbology(symbology!, resource));
@@ -50,6 +51,14 @@ internal static partial class AdminLayerAuthoringEndpoints
                 ? null : LayerExtrusionAuthoring.NormalizeExtrusionUnit(request.Extrusion) ?? resource.Extrusion,
             Symbology3D = request.ClearSymbology3D ? null : symbology
         };
+    }
+
+    private static void ThrowIfOverSymbologyLimits(IReadOnlyList<LayerSymbology3DRuleDocument?> rules)
+    {
+        if (rules.Count > MaxSymbologyRules)
+            throw RefusedSymbology($"At most {MaxSymbologyRules} symbology3D rules are allowed.");
+        if (rules.Any(static rule => rule?.Attribute?.Length > MaxSymbologyRuleTextLength || rule?.Value?.Length > MaxSymbologyRuleTextLength))
+            throw RefusedSymbology($"A symbology3D rule's attribute and value are limited to {MaxSymbologyRuleTextLength} characters.");
     }
 
     private static void ThrowIfRefused(ProblemHttpResult? refusal)

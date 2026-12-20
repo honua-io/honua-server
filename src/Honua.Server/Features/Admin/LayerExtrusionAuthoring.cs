@@ -9,6 +9,8 @@ namespace Honua.Server.Features.Admin;
 
 internal static class LayerExtrusionAuthoring
 {
+    private const int MaxReportedErrors = 10;
+
     // An invalid block is refused with 422 and the validator's stable codes, never silently dropped.
     internal static ProblemHttpResult? RefuseInvalidExtrusion(MetadataV2ExtrusionInfo? extrusion, MetadataV2Object resource)
     {
@@ -25,9 +27,20 @@ internal static class LayerExtrusionAuthoring
 
     internal static ProblemHttpResult? RefuseInvalidSymbology(Symbology3D symbology, MetadataV2Object resource)
     {
-        var errors = MetadataV2Symbology3DValidator.Validate(symbology, resource.SchemaFields);
-        return errors.Count == 0 ? null : SymbologyRefusal(string.Join(" ", errors));
+        string[] errors =
+        [
+            .. MetadataV2Symbology3DValidator.Validate(symbology, resource.SchemaFields),
+            .. SceneAttributeErrors(symbology, resource.SchemaFields)
+        ];
+        return errors.Length == 0 ? null : SymbologyRefusal(string.Join(" ", errors.Take(MaxReportedErrors)));
     }
+
+    private static IEnumerable<string> SceneAttributeErrors(Symbology3D symbology, IReadOnlyList<MetadataV2Field> fields)
+        => symbology.Rules
+            .Select(rule => fields.FirstOrDefault(field => string.Equals(field.Name, rule.Attribute, StringComparison.OrdinalIgnoreCase)))
+            .OfType<MetadataV2Field>()
+            .Where(static field => !field.IsSceneAttribute())
+            .Select(static field => $"symbology3D.rules.attribute '{field.Name}' must be a visible integer, bigInteger, double, float or string field.");
 
     internal static ProblemHttpResult SymbologyRefusal(string detail)
         => Refusal("Invalid 3D symbology", detail, MetadataV2Symbology3DValidator.InvalidCode);

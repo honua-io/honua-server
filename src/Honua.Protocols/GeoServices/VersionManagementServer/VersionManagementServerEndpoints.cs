@@ -1281,7 +1281,8 @@ public static class VersionManagementServerEndpoints
         var candidates = new List<(int StorageLayerId, MetadataV2Object Resource)>();
         foreach (var publication in snapshot.Graph.Publications)
         {
-            if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal))
+            if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal)
+                || !snapshot.IsRoutable(publication))
             {
                 continue;
             }

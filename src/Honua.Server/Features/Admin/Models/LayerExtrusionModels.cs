@@ -58,8 +58,7 @@ internal sealed record LayerRgbColor
     public required int Blue { get; init; }
 }
 
-// A rule's value is stored as text. Booleans use .NET's spelling, which is how the symbology resolver renders a
-// feature's boolean attribute before comparing it.
+// A rule's value is stored as text and compared as text with the attribute, so a boolean keeps its JSON spelling.
 internal sealed class JsonScalarTextConverter : JsonConverter<string>
 {
     public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -67,8 +66,8 @@ internal sealed class JsonScalarTextConverter : JsonConverter<string>
         {
             JsonTokenType.String => reader.GetString(),
             JsonTokenType.Number => Encoding.UTF8.GetString(reader.HasValueSequence ? reader.ValueSequence.ToArray() : reader.ValueSpan),
-            JsonTokenType.True => bool.TrueString,
-            JsonTokenType.False => bool.FalseString,
+            JsonTokenType.True => "true",
+            JsonTokenType.False => "false",
             _ => throw new JsonException("The value must be a string, a number or a boolean.")
         };
 

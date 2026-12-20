@@ -34,7 +34,16 @@ internal static partial class AdminLayerAuthoringEndpoints
             State = ParseState(request.State)
         };
         return await WriteStatusAsync(change, context).ConfigureAwait(false)
-            ?? await HandleGetStatus(storageLayerId, context).ConfigureAwait(false);
+            ?? await ChangedStatusResponseAsync(storageLayerId, change.ResourceId, context).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> ChangedStatusResponseAsync(int storageLayerId, string resourceId, HttpContext context)
+    {
+        var store = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
+        var snapshot = await store.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        return snapshot.Index.ResourcesById.TryGetValue(resourceId, out var resource)
+            ? StatusResponse(storageLayerId, resource)
+            : ProblemDetailsHelpers.CreateAdminProblem(context, 404, "Layer not found.");
     }
 
     private static async Task<IResult?> WriteStatusAsync(LayerStatusChange change, HttpContext context)

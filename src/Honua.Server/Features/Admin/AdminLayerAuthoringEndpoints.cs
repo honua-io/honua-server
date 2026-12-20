@@ -20,6 +20,8 @@ internal static partial class AdminLayerAuthoringEndpoints
     private const string PopupInfoExtensionKey = "geoservices:popupInfo";
     private const string DrawingInfoExtensionKey = "geoservices:drawingInfo";
     private const int MaxRelationships = 64;
+    internal const int MaxSymbologyRules = 256;
+    internal const int MaxSymbologyRuleTextLength = 256;
     private const int MetadataMutationMaxAttempts = 5;
 
     public static void MapAdminLayerAuthoringEndpoints(this IEndpointRouteBuilder endpoints)

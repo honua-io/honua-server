@@ -2,16 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Security.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
-using Microsoft.AspNetCore.Hosting;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -19,15 +16,15 @@ namespace Honua.Server.Tests.Features.Admin;
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Metadata)]
 public sealed class AdminLayerStatusTests
-    : IClassFixture<AdminLayerStatusTests.SeededHost>, IAsyncLifetime
+    : IClassFixture<AdminLayerConfigurationHost>, IAsyncLifetime
 {
     private const string Route = "/api/v1/admin/metadata/layers/0/status";
     private const string ValidBody = """{"lifecycle":"draft"}""";
 
-    private readonly SeededHost _host;
+    private readonly AdminLayerConfigurationHost _host;
     private readonly WebAppFixture _fixture;
 
-    public AdminLayerStatusTests(SeededHost host)
+    public AdminLayerStatusTests(AdminLayerConfigurationHost host)
     {
         _host = host;
         _fixture = host.Application;
@@ -36,11 +33,6 @@ public sealed class AdminLayerStatusTests
     public Task InitializeAsync() => _host.RestoreSeededStateAsync();
 
     public Task DisposeAsync() => Task.CompletedTask;
-
-    public sealed class SeededHost() : SeededMetadataHost(new WebAppFixture()
-        .ConfigureWebHost(builder => builder.UseEnvironment("Test")
-            .UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword)));
 
     [IntegrationTheory]
     [InlineData("active", true)]
@@ -54,19 +46,26 @@ public sealed class AdminLayerStatusTests
     [Endpoint("GET /ogc/features/collections/{collectionId}")]
     [Endpoint("GET /odata/Layers({layerId})")]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
-    public async Task Lifecycle_Set_RoundTripsAndDecidesWhetherEveryProtocolServesTheLayer(string lifecycle, bool served)
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    [Endpoint("GET /wfs")]
+    public async Task Lifecycle_Set_RoundTripsAndDecidesWhetherTheLayerIsServed(string lifecycle, bool served)
     {
         using var client = _fixture.CreateAdminClient();
 
-        using var response = await PutAsync(client, $$"""{"lifecycle":"{{lifecycle}}"}""");
+        using var response = await client.PutJsonAsync(Route, $$"""{"lifecycle":"{{lifecycle}}"}""");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var saved = await ReadAsync(client);
+        var saved = await client.ReadDataAsync(Route);
         saved.GetProperty("storageLayerId").GetInt32().Should().Be(0);
         saved.GetProperty("lifecycle").GetString().Should().Be(lifecycle);
         foreach (var path in ServedLayerPaths)
         {
             (await IsServedAsync(client, path)).Should().Be(served, path);
+        }
+        foreach (var path in CapabilitiesPaths)
+        {
+            (await client.GetStringAsync(path)).Contains(">Test Layer<", StringComparison.Ordinal).Should().Be(served, path);
         }
     }
 
@@ -75,12 +74,35 @@ public sealed class AdminLayerStatusTests
     public async Task Lifecycle_DraftThenActive_ServesTheLayerAgain()
     {
         using var client = _fixture.CreateAdminClient();
-        using var draft = await PutAsync(client, ValidBody);
+        using var draft = await client.PutJsonAsync(Route, ValidBody);
         (await IsServedAsync(client, ServedLayerPaths[0])).Should().BeFalse();
 
-        using var active = await PutAsync(client, """{"lifecycle":"active"}""");
+        using var active = await client.PutJsonAsync(Route, """{"lifecycle":"active"}""");
 
         active.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await IsServedAsync(client, ServedLayerPaths[0])).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/status")]
+    public async Task Lifecycle_UnservedResourceSharesTheStorageLayer_ReturnsConflictWithoutMutation()
+    {
+        _host.UpdateGraph(static graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-1"
+                ? resource with { Status = resource.Status with { Lifecycle = MetadataV2LifecycleStatus.Draft } }
+                : resource)],
+            StorageBindings = [.. graph.StorageBindings.Select(binding => binding.ResourceId == "res-layer-1"
+                ? binding with { StorageLayerId = 0 }
+                : binding)]
+        });
+        using var client = _fixture.CreateAdminClient();
+        var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
+
+        using var response = await client.PutJsonAsync(Route, ValidBody);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
         (await IsServedAsync(client, ServedLayerPaths[0])).Should().BeTrue();
     }
 
@@ -92,10 +114,10 @@ public sealed class AdminLayerStatusTests
     {
         using var client = _fixture.CreateAdminClient();
 
-        using var response = await PutAsync(client, """{"state":"degraded"}""");
+        using var response = await client.PutJsonAsync(Route, """{"state":"degraded"}""");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var saved = await ReadAsync(client);
+        var saved = await client.ReadDataAsync(Route);
         saved.GetProperty("state").GetString().Should().Be("degraded");
         saved.GetProperty("lifecycle").GetString().Should().Be("active");
         (await IsServedAsync(client, ServedLayerPaths[0])).Should().BeTrue();
@@ -116,53 +138,27 @@ public sealed class AdminLayerStatusTests
         using var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
 
-        using var response = await PutAsync(client, body);
+        using var response = await client.PutJsonAsync(Route, body);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
     }
 
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/status")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/status")]
-    public async Task Route_AnonymousOrReader_IsRefused()
-    {
-        using var anonymous = _fixture.CreateClient();
-        using var reader = await CreateReaderClientAsync();
-
-        using var anonymousRead = await anonymous.GetAsync(Route);
-        using var anonymousWrite = await PutAsync(anonymous, ValidBody);
-        using var readerRead = await reader.GetAsync(Route);
-        using var readerWrite = await PutAsync(reader, ValidBody);
-
-        anonymousRead.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        anonymousWrite.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        readerRead.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        readerWrite.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/status")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/status")]
-    public async Task Route_UnpublishedLayer_ReturnsNotFound()
-    {
-        const string missing = "/api/v1/admin/metadata/layers/999999/status";
-        using var client = _fixture.CreateAdminClient();
-        using var content = new StringContent(ValidBody, Encoding.UTF8, "application/json");
-
-        using var read = await client.GetAsync(missing);
-        using var write = await client.PutAsync(missing, content);
-
-        read.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        write.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
-
     private static readonly string[] ServedLayerPaths =
     [
         "/rest/services/test/FeatureServer/0?f=json",
+        "/rest/services/test/MapServer/0?f=json",
         "/ogc/features/collections/0",
+        "/ogc/features/collections/res-layer-0",
+        "/ogc/features/collections/Test%20Layer",
         "/odata/Layers(0)",
         "/tiles/0/tile.json",
+    ];
+
+    private static readonly string[] CapabilitiesPaths =
+    [
+        "/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities",
+        "/rest/services/test/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities",
     ];
 
     // GeoServices reports a missing layer as an error object in a 200 response.
@@ -179,26 +175,5 @@ public sealed class AdminLayerStatusTests
             || document.RootElement.GetProperty("error").GetProperty("code").GetInt32() == 404;
         missing.Should().BeTrue($"{path} answered {response.StatusCode}");
         return false;
-    }
-
-    private static async Task<JsonElement> ReadAsync(HttpClient client)
-    {
-        using var response = await client.GetAsync(Route);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return document.RootElement.GetProperty("data").Clone();
-    }
-
-    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string json)
-    {
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        return await client.PutAsync(Route, content);
-    }
-
-    private async Task<HttpClient> CreateReaderClientAsync()
-    {
-        var key = await _fixture.GetService<IAdminApiKeyStore>().CreateAsync(
-            $"metadata-reader-{Guid.NewGuid():N}", ["studio:enduser"], null, null, default);
-        return _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
     }
 }

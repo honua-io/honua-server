@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 425,
-      "provingTestCount": 2249,
+      "provingTestCount": 2253,
       "maturity": {
         "implemented": 423,
         "experimental": 2
@@ -1898,7 +1898,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 588,
+      "provingTestCount": 590,
       "maturity": {
         "implemented": 45,
         "preview": 2
@@ -2494,7 +2494,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 255,
+      "provingTestCount": 256,
       "maturity": {
         "implemented": 2
       },

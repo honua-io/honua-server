@@ -127,7 +127,7 @@ The lifecycle applies in every service that publishes the layer, except a servic
 
 `state` (`unknown`, `ready`, `pending`, `degraded` or `failed`) describes the layer and does not change whether it is served. Enabling or disabling the layer resets it to `ready`.
 
-While a layer is not served, its other layer configuration routes answer `404`; the status route still works. An agent's change needs a person's approval.
+While a layer is not served, its other layer configuration routes answer `404`; the status route still works. It answers `409`, and changes nothing, when more than one resource is bound to the same storage layer, served or not. An agent's change needs a person's approval.
 
 ### Delete a layer or a service
 

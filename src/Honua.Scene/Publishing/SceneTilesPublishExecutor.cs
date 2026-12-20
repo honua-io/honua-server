@@ -155,12 +155,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             await PreflightSceneRegistrationConflictAsync(sceneId, cancellationToken).ConfigureAwait(false);
 
             var extrusion = generationOptions.ExtrusionOverride ?? resource.Extrusion;
-            var symbology = resource.Symbology3D;
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
+            var symbology = KeepRulesOnSceneAttributes(resource.Symbology3D, attributeSchemas);
             var collected = await CollectFeaturesAsync(
                 source,
                 generationOptions with { MaxFeatureCount = maxFeatures },
                 cancellationToken).ConfigureAwait(false);
+
+            collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (symbology?.Rules.Count ?? 0));
 
             var bounds = collected.Bounds;
             var minHeight = collected.MinHeight;
@@ -831,6 +833,21 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         return resolved;
     }
 
+    // A rule on an attribute the scene does not carry would be evaluated against a missing value, and the style
+    // sidecar would name a field the viewer must not see.
+    private static Symbology3D? KeepRulesOnSceneAttributes(
+        Symbology3D? symbology,
+        IReadOnlyList<SceneAttributeSchema> attributeSchemas)
+    {
+        if (symbology is null)
+        {
+            return null;
+        }
+
+        var carried = attributeSchemas.Select(static schema => schema.FieldName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return symbology with { Rules = [.. symbology.Rules.Where(rule => carried.Contains(rule.Attribute))] };
+    }
+
     private static List<SceneAttributeSchema> BuildAttributeSchemas(
         MetadataV2Object resource,
         IReadOnlyList<string> includeAttributes)
@@ -849,7 +866,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var seenPropertyIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in resource.SchemaFields)
         {
-            if (field.Hidden || field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+            if (!field.IsSceneAttribute())
             {
                 continue;
             }
@@ -860,11 +877,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             }
 
             var (schemaType, componentType) = MapFieldType(field.Type);
-            if (schemaType is null)
-            {
-                continue;
-            }
-
             var basePropertyId = SanitizePropertyId(field.Name);
             var propertyId = basePropertyId;
             var suffix = 2;
@@ -885,14 +897,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         return schemas;
     }
 
-    private static (string? Schema, string Component) MapFieldType(MetadataV2FieldType fieldType) => fieldType switch
+    private static (string Schema, string Component) MapFieldType(MetadataV2FieldType fieldType) => fieldType switch
     {
         MetadataV2FieldType.Integer => ("SCALAR", "INT32"),
         MetadataV2FieldType.BigInteger => ("SCALAR", "INT64"),
         MetadataV2FieldType.Double => ("SCALAR", "FLOAT32"),
         MetadataV2FieldType.Float => ("SCALAR", "FLOAT32"),
         MetadataV2FieldType.String => ("STRING", string.Empty),
-        _ => (null, string.Empty)
+        _ => throw new ArgumentOutOfRangeException(nameof(fieldType), fieldType, "Scenes do not carry this field type.")
     };
 
     private async Task<(SceneSourceLayer Source, IReadOnlyList<AccessPolicy> ParentServicePolicies)> ResolveSourceLayerAsync(
@@ -1212,6 +1224,17 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             }
 
             Features.Add(feature);
+        }
+
+        public void WarnAboutSkippedRules(int skippedRules)
+        {
+            if (skippedRules > 0)
+            {
+                Warnings.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} 3D symbology rule(s) were skipped because the scene does not carry their attribute.",
+                    skippedRules));
+            }
         }
 
         public void WarnAboutHoles()
