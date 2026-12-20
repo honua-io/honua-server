@@ -4430,6 +4430,26 @@
     },
     {
       "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/services/{serviceName}/settings-caps",
+      "operationId": "getServiceSettingsCaps",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-services-servicename-settings-caps"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/services/{serviceName}/settings-caps",
+      "operationId": "updateServiceSettingsCaps",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-services-servicename-settings-caps"
+    },
+    {
+      "spec": "admin-api",
       "method": "PUT",
       "path": "/api/v1/admin/services/{serviceName}/timeinfo",
       "operationId": "updateServiceTimeInfo",
