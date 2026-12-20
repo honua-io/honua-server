@@ -198,15 +198,20 @@ public class SceneDatasetValidatorTests
         Assert.Null(SceneDatasetValidator.ValidateExtent(extent));
     }
 
+    public static TheoryData<SceneExtent> InvalidHorizontalExtents =>
+    [
+        new(-181d, 0d, 1d, 1d),
+        new(0d, -91d, 1d, 1d),
+        new(2d, 0d, 1d, 1d),
+        new(0d, 2d, 1d, 1d),
+    ];
+
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData(-181d, 0d, 1d, 1d)]
-    [InlineData(0d, -91d, 1d, 1d)]
-    [InlineData(2d, 0d, 1d, 1d)]
-    [InlineData(0d, 2d, 1d, 1d)]
-    public void ValidateExtent_RejectsInvalid(double xmin, double ymin, double xmax, double ymax)
+    [MemberData(nameof(InvalidHorizontalExtents))]
+    public void ValidateExtent_RejectsInvalid(SceneExtent extent)
     {
-        var error = SceneDatasetValidator.ValidateExtent(new SceneExtent(xmin, ymin, xmax, ymax));
+        var error = SceneDatasetValidator.ValidateExtent(extent);
 
         Assert.False(string.IsNullOrEmpty(error));
     }
