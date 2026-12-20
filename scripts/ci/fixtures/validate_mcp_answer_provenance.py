@@ -13,6 +13,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, unquote
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SCHEMA_PATH = ROOT / "docs/developer/api-specs/mcp-answer-provenance.v1.schema.json"
@@ -125,6 +126,12 @@ def _validate_candidate(envelope: dict[str, Any]) -> None:
             raise ValueError("executed_at precedes candidate.candidate_cut_at")
 
 
+def _check_str_bounds(value: Any, bounds: tuple[int, int], label: str) -> None:
+    lo, hi = bounds
+    if not isinstance(value, str) or len(value) < lo or len(value) > hi:
+        raise ValueError(f"{label} must be a string with length in [{lo}, {hi}]")
+
+
 def _validate_layers(layers: Any) -> None:
     if not isinstance(layers, list) or not layers:
         raise ValueError("layers must be a non-empty array")
@@ -134,12 +141,24 @@ def _validate_layers(layers: Any) -> None:
             raise ValueError(f"layers[{idx}] must be an object")
         if set(layer) - {"layer_id", "version", "resource_uri", "source_revision"}:
             raise ValueError(f"layers[{idx}] has unknown properties")
-        lid, ver = layer.get("layer_id"), layer.get("version")
-        if not isinstance(lid, str) or not lid or not isinstance(ver, str) or not ver:
-            raise ValueError(f"layers[{idx}] requires non-empty layer_id and version")
-        if (lid, ver) in seen_layers:
-            raise ValueError(f"duplicate layer reference: {(lid, ver)}")
-        seen_layers.add((lid, ver))
+        _check_str_bounds(layer.get("layer_id"), (1, 256), f"layers[{idx}].layer_id")
+        _check_str_bounds(layer.get("version"), (1, 128), f"layers[{idx}].version")
+        if "resource_uri" in layer:
+            _check_str_bounds(layer["resource_uri"], (1, 512), f"layers[{idx}].resource_uri")
+        if "source_revision" in layer:
+            _check_str_bounds(layer["source_revision"], (1, 200), f"layers[{idx}].source_revision")
+        key = (layer["layer_id"], layer["version"])
+        if key in seen_layers:
+            raise ValueError(f"duplicate layer reference: {key}")
+        seen_layers.add(key)
+
+
+def _check_query_canonical(query: Any, idx: int) -> None:
+    _check_str_bounds(query, (0, 4096), f"executed_requests[{idx}].query_canonical")
+    for raw_key, _ in parse_qsl(query, keep_blank_values=True):
+        decoded = unquote(raw_key).strip().lower()
+        if decoded in FORBIDDEN_SECRET_KEYS:
+            raise ValueError(f"executed_requests[{idx}].query_canonical must not contain credentials ({decoded})")
 
 
 def _validate_requests(requests: Any) -> None:
@@ -156,9 +175,8 @@ def _validate_requests(requests: Any) -> None:
             raise ValueError(f"executed_requests[{idx}].method is invalid")
         if not isinstance(req.get("path"), str) or not PATH_RE.fullmatch(req["path"]):
             raise ValueError(f"executed_requests[{idx}].path must be a sanitized absolute path without query/fragment")
-        query = req.get("query_canonical")
-        if query is not None and (not isinstance(query, str) or "token=" in query.lower() or "api_key=" in query.lower()):
-            raise ValueError(f"executed_requests[{idx}].query_canonical must not contain credentials")
+        if "query_canonical" in req:
+            _check_query_canonical(req["query_canonical"], idx)
         if not isinstance(req.get("response_sha256"), str) or not SHA256_RE.fullmatch(req["response_sha256"]):
             raise ValueError(f"executed_requests[{idx}].response_sha256 must be a lowercase sha256 digest")
         if "body_sha256" in req and (not isinstance(req["body_sha256"], str) or not SHA256_RE.fullmatch(req["body_sha256"])):
@@ -180,8 +198,7 @@ def _validate_geoprocessing(gp: Any) -> None:
     for idx, art in enumerate(artifacts):
         if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes"}:
             raise ValueError(f"geoprocessing.artifacts[{idx}] is invalid")
-        if not isinstance(art.get("artifact_id"), str) or not art["artifact_id"]:
-            raise ValueError(f"geoprocessing.artifacts[{idx}].artifact_id is required")
+        _check_str_bounds(art.get("artifact_id"), (1, 200), f"geoprocessing.artifacts[{idx}].artifact_id")
         if not isinstance(art.get("sha256"), str) or not SHA256_RE.fullmatch(art["sha256"]):
             raise ValueError(f"geoprocessing.artifacts[{idx}].sha256 must be a lowercase sha256 digest")
         if "bytes" in art and (not isinstance(art["bytes"], int) or isinstance(art["bytes"], bool) or art["bytes"] < 0):
@@ -324,6 +341,29 @@ class McpProvenanceContractTests(unittest.TestCase):
         env = _sample_envelope({"ok": True})
         env["executed_requests"][0]["path"] = "/ogc/features/collections/a/items?token=secret"
         with self.assertRaisesRegex(ValueError, "sanitized absolute path"):
+            validate_envelope(env)
+
+    def test_rejects_encoded_credentials_and_schema_type_violations(self) -> None:
+        for bad_q in ("secret=val", "authorization=Bearer%20x", "%74oken=val"):
+            env = _sample_envelope({"ok": True})
+            env["executed_requests"][0]["query_canonical"] = bad_q
+            with self.assertRaisesRegex(ValueError, "credentials"):
+                validate_envelope(env)
+        for field, val, msg in (
+            ("query_canonical", None, "length in"),
+            ("query_canonical", "a" * 4097, "length in"),
+        ):
+            env = _sample_envelope({"ok": True})
+            env["executed_requests"][0][field] = val
+            with self.assertRaisesRegex(ValueError, msg):
+                validate_envelope(env)
+        env = _sample_envelope({"ok": True})
+        env["layers"][0]["resource_uri"] = {"not": "a string"}
+        with self.assertRaisesRegex(ValueError, "resource_uri"):
+            validate_envelope(env)
+        env = _sample_envelope({"ok": True})
+        env["layers"][0]["layer_id"] = "x" * 257
+        with self.assertRaisesRegex(ValueError, "layer_id"):
             validate_envelope(env)
 
 
