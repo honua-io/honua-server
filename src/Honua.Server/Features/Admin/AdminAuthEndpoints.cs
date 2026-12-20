@@ -297,7 +297,10 @@ internal static partial class AdminAuthEndpoints
 
         var binding = await sessionStore.BindOperatorBearerAsync(sessionId!, session!.ExpiresAt, context.RequestAborted)
             .ConfigureAwait(false);
-        var issuance = bearerTokenService.Issue(session.Claims!, session.EffectiveCredentialExpiresAt, new OperatorBearerBinding(Session: binding));
+        var issuance = bearerTokenService.Issue(
+            session.Claims!,
+            session.EffectiveCredentialExpiresAt,
+            bearerTokenService.CreateSessionBinding(binding, session.AdminPasswordVersion));
         if (issuance is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(
