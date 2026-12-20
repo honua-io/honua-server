@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Internal;
@@ -154,14 +155,10 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
 
             // The injection must never execute or leak system-catalog data / raw SQL
             // errors, whether the query is rejected or returns a safe result set.
+            response.StatusCode.Should().BeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.OK);
             content.Should().NotContain("pg_user", "SQL injection should not return system information");
             content.Should().NotContain("SQLSTATE", "raw SQL errors must not leak to clients");
-
-            // A rejected GeoServices query is signalled as HTTP 200 +
-            // {"error":{"code":400}} (or a legacy 400); a safe query returns HTTP 200 with
-            // a normal result set. Both are acceptable — silent execution of the injection
-            // is what the content assertions above guard against.
-            response.StatusCode.Should().BeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.OK);
+            AssertJsonErrorOrFeatures(content, 400, maliciousInput);
         }
     }
 
@@ -189,7 +186,8 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
             var response = await _client.SendAsync(request);
             var content = await response.Content.ReadAsStringAsync();
 
-            // Content should be sanitized
+            response.StatusCode.Should().BeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.OK);
+            AssertJsonErrorOrFeatures(content, 400, payload);
             content.Should().NotContain("<script>", "Script tags should be sanitized");
             content.Should().NotContain("javascript:", "JavaScript protocol should be sanitized");
             content.Should().NotContain("onerror=", "Event handlers should be sanitized");
@@ -294,12 +292,8 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
             HttpStatusCode.UnsupportedMediaType,
             HttpStatusCode.Forbidden
         );
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var responseContent = await response.Content.ReadAsStringAsync();
-            responseContent.Should().NotContain("root:", "XXE attack should be prevented");
-        }
+        var responseContent = await response.Content.ReadAsStringAsync();
+        responseContent.Should().NotContain("root:", "XXE attack should be prevented");
     }
 
     [IntegrationTest]
@@ -329,12 +323,8 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
                 HttpStatusCode.NotFound,
                 HttpStatusCode.Forbidden
             );
-
-            if (response.StatusCode == HttpStatusCode.OK)
-            {
-                var content = await response.Content.ReadAsStringAsync();
-                content.Should().NotContain("root:", "Path traversal should be prevented");
-            }
+            var content = await response.Content.ReadAsStringAsync();
+            content.Should().NotContain("root:", "Path traversal should be prevented");
         }
     }
 
@@ -406,18 +396,25 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
         var response = await _client.SendAsync(request);
 
         // Assert
-        if (response.StatusCode == HttpStatusCode.OK)
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        content.Should().NotBeNullOrWhiteSpace();
+        content.Should().NotContainAny(_sensitiveDataPatterns,
+            "Sensitive data should be encrypted or masked");
+    }
+
+    private static void AssertJsonErrorOrFeatures(string body, int expectedErrorCode, string input)
+    {
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        if (root.TryGetProperty("error", out var error))
         {
-            var content = await response.Content.ReadAsStringAsync();
-
-            // Sensitive data should not be in plain text
-            content.Should().NotContainAny(_sensitiveDataPatterns,
-                "Sensitive data should be encrypted or masked");
-
-            // Should use HTTPS for sensitive endpoints
-            response.RequestMessage!.RequestUri!.Scheme.Should().BeOneOf("https", "http");
-            // Note: In production, this should be "https" only
+            error.GetProperty("code").GetInt32().Should().Be(expectedErrorCode, $"input: {input}; body: {body}");
+            return;
         }
+
+        root.TryGetProperty("features", out var features).Should().BeTrue($"input: {input}; body: {body}");
+        features.ValueKind.Should().Be(JsonValueKind.Array, $"input: {input}; body: {body}");
     }
 
     [IntegrationTest]
@@ -464,6 +461,7 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
         var response = await _client.SendAsync(request);
 
         // Assert
+        await response.AssertGeoServicesErrorAsync(404);
         var content = await response.Content.ReadAsStringAsync();
 
         // Error messages should not reveal system information

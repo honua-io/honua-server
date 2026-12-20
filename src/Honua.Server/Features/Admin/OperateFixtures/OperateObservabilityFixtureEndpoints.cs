@@ -24,7 +24,8 @@ internal static class OperateObservabilityFixtureEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Fixtures", "Observability")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         group.MapPost("/operate-observability/{profile}", HandleSeed)
             .WithDisplayName("Seed Operate Observability Fixture")

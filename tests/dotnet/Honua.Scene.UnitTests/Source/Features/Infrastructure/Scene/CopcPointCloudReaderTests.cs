@@ -96,4 +96,36 @@ public sealed class CopcPointCloudReaderTests
         var action = () => LasPointCloudReader.ReadCopcInfo("not-a-copc-file"u8);
         action.Should().Throw<LasFormatException>();
     }
+
+    [UnitTest]
+    public void TryReadCopcInfo_NonFiniteOrInvertedHeaderBounds_ReturnsFalse()
+    {
+        var path = RepositoryPaths.Resolve(
+            "tests", "dotnet", "Honua.Worker.Gdal.Tests", "Fixtures", "PointCloudProof", "genuine-6.copc.laz");
+        var nanBytes = File.ReadAllBytes(path);
+        BinaryPrimitives.WriteDoubleLittleEndian(nanBytes.AsSpan(179, 8), double.NaN);
+
+        LasPointCloudReader.TryReadCopcInfo(nanBytes, out _, out var nanError).Should().BeFalse();
+        nanError.Should().Contain("bounds");
+
+        var invertedBytes = File.ReadAllBytes(path);
+        BinaryPrimitives.WriteDoubleLittleEndian(invertedBytes.AsSpan(179, 8), 10.0); // MaxX
+        BinaryPrimitives.WriteDoubleLittleEndian(invertedBytes.AsSpan(187, 8), 20.0); // MinX
+
+        LasPointCloudReader.TryReadCopcInfo(invertedBytes, out _, out var invError).Should().BeFalse();
+        invError.Should().Contain("bounds");
+    }
+
+    [UnitTest]
+    public void TryReadCopcInfo_PointDataOffsetInsideCopcVlr_ReturnsFalse()
+    {
+        var path = RepositoryPaths.Resolve(
+            "tests", "dotnet", "Honua.Worker.Gdal.Tests", "Fixtures", "PointCloudProof", "genuine-6.copc.laz");
+        var bytes = File.ReadAllBytes(path);
+        // Point data offset inside the 160-byte copc_info VLR payload (375 + 54 = 429..589).
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(96, 4), 450u);
+
+        LasPointCloudReader.TryReadCopcInfo(bytes, out _, out var error).Should().BeFalse();
+        error.Should().Contain("overlap");
+    }
 }

@@ -191,4 +191,117 @@ public sealed class WorkflowPackagePublishClientTests
         Assert.Contains("401", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Admin authorization required", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task OversizedResponseBody_ThrowsHttpExceptionWithoutReadingPastLimit()
+    {
+        var handler = new OversizedResponseHandler(maxAllowedBytes: 4 * 1024 * 1024 + 65536);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:8080") };
+        var client = new WorkflowPackagePublishClient(http, apiKey: "secret-key");
+
+        var ex = await Assert.ThrowsAsync<GpPublishHttpException>(() =>
+            client.SaveVersionAndPublishAsync(
+                SampleRequest(), validate: false, dryRun: false, publish: false, publishRequest: null));
+
+        Assert.Contains("size limit", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StalledResponseBody_TimesOutWithinHttpClientTimeout()
+    {
+        var handler = new StalledResponseHandler();
+        using var http = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("http://localhost:8080"),
+            Timeout = TimeSpan.FromMilliseconds(150),
+        };
+        var client = new WorkflowPackagePublishClient(http, apiKey: "secret-key");
+
+        var ex = await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            client.SaveVersionAndPublishAsync(
+                SampleRequest(), validate: false, dryRun: false, publish: false, publishRequest: null));
+
+        Assert.IsType<TimeoutException>(ex.InnerException);
+    }
+
+    private sealed class StalledResponseHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StalledStream()),
+            });
+    }
+
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class OversizedResponseHandler(long maxAllowedBytes) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new OversizedStream(maxAllowedBytes)),
+            };
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class OversizedStream(long maxAllowedBytes) : Stream
+    {
+        private long _read;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => _read; set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            _read += count;
+            if (_read > maxAllowedBytes)
+            {
+                throw new InvalidOperationException($"CLI read exceeded {maxAllowedBytes} bytes.");
+            }
+
+            Array.Fill(buffer, (byte)'{', offset, count);
+            return count;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _read += buffer.Length;
+            if (_read > maxAllowedBytes)
+            {
+                throw new InvalidOperationException($"CLI read exceeded {maxAllowedBytes} bytes.");
+            }
+
+            buffer.Span.Fill((byte)'{');
+            return ValueTask.FromResult(buffer.Length);
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }

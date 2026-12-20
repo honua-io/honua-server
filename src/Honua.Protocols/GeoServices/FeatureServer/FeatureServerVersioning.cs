@@ -81,30 +81,19 @@ internal static class FeatureServerVersioning
                 ["Branch versioning requires a PostgreSQL/PostGIS feature provider."]), null);
         }
 
-        // A bare name prefers the caller's own branch. Qualified names, including ones whose
-        // branch name contains dots, are matched as the full owner.name identity.
-        var callerOwner = context.User?.Identity?.Name;
-        var resolved = await versionManager.ResolveAsync(gdbVersion, callerOwner, cancellationToken).ConfigureAwait(false);
-        if (resolved is not { } resolvedVersion)
+        // Delegate identity matching and private-version visibility to the shared resolver so a
+        // hidden private version cannot shadow a visible one and adapter/store ordering cannot drift.
+        var visibility = ServiceDataEditorAuthorization.IsAdminPrincipal(context)
+            ? VersionVisibilityScope.IncludePrivate
+            : VersionVisibilityScope.CallerVisible;
+        var lookup = new VersionIdentityLookup(gdbVersion, context.User?.Identity?.Name, visibility);
+        var version = await versionManager.ResolveVisibleAsync(lookup, cancellationToken).ConfigureAwait(false);
+        if (version is null)
         {
             return (null, StandardErrorHelpers.CreateNotFound(
                 context, $"Version '{gdbVersion}' was not found."), null);
         }
 
-        // ResolveAsync returns only the branch context, not its access policy.
-        // Apply the same private-version visibility rule as VMS before the
-        // context can select overlay rows (or target edits). A 404 conceals
-        // private versions from callers who do not own them.
-        var versions = await versionManager.ListAsync(cancellationToken).ConfigureAwait(false);
-        var version = versions.FirstOrDefault(item => item.VersionId == resolvedVersion.VersionId);
-        if (version.VersionId != resolvedVersion.VersionId ||
-            !VersionAccessPolicy.IsVersionVisible(version, callerOwner,
-                ServiceDataEditorAuthorization.IsAdminPrincipal(context)))
-        {
-            return (null, StandardErrorHelpers.CreateNotFound(
-                context, $"Version '{gdbVersion}' was not found."), null);
-        }
-
-        return (resolvedVersion, null, version);
+        return (VersionContext.ForVersion(version.Value), null, version.Value);
     }
 }

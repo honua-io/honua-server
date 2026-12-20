@@ -141,6 +141,74 @@ public class TestQualityValidationTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.FuzzTesting)]
+    [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
+    [Endpoint("POST /odata/Features")]
+    public async Task FuzzTesting_WriteEndpoints_HandleMalformedJsonGracefully()
+    {
+        using var client = _fixture.CreateClient(_schema);
+        client.DefaultRequestHeaders.Add("X-API-Key", "test-admin-password");
+
+        var targets = new (HttpMethod Method, string Endpoint)[]
+        {
+            (HttpMethod.Post, "/ogc/features/collections/0/items"),
+            (HttpMethod.Put, "/ogc/features/collections/0/items/1"),
+            (HttpMethod.Patch, "/ogc/features/collections/0/items/1"),
+            (HttpMethod.Post, "/rest/services/test/FeatureServer/0/applyEdits"),
+            (HttpMethod.Post, "/rest/services/test/GPServer/geometry.buffer/execute"),
+            (HttpMethod.Post, "/odata/Features")
+        };
+
+        foreach (var (method, endpoint) in targets)
+        {
+            var result = await FuzzTestScenarios.FuzzJsonPayloads(client, endpoint, method, iterations: 25);
+            AssertNoFuzzFailures(result);
+            _output.WriteLine($"JSON Fuzzing {method} {endpoint}: {result.SuccessRate:P1} ({result.SuccessfulAttempts}/{result.Iterations})");
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.FuzzTesting)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task FuzzTesting_ApiEndpoint_HandlesMalformedHeadersGracefully()
+    {
+        using var client = _fixture.CreateClient(_schema);
+
+        var result = await FuzzTestScenarios.FuzzHttpHeaders(
+            client, "/ogc/features/collections/0/items", iterations: 40);
+
+        AssertNoFuzzFailures(result);
+        AssertNoHeaderInjectionOrLeaks(result);
+        result.Attempts.Should().OnlyContain(a => a.StatusCode.HasValue, "every fuzz iteration must reach the server");
+        _output.WriteLine($"Header Fuzzing: {result.SuccessRate:P1} ({result.SuccessfulAttempts}/{result.Iterations})");
+    }
+
+    private void AssertNoFuzzFailures(FuzzTestResult result)
+    {
+        var failures = result.Attempts.Where(a => !a.IsValidResponse).ToArray();
+        foreach (var failure in failures)
+        {
+            var detail = failure.Exception?.Message ?? failure.ResponseContent;
+            _output.WriteLine($"Fuzz failure {result.Endpoint}: {failure.Input} -> {(int?)failure.StatusCode} {detail}");
+        }
+
+        failures.Should().BeEmpty($"no 500s or unhandled crashes expected for {result.Endpoint}");
+    }
+
+    private static void AssertNoHeaderInjectionOrLeaks(FuzzTestResult result)
+    {
+        foreach (var attempt in result.Attempts)
+        {
+            attempt.ResponseContent.Should().NotContain("at Honua.", "stack traces must not leak");
+            attempt.ResponseContent.Should().NotContain("NpgsqlException", "provider errors must not leak");
+        }
+    }
+
+    [IntegrationTest]
     [Operation(Operations.SecurityTesting)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]

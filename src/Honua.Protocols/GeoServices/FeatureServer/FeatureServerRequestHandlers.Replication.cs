@@ -350,11 +350,18 @@ internal static partial class FeatureServerEndpoints
                 [readError ?? "Invalid request body."]);
         }
 
+        const int maxReplicaNameLength = 256;
         var replicaName = GetValueString(values, "replicaName");
         if (string.IsNullOrWhiteSpace(replicaName))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "replicaName parameter is required");
+        }
+
+        if (replicaName.EnumerateRunes().Skip(maxReplicaNameLength).Any())
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                $"replicaName must not exceed {maxReplicaNameLength} characters.");
         }
 
         var layersParam = GetValueString(values, "layers");

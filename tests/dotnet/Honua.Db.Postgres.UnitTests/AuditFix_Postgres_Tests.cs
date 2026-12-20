@@ -210,7 +210,7 @@ public sealed class AuditFix_Postgres_Tests
     {
         var sql = PostgresVersionManager.BuildTakeVersionRebaseSql("honua.features");
 
-        sql.Should().Contain("ve.operation IN (2, 3)");
+        sql.Should().Contain("ve.operation IN (1, 2, 3)");
         sql.Should().Contain("f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb");
         sql.Should().Contain("ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom");
     }

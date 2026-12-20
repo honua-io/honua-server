@@ -129,6 +129,14 @@ public static class I3sNodePageProjector
             return null;
         }
 
+        for (var i = 0; i < 6; i++)
+        {
+            if (!double.IsFinite(region[i]))
+            {
+                return null;
+            }
+        }
+
         var west = region[0];
         var south = region[1];
         var east = region[2];
