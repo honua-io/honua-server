@@ -79,6 +79,7 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/fieldcollection/sync-cursor"),
         new("GET", "/api/v1/fieldcollection/changes"),
         new("POST", "/api/v1/fieldcollection/changes"),
+        new("GET", "/api/v1/fieldcollection/layers/{layerId}/change-feed"),
 
         // Forms package lifecycle, offline policy, and submissions
         new("GET", "/api/v1/admin/forms"),
