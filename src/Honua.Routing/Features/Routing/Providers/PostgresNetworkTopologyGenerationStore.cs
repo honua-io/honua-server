@@ -146,6 +146,8 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("Draft topology generation allocation could not be read back.");
 
+        await NetworkTopologyDraftSeeder.StageActiveEdgesAsync(transaction, saved, cancellationToken).ConfigureAwait(false);
+
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return saved;
     }

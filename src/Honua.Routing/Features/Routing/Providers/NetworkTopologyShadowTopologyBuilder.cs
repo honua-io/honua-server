@@ -15,6 +15,7 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         => _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
 
     private const int PostgresMaxIdentifierLength = 63;
+    private const string ShadowSchemaPrefix = "honua.";
     private const string ShadowTablePrefix = "topology_shadow_";
     private const string EdgeTableSuffix = "_edges";
     private const string VertexTableSuffix = "_vertices";
@@ -50,8 +51,11 @@ public sealed class NetworkTopologyShadowTopologyBuilder
             unqualifiedStem = $"{ShadowTablePrefix}{fullHash}";
         }
 
-        return ($"honua.{unqualifiedStem}{EdgeTableSuffix}", $"honua.{unqualifiedStem}{VertexTableSuffix}");
+        return ($"{ShadowSchemaPrefix}{unqualifiedStem}{EdgeTableSuffix}", $"{ShadowSchemaPrefix}{unqualifiedStem}{VertexTableSuffix}");
     }
+
+    internal static bool IsShadowTable(string qualifiedTableName)
+        => qualifiedTableName.StartsWith(ShadowSchemaPrefix + ShadowTablePrefix, StringComparison.Ordinal);
 
     public async Task<ShadowTopologyBuildResult> BuildAsync(
         string datasetId,

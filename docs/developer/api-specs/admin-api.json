@@ -12096,7 +12096,7 @@
           "Network Datasets"
         ],
         "summary": "Allocate Draft Topology Generation",
-        "description": "Allocates a new `draft` topology generation, seeded from the dataset's current active generation, to receive batched content edits. Does not change the active-generation pointer. Takes no request body.",
+        "description": "Allocates a new `draft` topology generation, seeded from the dataset's current active generation, to receive batched content edits. Every active edge is staged under its existing edge id; edges from the registered source tables use their `gid` as the edge id and `source`/`target` as vertex ids. Does not change the active-generation pointer. Takes no request body.",
         "operationId": "allocateNetworkTopologyDraftGeneration",
         "parameters": [
           {
