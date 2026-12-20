@@ -19,8 +19,10 @@ def _load() -> dict:
 
 
 def _restamp(document: dict) -> dict:
-    document["profileRevision"] = validator.canonical_json_digest(document["profile"])
-    return document
+    return {
+        **document,
+        "profileRevision": validator.canonical_json_digest(document["profile"]),
+    }
 
 
 class GeoZarrProfileTests(unittest.TestCase):
@@ -41,17 +43,25 @@ class GeoZarrProfileTests(unittest.TestCase):
     def test_premature_conformance_claim_fails_closed(self) -> None:
         doc = _load()
         doc["profile"]["qualificationBoundary"]["claimsConformance"] = True
-        _restamp(doc)
-        problems = validator.validate(doc, REPO_ROOT)
+        problems = validator.validate(_restamp(doc), REPO_ROOT)
         self.assertTrue(
-            any("claimsConformance cannot be true" in p for p in problems), problems
+            any("claimsConformance cannot be true while facets are incomplete" in p for p in problems),
+            problems,
+        )
+        all_done = _load()
+        all_done["profile"]["qualificationBoundary"]["claimsConformance"] = True
+        for facet in all_done["profile"]["requiredFacets"]:
+            facet["status"] = "implemented"
+        problems_done = validator.validate(_restamp(all_done), REPO_ROOT)
+        self.assertTrue(
+            any("conformanceCell.mode is 'proposed'" in p for p in problems_done),
+            problems_done,
         )
 
     def test_frozen_cng_denominator_mutation_fails_closed(self) -> None:
         doc = _load()
         doc["profile"]["qualificationBoundary"]["includedInFrozenCngDenominator"] = True
-        _restamp(doc)
-        problems = validator.validate(doc, REPO_ROOT)
+        problems = validator.validate(_restamp(doc), REPO_ROOT)
         self.assertTrue(
             any("includedInFrozenCngDenominator must be false" in p for p in problems),
             problems,
@@ -61,8 +71,7 @@ class GeoZarrProfileTests(unittest.TestCase):
         doc = _load()
         doc["profile"]["qualificationBoundary"]["capabilityKey"] = "raster.nope"
         doc["profile"]["requiredFacets"][1]["currentGap"] = ""
-        _restamp(doc)
-        problems = validator.validate(doc, REPO_ROOT)
+        problems = validator.validate(_restamp(doc), REPO_ROOT)
         self.assertTrue(any("unknown qualificationBoundary.capabilityKey" in p for p in problems), problems)
         self.assertTrue(any("requires currentGap" in p for p in problems), problems)
 
@@ -74,8 +83,7 @@ class GeoZarrProfileTests(unittest.TestCase):
         doc["profile"]["conformanceCell"]["checks"] = [
             c for c in doc["profile"]["conformanceCell"]["checks"] if c["facet"] != "tile-matrix-set"
         ]
-        _restamp(doc)
-        problems = validator.validate(doc, REPO_ROOT)
+        problems = validator.validate(_restamp(doc), REPO_ROOT)
         self.assertTrue(any("duplicate conformance check id" in p for p in problems), problems)
         self.assertTrue(any("noSilentFallback must be true" in p for p in problems), problems)
         self.assertTrue(any("missing checks for facets" in p for p in problems), problems)

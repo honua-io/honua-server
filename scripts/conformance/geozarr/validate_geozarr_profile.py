@@ -162,7 +162,12 @@ def validate(document: dict, root: Path) -> list[str]:
         problems.append(
             f"claimsConformance cannot be true while facets are incomplete: {sorted(incomplete)}"
         )
-    problems.extend(_validate_conformance_cell(profile.get("conformanceCell"), seen_facets))
+    cell = profile.get("conformanceCell")
+    if claims_conformance and isinstance(cell, dict) and cell.get("mode") in {"proposed", "diagnostic"}:
+        problems.append(
+            f"claimsConformance cannot be true while conformanceCell.mode is {cell.get('mode')!r}"
+        )
+    problems.extend(_validate_conformance_cell(cell, seen_facets))
     return problems
 
 
