@@ -63,27 +63,34 @@ internal sealed class LayerUsageSamplingMiddleware
         finally
         {
             context.Response.Body = originalBody;
-            var durationMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            var bytes = countingBody.BytesWritten > 0
-                ? countingBody.BytesWritten
-                : context.Response.ContentLength ?? 0;
             var statusCode = failed && context.Response.StatusCode < StatusCodes.Status400BadRequest
                 ? StatusCodes.Status500InternalServerError
                 : context.Response.StatusCode;
-            _store.Record(new LayerUsageRecord
-            {
-                Timestamp = _timeProvider.GetUtcNow(),
-                Protocol = target.Protocol,
-                Operation = target.Operation,
-                Service = target.Service,
-                LayerIds = target.LayerIds,
-                CallerId = ResolveCallerId(context),
-                StatusCode = statusCode,
-                Bytes = bytes,
-                DurationMs = durationMs,
-                Bbox = target.Bbox
-            });
+            var metrics = new SampleMetrics(
+                countingBody.BytesWritten > 0 ? countingBody.BytesWritten : context.Response.ContentLength ?? 0,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                statusCode);
+            RecordSample(context, target, metrics);
         }
+    }
+
+    private readonly record struct SampleMetrics(long Bytes, double DurationMs, int StatusCode);
+
+    private void RecordSample(HttpContext context, LayerUsageTarget target, SampleMetrics metrics)
+    {
+        _store.Record(new LayerUsageRecord
+        {
+            Timestamp = _timeProvider.GetUtcNow(),
+            Protocol = target.Protocol,
+            Operation = target.Operation,
+            Service = target.Service,
+            LayerIds = target.LayerIds,
+            CallerId = ResolveCallerId(context),
+            StatusCode = metrics.StatusCode,
+            Bytes = metrics.Bytes,
+            DurationMs = metrics.DurationMs,
+            Bbox = target.Bbox
+        });
     }
 
     private static string ResolveCallerId(HttpContext context) =>

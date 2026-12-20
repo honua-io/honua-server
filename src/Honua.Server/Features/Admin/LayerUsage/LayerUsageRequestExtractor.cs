@@ -6,12 +6,14 @@ using System.Text.Json;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
 
-internal sealed record LayerUsageTarget(
-    string Protocol,
-    string Operation,
-    string? Service,
-    IReadOnlyList<string> LayerIds,
-    string? Bbox);
+internal sealed record LayerUsageTarget
+{
+    public required string Protocol { get; init; }
+    public required string Operation { get; init; }
+    public string? Service { get; init; }
+    public required IReadOnlyList<string> LayerIds { get; init; }
+    public string? Bbox { get; init; }
+}
 
 internal static class LayerUsageRequestExtractor
 {
@@ -58,12 +60,14 @@ internal static class LayerUsageRequestExtractor
             return null;
         }
 
-        return new LayerUsageTarget(
-            protocol,
-            operation,
-            null,
-            layers,
-            FirstNonEmpty(query, "BBOX", "bbox"));
+        return new LayerUsageTarget
+        {
+            Protocol = protocol,
+            Operation = operation,
+            Service = null,
+            LayerIds = layers,
+            Bbox = FirstNonEmpty(query, "BBOX", "bbox")
+        };
     }
 
     private static string? InferClassicService(string path)
@@ -140,12 +144,14 @@ internal static class LayerUsageRequestExtractor
             return null;
         }
 
-        return new LayerUsageTarget(
-            "ogc-api",
-            request.Method,
-            null,
-            [collectionId],
-            FirstNonEmpty(request.Query, "bbox", "BBOX"));
+        return new LayerUsageTarget
+        {
+            Protocol = "ogc-api",
+            Operation = request.Method,
+            Service = null,
+            LayerIds = [collectionId],
+            Bbox = FirstNonEmpty(request.Query, "bbox", "BBOX")
+        };
     }
 
     private static LayerUsageTarget? TryExtractGeoServices(HttpRequest request, string path)
@@ -172,31 +178,42 @@ internal static class LayerUsageRequestExtractor
             return null;
         }
 
+        return BuildGeoServicesTarget(request, segments, serverTypeIndex);
+    }
+
+    private static LayerUsageTarget? BuildGeoServicesTarget(
+        HttpRequest request,
+        string[] segments,
+        int serverTypeIndex)
+    {
         var serviceName = string.Join('/', segments[..serverTypeIndex]);
-        var segmentAfterServer = segments[serverTypeIndex + 1];
+        var remainder = segments[(serverTypeIndex + 1)..];
+        var segmentAfterServer = remainder[0];
+        var bbox = FirstNonEmpty(request.Query, "geometry", "bbox");
         if (IsLayerIdSegment(segmentAfterServer))
         {
-            var layerOperation = serverTypeIndex + 2 < segments.Length ? segments[serverTypeIndex + 2] : request.Method;
-            return new LayerUsageTarget(
-                "geoservices",
-                layerOperation,
-                serviceName,
-                [segmentAfterServer],
-                FirstNonEmpty(request.Query, "geometry", "bbox"));
+            var layerOperation = remainder.Length > 1 ? remainder[1] : request.Method;
+            return new LayerUsageTarget
+            {
+                Protocol = "geoservices",
+                Operation = layerOperation,
+                Service = serviceName,
+                LayerIds = [segmentAfterServer],
+                Bbox = bbox
+            };
         }
 
         var serviceLayerIds = ExtractGeoServicesQueryLayerIds(request.Query);
-        if (serviceLayerIds.Length == 0)
-        {
-            return null;
-        }
-
-        return new LayerUsageTarget(
-            "geoservices",
-            segmentAfterServer,
-            serviceName,
-            serviceLayerIds,
-            FirstNonEmpty(request.Query, "geometry", "bbox"));
+        return serviceLayerIds.Length == 0
+            ? null
+            : new LayerUsageTarget
+            {
+                Protocol = "geoservices",
+                Operation = segmentAfterServer,
+                Service = serviceName,
+                LayerIds = serviceLayerIds,
+                Bbox = bbox
+            };
     }
 
     private static bool IsLayerIdSegment(string segment) =>

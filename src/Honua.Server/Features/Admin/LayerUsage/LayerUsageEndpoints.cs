@@ -37,10 +37,10 @@ internal static class LayerUsageEndpoints
         [FromServices] ILayerUsageStore store)
     {
         var parsed = ParseSince(request.Query);
-        if (!parsed.IsValid)
+        if (parsed.Error is not null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status400BadRequest, ProblemDetailsHelpers.GetTitle(400), parsed.Error!);
+                StatusCodes.Status400BadRequest, ProblemDetailsHelpers.GetTitle(400), parsed.Error);
         }
 
         var rollup = store.GetRollup(parsed.Since);
@@ -53,10 +53,10 @@ internal static class LayerUsageEndpoints
         CancellationToken cancellationToken)
     {
         var parsed = ParseSince(context.Request.Query);
-        if (!parsed.IsValid)
+        if (parsed.Error is not null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status400BadRequest, ProblemDetailsHelpers.GetTitle(400), parsed.Error!);
+                StatusCodes.Status400BadRequest, ProblemDetailsHelpers.GetTitle(400), parsed.Error);
         }
 
         context.Response.ContentType = JsonLinesContentType;
@@ -76,13 +76,13 @@ internal static class LayerUsageEndpoints
         return Results.Empty;
     }
 
-    private readonly record struct SinceParseResult(bool IsValid, DateTimeOffset? Since, string? Error);
+    private readonly record struct SinceParseResult(DateTimeOffset? Since, string? Error);
 
     private static SinceParseResult ParseSince(IQueryCollection query)
     {
         if (!query.TryGetValue("since", out var values) || string.IsNullOrWhiteSpace(values.ToString()))
         {
-            return new SinceParseResult(true, null, null);
+            return new SinceParseResult(null, null);
         }
 
         if (!DateTimeOffset.TryParse(
@@ -91,9 +91,9 @@ internal static class LayerUsageEndpoints
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
                 out var parsed))
         {
-            return new SinceParseResult(false, null, "The 'since' query parameter must be a valid ISO-8601 timestamp.");
+            return new SinceParseResult(null, "The 'since' query parameter must be a valid ISO-8601 timestamp.");
         }
 
-        return new SinceParseResult(true, parsed, null);
+        return new SinceParseResult(parsed, null);
     }
 }
