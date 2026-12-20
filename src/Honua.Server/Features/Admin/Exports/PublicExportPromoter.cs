@@ -191,33 +191,38 @@ internal sealed class PublicExportPromoter(
         };
         await deps.StateStore.SavePromotedAsync(verified, cancellationToken).ConfigureAwait(false);
 
-        if (canaryResult.IsReadable)
+        if (!canaryResult.IsReadable)
         {
-            return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.Promoted)
+            await deps.OpsNotifier.NotifyCanaryFailedAsync(
+                new PublicExportCanaryFailure
+                {
+                    PublicationId = record.PublicationId,
+                    Version = record.Version,
+                    PublicUrl = collectionUrl,
+                    Detail = CanaryFailureDetail(verified)
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        return DeliveryOf(verified);
+    }
+
+    internal static PublicExportDeliveryStatus DeliveryOf(PromotedExportRecord record)
+        => record.CanaryState == PublicExportCanaryState.Unreadable
+            ? new PublicExportDeliveryStatus(PublicExportDeliveryStatus.PromotedUnreadable)
+            {
+                CollectionUrl = record.CollectionUrl,
+                CatalogUrl = record.CatalogUrl,
+                Reason = $"{OpsNotificationPublicExportNotifier.CanaryFindingTitle}: {CanaryFailureDetail(record)}"
+            }
+            : new PublicExportDeliveryStatus(PublicExportDeliveryStatus.Promoted)
             {
                 CollectionUrl = record.CollectionUrl,
                 CatalogUrl = record.CatalogUrl
             };
-        }
 
-        var detail = canaryResult.Detail ?? "Public canary request failed.";
-        await deps.OpsNotifier.NotifyCanaryFailedAsync(
-            new PublicExportCanaryFailure
-            {
-                PublicationId = record.PublicationId,
-                Version = record.Version,
-                PublicUrl = collectionUrl,
-                Detail = detail
-            },
-            cancellationToken).ConfigureAwait(false);
-
-        return new PublicExportDeliveryStatus(PublicExportDeliveryStatus.PromotedUnreadable)
-        {
-            CollectionUrl = record.CollectionUrl,
-            CatalogUrl = record.CatalogUrl,
-            Reason = $"{OpsNotificationPublicExportNotifier.CanaryFindingTitle}: {detail}"
-        };
-    }
+    private static string CanaryFailureDetail(PromotedExportRecord record)
+        => record.CanaryDetail ?? "Public canary request failed.";
 
     private async Task CopyArtifactsAsync(
         PublicExportPromotionInput input,

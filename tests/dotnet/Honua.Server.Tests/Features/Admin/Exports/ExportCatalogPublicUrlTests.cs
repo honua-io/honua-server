@@ -88,6 +88,17 @@ public sealed class ExportCatalogPublicUrlTests
         export.NotPublicReason.Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task GetAsync_AfterPublishingJobLeftHistory_ReadsDeliveryFromPromotedRecord()
+    {
+        var catalog = CreateCatalogWithJobs(CreateStateStore(CurrentVersion));
+
+        var export = await catalog.GetAsync(ExportId, "http://honua", CancellationToken.None);
+
+        export!.PublicUrl.Should().Be(PublicCollectionUrl);
+        export.NotPublicReason.Should().BeNull();
+    }
+
     private static InMemoryPublicExportStateStore CreateStateStore(string? promotedVersion)
     {
         var store = new InMemoryPublicExportStateStore();
@@ -108,10 +119,13 @@ public sealed class ExportCatalogPublicUrlTests
     }
 
     private static ExportCatalog CreateCatalog(IPublicExportStateStore? publicState, params TileOperationProgress[] laterJobs)
+        => CreateCatalogWithJobs(publicState, [PromotingJob(), .. laterJobs]);
+
+    private static ExportCatalog CreateCatalogWithJobs(IPublicExportStateStore? publicState, params TileOperationProgress[] listedJobs)
     {
         var jobs = new Mock<ITileCacheJobService>();
         jobs.Setup(j => j.ListAsync(It.IsAny<TileOperationListScope>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([PromotingJob(), .. laterJobs]);
+            .ReturnsAsync(listedJobs);
         return new ExportCatalog(new ExportCatalogDependencies
         {
             Storage = CreateStorage(),

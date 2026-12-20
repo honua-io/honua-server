@@ -252,7 +252,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             return null;
         }
 
-        var publicDelivery = await CurrentPublicDeliveryAsync(current, PublisherOf(exportJobs, current), cancellationToken)
+        var publicDelivery = await CurrentPublicDeliveryAsync(exportId, current, PublisherOf(exportJobs, current), cancellationToken)
             .ConfigureAwait(false);
         return new ExportState
         {
@@ -294,22 +294,26 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             : null;
     }
 
-    // The job records the public delivery at promotion time; a later revocation deletes the promoted
-    // record but leaves the job and pointer, so the job alone would keep advertising a deleted copy.
+    // The promoted record is the durable answer for a Version that is public: job history expires and a
+    // revocation deletes the record but leaves the job. The job's delivery explains why a Version is not public.
     private async Task<PublicExportDeliveryStatus?> CurrentPublicDeliveryAsync(
-        ExportVersion? current, TileOperationProgress? publisher, CancellationToken cancellationToken)
+        string exportId, ExportVersion? current, TileOperationProgress? publisher, CancellationToken cancellationToken)
     {
         var delivery = publisher?.PublishedExportVersion?.Public;
-        if (publicState is null || delivery?.Status is not (PublicExportDeliveryStatus.Promoted or PublicExportDeliveryStatus.PromotedUnreadable))
+        if (publicState is null || current is null)
         {
             return delivery;
         }
 
-        // A delivery is only read from the job that published the current Version, so both are set here.
-        var promoted = await publicState.GetPromotedAsync(publisher!.ExportId!, cancellationToken).ConfigureAwait(false);
-        return promoted is not null && promoted.Version == current!.Version
-            ? delivery
-            : new PublicExportDeliveryStatus(PublicExportDeliveryStatus.StaysSignedIn) { Reason = PublicCopyWithdrawnReason };
+        var promoted = await publicState.GetPromotedAsync(exportId, cancellationToken).ConfigureAwait(false);
+        if (promoted is not null && promoted.Version == current.Version)
+        {
+            return PublicExportPromoter.DeliveryOf(promoted);
+        }
+
+        return delivery?.Status is PublicExportDeliveryStatus.Promoted or PublicExportDeliveryStatus.PromotedUnreadable
+            ? new PublicExportDeliveryStatus(PublicExportDeliveryStatus.StaysSignedIn) { Reason = PublicCopyWithdrawnReason }
+            : delivery;
     }
 
     private static ExportResponse BuildResponse(
