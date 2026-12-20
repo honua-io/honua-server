@@ -242,6 +242,7 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             var queryLayer = layerContext!;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(queryLayer.Publication);
             var telemetryProtocol = ResolveTelemetryProtocol(requiredProtocol);
             var requestActivity = Activity.Current;
             requestActivity?.SetTag(HonuaTelemetry.Tags.Protocol, telemetryProtocol);
@@ -426,6 +427,7 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             var queryLayer = layerContext!;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(queryLayer.Publication);
             var telemetryProtocol = ResolveTelemetryProtocol(requiredProtocol);
             var requestActivity = Activity.Current;
             requestActivity?.SetTag(HonuaTelemetry.Tags.Protocol, telemetryProtocol);

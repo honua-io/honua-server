@@ -236,7 +236,7 @@ public static class CogTileEncoder
                 ? BinaryPrimitives.ReadUInt16LittleEndian(src.Slice(offset))
                 : BinaryPrimitives.ReadUInt16BigEndian(src.Slice(offset));
 
-    private static int NormalizeSample(int value, CogMetadata metadata)
+    public static int NormalizeSample(int value, CogMetadata metadata)
         => metadata.PhotometricInterpretation == 0 ? SampleMaximum(metadata.BitsPerSample) - value : value;
 
     private static int SampleMaximum(int bitsPerSample)

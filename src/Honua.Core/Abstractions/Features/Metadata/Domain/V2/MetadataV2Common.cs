@@ -333,6 +333,9 @@ public sealed record MetadataV2Field : ExtensibleJsonRecord
     [JsonPropertyName("sourceColumn")]
     public string? SourceColumn { get; init; }
 
+    [JsonPropertyName("expression")]
+    public string? Expression { get; init; }
+
     [JsonPropertyName("extensions")]
     public IReadOnlyDictionary<string, JsonElement> Extensions { get; init; } = new Dictionary<string, JsonElement>();
 }

@@ -152,6 +152,7 @@ internal static class ServerSurfacePlaneEndpoints
     {
         app.MapAdminEndpoints();
         app.MapAdminInfoEndpoints();
+        app.MapCapabilitiesOmissionsAdminEndpoints();
         app.MapExternalServiceDiscoveryEndpoints();
         app.MapConfigurationDiscoveryEndpoints();
         app.MapLayerPublishingEndpoints();
@@ -183,6 +184,7 @@ internal static class ServerSurfacePlaneEndpoints
         app.MapAdminLayerAuthoringEndpoints();
         app.MapAdminDiscoveryMetadataEndpoints();
         app.MapAdminLayerFilterConfigurationEndpoints();
+        app.MapPublicationFilterAdminEndpoints();
         if (options.OfflineSyncEnabled)
         {
             app.MapReplicaManagementEndpoints();

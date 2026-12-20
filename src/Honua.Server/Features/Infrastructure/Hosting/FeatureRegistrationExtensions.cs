@@ -391,6 +391,7 @@ internal static class FeatureRegistrationExtensions
         endpoints.MapFormPackageEndpoints();
         endpoints.MapFieldReviewEndpoints();
         endpoints.MapAssetProfileEndpoints();
+        endpoints.MapWorkProgrammeEndpoints();
         endpoints.MapFieldExportEndpoints();
         endpoints.MapMultidimensionalCoverageEndpoints();
         endpoints.MapNetworkDatasetAdminEndpoints();
