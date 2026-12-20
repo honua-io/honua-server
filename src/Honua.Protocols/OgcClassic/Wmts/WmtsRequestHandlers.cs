@@ -243,36 +243,10 @@ internal static partial class WmtsRequestHandlers
                 responseMimeType = ResolveWmtsCapabilitiesMimeType(acceptFormats);
             }
 
-            var acceptVersions = GetQueryValue(request, "ACCEPTVERSIONS");
-            if (!string.IsNullOrWhiteSpace(acceptVersions))
+            var versionError = ValidateWmtsCapabilitiesVersion(context, request);
+            if (versionError is not null)
             {
-                if (HasEmptyCommaSeparatedToken(acceptVersions))
-                {
-                    return CreateWmtsExceptionReport(context,
-                        "InvalidParameterValue",
-                        "acceptVersions",
-                        "ACCEPTVERSIONS contains an empty version value.");
-                }
-
-                var versions = acceptVersions
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (!versions.Contains(WmtsVersion, StringComparer.OrdinalIgnoreCase))
-                {
-                    return CreateWmtsExceptionReport(context,
-                        "VersionNegotiationFailed",
-                        null,
-                        "Only WMTS version 1.0.0 is supported.");
-                }
-            }
-
-            var version = GetQueryValue(request, "VERSION");
-            if (!string.IsNullOrWhiteSpace(version) &&
-                !string.Equals(version, WmtsVersion, StringComparison.OrdinalIgnoreCase))
-            {
-                return CreateWmtsExceptionReport(context,
-                    "InvalidParameterValue",
-                    "version",
-                    $"VERSION must be {WmtsVersion}.");
+                return versionError;
             }
 
             var updateSequence = GetQueryValue(request, "UPDATESEQUENCE");

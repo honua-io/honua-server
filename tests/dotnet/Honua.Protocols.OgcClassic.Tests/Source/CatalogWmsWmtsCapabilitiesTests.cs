@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
@@ -89,6 +90,72 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
     }
 
     [IntegrationTheory]
+    [InlineData("/ogc/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&ACCEPTVERSIONS=1.1.0,1.2.0", "VersionNegotiationFailed")]
+    [InlineData("/ogc/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=2.0.0", "InvalidParameterValue")]
+    [Protocol(TestProtocols.Wmts10)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/wmts")]
+    [InterfaceOperation(TestProtocols.Wmts10, "GetCapabilities")]
+    public async Task CatalogWmts_UnsupportedVersion_ReturnsExceptionReport(string path, string expectedCode)
+    {
+        await WithFixtureAsync(async fixture =>
+        {
+            using var response = await fixture.Client.GetAsync(path);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            body.Should().Contain(expectedCode);
+        });
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wmts10)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/wmts")]
+    [InterfaceOperation(TestProtocols.Wmts10, "GetCapabilities")]
+    public async Task CatalogWmts_GetCapabilities_ExcludesDynamicDrawingServiceAndEmitsFeatureInfoTemplates()
+    {
+        await WithFixtureAsync(async fixture =>
+        {
+            var (doc, ids) = await FetchWmtsIdentifiersAsync(fixture.Client, "/ogc/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0");
+            ids.Should().NotContain("dynamic_svc:Dynamic_Map");
+            var featureInfoTemplates = doc.Descendants()
+                .Where(e => e.Name.LocalName == "ResourceURL" && e.Attribute("resourceType")?.Value == "FeatureInfo")
+                .Select(e => e.Attribute("template")?.Value ?? string.Empty)
+                .ToArray();
+            featureInfoTemplates.Should().Contain(t => t.Contains("/rest/services/alpha_svc/MapServer/WMTS/", StringComparison.Ordinal) && t.EndsWith(".txt", StringComparison.Ordinal));
+            featureInfoTemplates.Should().Contain(t => t.Contains("/rest/services/alpha_svc/MapServer/WMTS/", StringComparison.Ordinal) && t.EndsWith(".json", StringComparison.Ordinal));
+        });
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wms13)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/wms")]
+    [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
+    public async Task CatalogWms_GetCapabilities_IntersectsChildLayerCrsForRootLayer()
+    {
+        var builder = new TestMetadataV2GraphBuilder();
+        AddServiceLayer(builder, new ServiceLayerSpec
+        {
+            Slug = "utm",
+            DisplayName = "Utm Only",
+            Policy = PublicPolicy,
+            LayerIndex = 0,
+            SupportedCrs = [new MetadataV2SpatialReference { Srid = 26910, Crs = "EPSG:26910" }],
+        });
+        await WithProviderAsync(new TestMetadataV2GraphProvider(builder.Build()), async fixture =>
+        {
+            using var response = await fixture.Client.GetAsync("/ogc/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            var rootLayer = XDocument.Parse(body).Descendants().First(e => e.Name.LocalName == "Layer");
+            var rootCrs = rootLayer.Elements().Where(e => e.Name.LocalName == "CRS").Select(e => e.Value).ToArray();
+            rootCrs.Should().Equal("EPSG:26910");
+        });
+    }
+
+    [IntegrationTheory]
     [InlineData("/ogc/wms?SERVICE=WMS&REQUEST=GetMap")]
     [InlineData("/ogc/wmts?SERVICE=WMTS&REQUEST=GetTile")]
     [Protocol(TestProtocols.Wms13)]
@@ -155,9 +222,11 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
             client.DefaultRequestHeaders.Add(TestAuthHandler.RolesHeader, role);
         });
 
-    private static async Task WithFixtureAsync(Func<WebAppFixture, Task> body)
+    private static Task WithFixtureAsync(Func<WebAppFixture, Task> body)
+        => WithProviderAsync(BuildCatalogGraphProvider(), body);
+
+    private static async Task WithProviderAsync(IMetadataV2GraphProvider provider, Func<WebAppFixture, Task> body)
     {
-        var provider = BuildCatalogGraphProvider();
         var fixture = new WebAppFixture()
             .WithTestLicense(HonuaEdition.Pro)
             .ConfigureWebHost(builder => builder
@@ -189,23 +258,34 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
     private static TestMetadataV2GraphProvider BuildCatalogGraphProvider()
     {
         var builder = new TestMetadataV2GraphBuilder();
-        AddServiceLayer(builder, new ServiceLayerSpec("alpha", "Alpha Parks", PublicPolicy, 0));
-        AddServiceLayer(builder, new ServiceLayerSpec("beta", "Beta Roads", PublicPolicy, 1));
-        AddServiceLayer(builder, new ServiceLayerSpec("secret", "Secret Assets", RestrictedPolicy, 2));
+        AddServiceLayer(builder, new ServiceLayerSpec { Slug = "alpha", DisplayName = "Alpha Parks", Policy = PublicPolicy, LayerIndex = 0 });
+        AddServiceLayer(builder, new ServiceLayerSpec { Slug = "beta", DisplayName = "Beta Roads", Policy = PublicPolicy, LayerIndex = 1 });
+        AddServiceLayer(builder, new ServiceLayerSpec { Slug = "secret", DisplayName = "Secret Assets", Policy = RestrictedPolicy, LayerIndex = 2 });
+        AddServiceLayer(builder, new ServiceLayerSpec { Slug = "dynamic", DisplayName = "Dynamic Map", Policy = PublicPolicy, LayerIndex = 3, DrawingMode = MetadataV2MapServerDrawing.Dynamic });
         return new TestMetadataV2GraphProvider(builder.Build());
     }
 
-    private readonly record struct ServiceLayerSpec(
-        string Slug,
-        string DisplayName,
-        AccessPolicy Policy,
-        int LayerIndex);
+    private sealed record ServiceLayerSpec
+    {
+        public required string Slug { get; init; }
+        public required string DisplayName { get; init; }
+        public required AccessPolicy Policy { get; init; }
+        public required int LayerIndex { get; init; }
+        public string? DrawingMode { get; init; }
+        public IReadOnlyList<MetadataV2SpatialReference>? SupportedCrs { get; init; }
+    }
 
     private static void AddServiceLayer(TestMetadataV2GraphBuilder builder, ServiceLayerSpec spec)
     {
         var resourceId = $"res-{spec.Slug}";
         var bindingId = $"binding-{spec.Slug}";
         var serviceId = $"svc-{spec.Slug}";
+        var options = spec.DrawingMode is null
+            ? null
+            : new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+            {
+                [MetadataV2MapServerDrawing.OptionName] = JsonSerializer.SerializeToElement(spec.DrawingMode),
+            };
         builder
             .AddResource(
                 resourceId,
@@ -216,14 +296,16 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
                 spatial: new MetadataV2ObjectSpatial
                 {
                     SpatialReference = MetadataV2SpatialReference.Wgs84,
-                    GeometryType = MetadataV2GeometryType.Point
+                    GeometryType = MetadataV2GeometryType.Point,
+                    SupportedCrs = spec.SupportedCrs ?? [],
                 })
             .AddStorageBinding(bindingId, resourceId, "features", storageLayerId: WebAppFixture.TestLayerId)
             .AddService(
                 serviceId,
                 $"{spec.Slug}_svc",
                 accessPolicy: spec.Policy,
-                protocols: [MetadataV2ServiceProtocols.Wms, MetadataV2ServiceProtocols.Wmts])
+                protocols: [MetadataV2ServiceProtocols.Wms, MetadataV2ServiceProtocols.Wmts],
+                options: options)
             .AddPublication(
                 $"pub-{spec.Slug}-0",
                 serviceId,

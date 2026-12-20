@@ -31,18 +31,21 @@ internal static partial class WmsRequestHandlers
     private readonly record struct CatalogWmsHeaderInput(
         MetadataV2ObjectMetadata Metadata,
         string Endpoint,
-        bool IsWms111);
+        string Version);
 
     private readonly record struct CatalogWmsBodyInput(
         CatalogWmsRenderInput Render,
-        IReadOnlyList<(CatalogWmsLayer Item, PreparedWmsCapabilitiesLayer Prepared)> Prepared,
-        bool IsWms111);
+        IReadOnlyList<(CatalogWmsLayer Item, PreparedWmsCapabilitiesLayer Prepared)> Prepared);
 
-    private readonly record struct CatalogWmsLayerEntry(
-        CatalogWmsLayer Item,
-        PreparedWmsCapabilitiesLayer Prepared,
-        Wgs84Extent RootExtent,
-        string Version);
+    private sealed record CatalogWmsLayerEntry
+    {
+        public required CatalogWmsLayer Item { get; init; }
+        public required PreparedWmsCapabilitiesLayer Prepared { get; init; }
+        public required Wgs84Extent RootExtent { get; init; }
+        public required string Version { get; init; }
+    }
+
+    private readonly record struct CatalogWmsQueryValidation(IResult? Error, string? Version);
 
     private readonly record struct CatalogWmsPrepareContext(
         HttpContext HttpContext,
@@ -58,15 +61,15 @@ internal static partial class WmsRequestHandlers
     {
         context.Response.Headers.CacheControl = "private, no-store";
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var validationError = ValidateCatalogWmsQuery(context, out var version);
-        if (validationError is not null)
+        var validation = ValidateCatalogWmsQuery(context);
+        if (validation.Error is not null)
         {
-            return validationError;
+            return validation.Error;
         }
 
-        if (!TryNegotiateWmsCapabilitiesVersion(version, out var negotiatedVersion))
+        if (!TryNegotiateWmsCapabilitiesVersion(validation.Version, out var negotiatedVersion))
         {
-            return CreateWmsServiceException(context, "InvalidParameterValue", $"Invalid WMS VERSION '{version}'.");
+            return CreateWmsServiceException(context, "InvalidParameterValue", $"Invalid WMS VERSION '{validation.Version}'.");
         }
 
         if (!XmlContentNegotiation.IsXmlAccepted(
@@ -91,36 +94,38 @@ internal static partial class WmsRequestHandlers
             context, new CatalogWmsRenderInput(metadata, layers, negotiatedVersion), cancellationToken).ConfigureAwait(false);
     }
 
-    private static IResult? ValidateCatalogWmsQuery(HttpContext context, out string? version)
+    private static CatalogWmsQueryValidation ValidateCatalogWmsQuery(HttpContext context)
     {
         var query = context.Request.Query;
-        version = GetQueryValue(query, "VERSION");
+        var version = GetQueryValue(query, "VERSION");
         var service = GetQueryValue(query, "SERVICE");
         var requestType = NormalizeWmsRequestType(GetQueryValue(query, "REQUEST"));
         if (query.Count == 0)
         {
-            return null;
+            return new CatalogWmsQueryValidation(null, version);
         }
 
         if (!string.IsNullOrWhiteSpace(service) && !string.Equals(service, "WMS", StringComparison.OrdinalIgnoreCase))
         {
-            return CreateWmsServiceException(context, "InvalidParameterValue", "SERVICE must be WMS.");
+            return new CatalogWmsQueryValidation(CreateWmsServiceException(context, "InvalidParameterValue", "SERVICE must be WMS."), version);
         }
 
         if (string.IsNullOrWhiteSpace(requestType))
         {
-            return CreateWmsServiceException(context, "MissingParameterValue", "REQUEST parameter is required.");
+            return new CatalogWmsQueryValidation(CreateWmsServiceException(context, "MissingParameterValue", "REQUEST parameter is required."), version);
         }
 
         if (!string.Equals(requestType, "GetCapabilities", StringComparison.OrdinalIgnoreCase))
         {
-            return CreateWmsServiceException(
-                context,
-                "OperationNotSupported",
-                "The catalog WMS endpoint serves GetCapabilities only; use the per-service WMS endpoint for map operations.");
+            return new CatalogWmsQueryValidation(
+                CreateWmsServiceException(
+                    context,
+                    "OperationNotSupported",
+                    "The catalog WMS endpoint serves GetCapabilities only; use the per-service WMS endpoint for map operations."),
+                version);
         }
 
-        return null;
+        return new CatalogWmsQueryValidation(null, version);
     }
 
     private static async Task<IReadOnlyList<CatalogWmsLayer>> CollectAccessibleCatalogWmsLayersAsync(
@@ -169,9 +174,17 @@ internal static partial class WmsRequestHandlers
             var isWms111 = IsWms111Version(input.Version);
             var endpoint = BaseUrlResolver.PreserveToken(context.Request, $"{BaseUrlResolver.GetBaseUrl(context).TrimEnd('/')}/ogc/wms");
             var prefix = $"{endpoint}{(endpoint.Contains('?') ? '&' : '?')}";
-            AppendCatalogWmsHeader(sb, new CatalogWmsHeaderInput(input.Metadata, endpoint, isWms111));
-            AppendCatalogWmsOperations(sb, prefix, isWms111);
-            await AppendCatalogWmsRootAndLayersAsync(sb, context, new CatalogWmsBodyInput(input, prepared, isWms111)).ConfigureAwait(false);
+            AppendCatalogWmsHeader(sb, new CatalogWmsHeaderInput(input.Metadata, endpoint, input.Version));
+            if (isWms111)
+            {
+                AppendCatalogWms111Operations(sb, prefix);
+            }
+            else
+            {
+                AppendCatalogWms130Operations(sb, prefix);
+            }
+
+            await AppendCatalogWmsRootAndLayersAsync(sb, context, new CatalogWmsBodyInput(input, prepared)).ConfigureAwait(false);
             sb.AppendLine("    </Layer>");
             sb.AppendLine("  </Capability>");
             sb.AppendLine(isWms111 ? "</WMT_MS_Capabilities>" : "</WMS_Capabilities>");
@@ -206,7 +219,8 @@ internal static partial class WmsRequestHandlers
 
     private static void AppendCatalogWmsHeader(StringBuilder sb, CatalogWmsHeaderInput input)
     {
-        var (metadata, endpoint, isWms111) = input;
+        var (metadata, endpoint, version) = input;
+        var isWms111 = IsWms111Version(version);
         var title = string.IsNullOrWhiteSpace(metadata.Title) ? "Honua WMS Catalog" : metadata.Title!;
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         sb.AppendLine(isWms111
@@ -227,8 +241,15 @@ internal static partial class WmsRequestHandlers
         sb.AppendLine("  </Service>");
     }
 
-    private static void AppendCatalogWmsOperations(StringBuilder sb, string urlPrefix, bool isWms111)
+    private static void AppendCatalogWms111Operations(StringBuilder sb, string urlPrefix)
+        => AppendCatalogWmsOperationsCore(sb, urlPrefix, Wms111Version);
+
+    private static void AppendCatalogWms130Operations(StringBuilder sb, string urlPrefix)
+        => AppendCatalogWmsOperationsCore(sb, urlPrefix, Wms13Version);
+
+    private static void AppendCatalogWmsOperationsCore(StringBuilder sb, string urlPrefix, string version)
     {
+        var isWms111 = IsWms111Version(version);
         var format = isWms111 ? Wms111CapabilitiesMimeType : WmsCapabilitiesMimeType;
         var exceptionFormat = isWms111 ? WmsSeXmlExceptionMimeType : "XML";
         sb.AppendLine("  <Capability>");
@@ -248,19 +269,35 @@ internal static partial class WmsRequestHandlers
         HttpContext context,
         CatalogWmsBodyInput input)
     {
+        var version = input.Render.Version;
+        var isWms111 = IsWms111Version(version);
         var title = string.IsNullOrWhiteSpace(input.Render.Metadata.Title) ? "Honua WMS Catalog" : input.Render.Metadata.Title!;
-        var crsElement = input.IsWms111 ? "SRS" : "CRS";
+        var crsElement = isWms111 ? "SRS" : "CRS";
         sb.AppendLine("    <Layer>");
         sb.Append("      <Title>").Append(EscapeXml(title)).AppendLine("</Title>");
-        var rootCrs = GetWmsCapabilitiesCrs(null, input.Render.Version);
-        foreach (var crs in rootCrs)
+        var layerCrs = input.Prepared
+            .Select(p => GetWmsCapabilitiesCrs(p.Item.Layer.Resource.Spatial?.SupportedCrs, version))
+            .ToArray();
+        var commonCrs = layerCrs.Length == 0
+            ? GetWmsCapabilitiesCrs(null, version)
+            : layerCrs.Skip(1).Aggregate(layerCrs[0], (common, next) => common.Intersect(next, StringComparer.Ordinal).ToArray());
+        foreach (var crs in commonCrs)
             sb.Append("      <").Append(crsElement).Append('>').Append(EscapeXml(crs)).Append("</").Append(crsElement).AppendLine(">");
+        if (isWms111 && commonCrs.Length == 0)
+            sb.AppendLine("      <SRS />");
         var rootExtent = ComputeRootWgs84Extent(input.Prepared.Select(static p => p.Prepared)) ?? WorldWgs84Extent;
-        await AppendWmsGeographicBoundsAsync(sb, new(rootExtent, "      ") { IsWms111 = input.IsWms111 }, context).ConfigureAwait(false);
+        await AppendWmsGeographicBoundsAsync(sb, new(rootExtent, "      ") { IsWms111 = isWms111 }, context).ConfigureAwait(false);
 
         foreach (var (item, layerPrepared) in input.Prepared)
         {
-            await AppendCatalogWmsLayerAsync(sb, context, new CatalogWmsLayerEntry(item, layerPrepared, rootExtent, input.Render.Version)).ConfigureAwait(false);
+            var entry = new CatalogWmsLayerEntry
+            {
+                Item = item,
+                Prepared = layerPrepared,
+                RootExtent = rootExtent,
+                Version = version,
+            };
+            await AppendCatalogWmsLayerAsync(sb, context, entry).ConfigureAwait(false);
         }
     }
 

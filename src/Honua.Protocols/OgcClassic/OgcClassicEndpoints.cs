@@ -64,6 +64,13 @@ internal static class OgcClassicEndpoints
             .WithTags("WMS", "OGC")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
+        MapCatalogOgcClassicEndpoints(endpoints);
+
+        return endpoints;
+    }
+
+    private static void MapCatalogOgcClassicEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/ogc/wms",
                 static (HttpContext context, CancellationToken cancellationToken) => WmsRequestHandlers.HandleCatalogWms(context))
             .WithDisplayName("WMS Catalog Capabilities")
@@ -81,7 +88,5 @@ internal static class OgcClassicEndpoints
             .WithDescription("Publishes one OGC WMTS capabilities document listing every visible tile layer across services")
             .WithTags("WMTS", "OGC")
             .CacheOutput(policy => policy.NoCache());
-
-        return endpoints;
     }
 }

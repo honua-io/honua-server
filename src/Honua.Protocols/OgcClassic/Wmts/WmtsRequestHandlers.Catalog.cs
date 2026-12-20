@@ -3,6 +3,7 @@
 
 using System.Text;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -15,6 +16,9 @@ using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.Ogc.Classic.Wms;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using MetadataV2TemporalRange = Honua.Infrastructure.Helpers.TemporalExtentHelpers.MetadataV2TemporalRange;
+using static Honua.Infrastructure.Helpers.DelimitedParameterHelpers;
 using static Honua.Protocols.Ogc.Classic.OgcClassicRequestHelpers;
 
 namespace Honua.Protocols.Ogc.Classic.Wmts;
@@ -26,11 +30,14 @@ internal static partial class WmtsRequestHandlers
         IReadOnlyList<CatalogWmtsLayer> Layers,
         CancellationToken CancellationToken);
 
-    private readonly record struct CatalogWmtsLayerEntry(
-        CatalogWmtsLayer Item,
-        MetadataV2Graph Graph,
-        int MaxZoom,
-        CancellationToken CancellationToken);
+    private sealed record CatalogWmtsLayerEntry
+    {
+        public required CatalogWmtsLayer Item { get; init; }
+        public required MetadataV2Graph Graph { get; init; }
+        public required int MaxZoom { get; init; }
+        public MetadataV2TemporalRange? TemporalRange { get; init; }
+        public required CancellationToken CancellationToken { get; init; }
+    }
 
     private readonly record struct CatalogWmtsLayer(
         MetadataV2Service Service,
@@ -66,6 +73,46 @@ internal static partial class WmtsRequestHandlers
             context, new CatalogWmtsRenderInput(snapshot.Graph, layers, cancellationToken)).ConfigureAwait(false);
     }
 
+    private static IResult? ValidateWmtsCapabilitiesVersion(HttpContext context, IQueryCollection query)
+    {
+        var acceptVersions = GetQueryValue(query, "ACCEPTVERSIONS");
+        if (!string.IsNullOrWhiteSpace(acceptVersions))
+        {
+            if (HasEmptyCommaSeparatedToken(acceptVersions))
+            {
+                return CreateWmtsExceptionReport(
+                    context,
+                    "InvalidParameterValue",
+                    "acceptVersions",
+                    "ACCEPTVERSIONS contains an empty version value.");
+            }
+
+            var versions = acceptVersions
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!versions.Contains(WmtsVersion, StringComparer.OrdinalIgnoreCase))
+            {
+                return CreateWmtsExceptionReport(
+                    context,
+                    "VersionNegotiationFailed",
+                    null,
+                    "Only WMTS version 1.0.0 is supported.");
+            }
+        }
+
+        var version = GetQueryValue(query, "VERSION");
+        if (!string.IsNullOrWhiteSpace(version) &&
+            !string.Equals(version, WmtsVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            return CreateWmtsExceptionReport(
+                context,
+                "InvalidParameterValue",
+                "version",
+                $"VERSION must be {WmtsVersion}.");
+        }
+
+        return null;
+    }
+
     private static IResult? ValidateCatalogWmtsQuery(HttpContext context)
     {
         var query = context.Request.Query;
@@ -95,7 +142,7 @@ internal static partial class WmtsRequestHandlers
                 "The catalog WMTS endpoint serves GetCapabilities only; use the per-service WMTS endpoint for tile operations.");
         }
 
-        return null;
+        return ValidateWmtsCapabilitiesVersion(context, query);
     }
 
     private static async Task<IReadOnlyList<CatalogWmtsLayer>> CollectAccessibleCatalogWmtsLayersAsync(
@@ -104,7 +151,7 @@ internal static partial class WmtsRequestHandlers
         CancellationToken cancellationToken)
     {
         var services = snapshot.Index.ServicesById.Values
-            .Where(static service => IsProtocolEnabled(service, WmtsProtocolName))
+            .Where(static service => IsProtocolEnabled(service, WmtsProtocolName) && MetadataV2MapServerDrawing.UsesCachedDrawing(service))
             .OrderBy(static service => service.EffectivePublicName, StringComparer.Ordinal)
             .ThenBy(static service => service.Metadata.Id, StringComparer.Ordinal)
             .ToArray();
@@ -137,6 +184,7 @@ internal static partial class WmtsRequestHandlers
         var metadata = PublishedMetadataProjection.ForCapabilities(input.Graph, service: null);
         var maxZoom = ResolveWmtsMaxZoom(context);
         var registry = context.RequestServices.GetService<ITileMatrixSetRegistry>();
+        var temporalRanges = await PrefetchCatalogWmtsTemporalRangesAsync(context, input).ConfigureAwait(false);
         var baseUrl = BaseUrlResolver.GetBaseUrl(context).TrimEnd('/');
         var kvpPrefix = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl}/ogc/wmts?");
         var mimeType = ResolveWmtsCapabilitiesMimeType(GetQueryValue(context.Request.Query, "ACCEPTFORMATS") ?? string.Empty);
@@ -147,8 +195,16 @@ internal static partial class WmtsRequestHandlers
             sb.AppendLine("  <Contents>");
             foreach (var item in input.Layers)
             {
-                await AppendCatalogWmtsLayerAsync(
-                    sb, context, new CatalogWmtsLayerEntry(item, input.Graph, maxZoom, input.CancellationToken)).ConfigureAwait(false);
+                temporalRanges.TryGetValue(item.Layer.StorageLayerId, out var layerTemporalRange);
+                var entry = new CatalogWmtsLayerEntry
+                {
+                    Item = item,
+                    Graph = input.Graph,
+                    MaxZoom = maxZoom,
+                    TemporalRange = layerTemporalRange,
+                    CancellationToken = input.CancellationToken,
+                };
+                await AppendCatalogWmtsLayerAsync(sb, context, entry).ConfigureAwait(false);
             }
 
             AppendWmtsWebMercatorTileMatrixSet(sb, maxZoom);
@@ -162,6 +218,26 @@ internal static partial class WmtsRequestHandlers
         {
             PooledTextBuilder.Return(sb);
         }
+    }
+
+    private static async Task<Dictionary<int, MetadataV2TemporalRange>> PrefetchCatalogWmtsTemporalRangesAsync(
+        HttpContext context,
+        CatalogWmtsRenderInput input)
+    {
+        var featureReader = context.RequestServices.GetService<IFeatureReader>();
+        if (featureReader is null || input.Layers.Count == 0)
+        {
+            return [];
+        }
+
+        var loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
+        var logger = loggerFactory.CreateLogger("Honua.Protocols.Ogc.Classic.Wmts.WmtsRequestHandlers");
+        WmtsLayerReaderTarget[] targets =
+        [
+            .. input.Layers.Select(item => new WmtsLayerReaderTarget(item.Service, item.Layer, featureReader)),
+        ];
+        return await PrefetchWmtsTemporalRangesAsync(context, targets, logger, input.CancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static void AppendCatalogWmtsHeader(StringBuilder sb, MetadataV2ObjectMetadata metadata, string kvpPrefix)
@@ -193,17 +269,23 @@ internal static partial class WmtsRequestHandlers
         HttpContext context,
         CatalogWmtsLayerEntry entry)
     {
-        var (item, graph, maxZoom, cancellationToken) = entry;
+        var item = entry.Item;
         var layer = item.Layer;
-        var descriptive = DescriptiveMetadataResolver.ForDataset(graph, new(layer.Resource, item.Service, layer.Publication));
+        var isQueryable = IsWmtsLayerQueryable(layer);
+        var descriptive = DescriptiveMetadataResolver.ForDataset(entry.Graph, new(layer.Resource, item.Service, layer.Publication));
         var title = string.IsNullOrWhiteSpace(descriptive.Title) ? item.QualifiedName : descriptive.Title;
         var registry = context.RequestServices.GetService<ITileMatrixSetRegistry>();
         var baseUrl = BaseUrlResolver.GetBaseUrl(context).TrimEnd('/');
-        var restEndpoint = $"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(graph, item.Service)}/MapServer/WMTS";
+        var restEndpoint = $"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(entry.Graph, item.Service)}/MapServer/WMTS";
         var layerPath = Uri.EscapeDataString(layer.Identifier);
+        var dimensions = GetWmtsDimensionDefinitionsFromRange(layer, entry.TemporalRange);
+        var dimensionSuffix = BuildWmtsDimensionTemplateSuffix(
+            dimensions,
+            parameterSeparator: ";",
+            escapeAmpersandsForXmlEmbedding: true);
         var tileTemplate = BaseUrlResolver.PreserveToken(
             context.Request,
-            $"{restEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png");
+            $"{restEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png{dimensionSuffix}");
 
         sb.AppendLine("    <Layer>");
         sb.Append("      <ows:Title>").Append(EscapeXml(title)).AppendLine("</ows:Title>");
@@ -212,19 +294,47 @@ internal static partial class WmtsRequestHandlers
         foreach (var keywords in CatalogCapabilitiesXml.PrefixedKeywords(descriptive.Keywords, "http://www.opengis.net/ows/1.1"))
             sb.AppendLine(keywords.ToString());
         sb.Append("      <ows:Identifier>").Append(EscapeXml(item.QualifiedName)).AppendLine("</ows:Identifier>");
-        await AppendWmtsWgs84BoundingBoxAsync(sb, layer, context, cancellationToken).ConfigureAwait(false);
+        await AppendWmtsWgs84BoundingBoxAsync(sb, layer, context, entry.CancellationToken).ConfigureAwait(false);
         sb.AppendLine("      <Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style>");
         sb.AppendLine("      <Format>image/png</Format>");
-        if (IsWmtsLayerQueryable(layer))
+        if (isQueryable)
         {
-            sb.AppendLine("      <InfoFormat>text/plain</InfoFormat>");
-            sb.AppendLine("      <InfoFormat>application/json</InfoFormat>");
+            AppendCatalogWmtsInfoFormats(sb);
         }
 
-        AppendWmtsTileMatrixSetLink(sb, TileGridKind.WebMercatorQuad, maxZoom);
-        AppendWmtsTileMatrixSetLink(sb, TileGridKind.WorldCrs84Quad, maxZoom);
-        AppendWmtsCustomTileMatrixSetLinks(sb, registry, maxZoom);
+        AppendWmtsDimensionElements(sb, dimensions);
+        AppendWmtsTileMatrixSetLink(sb, TileGridKind.WebMercatorQuad, entry.MaxZoom);
+        AppendWmtsTileMatrixSetLink(sb, TileGridKind.WorldCrs84Quad, entry.MaxZoom);
+        AppendWmtsCustomTileMatrixSetLinks(sb, registry, entry.MaxZoom);
         sb.Append("      <ResourceURL format=\"image/png\" resourceType=\"tile\" template=\"").Append(EscapeXml(tileTemplate)).AppendLine("\" />");
+        if (isQueryable)
+        {
+            var featureInfoPath = $"{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}";
+            AppendCatalogWmtsFeatureInfoResources(sb, context.Request, new CatalogWmtsFeatureInfoTemplateInput(restEndpoint, featureInfoPath, dimensionSuffix));
+        }
+
         sb.AppendLine("    </Layer>");
+    }
+
+    private sealed record CatalogWmtsFeatureInfoTemplateInput(
+        string RestEndpoint,
+        string PathSuffix,
+        string DimensionSuffix);
+
+    private static void AppendCatalogWmtsInfoFormats(StringBuilder sb)
+    {
+        sb.AppendLine("      <InfoFormat>text/plain</InfoFormat>");
+        sb.AppendLine("      <InfoFormat>application/json</InfoFormat>");
+    }
+
+    private static void AppendCatalogWmtsFeatureInfoResources(
+        StringBuilder sb,
+        HttpRequest request,
+        CatalogWmtsFeatureInfoTemplateInput input)
+    {
+        var textTemplate = BaseUrlResolver.PreserveToken(request, $"{input.RestEndpoint}/{input.PathSuffix}.txt{input.DimensionSuffix}");
+        var jsonTemplate = BaseUrlResolver.PreserveToken(request, $"{input.RestEndpoint}/{input.PathSuffix}.json{input.DimensionSuffix}");
+        sb.Append("      <ResourceURL format=\"text/plain\" resourceType=\"FeatureInfo\" template=\"").Append(EscapeXml(textTemplate)).AppendLine("\" />");
+        sb.Append("      <ResourceURL format=\"application/json\" resourceType=\"FeatureInfo\" template=\"").Append(EscapeXml(jsonTemplate)).AppendLine("\" />");
     }
 }
