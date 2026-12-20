@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Separates what honua-server provides from what each first-party SDK consumes. Every capabilityKey resolves in capability-keys.v1.json and every manifestId resolves in capability-manifest-crosswalk.v1.json.",
+  "sources": {
+    "capabilityKeys": "docs/gis/data/capability-keys.v1.json",
+    "manifestCrosswalk": "docs/gis/data/capability-manifest-crosswalk.v1.json",
+    "sdkOverview": "docs/sdks/README.md"
+  },
+  "sdks": {
+    "dotnet": {
+      "package": "Honua.Sdk",
+      "runtime": "net10.0",
+      "provides": [
+        { "capabilityKey": "admin.control-plane", "manifestId": "operate.status", "surface": "admin-api", "note": "Server exposes /api/v1/admin/* including the runtime capability manifest." },
+        { "capabilityKey": "serve.geoservices-featureserver", "manifestId": "query.features", "surface": "featureserver", "note": "Server exposes GeoServices REST FeatureServer query and metadata endpoints." },
+        { "capabilityKey": "serve.stac", "manifestId": null, "surface": "stac", "note": "Server exposes STAC catalog and search endpoints." },
+        { "capabilityKey": "serve.grpc", "manifestId": "transport.grpc", "surface": "grpc", "note": "Server exposes native gRPC and gRPC-Web feature streaming endpoints." },
+        { "capabilityKey": "serve.ogc-api-features", "manifestId": null, "surface": "ogc-api-features", "note": "Server exposes OGC API - Features collections and items." },
+        { "capabilityKey": "serve.odata", "manifestId": null, "surface": "odata", "note": "Server exposes OData entity sets for tabular and feature reads." },
+        { "capabilityKey": "serve.geoservices-imageserver", "manifestId": "serve.geoservices-imageserver", "surface": "imageserver", "note": "Server exposes GeoServices ImageServer raster endpoints." },
+        { "capabilityKey": "serve.ogc-api-coverages", "manifestId": "serve.ogc-api-coverages", "surface": "ogc-api-coverages", "note": "Server exposes OGC API - Coverages endpoints." },
+        { "capabilityKey": "process.geoprocessing", "manifestId": null, "surface": "geoprocessing", "note": "Server exposes geoprocessing execution endpoints." }
+      ],
+      "consumes": [
+        { "capabilityKey": "admin.control-plane", "manifestId": "operate.status", "status": "consumed", "entrypoint": "Honua.Sdk.Admin", "note": "Wraps /api/v1/admin/* and runtime capability handshake." },
+        { "capabilityKey": "serve.geoservices-featureserver", "manifestId": "query.features", "status": "consumed", "entrypoint": "Honua.Sdk.GeoServices.FeatureServer", "note": "Typed FeatureServer query client and request/response models." },
+        { "capabilityKey": "serve.stac", "manifestId": null, "status": "consumed", "entrypoint": "Honua.Sdk.Catalogs.Stac", "note": "Typed STAC search client and models." },
+        { "capabilityKey": "serve.grpc", "manifestId": "transport.grpc", "status": "consumed", "entrypoint": "Honua.Sdk.Grpc", "note": "Typed gRPC client (IHonuaGrpcClient) and DI extensions." },
+        { "capabilityKey": "serve.ogc-api-features", "manifestId": null, "status": "partial", "entrypoint": "Honua.Sdk", "note": "Umbrella package covers core data reads; confirm full conformance-class wrapper parity per SDK release." },
+        { "capabilityKey": "serve.odata", "manifestId": null, "status": "partial", "entrypoint": "Honua.Sdk", "note": "OData entity reads are served; Microsoft.OData.Client covers full protocol certification separately." },
+        { "capabilityKey": "serve.geoservices-imageserver", "manifestId": "serve.geoservices-imageserver", "status": "not-consumed", "entrypoint": null, "note": "No dedicated typed ImageServer client package is published in Honua.Sdk." },
+        { "capabilityKey": "serve.ogc-api-coverages", "manifestId": "serve.ogc-api-coverages", "status": "not-consumed", "entrypoint": null, "note": "No dedicated typed OGC API - Coverages client package is published in Honua.Sdk." },
+        { "capabilityKey": "process.geoprocessing", "manifestId": null, "status": "not-consumed", "entrypoint": null, "note": "No dedicated typed geoprocessing client wrapper is listed in docs/sdks/README.md." }
+      ]
+    },
+    "python": {
+      "package": "honua-sdk",
+      "runtime": "python>=3.11",
+      "provides": [
+        { "capabilityKey": "admin.control-plane", "manifestId": "operate.status", "surface": "admin-api", "note": "Server exposes /api/v1/admin/* including the runtime capability manifest." },
+        { "capabilityKey": "serve.geoservices-featureserver", "manifestId": "query.features", "surface": "featureserver", "note": "Server exposes GeoServices REST FeatureServer query and metadata endpoints." },
+        { "capabilityKey": "serve.ogc-api-features", "manifestId": null, "surface": "ogc-api-features", "note": "Server exposes OGC API - Features endpoints." },
+        { "capabilityKey": "serve.stac", "manifestId": null, "surface": "stac", "note": "Server exposes STAC catalog and search endpoints." },
+        { "capabilityKey": "serve.odata", "manifestId": null, "surface": "odata", "note": "Server exposes OData entity sets." },
+        { "capabilityKey": "serve.grpc", "manifestId": "transport.grpc", "surface": "grpc", "note": "Server exposes gRPC streaming endpoints." },
+        { "capabilityKey": "serve.geoservices-imageserver", "manifestId": "serve.geoservices-imageserver", "surface": "imageserver", "note": "Server exposes GeoServices ImageServer raster endpoints." },
+        { "capabilityKey": "serve.wcs", "manifestId": null, "surface": "wcs", "note": "Server exposes WCS 2.0.1 coverage endpoints." },
+        { "capabilityKey": "process.geoprocessing", "manifestId": null, "surface": "geoprocessing", "note": "Server exposes geoprocessing execution endpoints." }
+      ],
+      "consumes": [
+        { "capabilityKey": "admin.control-plane", "manifestId": "operate.status", "status": "consumed", "entrypoint": "honua_admin.HonuaAdminClient", "note": "Companion control-plane package wrapping /api/v1/admin/* and capability handshake." },
+        { "capabilityKey": "serve.geoservices-featureserver", "manifestId": "query.features", "status": "consumed", "entrypoint": "honua_sdk", "note": "Protocol-neutral Source/Query/Result and native FeatureServer wrapper." },
+        { "capabilityKey": "serve.ogc-api-features", "manifestId": null, "status": "consumed", "entrypoint": "honua_sdk", "note": "Protocol-neutral Source/Query/Result and native OGC API Features wrapper." },
+        { "capabilityKey": "serve.stac", "manifestId": null, "status": "consumed", "entrypoint": "honua_sdk", "note": "Native STAC collection and search support." },
+        { "capabilityKey": "serve.odata", "manifestId": null, "status": "consumed", "entrypoint": "honua_sdk", "note": "Native OData client support documented in docs/sdks/README.md." },
+        { "capabilityKey": "serve.grpc", "manifestId": "transport.grpc", "status": "consumed", "entrypoint": "honua-sdk[grpc]", "note": "Optional extra providing the streaming gRPC client." },
+        { "capabilityKey": "serve.geoservices-imageserver", "manifestId": "serve.geoservices-imageserver", "status": "not-consumed", "entrypoint": null, "note": "ImageServer raster export is not wrapped by honua-sdk." },
+        { "capabilityKey": "serve.wcs", "manifestId": null, "status": "not-consumed", "entrypoint": null, "note": "WCS coverage consumption is covered by OWSLib/GDAL rather than honua-sdk." },
+        { "capabilityKey": "process.geoprocessing", "manifestId": null, "status": "not-consumed", "entrypoint": null, "note": "No dedicated geoprocessing client wrapper is published in honua-sdk." }
+      ]
+    },
+    "javascript": {
+      "package": "@honua/sdk-js",
+      "runtime": "node>=22.12",
+      "provides": [
+        { "capabilityKey": "admin.control-plane", "manifestId": "operate.status", "surface": "admin-api", "note": "Server exposes /api/v1/admin/* including the runtime capability manifest." },
+        { "capabilityKey": "serve.geoservices-featureserver", "manifestId": "query.features", "surface": "featureserver", "note": "Server exposes GeoServices REST FeatureServer query and metadata endpoints." },
+        { "capabilityKey": "serve.ogc-api-features", "manifestId": null, "surface": "ogc-api-features", "note": "Server exposes OGC API - Features endpoints." },
+        { "capabilityKey": "serve.stac", "manifestId": null, "surface": "stac", "note": "Server exposes STAC catalog and search endpoints." },
+        { "capabilityKey": "serve.wms", "manifestId": null, "surface": "wms", "note": "Server exposes WMS rendering endpoints." },
+        { "capabilityKey": "serve.odata", "manifestId": null, "surface": "odata", "note": "Server exposes OData entity sets." },
+        { "capabilityKey": "ai.mcp-discovery", "manifestId": "transport.mcp", "surface": "mcp", "note": "Server exposes /mcp discovery and query transport." },
+        { "capabilityKey": "serve.geoservices-imageserver", "manifestId": "serve.geoservices-imageserver", "surface": "imageserver", "note": "Server exposes GeoServices ImageServer raster endpoints." },
+        { "capabilityKey": "process.geoprocessing", "manifestId": null, "surface": "geoprocessing", "note": "Server exposes geoprocessing execution endpoints." }
+      ],
+      "consumes": [
+        { "capabilityKey": "admin.control-plane", "manifestId": "operate.status", "status": "consumed", "entrypoint": "@honua/sdk-js/honua", "note": "Runtime capability handshake against GET /api/v1/admin/capabilities." },
+        { "capabilityKey": "serve.geoservices-featureserver", "manifestId": "query.features", "status": "consumed", "entrypoint": "@honua/sdk-js/honua", "note": "HonuaFeatureLayer wrapper and protocol-neutral Source factory." },
+        { "capabilityKey": "serve.ogc-api-features", "manifestId": null, "status": "consumed", "entrypoint": "@honua/sdk-js/honua", "note": "HonuaOgcFeatures wrapper and protocol-neutral Source factory." },
+        { "capabilityKey": "serve.stac", "manifestId": null, "status": "consumed", "entrypoint": "@honua/sdk-js/honua", "note": "HonuaStacSearch / createHonuaStacSearch and stacSearchSource()." },
+        { "capabilityKey": "serve.wms", "manifestId": null, "status": "consumed", "entrypoint": "@honua/sdk-js/honua", "note": "HonuaWms wrapper." },
+        { "capabilityKey": "serve.odata", "manifestId": null, "status": "consumed", "entrypoint": "@honua/sdk-js/honua", "note": "HonuaOdataEntitySet wrapper." },
+        { "capabilityKey": "ai.mcp-discovery", "manifestId": "transport.mcp", "status": "consumed", "entrypoint": "@honua/mcp-server", "note": "Companion stdio bridge (honua-mcp-proxy) and standalone MCP server." },
+        { "capabilityKey": "serve.geoservices-imageserver", "manifestId": "serve.geoservices-imageserver", "status": "not-consumed", "entrypoint": null, "note": "ImageServer raster export is not wrapped by @honua/sdk-js." },
+        { "capabilityKey": "process.geoprocessing", "manifestId": null, "status": "not-consumed", "entrypoint": null, "note": "No dedicated geoprocessing client wrapper is published in @honua/sdk-js." }
+      ]
+    }
+  }
+}

@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Validate SDK provides/consumes crosswalk and raster/GP capability profile fixtures against live repo definitions."""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KEYS_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-keys.v1.json"
+MANIFEST_CW_PATH = REPO_ROOT / "docs" / "gis" / "data" / "capability-manifest-crosswalk.v1.json"
+SDK_CW_PATH = REPO_ROOT / "docs" / "gis" / "data" / "sdk-capability-crosswalk.v1.json"
+PROFILES_PATH = REPO_ROOT / "scripts" / "ci" / "fixtures" / "capabilities-raster-gp-profiles.v1.json"
+REASON_CODES_CS = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityReasonCodes.cs"
+UNAVAILABLE_CODES_CS = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityUnavailableCodes.cs"
+MATURITY_CS = REPO_ROOT / "src" / "Honua.Core" / "Core" / "Features" / "Capabilities" / "CapabilityMaturity.cs"
+
+VALID_CONSUME_STATUSES = frozenset({"consumed", "partial", "not-consumed"})
+VALID_EVIDENCE_STATUSES = frozenset({"verified", "missing", "stale", "not-required"})
+SECRET_HINT_RE = re.compile(r"(password=|secret=|token=|postgres://|postgresql://|apikey=|stacktrace)", re.IGNORECASE)
+CONST_STR_RE = re.compile(r'public\s+const\s+string\s+(\w+)\s*=\s*"([^"]+)"')
+ENUM_MEMBER_RE = re.compile(r"^\s*([A-Z][A-Za-z0-9_]*)\s*=\s*-?\d+\s*,?", re.MULTILINE)
+
+
+def load_live_references() -> dict[str, set[str]]:
+    cap_keys = {c["key"] for c in json.loads(KEYS_PATH.read_text(encoding="utf-8"))["capabilities"]}
+    manifest_ids = {e["manifestId"] for e in json.loads(MANIFEST_CW_PATH.read_text(encoding="utf-8"))["entries"]}
+    reason_codes = set(dict(CONST_STR_RE.findall(REASON_CODES_CS.read_text(encoding="utf-8"))).values())
+    unavailable_consts = dict(CONST_STR_RE.findall(UNAVAILABLE_CODES_CS.read_text(encoding="utf-8")))
+    dependencies = {val for name, val in unavailable_consts.items() if name.endswith("Dependency")}
+    maturities = set(ENUM_MEMBER_RE.findall(MATURITY_CS.read_text(encoding="utf-8")))
+    return {
+        "capabilityKeys": cap_keys,
+        "manifestIds": manifest_ids,
+        "reasonCodes": reason_codes,
+        "dependencies": dependencies,
+        "maturities": maturities,
+    }
+
+
+def _check_ref_pair(label: str, entry: dict, refs: dict[str, set[str]]) -> list[str]:
+    errors: list[str] = []
+    key = entry.get("capabilityKey")
+    manifest_id = entry.get("manifestId")
+    if key not in refs["capabilityKeys"]:
+        errors.append(f"{label}: unknown capabilityKey {key!r}")
+    if manifest_id is not None and manifest_id not in refs["manifestIds"]:
+        errors.append(f"{label}: unknown manifestId {manifest_id!r}")
+    return errors
+
+
+def _validate_sdk_block(sdk_name: str, sdk: dict, refs: dict[str, set[str]]) -> list[str]:
+    errors: list[str] = []
+    provides = sdk.get("provides") or []
+    consumes = sdk.get("consumes") or []
+    if not provides or not consumes:
+        return [f"sdk.{sdk_name}: provides and consumes must both be non-empty"]
+    provided_pairs: set[tuple[str, str | None]] = set()
+    for entry in provides:
+        errors.extend(_check_ref_pair(f"sdk.{sdk_name}.provides", entry, refs))
+        pair = (entry.get("capabilityKey"), entry.get("manifestId"))
+        if pair in provided_pairs:
+            errors.append(f"sdk.{sdk_name}.provides: duplicate pair {pair!r}")
+        provided_pairs.add(pair)
+    consumed_pairs: set[tuple[str, str | None]] = set()
+    for entry in consumes:
+        errors.extend(_check_ref_pair(f"sdk.{sdk_name}.consumes", entry, refs))
+        pair = (entry.get("capabilityKey"), entry.get("manifestId"))
+        if pair in consumed_pairs:
+            errors.append(f"sdk.{sdk_name}.consumes: duplicate pair {pair!r}")
+        consumed_pairs.add(pair)
+        if pair not in provided_pairs:
+            errors.append(f"sdk.{sdk_name}.consumes: {pair!r} is not listed in provides")
+        status = entry.get("status")
+        if status not in VALID_CONSUME_STATUSES:
+            errors.append(f"sdk.{sdk_name}.consumes: invalid status {status!r}")
+        if status != "consumed" and not str(entry.get("note", "")).strip():
+            errors.append(f"sdk.{sdk_name}.consumes: {pair!r} ({status}) requires a note")
+    if not any(c.get("status") in {"partial", "not-consumed"} for c in consumes):
+        errors.append(f"sdk.{sdk_name}: expected at least one explicit provides-vs-consumes distinction")
+    return errors
+
+
+def validate_sdk_crosswalk(doc: dict, refs: dict[str, set[str]]) -> list[str]:
+    errors: list[str] = []
+    if not doc.get("schemaVersion"):
+        errors.append("sdk crosswalk missing schemaVersion")
+    sdks = doc.get("sdks")
+    if not isinstance(sdks, dict):
+        return errors + ["sdk crosswalk missing sdks object"]
+    expected_sdks = {"dotnet", "python", "javascript"}
+    if not expected_sdks.issubset(sdks.keys()):
+        errors.append(f"sdk crosswalk missing SDKs: {sorted(expected_sdks - set(sdks.keys()))}")
+    for name, block in sdks.items():
+        errors.extend(_validate_sdk_block(name, block, refs))
+    return errors
+
+
+def _validate_profile(profile: dict, refs: dict[str, set[str]], seen_ids: set[str]) -> list[str]:
+    pid = profile.get("profileId", "")
+    errors: list[str] = []
+    if not pid or pid in seen_ids:
+        return [f"invalid or duplicate profileId: {pid!r}"]
+    seen_ids.add(pid)
+    for axis in ("definition", "availability", "maturity", "certification"):
+        if axis not in profile:
+            errors.append(f"{pid}: missing axis {axis!r}")
+    if errors:
+        return errors
+    errors.extend(_check_ref_pair(f"{pid}.definition", profile["definition"], refs))
+    if profile["maturity"] not in refs["maturities"]:
+        errors.append(f"{pid}: unknown maturity {profile['maturity']!r}")
+    cert = profile["certification"]
+    if cert.get("evidenceStatus") not in VALID_EVIDENCE_STATUSES:
+        errors.append(f"{pid}: invalid certification.evidenceStatus {cert.get('evidenceStatus')!r}")
+    avail = profile["availability"]
+    state = avail.get("state")
+    reason = avail.get("reasonCode")
+    if state == "available" and reason is not None:
+        errors.append(f"{pid}: available profile must not declare reasonCode {reason!r}")
+    elif state == "unavailable":
+        if reason not in refs["reasonCodes"]:
+            errors.append(f"{pid}: unavailable profile has unknown reasonCode {reason!r}")
+    elif state not in {"available", "unavailable"}:
+        errors.append(f"{pid}: invalid availability.state {state!r}")
+    if SECRET_HINT_RE.search(json.dumps(profile)):
+        errors.append(f"{pid}: potential secret/connection-string leak detected")
+    return errors
+
+
+def validate_profiles(doc: dict, refs: dict[str, set[str]]) -> list[str]:
+    errors: list[str] = []
+    if not doc.get("schemaVersion"):
+        errors.append("profiles fixture missing schemaVersion")
+    profiles = doc.get("profiles")
+    if not isinstance(profiles, list) or not profiles:
+        return errors + ["profiles fixture must contain a non-empty profiles list"]
+    seen_ids: set[str] = set()
+    states_by_domain: dict[str, set[str]] = {}
+    for profile in profiles:
+        errors.extend(_validate_profile(profile, refs, seen_ids))
+        domain = profile.get("domain")
+        state = (profile.get("availability") or {}).get("state")
+        if domain and state:
+            states_by_domain.setdefault(domain, set()).add(state)
+    for domain in ("raster", "gp"):
+        if states_by_domain.get(domain) != {"available", "unavailable"}:
+            errors.append(f"domain {domain!r} must include both available and unavailable profiles")
+    if not any(
+        p.get("maturity") == "Implemented" and (p.get("certification") or {}).get("evidenceStatus") != "verified"
+        for p in profiles
+    ):
+        errors.append("expected at least one Implemented profile without verified certification")
+    return errors
+
+
+class CapabilityCrosswalkAndProfilesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.refs = load_live_references()
+        self.sdk_cw = json.loads(SDK_CW_PATH.read_text(encoding="utf-8"))
+        self.profiles = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
+
+    def test_live_sdk_crosswalk_is_valid(self) -> None:
+        self.assertEqual(validate_sdk_crosswalk(self.sdk_cw, self.refs), [])
+
+    def test_live_raster_and_gp_profiles_are_valid(self) -> None:
+        self.assertEqual(validate_profiles(self.profiles, self.refs), [])
+        known_deps = self.refs["dependencies"]
+        used_known_deps = {
+            p["availability"]["dependency"]
+            for p in self.profiles["profiles"]
+            if p["availability"].get("dependency") in known_deps
+        }
+        self.assertTrue({"system-database", "job-queue", "long-lived-host", "workflow-definition-store"}.issubset(used_known_deps))
+
+    def test_sdk_crosswalk_rejects_unknown_key_and_unprovided_consume(self) -> None:
+        broken = copy.deepcopy(self.sdk_cw)
+        broken["sdks"]["python"]["consumes"][0]["capabilityKey"] = "does.not-exist"
+        errors = validate_sdk_crosswalk(broken, self.refs)
+        self.assertTrue(any("unknown capabilityKey" in e for e in errors))
+        self.assertTrue(any("not listed in provides" in e for e in errors))
+
+    def test_sdk_crosswalk_rejects_unknown_manifest_id(self) -> None:
+        broken = copy.deepcopy(self.sdk_cw)
+        broken["sdks"]["dotnet"]["provides"][0]["manifestId"] = "fake.manifest"
+        errors = validate_sdk_crosswalk(broken, self.refs)
+        self.assertTrue(any("unknown manifestId" in e for e in errors))
+
+    def test_profiles_reject_bad_reason_bad_maturity_and_secret_leak(self) -> None:
+        broken = copy.deepcopy(self.profiles)
+        broken["profiles"][1]["availability"]["reasonCode"] = "invented-reason"
+        broken["profiles"][1]["maturity"] = "SuperGA"
+        broken["profiles"][1]["scenario"] = "postgres://user:pass@db/main"
+        errors = validate_profiles(broken, self.refs)
+        self.assertTrue(any("unknown reasonCode" in e for e in errors))
+        self.assertTrue(any("unknown maturity" in e for e in errors))
+        self.assertTrue(any("secret/connection-string" in e for e in errors))
+
+    def test_profiles_require_reason_on_unavailable_and_none_on_available(self) -> None:
+        broken = copy.deepcopy(self.profiles)
+        broken["profiles"][0]["availability"]["reasonCode"] = "license-required"
+        broken["profiles"][1]["availability"]["reasonCode"] = None
+        errors = validate_profiles(broken, self.refs)
+        self.assertTrue(any("available profile must not declare reasonCode" in e for e in errors))
+        self.assertTrue(any("unknown reasonCode" in e for e in errors))
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    if args == ["--test"]:
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(CapabilityCrosswalkAndProfilesTests)
+        return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
+    refs = load_live_references()
+    errors = validate_sdk_crosswalk(json.loads(SDK_CW_PATH.read_text(encoding="utf-8")), refs)
+    errors.extend(validate_profiles(json.loads(PROFILES_PATH.read_text(encoding="utf-8")), refs))
+    if errors:
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+    print("OK: SDK capability crosswalk and raster/GP profile fixtures match live definitions.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

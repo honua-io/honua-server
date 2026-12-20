@@ -1,0 +1,217 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Representative configured and unconfigured capability profiles for raster and geoprocessing, modeling definition, effective availability, release maturity, and certification as four independent axes.",
+  "profiles": [
+    {
+      "profileId": "raster.imageserver.configured",
+      "domain": "raster",
+      "scenario": "Default host profile with raster support enabled and protocol profile active.",
+      "definition": {
+        "capabilityKey": "serve.geoservices-imageserver",
+        "manifestId": "serve.geoservices-imageserver",
+        "kind": "ProtocolOperation",
+        "category": "raster"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing",
+        "note": "Availability and Implemented maturity do not imply verified certification; evidence status is tracked independently."
+      }
+    },
+    {
+      "profileId": "raster.imageserver.profile-excluded",
+      "domain": "raster",
+      "scenario": "Deployment protocol profile excludes GeoServices ImageServer routes.",
+      "definition": {
+        "capabilityKey": "serve.geoservices-imageserver",
+        "manifestId": "serve.geoservices-imageserver",
+        "kind": "ProtocolOperation",
+        "category": "raster"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "protocol-profile-excluded",
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "raster.ogc-coverages.configured",
+      "domain": "raster",
+      "scenario": "Default host profile serving OGC API - Coverages in Preview maturity.",
+      "definition": {
+        "capabilityKey": "serve.ogc-api-coverages",
+        "manifestId": "serve.ogc-api-coverages",
+        "kind": "ProtocolOperation",
+        "category": "raster"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Preview",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "raster.cloud-cog.unlicensed",
+      "domain": "raster",
+      "scenario": "Community edition deployment requesting Pro-entitled cloud COG serving.",
+      "definition": {
+        "capabilityKey": "raster.cloud-cog-serving",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "raster"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "license-required",
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "raster.cloud-cog.storage-unconfigured",
+      "domain": "raster",
+      "scenario": "Licensed deployment without cloud object storage configured for COG serving.",
+      "definition": {
+        "capabilityKey": "raster.cloud-cog-serving",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "raster"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": "cloud-storage"
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "gp.durable-jobs.configured",
+      "domain": "gp",
+      "scenario": "Long-lived PostgreSQL/PostGIS host with system database and runnable job queue composed.",
+      "definition": {
+        "capabilityKey": "jobs.durable-runtime",
+        "manifestId": "jobs.runner",
+        "kind": "Feature",
+        "category": "jobs"
+      },
+      "availability": {
+        "state": "available",
+        "reasonCode": null,
+        "dependency": null
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "gp.durable-jobs.no-system-database",
+      "domain": "gp",
+      "scenario": "Host started without a PostgreSQL system database; reads continue but durable GP jobs refuse cleanly.",
+      "definition": {
+        "capabilityKey": "jobs.durable-runtime",
+        "manifestId": "jobs.runner",
+        "kind": "Feature",
+        "category": "jobs"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": "system-database"
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "gp.durable-jobs.incomplete-queue",
+      "domain": "gp",
+      "scenario": "Durable job store registered without a runnable job queue; submission is refused rather than orphaned.",
+      "definition": {
+        "capabilityKey": "jobs.durable-runtime",
+        "manifestId": "jobs.runner",
+        "kind": "Feature",
+        "category": "jobs"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": "job-queue"
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "gp.managed-process.serverless-cell",
+      "domain": "gp",
+      "scenario": "Managed geoprocessing requested on a serverless cell without a long-lived background host.",
+      "definition": {
+        "capabilityKey": "process.geoprocessing",
+        "manifestId": null,
+        "kind": "Feature",
+        "category": "process"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": "long-lived-host"
+      },
+      "maturity": "Preview",
+      "certification": {
+        "required": true,
+        "evidenceStatus": "missing"
+      }
+    },
+    {
+      "profileId": "gp.workflow-schedule.no-definition-store",
+      "domain": "gp",
+      "scenario": "Scheduled workflow publication attempted without the durable workflow definition store.",
+      "definition": {
+        "capabilityKey": "jobs.durable-runtime",
+        "manifestId": "jobs.runner",
+        "kind": "Feature",
+        "category": "jobs"
+      },
+      "availability": {
+        "state": "unavailable",
+        "reasonCode": "disabled-by-configuration",
+        "dependency": "workflow-definition-store"
+      },
+      "maturity": "Implemented",
+      "certification": {
+        "required": false,
+        "evidenceStatus": "not-required"
+      }
+    }
+  ]
+}
