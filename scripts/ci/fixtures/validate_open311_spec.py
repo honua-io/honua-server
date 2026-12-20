@@ -59,6 +59,13 @@ def _check_status_map(spec: dict[str, Any], worktask_statuses: set[str] | None) 
             raise ValueError(f"invalid Open311 status {o311_status!r} for {wt_status}")
 
 
+def _check_no_store_headers(paths: dict[str, Any]) -> None:
+    for path_key, method in (("/requests.{format}", "post"), ("/tokens/{token}.{format}", "get")):
+        header = paths[path_key][method].get("responses", {}).get("200", {}).get("headers", {}).get("Cache-Control", {})
+        if header.get("required") is not True or header.get("schema", {}).get("const") != "private, no-store":
+            raise ValueError(f"{method.upper()} {path_key} must require Cache-Control: private, no-store")
+
+
 def validate_spec(spec: dict[str, Any], *, worktask_statuses: set[str] | None = None) -> None:
     if spec.get("openapi") != "3.1.0":
         raise ValueError("spec must declare openapi 3.1.0")
@@ -69,12 +76,7 @@ def validate_spec(spec: dict[str, Any], *, worktask_statuses: set[str] | None = 
     if missing_paths:
         raise ValueError(f"missing required Open311 paths: {sorted(missing_paths)}")
     _check_media_types(paths)
-    cache_header = (
-        paths["/requests.{format}"]["post"].get("responses", {}).get("200", {})
-        .get("headers", {}).get("Cache-Control", {}).get("schema", {}).get("const")
-    )
-    if cache_header != "private, no-store":
-        raise ValueError("POST /requests.{format} must require Cache-Control: private, no-store")
+    _check_no_store_headers(paths)
     public_schema = spec["components"]["schemas"]["PublicServiceRequest"]
     if public_schema.get("additionalProperties") is not False:
         raise ValueError("PublicServiceRequest must set additionalProperties=false")
@@ -102,6 +104,16 @@ class Open311SpecTests(unittest.TestCase):
         del broken["paths"]["/requests.{format}"]["post"]["responses"]["200"]["headers"]["Cache-Control"]
         with self.assertRaisesRegex(ValueError, "private, no-store"):
             validate_spec(broken)
+
+    def test_rejects_optional_post_or_missing_token_no_store_header(self) -> None:
+        opt_post = copy.deepcopy(self.spec)
+        opt_post["paths"]["/requests.{format}"]["post"]["responses"]["200"]["headers"]["Cache-Control"]["required"] = False
+        with self.assertRaisesRegex(ValueError, "private, no-store"):
+            validate_spec(opt_post)
+        no_tok = copy.deepcopy(self.spec)
+        del no_tok["paths"]["/tokens/{token}.{format}"]["get"]["responses"]["200"]["headers"]["Cache-Control"]
+        with self.assertRaisesRegex(ValueError, "GET /tokens"):
+            validate_spec(no_tok)
 
     def test_rejects_pii_in_public_request_schema(self) -> None:
         broken = copy.deepcopy(self.spec)

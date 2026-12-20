@@ -58,7 +58,11 @@
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ServiceSummary" } }
               },
               "application/xml": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ServiceSummary" } }
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "services", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/ServiceSummary" }], "xml": { "name": "service" } }
+                }
               }
             }
           },
@@ -110,7 +114,11 @@
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PublicServiceRequest" } }
               },
               "application/xml": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PublicServiceRequest" } }
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/PublicServiceRequest" }], "xml": { "name": "request" } }
+                }
               }
             }
           },
@@ -151,7 +159,11 @@
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CreateRequestReceipt" } }
               },
               "application/xml": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CreateRequestReceipt" } }
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/CreateRequestReceipt" }], "xml": { "name": "request" } }
+                }
               }
             }
           },
@@ -180,7 +192,11 @@
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PublicServiceRequest" } }
               },
               "application/xml": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PublicServiceRequest" } }
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/PublicServiceRequest" }], "xml": { "name": "request" } }
+                }
               }
             }
           },
@@ -212,7 +228,11 @@
                 "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TokenResolution" } }
               },
               "application/xml": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TokenResolution" } }
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/TokenResolution" }], "xml": { "name": "request" } }
+                }
               }
             }
           },
@@ -275,10 +295,15 @@
       },
       "ServiceDefinition": {
         "type": "object",
+        "xml": { "name": "service_definition" },
         "required": ["service_code", "attributes"],
         "properties": {
           "service_code": { "type": "string" },
-          "attributes": { "type": "array", "items": { "$ref": "#/components/schemas/ServiceAttribute" } }
+          "attributes": {
+            "type": "array",
+            "xml": { "name": "attributes", "wrapped": true },
+            "items": { "allOf": [{ "$ref": "#/components/schemas/ServiceAttribute" }], "xml": { "name": "attribute" } }
+          }
         }
       },
       "ServiceAttribute": {
@@ -292,18 +317,28 @@
           "datatype_description": { "type": "string" },
           "order": { "type": "integer", "minimum": 1 },
           "description": { "type": "string" },
-          "values": { "type": "array", "items": { "type": "object" } }
+          "values": {
+            "type": "array",
+            "xml": { "name": "values", "wrapped": true },
+            "items": { "type": "object", "xml": { "name": "value" } }
+          }
         }
       },
       "CreateServiceRequest": {
         "type": "object",
         "required": ["service_code", "description"],
+        "anyOf": [
+          { "required": ["lat", "long"] },
+          { "required": ["address_string"] },
+          { "required": ["address_id"] }
+        ],
         "properties": {
           "service_code": { "type": "string", "minLength": 1 },
           "api_key": { "type": "string" },
           "lat": { "type": "number", "minimum": -90, "maximum": 90 },
           "long": { "type": "number", "minimum": -180, "maximum": 180 },
           "address_string": { "type": "string", "maxLength": 512 },
+          "address_id": { "type": "string", "minLength": 1, "maxLength": 128 },
           "description": { "type": "string", "minLength": 1, "maxLength": 4000 },
           "media_url": { "type": "string", "format": "uri" },
           "email": { "type": "string", "format": "email" },
