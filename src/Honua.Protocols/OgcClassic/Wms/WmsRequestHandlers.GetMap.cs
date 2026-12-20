@@ -219,7 +219,7 @@ internal static partial class WmsRequestHandlers
 
         if (bboxOutsideCrsBounds)
         {
-            return RenderOutsideWmsBounds(context, new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul),
+            return RenderOutsideWmsBounds(context, (imageWidth, imageHeight),
                 (effectiveTransparent ? SKColors.Transparent : backgroundColor, imageFormat, contentType));
         }
 
@@ -233,7 +233,7 @@ internal static partial class WmsRequestHandlers
                 .ConfigureAwait(false);
         }
 
-        using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var surface = CreateRenderSurface(imageWidth, imageHeight);
         if (surface is null)
         {
             return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
@@ -383,10 +383,10 @@ internal static partial class WmsRequestHandlers
 
     private static IResult RenderOutsideWmsBounds(
         HttpContext context,
-        SKImageInfo info,
+        (int Width, int Height) size,
         (SKColor Background, string Format, string ContentType) image)
     {
-        using var outsideSurface = SKSurface.Create(info);
+        using var outsideSurface = CreateRenderSurface(size.Width, size.Height);
         if (outsideSurface is null)
         {
             return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);

@@ -397,7 +397,7 @@ internal static partial class RasterMapRenderingPipeline
     internal readonly record struct VectorCollectionLayer(int LayerId, MetadataV2ServiceLayerTriple? Source);
 
     // Skia returns no surface when it cannot allocate one at this size.
-    private static SKSurface? CreateRenderSurface(int imageWidth, int imageHeight)
+    internal static SKSurface? CreateRenderSurface(int imageWidth, int imageHeight)
         => SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
 
     internal static async Task<VectorCollectionRenderResult> RenderVectorCollectionAsync(
