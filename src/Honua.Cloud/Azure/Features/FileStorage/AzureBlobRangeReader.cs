@@ -6,6 +6,7 @@ using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Infrastructure.IO;
 
 namespace Honua.FileStorage;
 
@@ -73,48 +74,17 @@ internal sealed class AzureBlobRangeReader : ICloudRangeReader
             throw new CloudFileRevisionChangedException();
         }
         using var download = response.Value;
-        return await ReadStreamBytesAsync(download, length, cancellationToken).ConfigureAwait(false);
+        var options = new BoundedRangeReadOptions(length, download.Details.ContentLength, "Azure blob");
+        using var ms = await CloudRangeReadHelper
+            .ReadBoundedAsync(download.Content, options, cancellationToken)
+            .ConfigureAwait(false);
+        return ms.ToArray();
     }
 
     private static HttpRange ValidateRange(long offset, int length)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(offset);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(length);
-        if (offset > long.MaxValue - (length - 1))
-        {
-            throw new ArgumentOutOfRangeException(nameof(length), "Range offset and length overflow Int64.");
-        }
-
+        CloudRangeReadHelper.ValidateRange(offset, length);
         return new HttpRange(offset, length);
-    }
-
-    private static async Task<byte[]> ReadStreamBytesAsync(
-        BlobDownloadStreamingResult download,
-        int maxLength,
-        CancellationToken cancellationToken)
-    {
-        var initialCapacity = download.Details.ContentLength is > 0 and <= int.MaxValue
-            ? (int)Math.Min(download.Details.ContentLength, maxLength)
-            : Math.Min(maxLength, 65536);
-        using var ms = new MemoryStream(initialCapacity);
-        var buffer = new byte[Math.Min(8192, maxLength)];
-        var total = 0;
-        while (true)
-        {
-            var read = await download.Content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-            {
-                return ms.ToArray();
-            }
-
-            if (read > maxLength - total)
-            {
-                throw new InvalidDataException("Azure blob range response exceeded the requested length.");
-            }
-
-            ms.Write(buffer, 0, read);
-            total += read;
-        }
     }
 
     public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)

@@ -6,6 +6,7 @@ using Amazon.S3.Model;
 using System.Net;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Infrastructure.IO;
 
 namespace Honua.FileStorage;
 
@@ -73,7 +74,10 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         using (response)
         {
-            using var ms = await ReadBoundedAsync(response, length, cancellationToken).ConfigureAwait(false);
+            var options = new BoundedRangeReadOptions(length, response.ContentLength, "S3");
+            using var ms = await CloudRangeReadHelper
+                .ReadBoundedAsync(response.ResponseStream, options, cancellationToken)
+                .ConfigureAwait(false);
             return ms.ToArray();
         }
     }
@@ -100,62 +104,17 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         using (response)
         {
-            var ms = await ReadBoundedAsync(response, length, cancellationToken).ConfigureAwait(false);
+            var options = new BoundedRangeReadOptions(length, response.ContentLength, "S3");
+            var ms = await CloudRangeReadHelper
+                .ReadBoundedAsync(response.ResponseStream, options, cancellationToken)
+                .ConfigureAwait(false);
             ms.Position = 0;
             return ms;
         }
     }
 
     private static ByteRange ValidateByteRange(long offset, int length)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(offset);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(length);
-        if (offset > long.MaxValue - (length - 1))
-        {
-            throw new ArgumentOutOfRangeException(nameof(length), "Range offset and length overflow Int64.");
-        }
-
-        return new ByteRange(offset, offset + length - 1);
-    }
-
-    private static async Task<MemoryStream> ReadBoundedAsync(
-        GetObjectResponse response,
-        int maxLength,
-        CancellationToken cancellationToken)
-    {
-        var initialCapacity = response.ContentLength is > 0 and <= int.MaxValue
-            ? (int)Math.Min(response.ContentLength, maxLength)
-            : Math.Min(maxLength, 65536);
-        var ms = new MemoryStream(initialCapacity);
-        try
-        {
-            var buffer = new byte[Math.Min(8192, maxLength)];
-            var total = 0;
-            while (true)
-            {
-                var read = await response.ResponseStream
-                    .ReadAsync(buffer, cancellationToken)
-                    .ConfigureAwait(false);
-                if (read == 0)
-                {
-                    return ms;
-                }
-
-                if (read > maxLength - total)
-                {
-                    throw new InvalidDataException("S3 range response exceeded the requested length.");
-                }
-
-                ms.Write(buffer, 0, read);
-                total += read;
-            }
-        }
-        catch
-        {
-            ms.Dispose();
-            throw;
-        }
-    }
+        => new(offset, CloudRangeReadHelper.ValidateRange(offset, length));
 
     public async Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
     {

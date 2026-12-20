@@ -136,7 +136,7 @@ public sealed class AwsS3RangeReaderTests
         var storage = new AwsS3FileStorage(
             options,
             NullLogger<AwsS3FileStorage>.Instance,
-            new NoOpUploadProgressStore(),
+            new StagedOutputS3UploadTests.DiscardedUploadProgress(),
             client);
 
         var zero = await storage.ListFilesAsync(maxResults: 0);
@@ -186,23 +186,5 @@ public sealed class AwsS3RangeReaderTests
                 S3Objects = [new S3Object { Key = "a.txt", Size = 1 }]
             });
         }
-    }
-
-    private sealed class NoOpUploadProgressStore : Honua.Core.Features.Infrastructure.Abstractions.IUploadProgressStore
-    {
-        public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default)
-            => Task.FromResult<UploadProgress?>(null);
-
-        public Task SetProgressAsync(string uploadId, UploadProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task DeleteProgressAsync(string uploadId, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<string>> GetActiveUploadIdsAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<string>>([]);
-
-        public Task<IReadOnlyList<UploadProgress>> GetActiveUploadsAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<UploadProgress>>([]);
     }
 }

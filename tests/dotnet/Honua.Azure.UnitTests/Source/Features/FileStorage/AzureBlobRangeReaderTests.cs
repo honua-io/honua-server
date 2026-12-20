@@ -5,6 +5,7 @@ using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.FileStorage;
 using Honua.TestKit.Attributes;
@@ -85,7 +86,7 @@ public sealed class AzureBlobRangeReaderTests
         var storage = new AzureBlobFileStorage(
             options,
             NullLogger<AzureBlobFileStorage>.Instance,
-            new NoOpUploadProgressStore());
+            Mock.Of<IUploadProgressStore>());
 
         var zero = await storage.ListFilesAsync(maxResults: 0);
         var negative = await storage.ListFilesAsync(maxResults: -3);
@@ -103,23 +104,5 @@ public sealed class AzureBlobRangeReaderTests
         var client = new Mock<BlobServiceClient>();
         client.Setup(c => c.GetBlobContainerClient("bucket")).Returns(container.Object);
         return client.Object;
-    }
-
-    private sealed class NoOpUploadProgressStore : Honua.Core.Features.Infrastructure.Abstractions.IUploadProgressStore
-    {
-        public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default)
-            => Task.FromResult<UploadProgress?>(null);
-
-        public Task SetProgressAsync(string uploadId, UploadProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task DeleteProgressAsync(string uploadId, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<string>> GetActiveUploadIdsAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<string>>([]);
-
-        public Task<IReadOnlyList<UploadProgress>> GetActiveUploadsAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<UploadProgress>>([]);
     }
 }
