@@ -166,11 +166,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return result is bool exists && exists;
     }
 
-    private sealed record SourceStorageLookup(
-        NpgsqlConnection Connection,
-        NpgsqlTransaction? Transaction,
-        string Schema,
-        string Table);
+    private sealed record SourceStorageLookup(string Schema, string Table)
+    {
+        public required NpgsqlConnection Connection { get; init; }
+        public NpgsqlTransaction? Transaction { get; init; }
+    }
 
     private static async Task<MetadataV2StorageType> GetSourceStorageTypeAsync(
         SourceStorageLookup lookup,

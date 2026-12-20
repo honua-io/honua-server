@@ -47,7 +47,8 @@ public sealed record FeatureStorageMapping(
     public static bool IsServerManagedTable(MetadataV2Object resource, MetadataV2StorageBinding binding)
     {
         ArgumentNullException.ThrowIfNull(binding);
-        if (!string.IsNullOrWhiteSpace(binding.ConnectionId))
+        if (binding.StorageType != MetadataV2StorageType.RelationalTable
+            || !string.IsNullOrWhiteSpace(binding.ConnectionId))
         {
             return false;
         }

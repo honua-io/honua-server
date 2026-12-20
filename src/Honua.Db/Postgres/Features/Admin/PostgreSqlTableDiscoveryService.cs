@@ -134,32 +134,33 @@ internal sealed class PostgreSqlTableDiscoveryService(
         return await DiscoverNonSpatialTableAsync(postgres, schema, table, null, cancellationToken).ConfigureAwait(false);
     }
 
+    private const string NonSpatialTableLookupSql = """
+        SELECT n.nspname, c.relname
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = @schema
+          AND c.relname = @table
+          AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+          AND n.nspname <> ALL(@metadataSchemas)
+          AND n.nspname <> 'information_schema'
+          AND n.nspname !~ '^pg_'
+          AND c.relname NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pg_catalog.pg_attribute AS a
+              JOIN pg_catalog.pg_type AS t ON t.oid = a.atttypid
+              LEFT JOIN pg_catalog.pg_type AS bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
+              WHERE a.attrelid = c.oid
+                AND a.attnum > 0
+                AND NOT a.attisdropped
+                AND coalesce(bt.typname, t.typname) IN ('geometry', 'geography'));
+        """;
+
     internal async Task<TableInfo?> DiscoverNonSpatialTableAsync(
         NpgsqlConnection postgres, string schema, string table,
         NpgsqlTransaction? transaction, CancellationToken cancellationToken)
     {
-        const string sql = """
-            SELECT n.nspname, c.relname
-            FROM pg_catalog.pg_class AS c
-            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-            WHERE n.nspname = @schema
-              AND c.relname = @table
-              AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
-              AND n.nspname <> ALL(@metadataSchemas)
-              AND n.nspname <> 'information_schema'
-              AND n.nspname !~ '^pg_'
-              AND c.relname NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM pg_catalog.pg_attribute AS a
-                  JOIN pg_catalog.pg_type AS t ON t.oid = a.atttypid
-                  LEFT JOIN pg_catalog.pg_type AS bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
-                  WHERE a.attrelid = c.oid
-                    AND a.attnum > 0
-                    AND NOT a.attisdropped
-                    AND coalesce(bt.typname, t.typname) IN ('geometry', 'geography'));
-            """;
-        await using (var command = new NpgsqlCommand(sql, postgres, transaction))
+        await using (var command = new NpgsqlCommand(NonSpatialTableLookupSql, postgres, transaction))
         {
             command.Parameters.AddWithValue("schema", schema);
             command.Parameters.AddWithValue("table", table);

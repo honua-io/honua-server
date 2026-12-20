@@ -574,7 +574,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         SmallintFieldNames(selectedColumns, fields)) with
                     {
                         StorageType = await GetSourceStorageTypeAsync(
-                            new SourceStorageLookup(connection, copyTransaction, schema, sourceTable),
+                            new SourceStorageLookup(schema, sourceTable)
+                            {
+                                Connection = connection,
+                                Transaction = copyTransaction
+                            },
                             cancellationToken).ConfigureAwait(false)
                     };
 

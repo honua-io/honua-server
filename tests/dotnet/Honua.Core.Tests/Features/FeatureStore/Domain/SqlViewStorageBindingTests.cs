@@ -14,7 +14,7 @@ public sealed class SqlViewStorageBindingTests
     [UnitTest]
     public void FromMetadata_SqlViewBinding_ResolvesMappingAndStaysReadOnlyWhenSourceBacked()
     {
-        var binding = CreateBinding(MetadataV2StorageType.SqlView, sourceBacked: true, storageSrid: 4326);
+        var binding = CreateSourceBackedBinding(MetadataV2StorageType.SqlView, 4326);
         var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-view", Name = "parcels_view" } };
 
         var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
@@ -31,7 +31,7 @@ public sealed class SqlViewStorageBindingTests
     [UnitTest]
     public void FromMetadata_SqlQueryBinding_ThrowsUntilParameterizedSqlIsSupported()
     {
-        var binding = CreateBinding(MetadataV2StorageType.SqlQuery, sourceBacked: true, storageSrid: 4326);
+        var binding = CreateSourceBackedBinding(MetadataV2StorageType.SqlQuery, 4326);
         var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-query", Name = "parcels_query" } };
 
         var action = () => FeatureStorageMapping.FromMetadata(resource, binding);
@@ -40,9 +40,18 @@ public sealed class SqlViewStorageBindingTests
     }
 
     [UnitTest]
+    public void IsServerManagedTable_SqlViewWithoutConnectionOrSourceBackedFlag_ReturnsFalse()
+    {
+        var binding = CreateBindingWithoutSourceFlag(MetadataV2StorageType.SqlView, 4326);
+        var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-view", Name = "parcels_view" } };
+
+        FeatureStorageMapping.IsServerManagedTable(resource, binding).Should().BeFalse();
+    }
+
+    [UnitTest]
     public void ManagedWriteStorage_SqlViewBinding_ReportsSourceTableAsReadOnly()
     {
-        var binding = CreateBinding(MetadataV2StorageType.SqlView, sourceBacked: false, storageSrid: 4326) with
+        var binding = CreateBindingWithoutSourceFlag(MetadataV2StorageType.SqlView, 4326) with
         {
             ResourceId = "res-view",
             StorageLayerId = 42,
@@ -74,7 +83,7 @@ public sealed class SqlViewStorageBindingTests
     [UnitTest]
     public void GraphSnapshot_SqlViewBinding_IndexesAndReturnsStorageSrid()
     {
-        var binding = CreateBinding(MetadataV2StorageType.SqlView, sourceBacked: true, storageSrid: 3857) with
+        var binding = CreateSourceBackedBinding(MetadataV2StorageType.SqlView, 3857) with
         {
             ResourceId = "res-view",
             StorageLayerId = 42,
@@ -96,21 +105,38 @@ public sealed class SqlViewStorageBindingTests
         snapshot.ResolveStorageSrid(42).Should().Be(3857);
     }
 
-    private static MetadataV2StorageBinding CreateBinding(
+    private static MetadataV2StorageBinding CreateSourceBackedBinding(
         MetadataV2StorageType storageType,
-        bool sourceBacked,
-        int storageSrid)
-    {
-        using var options = JsonDocument.Parse($$"""
+        int storageSrid) =>
+        CreateBindingWithJson(storageType, $$"""
             {
               "schemaName": "public",
               "tableName": "parcels_view",
               "primaryKeyColumn": "id",
               "geometryColumn": "geom",
               "storageSrid": {{storageSrid}},
-              "sourceBacked": {{(sourceBacked ? "true" : "false")}}
+              "sourceBacked": true
             }
             """);
+
+    private static MetadataV2StorageBinding CreateBindingWithoutSourceFlag(
+        MetadataV2StorageType storageType,
+        int storageSrid) =>
+        CreateBindingWithJson(storageType, $$"""
+            {
+              "schemaName": "public",
+              "tableName": "parcels_view",
+              "primaryKeyColumn": "id",
+              "geometryColumn": "geom",
+              "storageSrid": {{storageSrid}}
+            }
+            """);
+
+    private static MetadataV2StorageBinding CreateBindingWithJson(
+        MetadataV2StorageType storageType,
+        string optionsJson)
+    {
+        using var options = JsonDocument.Parse(optionsJson);
         return new MetadataV2StorageBinding
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "bind-view", Name = "bind-view" },
