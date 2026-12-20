@@ -11,6 +11,12 @@ public sealed class TileMatrixSetDefinitionOptions
 
     // The built-in gridsets are always available and must not be redefined here.
     public IList<CustomTileMatrixSet> Custom { get; set; } = new List<CustomTileMatrixSet>();
+
+    // Opt-in built-in OGC 2D tile matrix set catalogue IDs, or ["*"] for all embedded grids.
+    public IList<string> Catalog { get; set; } = new List<string>();
+
+    // Paths to operator-supplied OGC TMS 2.0 JSON definition files.
+    public IList<string> CustomJsonFiles { get; set; } = new List<string>();
 }
 
 public sealed class CustomTileMatrixSet

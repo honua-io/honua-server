@@ -1,0 +1,18 @@
+{
+  "source": "morecantile",
+  "sourceVersion": "7.1.0",
+  "sourceCommit": "0e76c0980898bd41b51906e35ad536808d83efc3",
+  "sourceUrl": "https://github.com/developmentseed/morecantile/tree/0e76c0980898bd41b51906e35ad536808d83efc3/morecantile/data",
+  "entries": [
+    { "id": "WGS1984Quad", "file": "WGS1984Quad.json" },
+    { "id": "WorldMercatorWGS84Quad", "file": "WorldMercatorWGS84Quad.json" },
+    { "id": "EuropeanETRS89_LAEAQuad", "file": "EuropeanETRS89_LAEAQuad.json" },
+    { "id": "CanadianNAD83_LCC", "file": "CanadianNAD83_LCC.json", "pixelSizeMeters": 0.0002645838625010583 },
+    { "id": "NZTM2000Quad", "file": "NZTM2000Quad.json" },
+    { "id": "LINZAntarticaMapTilegrid", "file": "LINZAntarticaMapTilegrid.json" },
+    { "id": "UPSArcticWGS84Quad", "file": "UPSArcticWGS84Quad.json" },
+    { "id": "UPSAntarcticWGS84Quad", "file": "UPSAntarcticWGS84Quad.json" },
+    { "id": "UTM31WGS84Quad", "file": "UTM31WGS84Quad.json" }
+  ],
+  "utmTemplate": "UTM31WGS84Quad"
+}

@@ -76,37 +76,99 @@ public sealed class TileMatrixSetRegistry : ITileMatrixSetRegistry
         });
 
         _customById = new Dictionary<string, CustomTileMatrixSet>(StringComparer.OrdinalIgnoreCase);
-        foreach (var custom in options.Custom ?? new List<CustomTileMatrixSet>())
-        {
-            if (custom is null || string.IsNullOrWhiteSpace(custom.Id))
-            {
-                continue;
-            }
-
-            // Defensive: a misconfigured duplicate or reserved-id collision should have been
-            // rejected at startup by TileMatrixSetOptionsValidator. Skip silently here so the
-            // registry never throws while serving requests.
-            if (_customById.ContainsKey(custom.Id) ||
-                ReservedIds.Any(reserved => string.Equals(reserved, custom.Id, StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
-
-            _customById[custom.Id] = custom;
-            entries.Add(new TileMatrixSetEntry
-            {
-                Id = custom.Id,
-                Title = string.IsNullOrWhiteSpace(custom.Title) ? custom.Id : custom.Title!,
-                Uri = string.IsNullOrWhiteSpace(custom.Uri) ? custom.Id : custom.Uri!,
-                Crs = custom.Crs,
-                Srid = custom.Srid,
-                IsGeographic = IsGeographicSrid(custom.Srid),
-                IsBuiltIn = false
-            });
-        }
+        RegisterCatalogEntries(options.Catalog, entries);
+        RegisterCustomEntries(options.Custom, entries);
+        RegisterCustomJsonFiles(options.CustomJsonFiles, entries);
 
         _entries = entries.ToImmutable();
         _entriesById = _entries.ToDictionary(entry => entry.Id, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void RegisterCatalogEntries(IList<string>? catalogIds, ImmutableArray<TileMatrixSetEntry>.Builder entries)
+    {
+        if (catalogIds is null || catalogIds.Count == 0)
+        {
+            return;
+        }
+
+        var includeAll = catalogIds.Any(id => string.Equals(id, TileMatrixSetJsonLoader.CatalogWildcard, StringComparison.Ordinal));
+        var requested = includeAll ? (IEnumerable<string>)TileMatrixSetJsonLoader.CatalogIds : catalogIds;
+        foreach (var rawId in requested)
+        {
+            if (string.IsNullOrWhiteSpace(rawId) || !TileMatrixSetJsonLoader.TryGetCatalogEntry(rawId.Trim(), out var definition) || definition is null)
+            {
+                continue;
+            }
+
+            TryAddCustomDefinition(definition, entries);
+        }
+    }
+
+    private void RegisterCustomEntries(IList<CustomTileMatrixSet>? customEntries, ImmutableArray<TileMatrixSetEntry>.Builder entries)
+    {
+        if (customEntries is null || customEntries.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var custom in customEntries)
+        {
+            TryAddCustomDefinition(custom, entries);
+        }
+    }
+
+    private void RegisterCustomJsonFiles(IList<string>? filePaths, ImmutableArray<TileMatrixSetEntry>.Builder entries)
+    {
+        if (filePaths is null || filePaths.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var path in filePaths)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
+            {
+                continue;
+            }
+
+            try
+            {
+                TryAddCustomDefinition(TileMatrixSetJsonLoader.LoadFromFile(path), entries);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or System.Text.Json.JsonException or System.IO.InvalidDataException)
+            {
+                // Startup validation reports malformed custom JSON files; skip defensively at serve time.
+            }
+        }
+    }
+
+    private void TryAddCustomDefinition(CustomTileMatrixSet? custom, ImmutableArray<TileMatrixSetEntry>.Builder entries)
+    {
+        if (custom is null || string.IsNullOrWhiteSpace(custom.Id))
+        {
+            return;
+        }
+
+        // Defensive: a misconfigured duplicate or reserved-id collision should have been
+        // rejected at startup by TileMatrixSetOptionsValidator. Skip silently here so the
+        // registry never throws while serving requests.
+        if (_customById.ContainsKey(custom.Id) ||
+            ReservedIds.Any(reserved => string.Equals(reserved, custom.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        _customById[custom.Id] = custom;
+        entries.Add(new TileMatrixSetEntry
+        {
+            Id = custom.Id,
+            Title = string.IsNullOrWhiteSpace(custom.Title) ? custom.Id : custom.Title!,
+            Uri = string.IsNullOrWhiteSpace(custom.Uri) ? custom.Id : custom.Uri!,
+            Crs = custom.Crs,
+            Srid = custom.Srid,
+            IsGeographic = IsGeographicSrid(custom.Srid),
+            IsBuiltIn = false
+        });
     }
 
     public IReadOnlyList<TileMatrixSetEntry> All => _entries;
