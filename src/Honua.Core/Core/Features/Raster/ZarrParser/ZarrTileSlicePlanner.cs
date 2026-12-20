@@ -59,10 +59,20 @@ public static class ZarrTileSlicePlanner
             return false;
         }
 
+        if (!double.IsFinite(bounds.MinX) || !double.IsFinite(bounds.MinY)
+            || !double.IsFinite(bounds.MaxX) || !double.IsFinite(bounds.MaxY))
+        {
+            error = "The requested tile bounds must be finite.";
+            return false;
+        }
+
         var extent = metadata.Extent;
         var width = array.Shape[xDim];
         var height = array.Shape[yDim];
-        if (width <= 0 || height <= 0 || extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
+        if (width <= 0 || height <= 0
+            || !double.IsFinite(extent.XMin) || !double.IsFinite(extent.XMax)
+            || !double.IsFinite(extent.YMin) || !double.IsFinite(extent.YMax)
+            || extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
         {
             error = "The coverage extent or grid dimensions are degenerate; tile rendering is unavailable.";
             return false;
@@ -72,19 +82,18 @@ public static class ZarrTileSlicePlanner
         var cellHeight = (extent.YMax - extent.YMin) / height;
 
         // Map the tile bbox to a half-open grid-index window on each spatial axis.
-        var xStart = (int)Math.Floor((bounds.MinX - extent.XMin) / cellWidth);
-        var xStop = (int)Math.Ceiling((bounds.MaxX - extent.XMin) / cellWidth);
-        var yStart = metadata.YAxisAscending
-            ? (int)Math.Floor((bounds.MinY - extent.YMin) / cellHeight)
-            : (int)Math.Floor((extent.YMax - bounds.MaxY) / cellHeight);
-        var yStop = metadata.YAxisAscending
-            ? (int)Math.Ceiling((bounds.MaxY - extent.YMin) / cellHeight)
-            : (int)Math.Ceiling((extent.YMax - bounds.MinY) / cellHeight);
-
-        xStart = Math.Clamp(xStart, 0, width);
-        xStop = Math.Clamp(xStop, 0, width);
-        yStart = Math.Clamp(yStart, 0, height);
-        yStop = Math.Clamp(yStop, 0, height);
+        var xStart = ClampToGridBound(Math.Floor((bounds.MinX - extent.XMin) / cellWidth), width);
+        var xStop = ClampToGridBound(Math.Ceiling((bounds.MaxX - extent.XMin) / cellWidth), width);
+        var yStart = ClampToGridBound(
+            metadata.YAxisAscending
+                ? Math.Floor((bounds.MinY - extent.YMin) / cellHeight)
+                : Math.Floor((extent.YMax - bounds.MaxY) / cellHeight),
+            height);
+        var yStop = ClampToGridBound(
+            metadata.YAxisAscending
+                ? Math.Ceiling((bounds.MaxY - extent.YMin) / cellHeight)
+                : Math.Ceiling((extent.YMax - bounds.MinY) / cellHeight),
+            height);
 
         if (xStop <= xStart || yStop <= yStart)
         {
@@ -181,6 +190,9 @@ public static class ZarrTileSlicePlanner
         error = $"Variable '{resolved}' is not available in the coverage.";
         return null;
     }
+
+    private static int ClampToGridBound(double value, int upperBound)
+        => double.IsNaN(value) || value <= 0d ? 0 : value >= upperBound ? upperBound : (int)value;
 
     private static int FindSpatialDimension(ZarrStoreMetadata metadata, ZarrArrayMetadata array, bool isX)
     {
