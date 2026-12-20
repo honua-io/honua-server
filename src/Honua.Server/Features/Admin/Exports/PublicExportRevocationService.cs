@@ -122,7 +122,7 @@ internal sealed partial class PublicExportRevocationService(
     }
 
     // A promoted record exists again only if the export was promoted after this revocation deleted the
-    // last copy, so the new copy must go through the delete step too.
+    // last copy, so the new copy must go through the delete step too, as a fresh run with its own timeout.
     private async Task<PublicExportRevocationRecord> ReopenIfPromotedAgainAsync(
         PublicExportRevocationRecord record,
         CancellationToken cancellationToken)
@@ -133,12 +133,16 @@ internal sealed partial class PublicExportRevocationService(
             return record;
         }
 
+        var now = _timeProvider.GetUtcNow();
         var reopened = record with
         {
             State = PublicExportRevocationState.Requested,
             InvalidationId = null,
-            UpdatedAt = _timeProvider.GetUtcNow(),
-            NextAttemptAt = null
+            CreatedAt = now,
+            UpdatedAt = now,
+            AttemptCount = 0,
+            NextAttemptAt = null,
+            LastError = null
         };
         await deps.StateStore.SaveRevocationAsync(reopened, cancellationToken).ConfigureAwait(false);
         return reopened;
@@ -151,8 +155,13 @@ internal sealed partial class PublicExportRevocationService(
         var pending = deps.Destination is null
             ? null
             : await FindPendingAsync(publicationId, cancellationToken).ConfigureAwait(false);
-        return pending is null
-            || (await AdvanceAsync(pending, cancellationToken).ConfigureAwait(false)).State == PublicExportRevocationState.Completed;
+        if (pending is null)
+        {
+            return true;
+        }
+
+        return !IsBackingOff(pending, _timeProvider.GetUtcNow())
+            && (await AdvanceAsync(pending, cancellationToken).ConfigureAwait(false)).State == PublicExportRevocationState.Completed;
     }
 
     private async Task<PublicExportRevocationRecord?> FindPendingAsync(string publicationId, CancellationToken cancellationToken)
@@ -187,16 +196,14 @@ internal sealed partial class PublicExportRevocationService(
 
         var pending = await deps.StateStore.ListPendingRevocationsAsync(cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
-        foreach (var record in pending)
+        foreach (var record in pending.Where(record => !IsBackingOff(record, now)))
         {
-            if (record.NextAttemptAt is { } next && next > now)
-            {
-                continue;
-            }
-
             await AdvanceAsync(record, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private static bool IsBackingOff(PublicExportRevocationRecord record, DateTimeOffset now)
+        => record.NextAttemptAt is { } next && next > now;
 
     public async Task<PublicExportRevocationRecord> AdvanceAsync(
         PublicExportRevocationRecord record,
@@ -213,6 +220,11 @@ internal sealed partial class PublicExportRevocationService(
         {
             while (current.State != PublicExportRevocationState.Completed)
             {
+                if (await MovedOnSinceReadAsync(current, cancellationToken).ConfigureAwait(false) is { } stored)
+                {
+                    return stored;
+                }
+
                 var next = await ExecuteNextStepAsync(current, cancellationToken).ConfigureAwait(false);
                 if (next.State == current.State)
                 {
@@ -229,6 +241,18 @@ internal sealed partial class PublicExportRevocationService(
             LogRevocationStepFailed(logger, current.RevocationId, current.PublicationId, current.State, exception);
             return await RecordFailureAsync(current, exception.Message, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    // A sweep advances records it listed earlier; a concurrent promotion may have completed one since, and
+    // replaying its delete step from the stale copy would remove the newly promoted public copy.
+    private async Task<PublicExportRevocationRecord?> MovedOnSinceReadAsync(
+        PublicExportRevocationRecord record,
+        CancellationToken cancellationToken)
+    {
+        var stored = await deps.StateStore.GetRevocationAsync(record.RevocationId, cancellationToken).ConfigureAwait(false);
+        return stored is null || stored.State != record.State || stored.UpdatedAt != record.UpdatedAt
+            ? stored ?? record
+            : null;
     }
 
     private Task<PublicExportRevocationRecord> ExecuteNextStepAsync(

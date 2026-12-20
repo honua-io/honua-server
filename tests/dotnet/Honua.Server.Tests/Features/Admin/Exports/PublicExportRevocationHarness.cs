@@ -29,6 +29,7 @@ internal sealed record RevocationScenario
     public CdnInvalidationResult[]? InvalidationOutcomes { get; init; }
     public IPublicExportStateStore? StateStoreOverride { get; init; }
     public ICloudFileStorage? PrivateStorage { get; init; }
+    public CdnInvalidationStatus PollStatus { get; init; } = CdnInvalidationStatus.Completed;
 }
 
 internal sealed class RevocationHarness
@@ -60,7 +61,7 @@ internal sealed class RevocationHarness
                 OpsNotifier = CreateNotifier(failureNotices).Object,
                 Configuration = CreateConfiguration(),
                 Destination = destination,
-                StatusReader = CreateStatusReader(pollReceipts).Object,
+                StatusReader = CreateStatusReader(pollReceipts, opts.PollStatus).Object,
                 PrivateStorage = opts.PrivateStorage,
                 PrivateStorageOptions = opts.PrivateStorage is null ? null : Options.Create(new CloudStorageOptions())
             },
@@ -155,14 +156,15 @@ internal sealed class RevocationHarness
             Options.Create(new TenantContextOptions { Enabled = opts.MultiTenancyEnabled }));
     }
 
-    private static Mock<ICdnInvalidationStatusReader> CreateStatusReader(List<CdnInvalidationReceipt> pollReceipts)
+    private static Mock<ICdnInvalidationStatusReader> CreateStatusReader(
+        List<CdnInvalidationReceipt> pollReceipts, CdnInvalidationStatus pollStatus)
     {
         var statusReader = new Mock<ICdnInvalidationStatusReader>();
         statusReader.Setup(r => r.ReadAsync(It.IsAny<CdnInvalidationReceipt>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((CdnInvalidationReceipt receipt, CancellationToken _) =>
             {
                 pollReceipts.Add(receipt);
-                return new CdnInvalidationStatusResult(CdnInvalidationStatus.Completed);
+                return new CdnInvalidationStatusResult(pollStatus);
             });
         return statusReader;
     }
