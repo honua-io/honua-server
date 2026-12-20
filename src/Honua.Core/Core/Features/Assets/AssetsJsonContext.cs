@@ -33,5 +33,6 @@ namespace Honua.Core.Features.Assets;
 [JsonSerializable(typeof(WorkProgrammeCycle))]
 [JsonSerializable(typeof(IReadOnlyList<WorkProgrammeCycle>))]
 [JsonSerializable(typeof(WorkProgrammeAssetCycleKey))]
+[JsonSerializable(typeof(WorkProgrammePreviewRequest))]
 [JsonSerializable(typeof(WorkProgrammePreview))]
 public sealed partial class AssetsJsonContext : JsonSerializerContext;

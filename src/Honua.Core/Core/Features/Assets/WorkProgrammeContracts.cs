@@ -171,6 +171,27 @@ public sealed record WorkProgrammeCycleWindow
     public required bool Truncated { get; init; }
 }
 
+public sealed record WorkProgrammePreviewRequest
+{
+    [JsonPropertyName("schedule")]
+    public required WorkProgrammeSchedule Schedule { get; init; }
+
+    [JsonPropertyName("startUtc")]
+    public required DateTimeOffset StartUtc { get; init; }
+
+    [JsonPropertyName("endUtc")]
+    public required DateTimeOffset EndUtc { get; init; }
+
+    [JsonPropertyName("maxCycles")]
+    public int MaxCycles { get; init; } = 50;
+
+    [JsonPropertyName("programmeId")]
+    public Guid? ProgrammeId { get; init; }
+
+    [JsonPropertyName("expectedVersion")]
+    public long ExpectedVersion { get; init; }
+}
+
 public sealed record WorkProgrammePreview
 {
     [JsonPropertyName("programmeId")]

@@ -19860,6 +19860,47 @@
         }
       }
     },
+    "/work-programmes/preview": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Preview scheduled cycles for a recurring due-date work programme",
+        "description": "Validates a work programme schedule and returns scheduled due-date cycles for the requested window without persisting state.",
+        "operationId": "previewWorkProgrammeSchedule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Computed work programme preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/zarr-stores": {
       "get": {
         "tags": [
