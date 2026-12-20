@@ -18,7 +18,14 @@ class ProposalPollingTests(unittest.TestCase):
         return {"status": status, "resolutionReason": None}
 
     def resource(self, status):
-        return ({"contents": [{"text": json.dumps(self.read(status))}]}, None)
+        boundary = "0123456789ABCDEF0123456789ABCDEF"
+        notice = {"dataTrust": "server_notice", "boundary": boundary}
+        data = {"dataTrust": "untrusted_external_data", "boundary": boundary}
+        return ({"contents": [
+            {"text": f"[UNTRUSTED DATA BEGIN {boundary}] notice", "_meta": notice},
+            {"text": json.dumps(self.read(status)), "_meta": data},
+            {"text": f"[UNTRUSTED DATA END {boundary}]", "_meta": notice},
+        ]}, None)
 
     def test_accepts_synchronous_restart_and_asynchronous_deploy_success(self):
         for status in ("Succeeded", "Completed"):
