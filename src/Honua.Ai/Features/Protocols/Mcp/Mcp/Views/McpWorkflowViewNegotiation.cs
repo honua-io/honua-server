@@ -103,7 +103,12 @@ internal static class McpWorkflowViewNegotiation
             return false;
         }
 
-        var value = element.GetString();
+        if (McpModernProtocol.TryGetString(element) is not { } value)
+        {
+            error = $"'{path}' must be a valid string naming a server-published workflow view.";
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(value))
         {
             return true;
