@@ -84,7 +84,7 @@ public sealed class Wfs20SingleFeatureETagTests
         });
         var context = CreateTestContext(graphProvider);
 
-        var result = await ExecuteSingleResourceGetFeatureAsync(handler, context, "city,amount,blocked,geometry");
+        var result = await ExecuteSingleResourceGetFeatureAsync(handler, context, "city,amount,blocked,copy,geometry");
         await result.ExecuteAsync(context);
         context.Response.Body.Position = 0;
         var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
@@ -95,17 +95,18 @@ public sealed class Wfs20SingleFeatureETagTests
         feature.GetProperty("id").GetString().Should().Be("cities.cities.1");
         feature.GetProperty("geometry").GetProperty("type").GetString().Should().Be("Point");
         var properties = feature.GetProperty("properties");
-        properties.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("city", "amount", "blocked");
+        properties.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("city", "amount", "blocked", "copy");
         properties.GetProperty("city").GetString().Should().Be("Maui");
         properties.GetProperty("amount").GetDouble().Should().Be(8);
         properties.GetProperty("blocked").ValueKind.Should().Be(JsonValueKind.Null);
+        properties.GetProperty("copy").ValueKind.Should().Be(JsonValueKind.Null);
         context.Response.Headers.ETag.ToString().Should().BeEmpty();
     }
 
     private static IFeatureReader CreateAliasedReader(string path)
     {
         var attributes = ImmutableDictionary<string, object?>.Empty
-            .Add("name", "Maui").Add("qty", 4L).Add("secret", 42L).Add("total", -1L);
+            .Add("name", "Maui").Add("qty", 4L).Add("secret", 42L).Add("total", -1L).Add("blocked", 42L);
         IFeatureReader reader;
         if (path is "encoded" or "encoded-page")
         {
@@ -149,7 +150,8 @@ public sealed class Wfs20SingleFeatureETagTests
                         .. resource.SchemaFields,
                         new MetadataV2Field { Name = "qty", Type = MetadataV2FieldType.Integer },
                         new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.qty * 2" },
-                        new MetadataV2Field { Name = "blocked", Type = MetadataV2FieldType.String, Expression = "$feature.secret" }
+                        new MetadataV2Field { Name = "blocked", Type = MetadataV2FieldType.String, Expression = "$feature.secret" },
+                        new MetadataV2Field { Name = "copy", Type = MetadataV2FieldType.String, Expression = "$feature.blocked" }
                     ]
                 }
             ],

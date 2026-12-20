@@ -159,6 +159,19 @@ public sealed class OgcExposedFieldMappingTests
     }
 
     [UnitTest]
+    public void ProjectProperties_ComputedOperand_IgnoresStoredValueEvenWhenOperandIsNotRequested()
+    {
+        var total = new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.qty * 2" };
+        var copy = new MetadataV2Field { Name = "copy", Type = MetadataV2FieldType.Double, Expression = "$feature.total" };
+        var mapping = OgcExposedFieldMapping.For(CreateResource(
+            new MetadataV2Field { Name = "qty", Type = MetadataV2FieldType.Integer }, total, copy));
+        var row = new Dictionary<string, object?> { ["qty"] = 4L, ["TOTAL"] = -1L };
+
+        mapping.EvaluateComputed(copy, row).Should().BeNull();
+        mapping.ProjectProperties(row, new HashSet<string> { "copy" })["copy"].Should().BeNull();
+    }
+
+    [UnitTest]
     public void RewriteFilter_AliasedProperty_RewritesToPhysicalColumnName()
     {
         var resource = CreateResource(

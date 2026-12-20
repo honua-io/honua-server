@@ -202,7 +202,7 @@ internal sealed class OgcExposedFieldMapping
                 continue;
             }
 
-            if (_index.PhysicalToField.TryGetValue(key, out var field) && !IsComputed(field))
+            if (IsVisibleStoredField(key))
             {
                 projected[ExposedNameOf(key)] = value;
             }
@@ -269,13 +269,16 @@ internal sealed class OgcExposedFieldMapping
         return field.Name;
     }
 
+    private bool IsVisibleStoredField(string key)
+        => _index.PhysicalToField.TryGetValue(key, out var field) && !IsComputed(field);
+
     private Dictionary<string, object?> NormalizeVisibleAttributes(
         IReadOnlyDictionary<string, object?> source)
     {
         var normalized = new Dictionary<string, object?>(source.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in source)
         {
-            if (!_index.PhysicalToField.ContainsKey(key))
+            if (!IsVisibleStoredField(key))
             {
                 continue;
             }
