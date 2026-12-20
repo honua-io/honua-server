@@ -132,7 +132,7 @@ internal sealed partial class Wfs20Handler
         var fieldAliases = descriptor.Publication.FieldAliases;
         var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         var projectedFields = ResolveProjectedFields(resource, request.PropertyName, fieldAliases);
-        var sqlOutFields = projectedFields is { } requested && requested.Any(exposed.IsComputedName)
+        var sqlOutFields = projectedFields is { } requested && exposed.IncludesComputedField(requested)
             ? null
             : projectedFields;
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(request.Filter, request.ResourceId);

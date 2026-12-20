@@ -38,7 +38,7 @@ internal sealed partial class Wfs20Handler
             foreach (var feature in result.Items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, AxisOrder.EastNorth, page.Options));
+                features.Add(CreateGeoJsonFeature(feature, page.Projection));
             }
 
             return new JsonPlanBatch(features, null);
@@ -57,7 +57,7 @@ internal sealed partial class Wfs20Handler
         foreach (var feature in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, AxisOrder.EastNorth, page.Options));
+            features.Add(CreateGeoJsonFeature(feature, page.Projection));
         }
 
         return new JsonPlanBatch(features, singleFeature);

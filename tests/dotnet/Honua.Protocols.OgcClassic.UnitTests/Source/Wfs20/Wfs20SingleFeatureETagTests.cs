@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -64,7 +65,108 @@ public sealed class Wfs20SingleFeatureETagTests
         await reader.DidNotReceiveWithAnyArgs().GetAsync(default, default, default);
     }
 
-    private static Task<IResult> ExecuteSingleResourceGetFeatureAsync(Wfs20Handler handler, HttpContext context) =>
+    [UnitTheory]
+    [InlineData("exact")]
+    [InlineData("paged")]
+    [InlineData("encoded")]
+    [InlineData("encoded-page")]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task HandleGetFeatureAsync_ProjectedAliases_ExposesOnlyRequestedValuesWithoutETag(string path)
+    {
+        var graphProvider = new TestMetadataV2GraphProvider(BuildAliasedGraph());
+        var reader = CreateAliasedReader(path);
+        var handler = CreateHandler(reader, graphProvider, new Wfs20Options
+        {
+            NumberMatchedPolicy = path is "paged" or "encoded-page"
+                ? Wfs20NumberMatchedPolicy.UnknownWhenExpensive
+                : Wfs20NumberMatchedPolicy.Exact
+        });
+        var context = CreateTestContext(graphProvider);
+
+        var result = await ExecuteSingleResourceGetFeatureAsync(handler, context, "city,amount,blocked,geometry");
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+
+        using var json = JsonDocument.Parse(body);
+        var feature = json.RootElement.GetProperty("features")[0];
+        feature.GetProperty("id").GetString().Should().Be("cities.cities.1");
+        feature.GetProperty("geometry").GetProperty("type").GetString().Should().Be("Point");
+        var properties = feature.GetProperty("properties");
+        properties.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("city", "amount", "blocked");
+        properties.GetProperty("city").GetString().Should().Be("Maui");
+        properties.GetProperty("amount").GetDouble().Should().Be(8);
+        properties.GetProperty("blocked").ValueKind.Should().Be(JsonValueKind.Null);
+        context.Response.Headers.ETag.ToString().Should().BeEmpty();
+    }
+
+    private static IFeatureReader CreateAliasedReader(string path)
+    {
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("name", "Maui").Add("qty", 4L).Add("secret", 42L).Add("total", -1L);
+        IFeatureReader reader;
+        if (path is "encoded" or "encoded-page")
+        {
+            reader = Substitute.For<IFeatureReader, IGeoJsonFeatureStore, IPagedGeoJsonFeatureStore>();
+            var row = EncodedGeoJsonFeature.Create(1, """{"type":"Point","coordinates":[1,2]}""", attributes);
+            ((IGeoJsonFeatureStore)reader).QueryGeoJsonAsync(default, default, default)
+                .ReturnsForAnyArgs(QueryResult<EncodedGeoJsonFeature>.Create(1, [row]));
+            ((IPagedGeoJsonFeatureStore)reader).QueryGeoJsonPageAsync(default, default, default)
+                .ReturnsForAnyArgs(PagedQueryResult<EncodedGeoJsonFeature>.Create([row]));
+        }
+        else
+        {
+            reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
+            var row = Feature.Create(1, new NetTopologySuite.Geometries.Point(1, 2).AsBinary(), attributes);
+            reader.QueryAsync(default, default, default).ReturnsForAnyArgs(QueryResult<Feature>.Create(1, [row]));
+            ((IPagedFeatureReader)reader).QueryPageAsync(default, default, default)
+                .ReturnsForAnyArgs(PagedQueryResult<Feature>.Create([row]));
+        }
+
+        reader.CountAsync(default, default, default).ReturnsForAnyArgs(1L);
+        return reader;
+    }
+
+    private static MetadataV2Graph BuildAliasedGraph()
+    {
+        var graph = BuildGraph();
+        var resource = graph.Resources.Single();
+        return graph with
+        {
+            Resources =
+            [
+                resource with
+                {
+                    Spatial = new MetadataV2ObjectSpatial
+                    {
+                        GeometryType = MetadataV2GeometryType.Point,
+                        SpatialReference = MetadataV2SpatialReference.Wgs84
+                    },
+                    SchemaFields =
+                    [
+                        .. resource.SchemaFields,
+                        new MetadataV2Field { Name = "qty", Type = MetadataV2FieldType.Integer },
+                        new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.qty * 2" },
+                        new MetadataV2Field { Name = "blocked", Type = MetadataV2FieldType.String, Expression = "$feature.secret" }
+                    ]
+                }
+            ],
+            Publications =
+            [
+                graph.Publications.Single() with
+                {
+                    FieldAliases = new Dictionary<string, string> { ["name"] = "city", ["total"] = "amount" }
+                }
+            ]
+        };
+    }
+
+    private static Task<IResult> ExecuteSingleResourceGetFeatureAsync(
+        Wfs20Handler handler,
+        HttpContext context,
+        string? propertyName = null) =>
         handler.HandleGetFeatureAsync(
             context,
             typeNames: "cities:cities",
@@ -76,7 +178,7 @@ public sealed class Wfs20SingleFeatureETagTests
             bbox: null,
             filter: null,
             resourceId: "cities.cities.1",
-            propertyName: null,
+            propertyName: propertyName,
             srsName: null,
             cancellationToken: CancellationToken.None);
 
@@ -90,6 +192,15 @@ public sealed class Wfs20SingleFeatureETagTests
         reader.GetAsync(default, default, default)
             .ReturnsForAnyArgs(Task.FromResult<Feature?>(racingLaterRow));
 
+        var graphProvider = new TestMetadataV2GraphProvider(BuildGraph());
+        return (CreateHandler(reader, graphProvider, new Wfs20Options()), reader, graphProvider);
+    }
+
+    private static Wfs20Handler CreateHandler(
+        IFeatureReader reader,
+        IMetadataV2GraphProvider graphProvider,
+        Wfs20Options options)
+    {
         var queryProcessor = Substitute.For<IQueryProcessor>();
         queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>())
             .Returns(static call => call.ArgAt<UnifiedQuery>(0));
@@ -103,16 +214,15 @@ public sealed class Wfs20SingleFeatureETagTests
                 Limit = 100
             });
 
-        var graphProvider = BuildGraphProvider();
         var queryServices = new Wfs20QueryServices(
             reader,
             graphProvider,
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
             queryProcessor,
-            Options.Create(new Wfs20Options()),
+            Options.Create(options),
             Substitute.For<IConfiguration>());
-        return (Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>()), reader, graphProvider);
+        return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
     }
 
     private static DefaultHttpContext CreateTestContext(IMetadataV2GraphProvider graphProvider)
@@ -137,7 +247,7 @@ public sealed class Wfs20SingleFeatureETagTests
         return context;
     }
 
-    private static TestMetadataV2GraphProvider BuildGraphProvider()
+    private static MetadataV2Graph BuildGraph()
         => new TestMetadataV2GraphBuilder()
             .AddResource(
                 "res-layer-1",
@@ -164,5 +274,5 @@ public sealed class Wfs20SingleFeatureETagTests
                 layerIndex: 1,
                 storageBindingId: "binding-layer-1",
                 publicationType: MetadataV2LayerType.OgcCollection)
-            .BuildProvider();
+            .Build();
 }

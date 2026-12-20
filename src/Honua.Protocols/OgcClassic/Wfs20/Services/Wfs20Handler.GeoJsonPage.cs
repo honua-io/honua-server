@@ -17,9 +17,68 @@ internal sealed partial class Wfs20Handler
     private const int MaxBufferedPageBytes = 256 * 1024;
     private const int MaxBufferedFeatures = 1024;
 
+    private readonly record struct GeoJsonProjection(
+        GeoJsonFeatureBuildOptions Options,
+        OgcExposedFieldMapping? Exposed,
+        HashSet<string>? ComputedFields)
+    {
+        public static GeoJsonProjection Create(GeoJsonFeatureBuildOptions options, IReadOnlyDictionary<string, string> aliases)
+        {
+            var schema = options.Schema!;
+            HashSet<string>? computed = null;
+            foreach (var field in schema.VisibleFields)
+            {
+                if (OgcExposedFieldMapping.IsComputed(field) &&
+                    (options.ProjectedProperties is null || options.ProjectedProperties.Contains(field.Name)) &&
+                    (options.IncludeObjectIdProperty || !field.Name.Equals(schema.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    (computed ??= new(StringComparer.OrdinalIgnoreCase)).Add(field.Name);
+                }
+            }
+
+            var exposed = aliases.Count > 0 || computed is not null
+                ? OgcExposedFieldMapping.For(schema.Resource, aliases)
+                : null;
+            return new GeoJsonProjection(options, exposed is { HasAliasesOrComputed: true } ? exposed : null, computed);
+        }
+
+        public GeoJsonFeatureBase Apply(GeoJsonFeatureBase feature, IReadOnlyDictionary<string, object?> attributes)
+        {
+            if (Exposed is not { } exposed)
+            {
+                return feature;
+            }
+
+            var properties = new Dictionary<string, object?>(feature.Properties.Count, StringComparer.Ordinal);
+            foreach (var (key, value) in feature.Properties)
+            {
+                if (ComputedFields?.Contains(key) != true)
+                {
+                    properties[exposed.ExposedNameOf(key)] = value;
+                }
+            }
+
+            if (ComputedFields is { } computed)
+            {
+                // Use the caller-visible source row for dependencies, never the projected subset or stored computed values.
+                exposed.AppendComputedProperties(properties, attributes, computed);
+                foreach (var field in computed)
+                {
+                    var name = exposed.ExposedNameOf(field);
+                    if (properties.TryGetValue(name, out var result))
+                    {
+                        properties[name] = GeoJsonFeatureBaseBuilder.CoerceProperty(field, result, Options.Schema!);
+                    }
+                }
+            }
+
+            return feature with { Properties = properties };
+        }
+    }
+
     private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs)
     {
-        public required GeoJsonFeatureBuildOptions Options { get; init; }
+        public required GeoJsonProjection Projection { get; init; }
         public long? NumberMatched { get; init; }
         public ImmutableArray<Link>? Links { get; init; }
     }
@@ -30,7 +89,8 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (features.Length > MaxBufferedFeatures)
+        // The direct writer uses physical keys. Map exposed fields only once, even for large pages.
+        if (format.Projection.Exposed is not null || features.Length > MaxBufferedFeatures)
         {
             return null;
         }
@@ -61,7 +121,7 @@ internal sealed partial class Wfs20Handler
 
     private bool TryWriteGeoJsonPage(PageWriter page, ImmutableArray<Feature> features, GeoJsonPageFormat format)
     {
-        var options = format.Options;
+        var options = format.Projection.Options;
         var properties = new GeoJsonFeatureBaseBuilder.PropertyWritePlan(options.Schema!, options);
         var members = new OgcGeoJsonMemberWriter
         {

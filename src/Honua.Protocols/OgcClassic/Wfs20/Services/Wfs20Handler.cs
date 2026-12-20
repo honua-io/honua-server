@@ -904,16 +904,18 @@ internal sealed partial class Wfs20Handler
         return builder.Count > 0 ? builder.ToImmutable() : null;
     }
 
-    private static GeoJsonFeatureBuildOptions PrepareGeoJsonOptions(
+    private static GeoJsonProjection PrepareGeoJsonProjection(
         WfsFeatureTypeDescriptor descriptor,
         ImmutableArray<string>? outFields)
     {
         var idPrefix = descriptor.FeatureIdPrefix;
-        return GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
+        var projected = GetProjectedProperties(outFields);
+        var options = GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
             new GeoJsonFeatureBuildOptions(
-                ProjectedProperties: GetProjectedProperties(outFields),
-                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
+                ProjectedProperties: projected,
+                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource, projected),
                 IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
+        return GeoJsonProjection.Create(options, descriptor.Publication.FieldAliases);
     }
 
     private static string GeoJsonContentType(string normalizedFormat)
@@ -936,7 +938,7 @@ internal sealed partial class Wfs20Handler
         {
             var page = new GeoJsonPageFormat(contentType, plan.Descriptor.FeatureIdPrefix, crs)
             {
-                Options = PrepareGeoJsonOptions(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields),
+                Projection = PrepareGeoJsonProjection(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields),
                 NumberMatched = planSet.Plans.Length == 1 ? planSet.TotalMatched : null,
                 Links = links
             };
@@ -994,7 +996,7 @@ internal sealed partial class Wfs20Handler
         }
 
         var contentType = GeoJsonContentType(normalizedFormat);
-        var buildOptions = PrepareGeoJsonOptions(descriptor, input.RequestedOutFields ?? query.OutFields);
+        var projection = PrepareGeoJsonProjection(descriptor, input.RequestedOutFields ?? query.OutFields);
 
         GeoJsonFeature[] features;
         long? totalCount;
@@ -1006,7 +1008,7 @@ internal sealed partial class Wfs20Handler
             features = new GeoJsonFeature[result.Items.Length];
             for (var i = 0; i < features.Length; i++)
             {
-                features[i] = CreateGeoJsonFeature(result.Items[i], descriptor.Resource, AxisOrder.EastNorth, buildOptions);
+                features[i] = CreateGeoJsonFeature(result.Items[i], projection);
             }
         }
         else if (reader is IPagedFeatureReader pagedFeatureReader)
@@ -1018,7 +1020,7 @@ internal sealed partial class Wfs20Handler
             {
                 var format = new GeoJsonPageFormat(contentType, descriptor.FeatureIdPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
                 {
-                    Options = buildOptions
+                    Projection = projection
                 };
                 if (TryBufferGeoJsonPage(result.Items, format, cancellationToken) is { } body)
                 {
@@ -1033,7 +1035,7 @@ internal sealed partial class Wfs20Handler
             for (var i = 0; i < features.Length; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                features[i] = CreateGeoJsonFeature(result.Items[i], descriptor.Resource, AxisOrder.EastNorth, buildOptions);
+                features[i] = CreateGeoJsonFeature(result.Items[i], projection);
             }
         }
         else
@@ -1484,34 +1486,25 @@ internal sealed partial class Wfs20Handler
     private static string BuildFeatureId(string prefix, long featureId)
         => string.Create(CultureInfo.InvariantCulture, $"{prefix}{featureId}");
 
-    private GeoJsonFeature CreateGeoJsonFeature(
-        EncodedGeoJsonFeature feature,
-        MetadataV2Object resource,
-        AxisOrder axisOrder,
-        GeoJsonFeatureBuildOptions buildOptions)
+    private GeoJsonFeature CreateGeoJsonFeature(EncodedGeoJsonFeature feature, GeoJsonProjection projection)
     {
-        var geometry = _geometryServices.ConvertGeoJsonToSimpleGeometry(feature.GeometryGeoJson, axisOrder);
-        return OgcGeoJsonFeatureBuilder.CreateFromBuiltBase(
-            GeoJsonFeatureBaseBuilder.Create(feature, resource, buildOptions),
-            geometry);
+        var geometry = _geometryServices.ConvertGeoJsonToSimpleGeometry(feature.GeometryGeoJson, AxisOrder.EastNorth);
+        var built = GeoJsonFeatureBaseBuilder.Create(feature, projection.Options.Schema!.Resource, projection.Options);
+        return OgcGeoJsonFeatureBuilder.CreateFromBuiltBase(projection.Apply(built, feature.Attributes), geometry);
     }
 
-    private GeoJsonFeature CreateGeoJsonFeature(
-        Feature feature,
-        MetadataV2Object resource,
-        AxisOrder axisOrder,
-        GeoJsonFeatureBuildOptions buildOptions)
+    private GeoJsonFeature CreateGeoJsonFeature(Feature feature, GeoJsonProjection projection)
     {
-        var geometry = _geometryServices.ConvertWkbToSimpleGeometry(feature.Geometry, axisOrder);
-        return OgcGeoJsonFeatureBuilder.CreateFromBuiltBase(
-            GeoJsonFeatureBaseBuilder.Create(feature, resource, buildOptions),
-            geometry);
+        var geometry = _geometryServices.ConvertWkbToSimpleGeometry(feature.Geometry, AxisOrder.EastNorth);
+        var built = GeoJsonFeatureBaseBuilder.Create(feature, projection.Options.Schema!.Resource, projection.Options);
+        return OgcGeoJsonFeatureBuilder.CreateFromBuiltBase(projection.Apply(built, feature.Attributes), geometry);
     }
 
-    private static bool ShouldIncludePublicIdentifierProperty(MetadataV2Object resource)
+    private static bool ShouldIncludePublicIdentifierProperty(MetadataV2Object resource, ImmutableHashSet<string>? projected)
     {
-        var objectIdFieldName = resource.FindPrimaryIdField()?.Name ?? FieldNames.ObjectId;
-        return !objectIdFieldName.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);
+        var id = resource.FindPrimaryIdField();
+        return id is { Hidden: false } && !id.Name.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase) &&
+            (projected is null || projected.Contains(id.Name));
     }
 
     private static ImmutableHashSet<string>? GetProjectedProperties(ImmutableArray<string>? outFieldsValue)
