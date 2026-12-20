@@ -3,6 +3,7 @@
 
 using System.Net;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Polly;
@@ -245,6 +246,12 @@ public class HttpResiliencePolicyTests
 
         Assert.NotNull(httpClient);
     }
+
+    [UnitTheory]
+    [InlineData("https://user:word@hooks.example.com/services/path?sig=query", "https://hooks.example.com")]
+    [InlineData("http://storage.example.com:8081/bucket/key?signature=value", "http://storage.example.com:8081")]
+    public void DescribeEndpoint_NamesOnlyTheServer(string requestUri, string expected)
+        => Assert.Equal(expected, HttpClientResilienceExtensions.DescribeEndpoint(new Uri(requestUri)));
 
     [Fact]
     public async Task CircuitBreaker_WithConsecutiveFailures_OpensCircuit()
