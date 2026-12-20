@@ -248,7 +248,7 @@ public sealed class ImageServerMultidimensionalSoapTests
         Extent = new RasterExtent { XMin = -122.5, YMin = 37.7, XMax = -122.35, YMax = 37.84, Srid = 4326 },
         Temporal = new TemporalExtent(new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
             new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero), StepCount: 2),
-        Vertical = new VerticalExtent(-10, 0, StepCount: 3, Units: "Meters"),
+        Vertical = VerticalExtent.FromStoredLevels([-10, -5, 0], "Meters"),
         Variables =
         [
             new MultidimensionalCoverageVariable("temperature", "float32",
