@@ -124,7 +124,7 @@ internal sealed partial class Wfs20Handler
             return;
         }
 
-        if (query.OutFields is { IsDefaultOrEmpty: false })
+        if (query.ExcludeAttributes || query.OutFields is { IsDefaultOrEmpty: false })
         {
             return;
         }
