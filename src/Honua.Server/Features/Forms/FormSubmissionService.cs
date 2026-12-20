@@ -6,7 +6,6 @@ using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
-using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.Forms.Packages;
@@ -34,9 +33,7 @@ internal sealed partial class FormSubmissionService
     private readonly IFormPackageStore _store;
     private readonly FormPackageValidator _validator;
     private readonly IFormTargetMetadataResolver _targetMetadataResolver;
-    private readonly IEditProcessor _editProcessor;
-    private readonly IFeatureReader _featureReader;
-    private readonly IFeatureWriter _featureWriter;
+    private readonly FormSubmissionEdits _edits;
     private readonly IAttachmentStore _attachmentStore;
     private readonly AttachmentLimits _attachmentLimits;
     private readonly FileUploadSecurityOptions _fileUploadOptions;
@@ -47,9 +44,7 @@ internal sealed partial class FormSubmissionService
         IFormPackageStore store,
         FormPackageValidator validator,
         IFormTargetMetadataResolver targetMetadataResolver,
-        IEditProcessor editProcessor,
-        IFeatureReader featureReader,
-        IFeatureWriter featureWriter,
+        FormSubmissionEdits edits,
         IAttachmentStore attachmentStore,
         IOptions<LimitsOptions> limitsOptions,
         IOptions<FileUploadSecurityOptions> fileUploadOptions,
@@ -59,9 +54,7 @@ internal sealed partial class FormSubmissionService
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _targetMetadataResolver = targetMetadataResolver ?? throw new ArgumentNullException(nameof(targetMetadataResolver));
-        _editProcessor = editProcessor ?? throw new ArgumentNullException(nameof(editProcessor));
-        _featureReader = featureReader ?? throw new ArgumentNullException(nameof(featureReader));
-        _featureWriter = featureWriter ?? throw new ArgumentNullException(nameof(featureWriter));
+        _edits = edits ?? throw new ArgumentNullException(nameof(edits));
         _attachmentStore = attachmentStore ?? throw new ArgumentNullException(nameof(attachmentStore));
         ArgumentNullException.ThrowIfNull(limitsOptions);
         ArgumentNullException.ThrowIfNull(fileUploadOptions);
@@ -204,82 +197,16 @@ internal sealed partial class FormSubmissionService
                 return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: statusCode);
             }
 
-            var editRequest = BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource);
-            var editValidation = _editProcessor.ValidateEdit(editRequest, targetMetadata.Resource);
-            if (!editValidation.IsValid)
+            var submissionEdit = new FormSubmissionEdit(
+                submissionId,
+                targetMetadata,
+                BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource));
+            var (preparedEdit, refusal) = await _edits.PrepareAsync(context, submissionEdit, postClaimToken).ConfigureAwait(false);
+            if (preparedEdit is null)
             {
-                var rejected = BuildRejectedResponse(
-                    submissionId,
-                    packageVersion,
-                    request,
-                    [new FormValidationIssue
-                    {
-                        Code = "editValidationFailed",
-                        Severity = "error",
-                        Message = "Submission did not satisfy target edit validation."
-                    }],
-                    retryable: false);
-                await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
-                return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status400BadRequest);
+                return await RejectEditAsync(context, new(submissionId, packageVersion, request), refusal!).ConfigureAwait(false);
             }
 
-            if (targetMetadata.ServedFromSourceTable)
-            {
-                // Refused before the owner-policy read, which uses the managed store and would not find the row.
-                throw new ReadOnlyFeatureWriteException(ManagedWriteStorage.WriteRefusal);
-            }
-
-            var optimized = _editProcessor.OptimizeEdit(editRequest, targetMetadata.Resource);
-            var batch = InsertGlobalIds.Stamp(targetMetadata.Resource, _editProcessor.ToFeatureEditBatch(optimized, targetMetadata.Resource));
-            var ownerPrepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
-                _featureReader,
-                storageLayerId,
-                targetMetadata.Resource.OwnerEditPolicy,
-                batch,
-                ServiceDataEditorAuthorization.ResolveEditPrincipal(context),
-                postClaimToken).ConfigureAwait(false);
-            if (!ownerPrepared.IsAllowed)
-            {
-                var rejected = BuildRejectedResponse(
-                    submissionId,
-                    packageVersion,
-                    request,
-                    [new FormValidationIssue
-                    {
-                        Code = "ownerEditDenied",
-                        Severity = "error",
-                        Message = ownerPrepared.DenialReason ?? "Edit not permitted."
-                    }],
-                    retryable: false);
-                await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
-                await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, AuditOutcome.Denied,
-                    $"{{\"version\":{packageVersion.Version},\"ownerEditDenied\":true}}", CancellationToken.None)
-                    .ConfigureAwait(false);
-                return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse,
-                    statusCode: StatusCodes.Status403Forbidden);
-            }
-
-            if (await FormTargetAttributeValidation.FindErrorAsync(
-                    _featureReader,
-                    new FormTargetEdit(targetMetadata.Resource, storageLayerId, editRequest),
-                    postClaimToken).ConfigureAwait(false) is { } targetFieldError)
-            {
-                var rejected = BuildRejectedResponse(
-                    submissionId,
-                    packageVersion,
-                    request,
-                    [new FormValidationIssue
-                    {
-                        Code = "targetFieldRuleViolated",
-                        Severity = "error",
-                        Message = targetFieldError
-                    }],
-                    retryable: false);
-                await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
-                return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status400BadRequest);
-            }
-
-            batch = ownerPrepared.Batch;
             // From this point onward the writer may have committed even when it throws (for
             // example, when the commit acknowledgement is lost). Retain the idempotency
             // claim unless the provider explicitly guarantees that no write occurred.
@@ -287,7 +214,7 @@ internal sealed partial class FormSubmissionService
             FeatureEditResult editResult;
             try
             {
-                editResult = await _featureWriter.ApplyEditsAsync(storageLayerId, batch, postClaimToken).ConfigureAwait(false);
+                editResult = await _edits.ApplyAsync(preparedEdit, postClaimToken).ConfigureAwait(false);
             }
             catch (ReadOnlyFeatureWriteException)
             {
@@ -298,12 +225,17 @@ internal sealed partial class FormSubmissionService
             committedEditResult = editResult;
             var targetFeatureId = ResolveTargetFeatureId(request, editResult);
             committedTargetFeatureId = targetFeatureId;
+            if (editResult.IsSuccess)
+            {
+                await _edits.NotifyCommittedAsync(preparedEdit, editResult, targetFeatureId).ConfigureAwait(false);
+            }
+
             var attachmentOutcomes = ShouldUploadAttachments(request, editResult)
                 ? await UploadAttachmentsAsync(context, packageVersion, request, parseResult.Files, storageLayerId, targetFeatureId, submissionId, postClaimToken)
                     .ConfigureAwait(false)
                 : [];
             var response = BuildAppliedResponse(
-                new AppliedSubmission(submissionId, packageVersion, request),
+                new ClaimedSubmission(submissionId, packageVersion, request),
                 editResult,
                 new AppliedAttachments(targetFeatureId, attachmentOutcomes));
             await CompleteSubmissionAsync(submissionId, response, editResult.IsSuccess ? AcceptedStatus : FailedStatus).ConfigureAwait(false);
@@ -352,6 +284,23 @@ internal sealed partial class FormSubmissionService
                 .ConfigureAwait(false);
             return Results.Json(errorResponse, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    private async Task<IResult> RejectEditAsync(HttpContext context, ClaimedSubmission submission, FormEditRefusal refusal)
+    {
+        var (submissionId, packageVersion, request) = submission;
+        var rejected = BuildRejectedResponse(
+            submissionId,
+            packageVersion,
+            request,
+            [new FormValidationIssue { Code = refusal.Code, Severity = "error", Message = refusal.Message }],
+            retryable: false);
+        await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
+        await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId,
+            refusal.IsPermissionDenied ? AuditOutcome.Denied : AuditOutcome.Failure,
+            $"{{\"version\":{packageVersion.Version},\"refusal\":\"{refusal.Code}\"}}", CancellationToken.None).ConfigureAwait(false);
+        return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse,
+            statusCode: refusal.IsPermissionDenied ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
     }
 
     private async Task<FormPackageVersion?> ResolvePackageVersionAsync(
@@ -424,7 +373,7 @@ internal sealed partial class FormSubmissionService
         // A completed owner-policy refusal remains a refusal on replay. The idempotency
         // lookup must not turn a previously denied write into an apparent HTTP success.
         var statusCode = existing.Response.ValidationIssues.Any(static issue =>
-            string.Equals(issue.Code, "ownerEditDenied", StringComparison.Ordinal))
+            string.Equals(issue.Code, FormEditRefusal.OwnerEditDenied, StringComparison.Ordinal))
             ? StatusCodes.Status403Forbidden
             : StatusCodes.Status200OK;
         return Results.Json(CloneReplayResponse(existing.Response), FormPackageJsonContext.Default.FormSubmissionResponse,
@@ -1232,4 +1181,7 @@ internal static partial class FormSubmissionLog
 
     [LoggerMessage(EventId = 118446, Level = LogLevel.Warning, Message = "Could not read the attachments of feature {FeatureId}; the form submission's photos were not stored.")]
     public static partial void ExistingAttachmentsUnreadable(ILogger logger, Exception exception, long featureId);
+
+    [LoggerMessage(EventId = 118447, Level = LogLevel.Error, Message = "Form submission {SubmissionId} was saved, but its follow-up hooks, cache eviction or change event failed.")]
+    public static partial void CommittedEditNotificationFailed(ILogger logger, Exception exception, Guid submissionId);
 }

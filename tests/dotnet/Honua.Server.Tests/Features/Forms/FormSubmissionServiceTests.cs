@@ -20,6 +20,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Server.Features.Forms;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Security;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
@@ -685,7 +686,20 @@ public sealed partial class FormSubmissionServiceTests
         public MetadataV2ObjectEditing? Editing { get; init; }
 
         public MetadataV2FieldDomain? NameDomain { get; init; }
+
+        public IFeatureChangeEventPublisher? EventPublisher { get; init; }
     }
+
+    private static FormSubmissionEdits CreateEdits(
+        IFeatureReader reader,
+        FakeFeatureWriter writer,
+        IFeatureChangeEventPublisher? publisher = null)
+        => new(
+            new PassThroughEditProcessor(),
+            reader,
+            writer,
+            new FeatureMutationEventService(publisher ?? Substitute.For<IFeatureChangeEventPublisher>()),
+            NullLogger<FormSubmissionEdits>.Instance);
 
     private static FormSubmissionService CreateService(
         FakeFormPackageStore store,
@@ -698,9 +712,7 @@ public sealed partial class FormSubmissionServiceTests
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
             targetMetadataResolver,
-            new PassThroughEditProcessor(),
-            dependencies?.FeatureReader ?? Substitute.For<IFeatureReader>(),
-            writer,
+            CreateEdits(dependencies?.FeatureReader ?? Substitute.For<IFeatureReader>(), writer, dependencies?.EventPublisher),
             dependencies?.AttachmentStore ?? new RecordingAttachmentStore(),
             Options.Create(CreateLimitsOptions()),
             Options.Create(new FileUploadSecurityOptions()),
