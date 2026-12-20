@@ -172,6 +172,14 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
                 var connectionString = await ResolveConnectionStringInternalAsync(connection, cancellationToken);
                 return await TestActualConnectionAsync(connectionString, connection, cancellationToken);
             }
+            catch (UnauthorizedAccessException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Resolution/probe failure for this specific connection: log, persist the unhealthy
@@ -183,6 +191,14 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
                     ? unusable.Reason
                     : ConnectionFailureReason.Unknown);
             }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
