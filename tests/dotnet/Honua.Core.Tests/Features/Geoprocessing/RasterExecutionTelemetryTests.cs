@@ -34,7 +34,7 @@ public sealed class RasterExecutionTelemetryTests
     public void AdmissionRefusalTags_DoNotCarryExactReasonOrIdentifiers()
     {
         var exactReason = "tenant-123/source=https://signed.example/object?token=secret";
-        var admission = RasterExecutionTelemetry.ClassifyAdmissionRefusal(exactReason, isRetryable: false);
+        var admission = RasterExecutionTelemetry.ClassifyAdmissionRefusal(exactReason);
         var tags = RasterExecutionTelemetry.CreateAdmissionMetricTags(
             placement: null,
             admission,
@@ -51,24 +51,30 @@ public sealed class RasterExecutionTelemetryTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("capability-missing", false, RasterTelemetryAdmissionClass.Capability)]
-    [InlineData("policy-denied", false, RasterTelemetryAdmissionClass.Policy)]
-    [InlineData("health-unavailable", false, RasterTelemetryAdmissionClass.Health)]
-    [InlineData("capacity-exhausted", false, RasterTelemetryAdmissionClass.Capacity)]
-    [InlineData("resource-budget-exceeded", false, RasterTelemetryAdmissionClass.Resource)]
-    [InlineData("security-denied", false, RasterTelemetryAdmissionClass.Security)]
-    [InlineData("semantic-mismatch", false, RasterTelemetryAdmissionClass.Semantic)]
-    [InlineData("input-invalid", false, RasterTelemetryAdmissionClass.Input)]
-    [InlineData("backend-unavailable", false, RasterTelemetryAdmissionClass.Backend)]
-    [InlineData("unclassified-refusal", false, RasterTelemetryAdmissionClass.Unknown)]
-    [InlineData("unclassified-refusal", true, RasterTelemetryAdmissionClass.Health)]
+    [InlineData("capability-missing", RasterTelemetryAdmissionClass.Capability)]
+    [InlineData("policy-denied", RasterTelemetryAdmissionClass.Policy)]
+    [InlineData("health-unavailable", RasterTelemetryAdmissionClass.Health)]
+    [InlineData("capacity-exhausted", RasterTelemetryAdmissionClass.Capacity)]
+    [InlineData("resource-budget-exceeded", RasterTelemetryAdmissionClass.Resource)]
+    [InlineData("security-denied", RasterTelemetryAdmissionClass.Security)]
+    [InlineData("semantic-mismatch", RasterTelemetryAdmissionClass.Semantic)]
+    [InlineData("input-invalid", RasterTelemetryAdmissionClass.Input)]
+    [InlineData("backend-unavailable", RasterTelemetryAdmissionClass.Backend)]
+    [InlineData("unclassified-refusal", RasterTelemetryAdmissionClass.Unknown)]
     public void ClassifyAdmissionRefusal_MapsKnownCodesAndFailsClosed(
         string reasonCode,
-        bool isRetryable,
         RasterTelemetryAdmissionClass expected)
     {
-        RasterExecutionTelemetry.ClassifyAdmissionRefusal(reasonCode, isRetryable)
+        RasterExecutionTelemetry.ClassifyAdmissionRefusal(reasonCode)
             .Should().Be(expected);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ClassifyRetryableAdmissionRefusal_UnclassifiedCode_DefaultsToHealth()
+    {
+        RasterExecutionTelemetry.ClassifyRetryableAdmissionRefusal("unclassified-refusal")
+            .Should().Be(RasterTelemetryAdmissionClass.Health);
     }
 
     [Trait("Tier", "Fast")]
@@ -287,10 +293,9 @@ public sealed class RasterExecutionTelemetryTests
     [InlineData("{invalid")]
     [InlineData("{\"version\":0}")]
     [InlineData("{\"version\":99}")]
-    public void TryDeserialize_InvalidOrUnsupportedVersion_ReturnsFalse(string? json)
+    public void TryDeserialize_InvalidOrUnsupportedVersion_ReturnsNull(string? json)
     {
-        RasterExecutionTelemetryJson.TryDeserialize(json, out var summary).Should().BeFalse();
-        summary.Should().BeNull();
+        RasterExecutionTelemetryJson.TryDeserialize(json).Should().BeNull();
     }
 
     [Trait("Tier", "Fast")]

@@ -182,9 +182,14 @@ public static class RasterExecutionTelemetry
         };
     }
 
-    public static RasterTelemetryAdmissionClass ClassifyAdmissionRefusal(
-        string? reasonCode,
-        bool isRetryable) => reasonCode switch
+    public static RasterTelemetryAdmissionClass ClassifyAdmissionRefusal(string? reasonCode)
+        => ClassifyAdmissionRefusalCore(reasonCode) ?? RasterTelemetryAdmissionClass.Unknown;
+
+    public static RasterTelemetryAdmissionClass ClassifyRetryableAdmissionRefusal(string? reasonCode)
+        => ClassifyAdmissionRefusalCore(reasonCode) ?? RasterTelemetryAdmissionClass.Health;
+
+    private static RasterTelemetryAdmissionClass? ClassifyAdmissionRefusalCore(string? reasonCode)
+        => reasonCode switch
         {
             "capability-missing" => RasterTelemetryAdmissionClass.Capability,
             "policy-denied" => RasterTelemetryAdmissionClass.Policy,
@@ -195,7 +200,7 @@ public static class RasterExecutionTelemetry
             "semantic-mismatch" => RasterTelemetryAdmissionClass.Semantic,
             "input-invalid" => RasterTelemetryAdmissionClass.Input,
             "backend-unavailable" => RasterTelemetryAdmissionClass.Backend,
-            _ => isRetryable ? RasterTelemetryAdmissionClass.Health : RasterTelemetryAdmissionClass.Unknown,
+            _ => null,
         };
 
     public static string PlacementValue(RasterExecutionPlacement? placement) => placement switch

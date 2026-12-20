@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -46,14 +45,11 @@ public static class RasterExecutionTelemetryJson
         return parsed;
     }
 
-    public static bool TryDeserialize(
-        string? json,
-        [NotNullWhen(true)] out RasterExecutionTelemetrySummary? summary)
+    public static RasterExecutionTelemetrySummary? TryDeserialize(string? json)
     {
-        summary = null;
         if (string.IsNullOrWhiteSpace(json))
         {
-            return false;
+            return null;
         }
 
         try
@@ -61,17 +57,11 @@ public static class RasterExecutionTelemetryJson
             var parsed = JsonSerializer.Deserialize(
                 json,
                 RasterExecutionTelemetryJsonContext.Default.RasterExecutionTelemetrySummary);
-            if (parsed is null || !IsSupportedVersion(parsed.Version))
-            {
-                return false;
-            }
-
-            summary = parsed;
-            return true;
+            return parsed is not null && IsSupportedVersion(parsed.Version) ? parsed : null;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 
