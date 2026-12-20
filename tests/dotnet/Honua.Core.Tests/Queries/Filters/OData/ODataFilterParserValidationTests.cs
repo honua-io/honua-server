@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.OData;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Queries.Filters.OData;
 
@@ -133,5 +134,27 @@ public sealed class ODataFilterParserValidationTests
 
         expr.Should().BeOfType<BinaryExpression>()
             .Which.Operator.Should().Be(BinaryOperator.Add);
+    }
+
+    [UnitTest]
+    public void Parse_SubstringWithIntMaxValue_WidensWithoutNegativeWrap()
+    {
+        var expr = _parser.Parse("substring(name, 2147483647) eq 'x'");
+
+        var binary = expr.Should().BeOfType<BinaryExpression>().Subject;
+        var call = binary.Left.Should().BeOfType<FunctionCall>().Subject;
+        var start = call.Arguments[1].Should().BeOfType<Literal>().Subject;
+        start.Value.Should().Be(2147483648L);
+    }
+
+    [UnitTest]
+    public void Parse_SubstringWithLongMaxValue_DoesNotWrapNegative()
+    {
+        var expr = _parser.Parse("substring(name, 9223372036854775807) eq 'x'");
+
+        var binary = expr.Should().BeOfType<BinaryExpression>().Subject;
+        var call = binary.Left.Should().BeOfType<FunctionCall>().Subject;
+        var add = call.Arguments[1].Should().BeOfType<BinaryExpression>().Subject;
+        add.Operator.Should().Be(BinaryOperator.Add);
     }
 }

@@ -422,20 +422,13 @@ public sealed class CrsTransformationCorrectnessTests(WebAppFixture fixture) : I
 
         var response = await _fixture.Client.GetAsync(requestUri);
 
-        if (response.IsSuccessStatusCode)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
+        response.Be200Ok();
+        var content = await response.Content.ReadAsStringAsync();
+        var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
 
-            result.Should().NotBeNull($"{epsgCode} ({datumName}) should be recognized");
-            result!.Features.Should().NotBeNull();
-            result.SpatialReference?.Wkid.Should().Be(4326);
-        }
-        else
-        {
-            // If datum not supported, should return informative error
-            await response.AssertGeoServicesErrorAsync(400);
-        }
+        result.Should().NotBeNull($"{epsgCode} ({datumName}) should be recognized");
+        result!.Features.Should().NotBeNull();
+        result.SpatialReference?.Wkid.Should().Be(4326);
     }
 
     #endregion

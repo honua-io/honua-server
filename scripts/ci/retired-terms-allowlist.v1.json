@@ -3420,6 +3420,18 @@
       "rule": "dataset-reference",
       "line": "            ET.SubElement(ET.SubElement(action, \"fes:Filter\"), \"fes:ResourceId\", {\"rid\": f\"{prefix}.{typename}.{oid}\"})",
       "reason": "WFS/FES ResourceId and RESOURCEID are standards-defined feature identifiers, including the variables that carry those identifiers; they are not Honua Dataset references."
+    },
+    {
+      "path": "src/Honua.Protocols/GeoServices/VersionManagementServer/VersionManagementServerEndpoints.Sessions.cs",
+      "rule": "dataset-reference",
+      "line": "            ResourceId = $\"{record.ServiceId}/{record.VersionGuid}\",",
+      "reason": "AuditEvent.ResourceId is the existing audit log contract property identifying the purged version lock, not a Honua Dataset reference."
+    },
+    {
+      "path": "tests/dotnet/Honua.Protocols.GeoServices.UnitTests/Source/VersionManagementServer/VersionManagementMissingOpsUnitTests.cs",
+      "rule": "dataset-reference",
+      "line": "            ResourceId = \"res-1\",",
+      "reason": "Uses the existing canonical MetadataV2StorageBinding/MetadataV2Layer contract before the deferred vocabulary migration."
     }
   ]
 }

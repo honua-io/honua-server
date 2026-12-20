@@ -39,4 +39,28 @@ public interface IVersionManager
         CancellationToken cancellationToken = default);
 
     Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default);
+
+    Task<VersionDifferencesResult> GetDifferencesAsync(
+        VersionDifferencesRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<VersionRestoreRowsResult> RestoreRowsAsync(
+        VersionRestoreRowsRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<VersionSessionInfo> StartSessionAsync(
+        VersionSessionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> StopSessionAsync(
+        VersionStopSessionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<VersionSessionInfo>> GetActiveSessionsAsync(
+        Guid versionId,
+        CancellationToken cancellationToken = default);
+
+    Task<VersionPurgeLockResult> PurgeLockAsync(
+        VersionPurgeLockRequest request,
+        CancellationToken cancellationToken = default);
 }

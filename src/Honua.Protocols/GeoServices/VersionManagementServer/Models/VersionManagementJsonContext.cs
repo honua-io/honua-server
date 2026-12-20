@@ -25,4 +25,11 @@ namespace Honua.Protocols.GeoServices.VersionManagementServer.Models;
 [JsonSerializable(typeof(ResolveConflictsResponse))]
 [JsonSerializable(typeof(PostResponse))]
 [JsonSerializable(typeof(VersionJobResponse))]
+[JsonSerializable(typeof(VersionDifferenceItem))]
+[JsonSerializable(typeof(VersionDifferenceItem[]))]
+[JsonSerializable(typeof(VersionDifferencesResponse))]
+[JsonSerializable(typeof(RestoreRowOutcomeInfo))]
+[JsonSerializable(typeof(RestoreRowOutcomeInfo[]))]
+[JsonSerializable(typeof(RestoreRowsResponse))]
+[JsonSerializable(typeof(PurgeLockResponse))]
 internal sealed partial class VersionManagementJsonContext : System.Text.Json.Serialization.JsonSerializerContext;

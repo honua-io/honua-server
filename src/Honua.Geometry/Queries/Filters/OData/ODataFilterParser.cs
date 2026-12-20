@@ -841,9 +841,11 @@ public sealed class ODataFilterParser
         {
             return literal.Value switch
             {
-                int i => new Literal(i + 1, LiteralType.Number),
-                long l => new Literal(l + 1, LiteralType.Number),
-                double d => new Literal(d + 1, LiteralType.Number),
+                int i => i < int.MaxValue
+                    ? new Literal(i + 1, LiteralType.Number)
+                    : new Literal((long)i + 1L, LiteralType.Number),
+                long l when l < long.MaxValue => new Literal(l + 1L, LiteralType.Number),
+                double d when double.IsFinite(d + 1d) => new Literal(d + 1d, LiteralType.Number),
                 _ => new BinaryExpression(start, BinaryOperator.Add, new Literal(1, LiteralType.Number))
             };
         }

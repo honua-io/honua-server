@@ -315,6 +315,11 @@ internal static class GeoServicesJsonFormatReader
 
         foreach (var ringElement in rings.EnumerateArray())
         {
+            if (ringElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("GeoServices JSON polygon ring must be an array of coordinates.");
+            }
+
             if (++totalRings > context.MaxRings)
             {
                 throw new InvalidDataException($"Polygon ring count exceeds the maximum of {context.MaxRings:N0}.");
@@ -429,6 +434,11 @@ internal static class GeoServicesJsonFormatReader
         var totalVertices = 0;
         foreach (var part in parts.EnumerateArray())
         {
+            if (part.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("GeoServices JSON polyline path must be an array of coordinates.");
+            }
+
             var coordinates = ReadCoordinates(part, maxVertices - totalVertices, hasZ, hasM);
             totalVertices += coordinates.Length;
             if (coordinates.Length >= 2)

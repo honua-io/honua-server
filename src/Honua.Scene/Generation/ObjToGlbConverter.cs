@@ -51,11 +51,6 @@ public static class ObjToGlbConverter
             if (trimmed.StartsWith("v ", StringComparison.Ordinal) || trimmed.StartsWith("v\t", StringComparison.Ordinal))
             {
                 ParseVec3(trimmed[1..], sourcePositions, "vertex position");
-                if (sourcePositions.Count > MaxVertices)
-                {
-                    throw new ValidationException(
-                        $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxVertices}-vertex limit.");
-                }
             }
             else if (trimmed.StartsWith("vt ", StringComparison.Ordinal) || trimmed.StartsWith("vt\t", StringComparison.Ordinal))
             {
@@ -115,6 +110,16 @@ public static class ObjToGlbConverter
         }
 
         target.Add((x, y, z));
+        EnsureWithinVertexLimit(target.Count, label == "vertex normal" ? "normal" : "vertex");
+    }
+
+    private static void EnsureWithinVertexLimit(int count, string kind)
+    {
+        if (count > MaxVertices)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxVertices}-{kind} limit.");
+        }
     }
 
     private static void ParseVec2(ReadOnlySpan<char> payload, List<(float U, float V)> target)
@@ -130,6 +135,7 @@ public static class ObjToGlbConverter
         }
 
         target.Add((u, 1.0f - v));
+        EnsureWithinVertexLimit(target.Count, "texcoord");
     }
 
     private static void ParseFace(
@@ -148,6 +154,12 @@ public static class ObjToGlbConverter
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ face must reference at least 3 vertices.");
+        }
+
+        if (tokens.Length > MaxFaces + 2)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxFaces}-triangle limit.");
         }
 
         var corners = new (int Pos, int Tex, int Norm)[tokens.Length];
