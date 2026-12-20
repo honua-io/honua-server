@@ -1,3 +1,8 @@
+---
+type: reference
+title: "Agent notes contract"
+description: "Versioned JSON schema and generator contract for capability-derived agent notes."
+---
 # Per-Layer and Per-Operation Agent Notes Contract (v1)
 
 Tracking issue: `#4715`.
