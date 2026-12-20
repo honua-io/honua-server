@@ -117,8 +117,13 @@ public static class ZarrSupportMatrix
 
     private static ZarrSupportCell CreateCell(Scalar scalar, int version, string dtype) => new()
     {
-        Version = version, DataType = dtype, NormalizedDataType = scalar.Dtype, ElementBytes = scalar.Bytes,
-        ChunkKeyEncoding = "v2", Separator = ".", Codec = "none"
+        Version = version,
+        DataType = dtype,
+        NormalizedDataType = scalar.Dtype,
+        ElementBytes = scalar.Bytes,
+        ChunkKeyEncoding = "v2",
+        Separator = ".",
+        Codec = "none"
     };
 
     public static void WriteJson(Stream output)
