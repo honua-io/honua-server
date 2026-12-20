@@ -1477,21 +1477,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return (0, false);
             }
 
-            var (payload, plan) = PrepareFeatureWrite(context.Request);
+            var prepared = PrepareFeatureWrite(context.Request);
             var numberReturned = 0;
             while (hasFeature && numberReturned < _effectiveLimit)
             {
-                var row = enumerator.Current;
-                if (plan is not null && !HasNonFiniteAttribute(row))
-                {
-                    WriteDirectFeature(writer, row, plan);
-                }
-                else
-                {
-                    var feature = MaterializeDirectFallbackFeature(row, payload);
-                    JsonSerializer.Serialize(writer, feature, OgcJsonContext.Default.GeoJsonFeature);
-                }
-
+                WriteStreamedFeature(writer, enumerator.Current, prepared);
                 numberReturned++;
                 // At the page limit, probe for a next row and release the reader before the final flush.
                 if (numberReturned < _effectiveLimit && numberReturned % StreamingFlushInterval == 0 &&
@@ -1502,6 +1492,21 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
             }
             return (numberReturned, hasFeature);
+        }
+
+        private static void WriteStreamedFeature(
+            Utf8JsonWriter writer,
+            Feature row,
+            (DirectFeaturePayloadContext Payload, DirectFeatureWritePlan? Plan) prepared)
+        {
+            if (prepared.Plan is { } plan && !HasNonFiniteAttribute(row))
+            {
+                WriteDirectFeature(writer, row, plan);
+                return;
+            }
+
+            var feature = MaterializeDirectFallbackFeature(row, prepared.Payload);
+            JsonSerializer.Serialize(writer, feature, OgcJsonContext.Default.GeoJsonFeature);
         }
 
         private (DirectFeaturePayloadContext Payload, DirectFeatureWritePlan? Plan) PrepareFeatureWrite(HttpRequest request)
