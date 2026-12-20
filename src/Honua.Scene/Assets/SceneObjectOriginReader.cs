@@ -183,16 +183,12 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (metadata is not null && TryResolveRangeReader(out var reader, out var bucket))
         {
-            var effectiveLengthLong = Math.Min(range.Length, metadata.ContentLength - range.Start);
-            if (effectiveLengthLong > int.MaxValue)
+            var (effectiveLength, lengthFailure) = ResolveRangeReaderLength(metadata, range);
+            if (lengthFailure is not null)
             {
-                return SceneObjectAssetReadResult.ByteBudgetExceeded(
-                    metadata,
-                    string.Create(CultureInfo.InvariantCulture,
-                        $"Requested byte range ({effectiveLengthLong} bytes) exceeds the {int.MaxValue}-byte reader limit."));
+                return lengthFailure;
             }
 
-            var effectiveLength = (int)effectiveLengthLong;
             var stream = await reader!
                 .ReadRangeStreamAsync(bucket!, objectKey, range.Start, effectiveLength, cancellationToken)
                 .ConfigureAwait(false);
@@ -208,6 +204,22 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         return await SliceDownloadedStreamAsync(sceneId, relativeAssetPath, metadata, fullStream, range, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private static (int EffectiveLength, SceneObjectAssetReadResult? Failure) ResolveRangeReaderLength(
+        SceneObjectAssetMetadata metadata,
+        SceneByteRange range)
+    {
+        var effectiveLengthLong = Math.Min(range.Length, metadata.ContentLength - range.Start);
+        if (effectiveLengthLong > int.MaxValue)
+        {
+            return (0, SceneObjectAssetReadResult.ByteBudgetExceeded(
+                metadata,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Requested byte range ({effectiveLengthLong} bytes) exceeds the {int.MaxValue}-byte reader limit.")));
+        }
+
+        return ((int)effectiveLengthLong, null);
     }
 
     private async Task<SceneObjectAssetReadResult> SliceDownloadedStreamAsync(
