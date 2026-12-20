@@ -88,9 +88,61 @@ internal sealed partial class PostgresRasterStore
             : await BackfillRasterStatisticsAsync(source.Connection, source.LayerId, rasterId, cancellationToken).ConfigureAwait(false);
     }
 
-    // The union of the sources' persisted ranges bounds whatever a merge produces, whichever source
+    // The union of the sources' own ranges bounds whatever a merge produces, whichever source
     // wins an overlap, without scanning the merged pixels.
     private async Task<List<RasterStatistics>> ReadMosaicSourceRangeAsync(
+        SourceRangeRequest source,
+        CancellationToken cancellationToken)
+    {
+        var backfilled = new List<RasterStatistics>();
+        foreach (var rasterId in await ReadRasterIdsWithoutStatisticsAsync(source, cancellationToken).ConfigureAwait(false))
+        {
+            backfilled.AddRange(await BackfillRasterStatisticsAsync(
+                source.Connection, source.LayerId, rasterId, cancellationToken).ConfigureAwait(false));
+        }
+
+        var persisted = await ReadPersistedSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
+        return backfilled.Count == 0 ? persisted : UnionRangesByBand(persisted.Concat(backfilled));
+    }
+
+    private static List<RasterStatistics> UnionRangesByBand(IEnumerable<RasterStatistics> ranges)
+        => [.. ranges
+            .GroupBy(static range => range.Band)
+            .OrderBy(static band => band.Key)
+            .Select(static band => new RasterStatistics
+            {
+                Band = band.Key,
+                MinValue = band.Min(static range => range.MinValue),
+                MaxValue = band.Max(static range => range.MaxValue)
+            })];
+
+    private async Task<List<long>> ReadRasterIdsWithoutStatisticsAsync(
+        SourceRangeRequest source,
+        CancellationToken cancellationToken)
+    {
+        await using var command = source.Connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT rd.id
+            FROM {_rasterDataTable} rd
+            WHERE rd.layer_id = @layerId
+              AND rd.id = ANY(@rasterIds)
+              AND NOT EXISTS (SELECT 1 FROM {_rasterStatisticsTable} rs WHERE rs.raster_data_id = rd.id)
+            ORDER BY rd.id
+            """;
+        AddParameter(command, "@layerId", source.LayerId);
+        AddParameter(command, "@rasterIds", source.RasterIds);
+
+        var rasterIds = new List<long>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            rasterIds.Add(reader.GetInt64(0));
+        }
+
+        return rasterIds;
+    }
+
+    private async Task<List<RasterStatistics>> ReadPersistedSourceRangeAsync(
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {

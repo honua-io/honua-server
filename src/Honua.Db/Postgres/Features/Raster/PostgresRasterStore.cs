@@ -2523,7 +2523,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var mosaicTileExpr = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)");
-        var mosaicTileStats = await GetMosaicStatisticsAsync(layerId, rasterIds, mergeStrategy, bands: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var mosaicTileStats = await ReadSourceRangeAsync(
+            new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = rasterIds },
+            cancellationToken).ConfigureAwait(false);
         var mosaicTileBounds = BuildAutoTileStretchBounds(mosaicTileStats);
 
         await using var command = connection.CreateCommand();
@@ -2687,7 +2689,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var mosaicTileExpr = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)");
-        var mosaicTileStats = await GetMosaicStatisticsAsync(layerId, rasterIds, mergeStrategy, bands: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var mosaicTileStats = await ReadSourceRangeAsync(
+            new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = rasterIds },
+            cancellationToken).ConfigureAwait(false);
         var mosaicTileBounds = BuildAutoTileStretchBounds(mosaicTileStats);
 
         await using var command = connection.CreateCommand();

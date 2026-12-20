@@ -1131,7 +1131,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ST_Value(ST_FromGDALRaster(@data), 1, ST_SetSRID(ST_MakePoint(@lon, @lat), 4326));
+            SELECT ST_Value(tile.rast, 1, ST_Transform(ST_SetSRID(ST_MakePoint(@lon, @lat), 4326), ST_SRID(tile.rast)))
+            FROM (SELECT ST_FromGDALRaster(@data) AS rast) AS tile;
             """;
         command.Parameters.AddWithValue("data", tile);
         command.Parameters.AddWithValue("lon", lon);
