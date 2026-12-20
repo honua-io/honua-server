@@ -12,6 +12,7 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
     private readonly Lock _sync = new();
     private readonly FairShareLedger _slots = new();
     private readonly FairShareLedger _bytes = new();
+    private readonly FairShareLedger _waitingCallers = new();
     private readonly LinkedList<Waiter> _waiting = [];
 
     public FairShareLease? TryEnter(long reservedBytes = 0)
@@ -46,6 +47,7 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
 
             waiter = new Waiter(entry);
             _waiting.AddLast(waiter);
+            _waitingCallers.Take(entry.Caller, 1);
         }
 
         try
@@ -86,17 +88,27 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
     private bool FitsWhenIdle(Entry entry)
         => FairShare.Admits(entry.Caller, new FairShareUsage(bytes, 0, 0, 0), entry.Bytes);
 
+    // The waiting room is shared the same way as the slots behind it.
     private bool HasWaitingRoom(WorkCaller? caller, int maxWaiting)
-        => _waiting.Count < maxWaiting
-            && (caller is null or { IsSignedIn: true }
-                || _waiting.Count(static waiter => waiter.Entry.Caller is { IsSignedIn: false }) < Math.Max(1, maxWaiting / 2));
+        => FairShare.Admits(caller, _waitingCallers.UsageFor(caller, maxWaiting), 1);
+
+    private bool Dequeue(Waiter waiter)
+    {
+        if (!_waiting.Remove(waiter))
+        {
+            return false;
+        }
+
+        _waitingCallers.Return(waiter.Entry.Caller, 1);
+        return true;
+    }
 
     // False when capacity was granted while the wait was ending; the caller then owns it.
     private bool Withdraw(Waiter waiter)
     {
         lock (_sync)
         {
-            return _waiting.Remove(waiter);
+            return Dequeue(waiter);
         }
     }
 
@@ -116,7 +128,7 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
         {
             if (TryTake(waiter.Entry))
             {
-                _waiting.Remove(waiter);
+                Dequeue(waiter);
                 waiter.Admitted.SetResult();
             }
         }

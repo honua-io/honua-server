@@ -102,6 +102,23 @@ public sealed class FairShareGateTests
     }
 
     [UnitTest]
+    public async Task WaitingRoom_FilledByOneSignedInCaller_StillAcceptsAnotherSignedInCaller()
+    {
+        var gate = new FairShareGate(1);
+        var held = gate.TryEnter();
+        var wait = new FairShareWait(TimeSpan.FromSeconds(30), MaxWaiting: 4);
+        var busy = Enumerable.Range(0, 4).Select(_ => Wait(gate, SignedIn(1), wait)).ToArray();
+        var other = Wait(gate, SignedIn(2), wait);
+
+        var queued = busy.Where(static waiter => !waiter.IsCompleted).ToArray();
+        queued.Should().HaveCount(2);
+        other.IsCompleted.Should().BeFalse();
+
+        held!.Dispose();
+        (await queued[0].WaitAsync(TimeSpan.FromSeconds(10))).Should().NotBeNull();
+    }
+
+    [UnitTest]
     public async Task CancelledWait_LeavesNothingReserved()
     {
         var gate = new FairShareGate(1);

@@ -401,7 +401,7 @@ Each replica shares the following limits across rendering and raster decoding op
 | --- | --- | --- |
 | `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
 | `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
-| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows four waiters per active slot. Anonymous requests take at most half of the queue. Only requests with a positive wait timeout can queue. |
+| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows four waiters per active slot. Callers share the queue the same way as the slots. Only requests with a positive wait timeout can queue. |
 | `Limits__HeavyWork__AcquireTimeoutMs` | `2000` for requests, `0` for background work | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity. |
 | `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
 | `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
