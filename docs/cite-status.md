@@ -130,7 +130,7 @@ accurate `/conformance` declaration:
   route `/api/styles/{layerId}.json` uses the exact graph Layer ID; global
   admin `…/layers/{storageLayerId}/style` addresses the storage handle. Public
   storage-handle aliases are removed in rc.2.
-  See [`docs/gis/style-engine-protocol-consumption.md`](guides/style/style-maps.md).
+  See [`docs/guides/style/style-maps.md`](guides/style/style-maps.md).
 
 ### WPS 2.0.2 evidence
 
