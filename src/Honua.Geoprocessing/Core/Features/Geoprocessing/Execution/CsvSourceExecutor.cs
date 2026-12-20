@@ -197,7 +197,9 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         if (lonIndex.HasValue && latIndex.HasValue
             && lonIndex.Value < fields.Count && latIndex.Value < fields.Count
             && double.TryParse(fields[lonIndex.Value], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon)
-            && double.TryParse(fields[latIndex.Value], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat))
+            && double.TryParse(fields[latIndex.Value], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat)
+            && double.IsFinite(lon)
+            && double.IsFinite(lat))
         {
             return factory.CreatePoint(new Coordinate(lon, lat));
         }

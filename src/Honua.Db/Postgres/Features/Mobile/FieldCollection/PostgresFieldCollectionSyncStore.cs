@@ -685,7 +685,7 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
         command.Parameters.AddWithValue("operation", NpgsqlDbType.Smallint, (short)operation);
         command.Parameters.AddWithValue("version", NpgsqlDbType.Bigint, version);
         command.Parameters.AddWithValue("payload", NpgsqlDbType.Jsonb, (object?)payloadJson ?? DBNull.Value);
-        command.Parameters.AddWithValue("changed_at", NpgsqlDbType.TimestampTz, changedAt);
+        command.Parameters.AddWithValue("changed_at", NpgsqlDbType.TimestampTz, changedAt.ToUniversalTime());
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

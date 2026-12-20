@@ -745,8 +745,7 @@ public partial class SnowflakeFeatureQueryBuilderTests
         var result = SnowflakeFeatureQueryBuilder.BuildStatistics(BuildMapping(), query);
 
         Assert.Contains("ORDER BY \"CATEGORY\"", result.Sql, StringComparison.Ordinal);
-        Assert.EndsWith("OFFSET 3", result.Sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("LIMIT", result.Sql, StringComparison.Ordinal);
+        Assert.EndsWith("LIMIT NULL OFFSET 3", result.Sql, StringComparison.Ordinal);
         Assert.Empty(result.WhereParameters);
     }
 

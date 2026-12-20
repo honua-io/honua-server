@@ -62,6 +62,28 @@ public sealed class I3sSceneStatisticsBuilderTests
         stats.Stats.Max.Should().BeNull();
     }
 
+    [UnitTest]
+    public void Build_NumericFieldWithNonFiniteValues_ExcludesNonFiniteFromStats()
+    {
+        IReadOnlyList<SceneFeature> features =
+        [
+            FeatureWith(1, new Dictionary<string, object?> { ["HEIGHT"] = double.NaN }),
+            FeatureWith(2, new Dictionary<string, object?> { ["HEIGHT"] = double.PositiveInfinity }),
+        ];
+        var field = new I3sAttributeStorageInfo
+        {
+            Key = "f_1",
+            Name = "HEIGHT",
+            AttributeValues = new I3sAttributeValues { ValueType = I3sAttributeBufferBuilder.Float64ValueType },
+        };
+
+        var stats = I3sSceneStatisticsBuilder.Build(features, field);
+
+        stats.Stats.TotalValuesCount.Should().Be(0);
+        stats.Stats.Min.Should().BeNull();
+        stats.Stats.Max.Should().BeNull();
+    }
+
     private static IReadOnlyList<SceneFeature> Features() =>
     [
         FeatureWith(11, new Dictionary<string, object?> { ["HEIGHT"] = 12.5, ["NAME"] = "alpha" }),

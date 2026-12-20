@@ -95,6 +95,28 @@ public sealed partial class OperationsProgressEndpointsTests
         operations.Should().OnlyContain(op => CountPropertiesIgnoringCase(op, "operationId") == 1);
     }
 
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/admin/operations/type/{operationType}")]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public async Task GetOperationsByType_UndefinedTypeNumber_ReturnsBadRequest(string operationType)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/operations/type/{operationType}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/admin/operations/active")]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public async Task ListActiveOperations_UndefinedTypeNumber_ReturnsBadRequest(string type)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/operations/active?type={type}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/operations/type/{operationType}")]
     public async Task GetOperationsByType_WhenMatching_ReturnsOperations()

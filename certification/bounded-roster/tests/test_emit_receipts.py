@@ -4,6 +4,9 @@ Run: python3 -m unittest discover -s certification/bounded-roster/tests
 """
 from __future__ import annotations
 
+import base64
+import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -16,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 LIB = HERE.parent / "lib"
 REPO = HERE.parents[2]
 REQUIREMENTS = REPO / "certification" / "client-protocol-requirements.v1.json"
+VERIFIER = REPO / "scripts" / "certification" / "verify-client-certification-receipts.py"
 sys.path.insert(0, str(LIB))
 
 
@@ -27,10 +31,12 @@ def load(name: str, path: Path):
 
 
 emit = load("emit_receipts", LIB / "emit_receipts.py")
+verifier = load("verify_client_certification_receipts", VERIFIER)
 TEST_ID = "client-cert/pystac-client/stac/serve.stac"
 SOURCE_SHA = "a" * 40
 PRODUCER_SHA = "b" * 40
 DIGEST = "sha256:" + "c" * 64
+CUT_AT = "2026-09-16T20:00:00Z"
 
 
 def observation(status: str = "pass", **overrides) -> dict:
@@ -55,8 +61,14 @@ def wire_line(at: str, url: str, status: int = 200) -> dict:
             "content_range": None, "response_bytes": 10, "roster_asset": False}
 
 
+_DELETE = object()
+
+
 class EmitterTests(unittest.TestCase):
-    def build(self, observations: list[dict], wire: list[dict]) -> tuple[dict, dict]:
+    def build(self, observations: list[dict], wire: list[dict], options: dict | None = None) -> tuple[dict, dict]:
+        opts = options or {}
+        candidate_overrides = opts.get("candidate_overrides")
+        requirements_override = opts.get("requirements_override")
         with tempfile.TemporaryDirectory() as directory:
             run = Path(directory)
             (run / "observations" / "lanes").mkdir(parents=True)
@@ -64,12 +76,28 @@ class EmitterTests(unittest.TestCase):
             for index, value in enumerate(observations):
                 (run / "observations" / f"{index}.json").write_text(json.dumps(value), encoding="utf-8")
             (run / "wire" / "wire.jsonl").write_text("".join(json.dumps(line) + "\n" for line in wire), encoding="utf-8")
-            (run / "candidate.json").write_text(json.dumps({
-                "run_id": "roster-test", "release": "2026.1", "source_sha": SOURCE_SHA, "index_digest": DIGEST,
-                "durable_uri_base": "https://example.invalid/receipts/"}), encoding="utf-8")
+            candidate = {
+                "run_id": "roster-test",
+                "release": "2026.1",
+                "source_sha": SOURCE_SHA,
+                "index_digest": DIGEST,
+                "cut_at": CUT_AT,
+                "durable_uri_base": "https://example.invalid/receipts/",
+            }
+            if candidate_overrides:
+                for key, val in candidate_overrides.items():
+                    if val is _DELETE:
+                        candidate.pop(key, None)
+                    else:
+                        candidate[key] = val
+            (run / "candidate.json").write_text(json.dumps(candidate), encoding="utf-8")
             (run / "fixture.json").write_text("{}", encoding="utf-8")
             (run / "lanes.json").write_text(json.dumps({"by_client_lane": {}}), encoding="utf-8")
-            requirements = json.loads(REQUIREMENTS.read_text(encoding="utf-8"))
+            requirements = (
+                requirements_override
+                if requirements_override is not None
+                else json.loads(REQUIREMENTS.read_text(encoding="utf-8"))
+            )
             return emit.build(run, requirements, PRODUCER_SHA)
 
     def only_result(self, receipts: dict) -> tuple[dict, dict]:
@@ -152,6 +180,108 @@ class EmitterTests(unittest.TestCase):
     def test_an_ungoverned_test_id_is_refused(self):
         with self.assertRaises(SystemExit):
             self.build([observation(test_case_id="client-cert/pystac-client/stac/not-governed")], [])
+
+    def _assert_v2_identity(self, identity: dict, row: dict, req_revision: str) -> None:
+        self.assertEqual(row["maturity"], identity["maturity"])
+        self.assertEqual(row["required_tier"], identity["required_tier"])
+        self.assertEqual(req_revision, identity["requirements_revision"])
+        self.assertEqual(CUT_AT, identity["candidate_cut_at"])
+        self.assertEqual({"run_id": "roster-test"}, identity["producer_run"])
+        self.assertEqual(SOURCE_SHA, identity["source_sha"])
+        self.assertEqual(PRODUCER_SHA, identity["producer_source_sha"])
+        self.assertEqual(DIGEST, identity["image_digest"])
+        self.assertEqual(row["fixture_revision"].replace("{source_sha}", SOURCE_SHA), identity["fixture_revision"])
+        self.assertEqual(row["contract_revision"], identity["contract_revision"])
+        self.assertEqual(row["auth_policy_revision"], identity["auth_policy_revision"])
+
+    def test_emits_v2_receipt_and_digest_and_stays_admissible_by_client_interop_verifier(self):
+        receipts, _ = self.build([observation()], [
+            wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search?limit=3")])
+        _, result = self.only_result(receipts)
+        requirements = json.loads(REQUIREMENTS.read_text(encoding="utf-8"))
+        row = next(r for r in requirements["requirements"] if TEST_ID in (r.get("test_ids") or ()))
+
+        v2 = result["evidence_receipt"]
+        self.assertEqual("honua.certification-evidence-receipt/v2", v2["schema"])
+        self.assertEqual("pass", v2["result"])
+        self.assertEqual({facet: "pass" for facet in row["scenario_facets"]}, v2["facets"])
+        self._assert_v2_identity(v2["identity"], row, requirements["requirements_source_denominator_revision"])
+        expected_digest = "sha256:" + hashlib.sha256(emit.canonical_bytes(v2)).hexdigest()
+        self.assertEqual(expected_digest, result["evidence_digest"])
+        payload = json.loads(base64.b64decode(v2["payload_base64"]))
+        self.assertEqual(TEST_ID, payload["test_case_id"])
+        self.assertEqual("http://honua:5000/stac/search?limit=3", payload["request_url"])
+
+        candidate = {
+            "source_sha": SOURCE_SHA, "image_digest": DIGEST,
+            "cut_at": verifier.parse_timestamp(CUT_AT, "cut_at"), "producer_source_sha": PRODUCER_SHA,
+        }
+        admitted, rejected = verifier.admit_receipts(requirements, list(receipts.items()), candidate)
+        self.assertEqual({}, rejected)
+        self.assertEqual(1, len(admitted))
+
+    def test_v2_digest_changes_when_governed_context_changes(self):
+        base_wire = [wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search")]
+        receipts_a, _ = self.build([observation()], base_wire)
+        _, res_a = self.only_result(receipts_a)
+
+        for field, value in (
+            ("maturity", "preview"),
+            ("required_tier", "release"),
+            ("requirements_source_denominator_revision", "2026-09-16-complete.14"),
+        ):
+            with self.subTest(field=field):
+                reqs = copy.deepcopy(json.loads(REQUIREMENTS.read_text(encoding="utf-8")))
+                if field == "requirements_source_denominator_revision":
+                    reqs[field] = value
+                else:
+                    row = next(r for r in reqs["requirements"] if TEST_ID in (r.get("test_ids") or ()))
+                    row[field] = value
+                receipts_b, _ = self.build([observation()], base_wire, {"requirements_override": reqs})
+                _, res_b = self.only_result(receipts_b)
+                self.assertNotEqual(res_a["evidence_digest"], res_b["evidence_digest"])
+
+    def test_rewritten_fail_marks_v2_receipt_and_all_facets_fail(self):
+        receipts, _ = self.build([observation()], [])
+        _, result = self.only_result(receipts)
+        v2 = result["evidence_receipt"]
+        self.assertEqual("fail", v2["result"])
+        self.assertTrue(all(outcome == "fail" for outcome in v2["facets"].values()))
+
+    def test_missing_or_invalid_requirement_context_fails_closed(self):
+        base_wire = [wire_line("2026-09-16T21:00:01+00:00", "http://honua:5000/stac/search")]
+        for field in ("maturity", "required_tier", "contract_revision", "auth_policy_revision"):
+            with self.subTest(missing_row_field=field):
+                reqs = copy.deepcopy(json.loads(REQUIREMENTS.read_text(encoding="utf-8")))
+                row = next(r for r in reqs["requirements"] if TEST_ID in (r.get("test_ids") or ()))
+                row[field] = ""
+                with self.assertRaises(ValueError):
+                    self.build([observation()], base_wire, {"requirements_override": reqs})
+
+        for bad_rev in ("", "   ", "bad revision with spaces", None):
+            with self.subTest(bad_rev=bad_rev):
+                reqs = copy.deepcopy(json.loads(REQUIREMENTS.read_text(encoding="utf-8")))
+                reqs["requirements_source_denominator_revision"] = bad_rev
+                with self.assertRaises(ValueError):
+                    self.build([observation()], base_wire, {"requirements_override": reqs})
+
+        for bad_cut in (_DELETE, "", "2026-09-16T20:00:00", "2026-09-16T22:00:00Z"):
+            with self.subTest(bad_cut=bad_cut):
+                with self.assertRaises(ValueError):
+                    self.build(
+                        [observation()],
+                        base_wire,
+                        {"candidate_overrides": {"cut_at": bad_cut}},
+                    )
+
+        with self.assertRaises(ValueError):
+            self.build([observation(status="unknown")], base_wire)
+
+        with self.assertRaises(ValueError):
+            self.build(
+                [observation(started_at="2026-09-16T21:00:10.000000Z", finished_at="2026-09-16T21:00:00.000000Z")],
+                [],
+            )
 
 
 class CellKitTests(unittest.TestCase):

@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Catalog.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -228,7 +229,7 @@ internal sealed class DuckDbSqlFilterTranslator : SqlFilterExpressionVisitorBase
                         "pre-transform the literal to the layer CRS using an always_xy axis contract");
                 }
 
-                return $"ST_GeomFromWKB({AddParameter(geometry.Wkb)})";
+                return $"ST_GeomFromWKB({AddParameter(WkbSridNormalizer.RemoveEmbeddedSrid(geometry.Wkb))})";
 
             case PropertyReference property:
                 var field = context.TryGetField(property.PropertyName);

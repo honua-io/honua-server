@@ -1,0 +1,768 @@
+{
+  "schemaVersion": "2.0.0",
+  "manifestId": "honua.client-certification-fixture-expansion/v2",
+  "targetRelease": "2027.1",
+  "status": "draft",
+  "trackingIssue": "https://github.com/honua-io/honua-server/issues/3435",
+  "proseContract": "docs/gis/CLIENT_CERTIFICATION_FIXTURE_EXPANSION_V2.md",
+  "baseFixture": {
+    "path": "docs/gis/data/client-certification-fixture.v1.json",
+    "manifestId": "honua.client-certification-fixture/v1",
+    "status": "frozen",
+    "fixtureRevision": "sha256:4cad9960b4eaff9e83776d82b53c7515737add047db17e79ec4b829b9fd4302a",
+    "serverConfigRevision": "sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf",
+    "authPolicyRevision": "sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212"
+  },
+  "digestAlgorithm": {
+    "id": "honua.canonical-json-digest/v1",
+    "description": "SHA-256 over the canonical compact sorted-key UTF-8 JSON serialization of spec."
+  },
+  "specRevision": "sha256:fc2d79efcbebbe4f1334dabb2ae3ecc523f105ef2df87af99d9c1cfd5fba2d11",
+  "spec": {
+    "scenarioFamilies": [
+      {
+        "id": "crs-axis",
+        "scenarioFacetId": "SF-CRS-AXIS-ORDER",
+        "description": "CRS84 vs EPSG:4326 axis-order parity, projected CRS reprojection tolerances, and unsupported CRS rejection."
+      },
+      {
+        "id": "limits",
+        "scenarioFacetId": "SF-LIMITS-BOUNDARY",
+        "description": "Record count ceilings, pagination bounds, invalid limit rejection, spatial extent caps, and raster/cube sample caps."
+      },
+      {
+        "id": "range-conditional-http",
+        "scenarioFacetId": "SF-HTTP-RANGE-CONDITIONAL",
+        "description": "Byte-range delivery, HEAD parity, ETag/If-None-Match revalidation, If-Match preconditions, and unsatisfiable range rejection."
+      },
+      {
+        "id": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Anonymous, invalid, expired, insufficient-role, and cross-tenant denial responses with secret/stack-trace non-leakage."
+      },
+      {
+        "id": "recovery",
+        "scenarioFacetId": "SF-RECOVERY-RESILIENCE",
+        "description": "Idempotent replay consistency, failed mutation rollback/state preservation, and stale-revision retry convergence."
+      }
+    ],
+    "notApplicableReasons": [
+      {
+        "id": "protocol-lacks-operation",
+        "reason": "The protocol specification does not expose the exercised operation or HTTP feature."
+      },
+      {
+        "id": "no-range-delivery-surface",
+        "reason": "Protocol responses are structured documents without byte-range artifact serving."
+      },
+      {
+        "id": "no-conditional-write-surface",
+        "reason": "Protocol surface is read-only or does not advertise conditional write preconditions."
+      },
+      {
+        "id": "no-crs-transform-surface",
+        "reason": "Protocol surface serves fixed-CRS resources without server-side CRS reprojection."
+      },
+      {
+        "id": "no-recovery-transaction-surface",
+        "reason": "Protocol surface has no multi-step transaction or write-retry surface."
+      },
+      {
+        "id": "transport-not-tls-in-fixture",
+        "reason": "Unlicensed local fixture serves plain HTTP inside an isolated docker network."
+      },
+      {
+        "id": "deferred-capability",
+        "reason": "Owning capability is deferred or experimental and excluded from the required release denominator."
+      }
+    ],
+    "promotionGuard": {
+      "mayPromoteDeferredCapabilities": false,
+      "retroactivelyModifiesV1Denominator": false,
+      "deferredCapabilities": {
+        "copc": {
+          "promotionPermittedByFixture": false,
+          "note": "Deferred point-cloud format; fixture presence never promotes maturity."
+        },
+        "kerchunk": {
+          "promotionPermittedByFixture": false,
+          "note": "Deferred virtual Zarr reference format; fixture presence never promotes maturity."
+        },
+        "warehouse": {
+          "promotionPermittedByFixture": false,
+          "note": "Warehouse provider depth is governed by warehouse nightly lanes."
+        },
+        "raster-expansion": {
+          "promotionPermittedByFixture": false,
+          "note": "DEM/multidimensional expansion remains gated by owning raster capability tickets."
+        },
+        "scene-3d": {
+          "promotionPermittedByFixture": false,
+          "note": "3D scene/terrain fixture expansion requires stabilized canonical scene contracts."
+        }
+      }
+    },
+    "cases": [
+      {
+        "id": "FIX2-CRS-01",
+        "family": "crs-axis",
+        "scenarioFacetId": "SF-CRS-AXIS-ORDER",
+        "description": "CRS84 queries return longitude-first coordinate ordering matching canonical point seed.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "axis order is [lon, lat] with exact fixture coordinate match",
+          "tolerance": {
+            "value": 1e-06,
+            "unit": "degrees"
+          }
+        },
+        "owningCapabilityKey": "serve.ogc-api-features",
+        "owningCapabilityMaturity": {
+          "implemented": 20
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "wfs-2-0",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-crs-transform-surface"
+        }
+      },
+      {
+        "id": "FIX2-CRS-02",
+        "family": "crs-axis",
+        "scenarioFacetId": "SF-CRS-AXIS-ORDER",
+        "description": "EPSG:4326 requests enforce latitude-first axis order on WFS 2.0 and WMS 1.3.0.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "EPSG:4326 bbox and coordinates honor lat-first authority order",
+          "tolerance": {
+            "value": 1e-06,
+            "unit": "degrees"
+          }
+        },
+        "owningCapabilityKey": "serve.wfs",
+        "owningCapabilityMaturity": {
+          "implemented": 2
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "wfs-2-0",
+          "wms-1-3"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-tiles": "no-crs-transform-surface"
+        }
+      },
+      {
+        "id": "FIX2-CRS-03",
+        "family": "crs-axis",
+        "scenarioFacetId": "SF-CRS-AXIS-ORDER",
+        "description": "Reprojection between EPSG:4326 and EPSG:3857 round-trips within sub-meter tolerance.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "forward and inverse EPSG:3857 coordinates match canonical WGS84 positions",
+          "tolerance": {
+            "value": 0.5,
+            "unit": "meters"
+          }
+        },
+        "owningCapabilityKey": "serve.geoservices-featureserver",
+        "owningCapabilityMaturity": {
+          "implemented": 50
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "ogc-api-features",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-edr": "no-crs-transform-surface"
+        }
+      },
+      {
+        "id": "FIX2-CRS-04",
+        "family": "crs-axis",
+        "scenarioFacetId": "SF-CRS-AXIS-ORDER",
+        "description": "Unsupported CRS identifiers return 400 rather than silently serving CRS84.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            400
+          ],
+          "invariant": "unadvertised CRS parameter is rejected with client error and no silent fallback"
+        },
+        "owningCapabilityKey": "serve.ogc-api-edr",
+        "owningCapabilityMaturity": {
+          "preview": 6
+        },
+        "owningCapabilityStatus": "preview",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-edr",
+          "ogc-api-features",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "vector-tiles": "no-crs-transform-surface"
+        }
+      },
+      {
+        "id": "FIX2-CRS-05",
+        "family": "crs-axis",
+        "scenarioFacetId": "SF-CRS-AXIS-ORDER",
+        "description": "Antimeridian-adjacent bounding boxes preserve valid feature selection without wrap corruption.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "bbox queries near +/-180 longitude return deterministic feature sets",
+          "tolerance": {
+            "value": 1e-06,
+            "unit": "degrees"
+          }
+        },
+        "owningCapabilityKey": "serve.ogc-api-features",
+        "owningCapabilityMaturity": {
+          "implemented": 20
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-tiles": "no-crs-transform-surface"
+        }
+      },
+      {
+        "id": "FIX2-LIM-01",
+        "family": "limits",
+        "scenarioFacetId": "SF-LIMITS-BOUNDARY",
+        "description": "Requests exceeding service maxRecordCount are capped or indicate exceededTransferLimit.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "returned feature count never exceeds maxRecordCount and signals truncation"
+        },
+        "owningCapabilityKey": "serve.geoservices-featureserver",
+        "owningCapabilityMaturity": {
+          "implemented": 50
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "ogc-api-features",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-LIM-02",
+        "family": "limits",
+        "scenarioFacetId": "SF-LIMITS-BOUNDARY",
+        "description": "Negative or zero pagination limits return 400 or documented minimum bound without 5xx.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            400
+          ],
+          "invariant": "invalid limit values never produce 500 or unbounded scans"
+        },
+        "owningCapabilityKey": "serve.ogc-api-features",
+        "owningCapabilityMaturity": {
+          "implemented": 20
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "wfs-2-0"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-LIM-03",
+        "family": "limits",
+        "scenarioFacetId": "SF-LIMITS-BOUNDARY",
+        "description": "Pagination offset beyond total feature count returns an empty deterministic page.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "empty feature collection returned with consistent matched count and no next link"
+        },
+        "owningCapabilityKey": "serve.ogc-api-features",
+        "owningCapabilityMaturity": {
+          "implemented": 20
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-LIM-04",
+        "family": "limits",
+        "scenarioFacetId": "SF-LIMITS-BOUNDARY",
+        "description": "EDR cube/position queries exceeding max sampling bounds are rejected with 400.",
+        "deterministicGenerator": "tests/seed/browser-compat.yaml#browser_compat/2000",
+        "expectedResult": {
+          "statusCodes": [
+            400
+          ],
+          "invariant": "oversized point arrays or axis sample requests fail cleanly within bounds"
+        },
+        "owningCapabilityKey": "serve.ogc-api-edr",
+        "owningCapabilityMaturity": {
+          "preview": 6
+        },
+        "owningCapabilityStatus": "preview",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-edr"
+        ],
+        "notApplicableProtocols": {
+          "geoservices-featureserver": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-LIM-05",
+        "family": "limits",
+        "scenarioFacetId": "SF-LIMITS-BOUNDARY",
+        "description": "Malformed or oversized bounding boxes fail validation with 400 and no internal stack trace.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            400
+          ],
+          "invariant": "inverted or out-of-range bbox coordinates return 400 with sanitized error body"
+        },
+        "owningCapabilityKey": "serve.geoservices-imageserver",
+        "owningCapabilityMaturity": {
+          "implemented": 139,
+          "preview": 4
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-imageserver",
+          "ogc-api-features",
+          "wms-1-3"
+        ],
+        "notApplicableProtocols": {
+          "admin-api": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-HTTP-01",
+        "family": "range-conditional-http",
+        "scenarioFacetId": "SF-HTTP-RANGE-CONDITIONAL",
+        "description": "COG/PMTiles byte-range requests return 206 Partial Content with accurate Content-Range header.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-cog.py#canonical-cog",
+        "expectedResult": {
+          "statusCodes": [
+            206
+          ],
+          "invariant": "returned byte length equals requested inclusive range and matches full artifact slice"
+        },
+        "owningCapabilityKey": "raster.cloud-cog-serving",
+        "owningCapabilityMaturity": {
+          "implemented": 9
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "cog-http",
+          "pmtiles-http"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-range-delivery-surface"
+        }
+      },
+      {
+        "id": "FIX2-HTTP-02",
+        "family": "range-conditional-http",
+        "scenarioFacetId": "SF-HTTP-RANGE-CONDITIONAL",
+        "description": "HEAD requests match GET status, Content-Length, ETag, and Content-Type without a body.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-pmtiles.py#canonical-pmtiles",
+        "expectedResult": {
+          "statusCodes": [
+            200
+          ],
+          "invariant": "HEAD headers match GET metadata and response body length is zero"
+        },
+        "owningCapabilityKey": "serve.vector-tiles",
+        "owningCapabilityMaturity": {
+          "implemented": 11
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-tiles",
+          "pmtiles-http",
+          "cog-http"
+        ],
+        "notApplicableProtocols": {
+          "wfs-2-0": "no-range-delivery-surface"
+        }
+      },
+      {
+        "id": "FIX2-HTTP-03",
+        "family": "range-conditional-http",
+        "scenarioFacetId": "SF-HTTP-RANGE-CONDITIONAL",
+        "description": "If-None-Match carrying the current ETag returns 304 Not Modified with empty body.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-pmtiles.py#canonical-pmtiles",
+        "expectedResult": {
+          "statusCodes": [
+            304
+          ],
+          "invariant": "conditional GET avoids re-transmitting unchanged tile/artifact payload"
+        },
+        "owningCapabilityKey": "serve.ogc-api-tiles",
+        "owningCapabilityMaturity": {
+          "implemented": 13
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-tiles",
+          "cog-http",
+          "pmtiles-http"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-range-delivery-surface"
+        }
+      },
+      {
+        "id": "FIX2-HTTP-04",
+        "family": "range-conditional-http",
+        "scenarioFacetId": "SF-HTTP-RANGE-CONDITIONAL",
+        "description": "Unsatisfiable byte ranges past EOF return 416 Range Not Satisfiable with Content-Range bytes */len.",
+        "deterministicGenerator": "docker/client-compat/seed/publish-cog.py#canonical-cog",
+        "expectedResult": {
+          "statusCodes": [
+            416
+          ],
+          "invariant": "out-of-bounds range requests fail cleanly without truncating or serving 200"
+        },
+        "owningCapabilityKey": "raster.cloud-cog-serving",
+        "owningCapabilityMaturity": {
+          "implemented": 9
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "cog-http",
+          "pmtiles-http"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-features": "no-range-delivery-surface"
+        }
+      },
+      {
+        "id": "FIX2-HTTP-05",
+        "family": "range-conditional-http",
+        "scenarioFacetId": "SF-HTTP-RANGE-CONDITIONAL",
+        "description": "Stale If-Match precondition on conditional write rejects update with 412 Precondition Failed.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/0",
+        "expectedResult": {
+          "statusCodes": [
+            412
+          ],
+          "invariant": "mismatched ETag prevents lost update and preserves persisted feature state"
+        },
+        "owningCapabilityKey": "editing.featureserver-edits",
+        "owningCapabilityMaturity": {
+          "implemented": 6
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-tiles": "no-conditional-write-surface"
+        }
+      },
+      {
+        "id": "FIX2-AUTH-01",
+        "family": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Anonymous request to protected resource is denied without returning feature data.",
+        "deterministicGenerator": "tests/seed/client-compat-auth-wave1.yaml#protected-mirror",
+        "expectedResult": {
+          "statusCodes": [
+            401
+          ],
+          "invariant": "unauthenticated access fails closed with zero leaked attributes or geometry"
+        },
+        "owningCapabilityKey": "identity.portal-sharing",
+        "owningCapabilityMaturity": {
+          "implemented": 25
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver",
+          "wms-1-3"
+        ],
+        "notApplicableProtocols": {
+          "scene-catalog": "deferred-capability"
+        }
+      },
+      {
+        "id": "FIX2-AUTH-02",
+        "family": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Malformed or unknown API key / bearer token is rejected with 401.",
+        "deterministicGenerator": "tests/seed/client-compat-auth-wave1.yaml#protected-mirror",
+        "expectedResult": {
+          "statusCodes": [
+            401
+          ],
+          "invariant": "invalid credential never echoes raw token or authenticates fallback principal"
+        },
+        "owningCapabilityKey": "identity.portal-token",
+        "owningCapabilityMaturity": {
+          "implemented": 2
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver",
+          "admin-api"
+        ],
+        "notApplicableProtocols": {
+          "scene-catalog": "deferred-capability"
+        }
+      },
+      {
+        "id": "FIX2-AUTH-03",
+        "family": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Expired credential is denied with 401 and no cached data disclosure.",
+        "deterministicGenerator": "tests/seed/portal-compat.yaml#portal_private/3002",
+        "expectedResult": {
+          "statusCodes": [
+            401
+          ],
+          "invariant": "expired token fails closed regardless of prior output cache state"
+        },
+        "owningCapabilityKey": "identity.portal-token",
+        "owningCapabilityMaturity": {
+          "implemented": 2
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "ogc-api-features",
+          "admin-api"
+        ],
+        "notApplicableProtocols": {
+          "scene-catalog": "deferred-capability"
+        }
+      },
+      {
+        "id": "FIX2-AUTH-04",
+        "family": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Authenticated principal lacking required role receives 403 Forbidden on admin/private resources.",
+        "deterministicGenerator": "tests/seed/portal-compat.yaml#portal_private/3002",
+        "expectedResult": {
+          "statusCodes": [
+            403
+          ],
+          "invariant": "insufficient-role caller cannot read or mutate portal_private or admin endpoints"
+        },
+        "owningCapabilityKey": "admin.control-plane",
+        "owningCapabilityMaturity": {
+          "implemented": 419,
+          "experimental": 2
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "admin-api",
+          "geoservices-featureserver",
+          "ogc-api-features"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "protocol-lacks-operation"
+        }
+      },
+      {
+        "id": "FIX2-AUTH-05",
+        "family": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Cross-tenant resource access is denied without confirming resource existence.",
+        "deterministicGenerator": "tests/seed/portal-compat.yaml#portal_org/3001",
+        "expectedResult": {
+          "statusCodes": [
+            403,
+            404
+          ],
+          "invariant": "tenant A principal cannot observe or enumerate tenant B records"
+        },
+        "owningCapabilityKey": "admin.multi-tenancy",
+        "owningCapabilityMaturity": {
+          "internal": 7
+        },
+        "owningCapabilityStatus": "internal",
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "admin-api",
+          "ogc-api-features",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "scene-catalog": "deferred-capability"
+        }
+      },
+      {
+        "id": "FIX2-AUTH-06",
+        "family": "auth-denial",
+        "scenarioFacetId": "SF-AUTH-DENIAL",
+        "description": "Denial error bodies never leak SQL, stack traces, file paths, or connection strings.",
+        "deterministicGenerator": "tests/seed/client-compat-auth-wave1.yaml#protected-mirror",
+        "expectedResult": {
+          "statusCodes": [
+            401,
+            403
+          ],
+          "invariant": "sanitized problem/error payload contains no internal implementation secrets"
+        },
+        "owningCapabilityKey": "identity.portal-sharing",
+        "owningCapabilityMaturity": {
+          "implemented": 25
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver",
+          "admin-api"
+        ],
+        "notApplicableProtocols": {
+          "scene-catalog": "deferred-capability"
+        }
+      },
+      {
+        "id": "FIX2-REC-01",
+        "family": "recovery",
+        "scenarioFacetId": "SF-RECOVERY-RESILIENCE",
+        "description": "Retrying an idempotent write request yields consistent state without duplicate features.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            201,
+            204
+          ],
+          "invariant": "post-retry readback matches single-execution feature count and attributes"
+        },
+        "owningCapabilityKey": "editing.featureserver-edits",
+        "owningCapabilityMaturity": {
+          "implemented": 6
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "geoservices-featureserver",
+          "ogc-api-features"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-recovery-transaction-surface"
+        }
+      },
+      {
+        "id": "FIX2-REC-02",
+        "family": "recovery",
+        "scenarioFacetId": "SF-RECOVERY-RESILIENCE",
+        "description": "Rejected batch/transaction mutation leaves persisted layer state identical to pre-request snapshot.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            400,
+            422
+          ],
+          "invariant": "failed transaction rolls back atomically with zero partial inserts or deletes"
+        },
+        "owningCapabilityKey": "serve.wfs",
+        "owningCapabilityMaturity": {
+          "implemented": 2
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "wfs-2-0",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "ogc-api-tiles": "no-recovery-transaction-surface"
+        }
+      },
+      {
+        "id": "FIX2-REC-03",
+        "family": "recovery",
+        "scenarioFacetId": "SF-RECOVERY-RESILIENCE",
+        "description": "Client recovering from 412 conflict by re-reading ETag and re-submitting converges cleanly.",
+        "deterministicGenerator": "tests/seed/client-compat-v1.sql#test_service/10-12",
+        "expectedResult": {
+          "statusCodes": [
+            200,
+            204
+          ],
+          "invariant": "read-refresh-retry converges to latest committed revision with no silent overwrite"
+        },
+        "owningCapabilityKey": "editing.featureserver-edits",
+        "owningCapabilityMaturity": {
+          "implemented": 6
+        },
+        "owningCapabilityStatus": null,
+        "promotesMaturity": false,
+        "applicableProtocols": [
+          "ogc-api-features",
+          "geoservices-featureserver"
+        ],
+        "notApplicableProtocols": {
+          "wms-1-3": "no-recovery-transaction-surface"
+        }
+      }
+    ]
+  }
+}

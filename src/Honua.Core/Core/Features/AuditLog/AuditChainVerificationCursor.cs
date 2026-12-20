@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Features.AuditLog.Abstractions;
 
 namespace Honua.Core.Features.AuditLog;
@@ -355,7 +357,7 @@ internal sealed class AuditChainVerificationCursor
         };
 
     private static bool HashesMatch(string computed, string stored)
-        => string.Equals(computed, stored, StringComparison.Ordinal);
+        => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(computed), Encoding.UTF8.GetBytes(stored));
 
     private static string? NormalizeHash(string? hash)
     {

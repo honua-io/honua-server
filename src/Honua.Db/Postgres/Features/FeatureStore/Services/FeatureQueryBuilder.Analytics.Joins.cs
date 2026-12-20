@@ -197,10 +197,12 @@ internal sealed partial class FeatureQueryBuilder
                     $"{targetGeometryExpression} && {joinGeometryExpression} AND ST_Contains({targetGeometryExpression}, {joinGeometryExpression})");
 
             case SpatialJoinPredicate.DWithin:
-                if (!joinQuery.DistanceMeters.HasValue || joinQuery.DistanceMeters.Value < 0)
+                if (!joinQuery.DistanceMeters.HasValue ||
+                    !double.IsFinite(joinQuery.DistanceMeters.Value) ||
+                    joinQuery.DistanceMeters.Value < 0)
                 {
                     throw new ArgumentException(
-                        "DWithin spatial join predicate requires a non-negative DistanceMeters value.",
+                        "DWithin spatial join predicate requires a finite non-negative DistanceMeters value.",
                         nameof(joinQuery));
                 }
 

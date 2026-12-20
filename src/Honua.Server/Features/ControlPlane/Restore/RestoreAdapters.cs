@@ -323,6 +323,9 @@ internal sealed class JournalRestoredSchemaProbe(IRestoredConnectionOpener opene
 
 internal sealed class HttpServingCustomerProbe(IHttpClientFactory httpClientFactory, IOptions<RestoreCellOptions> options) : IServingCustomerProbe
 {
+    private const int MaxProbeBytes = 64 * 1024;
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
+
     public async Task<bool> SucceededAsync(CancellationToken cancellationToken)
     {
         var url = options.Value.CustomerProbeUrl;
@@ -331,23 +334,63 @@ internal sealed class HttpServingCustomerProbe(IHttpClientFactory httpClientFact
             return false;
         }
 
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProbeTimeout);
         try
         {
             var client = httpClientFactory.CreateClient(ControlPlaneHttpClients.Probe);
-            client.Timeout = TimeSpan.FromSeconds(30);
-            using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 return false;
             }
 
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return !string.IsNullOrWhiteSpace(body);
+            return await HasNonWhitespaceContentAsync(response.Content, timeout.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
         }
+    }
+
+    private static async Task<bool> HasNonWhitespaceContentAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[Math.Min(4096, MaxProbeBytes)];
+        var total = 0;
+        while (total < MaxProbeBytes)
+        {
+            var remaining = Math.Min(buffer.Length, MaxProbeBytes - total);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, remaining), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return false;
+            }
+
+            if (ContainsNonWhitespace(buffer.AsSpan(0, read)))
+            {
+                return true;
+            }
+
+            total += read;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsNonWhitespace(ReadOnlySpan<byte> bytes)
+    {
+        foreach (var b in bytes)
+        {
+            if (b is not (byte)' ' and not (byte)'\t' and not (byte)'\r' and not (byte)'\n')
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

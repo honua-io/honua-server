@@ -236,7 +236,7 @@ internal sealed class ODataQueryParameterAdapter(
 
             if (hiddenFields.Contains(field))
             {
-                throw new ArgumentException($"Unknown field in $orderby: {field}");
+                throw new ArgumentException($"Unknown order by fields: {field}");
             }
 
             var ascending = true;

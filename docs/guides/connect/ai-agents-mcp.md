@@ -618,3 +618,4 @@ Layer discovery, layer descriptions, feature pages, and counts use the shared RE
 - [Operating Honua](../operate/README.md)
 - [Run geoprocessing](../query-analyze/run-geoprocessing.md)
 - [Authentication](../secure/authentication.md)
+- [MCP answer provenance envelope v1](../../internal/ci/mcp-answer-provenance.md)

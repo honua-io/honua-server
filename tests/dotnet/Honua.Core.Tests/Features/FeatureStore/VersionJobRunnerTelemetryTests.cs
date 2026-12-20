@@ -91,6 +91,9 @@ public sealed class VersionJobRunnerTelemetryTests
         public Task<VersionContext?> ResolveAsync(string? gdbVersion, string? callerOwner, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
+        public Task<GdbVersion?> ResolveVisibleAsync(VersionIdentityLookup lookup, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
         public Task<VersionReconcileResult> ReconcileAsync(
             Guid versionId,
             VersionReconcilePolicy policy = VersionReconcilePolicy.None,

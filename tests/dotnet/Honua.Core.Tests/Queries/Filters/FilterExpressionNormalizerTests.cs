@@ -426,4 +426,60 @@ public sealed class FilterExpressionNormalizerTests
         act.Should().Throw<ArgumentException>()
             .WithMessage("*Incompatible literal types*");
     }
+
+    [UnitTheory]
+    [InlineData("2024/01/01")]
+    [InlineData("01/02/2024")]
+    [InlineData("January 1, 2024")]
+    [InlineData("2024-13-45")]
+    public void Normalize_NonIsoDateTimeTextLiteral_ThrowsArgumentException(string value)
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("event_date"),
+            BinaryOperator.Equal,
+            new Literal(value, LiteralType.Text));
+
+        var act = () => FilterExpressionNormalizer.Normalize(
+            expression, ResourceWithField("event_date", MetadataV2FieldType.DateTime));
+
+        act.Should().Throw<ArgumentException>().WithMessage("*expects a datetime value*");
+    }
+
+    [UnitTheory]
+    [InlineData("2024/01/01")]
+    [InlineData("01/02/2024")]
+    [InlineData("January 1, 2024")]
+    [InlineData("2024-13-45")]
+    public void Normalize_NonIsoDateTextLiteral_ThrowsArgumentException(string value)
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("event_date"),
+            BinaryOperator.Equal,
+            new Literal(value, LiteralType.Text));
+
+        var act = () => FilterExpressionNormalizer.Normalize(
+            expression, ResourceWithField("event_date", MetadataV2FieldType.Date));
+
+        act.Should().Throw<ArgumentException>().WithMessage("*expects a date value*");
+    }
+
+    [UnitTheory]
+    [InlineData("2024-01-01")]
+    [InlineData("2024-01-01T12:30:00Z")]
+    [InlineData("2024-01-01 12:30:00Z")]
+    [InlineData("2024-01-01T12:30:00+02:00")]
+    [InlineData("2024-01-01T12:30:00.123456Z")]
+    public void Normalize_ValidIsoDateTimeTextLiteral_Succeeds(string value)
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("event_date"),
+            BinaryOperator.Equal,
+            new Literal(value, LiteralType.Text));
+
+        var normalized = FilterExpressionNormalizer.Normalize(
+            expression, ResourceWithField("event_date", MetadataV2FieldType.DateTime));
+
+        normalized.Should().BeOfType<BinaryExpression>().Subject.Right
+            .Should().BeOfType<Literal>().Subject.Type.Should().Be(LiteralType.DateTime);
+    }
 }

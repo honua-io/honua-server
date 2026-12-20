@@ -65,30 +65,29 @@ public static class ConfigurationServiceExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(30);
             client.DefaultRequestHeaders.Add("User-Agent", "Honua-AzureKeyVault/1.0");
-        });
+        })
+        .ConfigurePrimaryHttpMessageHandler(CreateHardenedSecretHandler);
 
         services.AddHttpClient("AzureManagedIdentityMetadata", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(10);
             client.DefaultRequestHeaders.Add("User-Agent", "Honua-AzureManagedIdentity/1.0");
-        });
+        })
+        .ConfigurePrimaryHttpMessageHandler(CreateHardenedSecretHandler);
 
         services.AddHttpClient("AwsSecretsManager", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(30);
             client.DefaultRequestHeaders.Add("User-Agent", "Honua-AwsSecretsManager/1.0");
         })
-        .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false
-        });
+        .ConfigurePrimaryHttpMessageHandler(CreateHardenedSecretHandler);
 
         services.AddHttpClient("AwsMetadata", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(5);
             client.DefaultRequestHeaders.Add("User-Agent", "Honua-AwsMetadata/1.0");
-        });
+        })
+        .ConfigurePrimaryHttpMessageHandler(CreateHardenedSecretHandler);
 
         // Register secret resolvers. When Postgres secure-connection services are
         // already registered, reuse that composite resolver instead of overriding
@@ -118,6 +117,12 @@ public static class ConfigurationServiceExtensions
 
         return services;
     }
+
+    private static SocketsHttpHandler CreateHardenedSecretHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false
+    };
 
     public static IServiceCollection AddConfigurationValidation(
         this IServiceCollection services,

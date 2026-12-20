@@ -1,0 +1,31 @@
+{
+  "schema": "honua.ets-pin/v1",
+  "capabilityKey": "serve.ogc-api-edr",
+  "surface": "ogc-api-edr",
+  "suiteName": "ets-ogcapi-edr10",
+  "sourceRepository": "https://github.com/opengeospatial/ets-ogcapi-edr10",
+  "sourceCommit": "88656db8e3f89a0a9e8da07953644a4831d15012",
+  "defaultBranch": "master",
+  "pomVersion": "1.4-SNAPSHOT",
+  "latestReleaseTag": "1.3",
+  "latestReleaseTagCommit": "5f29ac331c6b1f731bedcdfe9e304dc1391326a5",
+  "fixtureRevision": "ogcapi-edr-cite-profile-v1",
+  "authPolicyRevision": "test-bypass-v1",
+  "dockerImage": "honua-cite-ogcapi-edr10-ets:1.4-pinned",
+  "requiredRuntimeFlag": "Capabilities__Experimental__serve.ogc-api-edr__Enabled=true",
+  "conformanceUriNote": "EdrHandler currently advertises ogcapi-edr-1/1.1 conformance URIs while pinned ets-ogcapi-edr10 checks ogcapi-edr-1/1.0/conf/core, geojson, and req/edr-geojson. Nightly diagnostic mode preserves these findings without suppressing failures.",
+  "pinnedBaseImages": {
+    "builder": "maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82",
+    "runtime": "eclipse-temurin:17-jre@sha256:13cc28a6cc72a38ce1f00c906be3580c1a3e604b8984d694f369a96742abc93b",
+    "postgis": "postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
+  },
+  "requiredResources": [
+    "GET /edr",
+    "GET /edr/conformance",
+    "GET /edr/collections",
+    "GET /edr/collections/{collectionId}",
+    "GET /edr/collections/{collectionId}/position",
+    "GET /edr/collections/{collectionId}/cube"
+  ],
+  "maxEvidenceAgeSeconds": 86400
+}

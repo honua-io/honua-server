@@ -12,3 +12,4 @@ HN0004 | Honua.DataIntegrity | Info | Live CancellationToken reused after DbTran
 HN0005 | Honua.Aot | Error | Reflection-based generic JsonSerializer overload called in AOT-eligible assembly
 HN0006a | Honua.Security | Error | Broad catch swallows ResourceAccessDeniedException at request boundary (Refs #11245)
 HN0006b | Honua.Security | Error | Resource access check missing field-mask refusal check in same method (Refs #11245)
+HN0007 | Honua.DataIntegrity | Info | DateTimeOffset.FromUnixTimeMilliseconds/FromUnixTimeSeconds called without range guard or ArgumentOutOfRangeException handler (promote to Error after baseline drain; Refs #11245)

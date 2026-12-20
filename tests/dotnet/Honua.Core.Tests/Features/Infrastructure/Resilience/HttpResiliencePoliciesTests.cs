@@ -39,4 +39,35 @@ public sealed class HttpResiliencePoliciesTests
         // Assert
         Assert.Same(first, second);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void GetDelay_WithOverflowingExponentOrBaseDelay_ClampsInsteadOfThrowing()
+    {
+        var overflowing = new ResiliencePolicyOptions
+        {
+            MaxRetryAttempts = 3,
+            BaseDelay = TimeSpan.FromSeconds(1),
+            BackoffExponent = 2.0,
+            JitterPercentage = 0.0
+        };
+        var delay = overflowing.GetDelay(2000);
+        Assert.True(delay > TimeSpan.Zero && delay <= TimeSpan.FromDays(1));
+
+        var infinite = new ResiliencePolicyOptions
+        {
+            BaseDelay = TimeSpan.FromSeconds(1),
+            BackoffExponent = double.PositiveInfinity,
+            JitterPercentage = 0.0
+        };
+        Assert.Equal(TimeSpan.FromDays(1), infinite.GetDelay(1));
+
+        var nan = new ResiliencePolicyOptions
+        {
+            BaseDelay = TimeSpan.FromSeconds(1),
+            BackoffExponent = double.NaN,
+            JitterPercentage = 0.0
+        };
+        Assert.Equal(TimeSpan.Zero, nan.GetDelay(1));
+    }
 }
