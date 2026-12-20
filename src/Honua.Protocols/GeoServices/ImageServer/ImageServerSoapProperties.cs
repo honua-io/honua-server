@@ -329,6 +329,28 @@ internal static partial class ImageServerSoapEndpoints
         return true;
     }
 
+    private static bool TryReadImageDescriptionRenderingRule(XElement description, out string? renderingRule, out string? error)
+    {
+        renderingRule = null;
+        error = null;
+        if (!IsPresent(description, "RenderingRule"))
+        {
+            return true;
+        }
+
+        if (!TrySerializeSoapRenderingRule(DirectChild(description, "RenderingRule")!, out var json, out error))
+        {
+            return false;
+        }
+
+        renderingRule = json;
+        return true;
+    }
+
+    private static RenderingRuleMapping MapSerializedRenderingRule(string json)
+        => ImageServerRasterFunctionPlanner.MapRenderingRule(
+            JsonSerializer.Deserialize(json, ImageServerJsonContext.Default.RasterFunctionDocument)!);
+
     private static bool TrySerializeSoapRenderingRule(XElement renderingRule, out string json, out string? error)
     {
         json = string.Empty;
@@ -553,8 +575,7 @@ internal static partial class ImageServerSoapEndpoints
             return false;
         }
 
-        var document = JsonSerializer.Deserialize(json, ImageServerJsonContext.Default.RasterFunctionDocument)!;
-        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
+        var mapping = MapSerializedRenderingRule(json);
         if (!mapping.Supported)
         {
             error = mapping.Reason;

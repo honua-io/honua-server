@@ -585,7 +585,8 @@ internal static partial class ImageServerSoapEndpoints
             }
 
             var outputBandCount = selectedBands is { Length: > 0 } ? selectedBands.Length : serviceBandCount;
-            var rasters = referenceRaster.HasValue && IsStoredNoDataOverride(request, referenceRaster.Value, serviceBandCount, outputBandCount)
+            // A rendering rule changes the output samples, so stored sentinels no longer prove equivalence.
+            var rasters = request.RenderingRule is null && referenceRaster.HasValue && IsStoredNoDataOverride(request, referenceRaster.Value, serviceBandCount, outputBandCount)
                 ? await rasterStore.ListRastersAsync(current.LayerId, cancellationToken).ConfigureAwait(false)
                 : Array.Empty<RasterInfo>();
             if (rasters.Length == 0 || !rasters.All(raster => IsStoredNoDataOverride(request, raster, serviceBandCount, outputBandCount)))
@@ -723,7 +724,16 @@ internal static partial class ImageServerSoapEndpoints
                     requestContext.SoapNamespace);
             }
 
-            var bandCount = ResolveGetImageBandCount(request.BandIds, raster.BandCount);
+            var renderingRule = request.RenderingRule is null ? (RenderingRuleMapping?)null : MapSerializedRenderingRule(request.RenderingRule);
+            if (renderingRule is { Supported: false } unsupportedRule)
+            {
+                return CreateSoapFault(
+                    unsupportedRule.Reason ?? "RenderingRule is not supported.",
+                    unsupportedRule.IsNotImplemented ? StatusCodes.Status501NotImplemented : StatusCodes.Status400BadRequest,
+                    requestContext.SoapNamespace);
+            }
+
+            var bandCount = ResolveGetImageBandCount(renderingRule, request.BandIds, raster.BandCount);
             if (bandCount is not (1 or 3))
             {
                 return CreateSoapFault(
@@ -938,8 +948,26 @@ internal static partial class ImageServerSoapEndpoints
         return ids.Length == 0 ? null : string.Join(",", ids);
     }
 
-    private static int ResolveGetImageBandCount(string? bandIds, int serviceBandCount)
+    internal static int ResolveGetImageBandCount(RenderingRuleMapping? renderingRule, string? bandIds, int serviceBandCount)
     {
+        if (renderingRule is { } rule)
+        {
+            if (rule.Colormap is not null)
+            {
+                return 3;
+            }
+
+            if (rule.Terrain is not null || rule.BandArithmetic is not null)
+            {
+                return 1;
+            }
+
+            if (rule.Bands is { Length: > 0 } extractedBands)
+            {
+                return extractedBands.Length;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(bandIds))
         {
             return bandIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;
@@ -1011,7 +1039,8 @@ internal static partial class ImageServerSoapEndpoints
             .FirstOrDefault(static element => element.Name.LocalName == "SpatialReference");
         var wkid = FindDescendantValue(spatialReference, "LatestWKID")
             ?? FindDescendantValue(spatialReference, "WKID");
-        if (!TrySerializeSoapMosaicRule(operation, out var mosaicRule, out error))
+        if (!TrySerializeSoapMosaicRule(operation, out var mosaicRule, out error) ||
+            !TryReadImageDescriptionRenderingRule(description, out var renderingRule, out error))
         {
             return false;
         }
@@ -1032,6 +1061,7 @@ internal static partial class ImageServerSoapEndpoints
             CompressionQuality = TryReadInt(description, "CompressionQuality", out var quality) ? quality : 75,
             BandIds = ReadImageDescriptionBandIds(description),
             MosaicRule = mosaicRule,
+            RenderingRule = renderingRule,
             F = "json"
         };
         return true;
