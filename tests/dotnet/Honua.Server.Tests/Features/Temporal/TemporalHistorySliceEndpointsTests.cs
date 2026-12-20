@@ -30,6 +30,8 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     private const string ServiceId = "svc-temporal";
     private const int TemporalLayerId = 10;
     private const int NonTemporalLayerId = 11;
+    private const int AttachmentLayerId = 12;
+    private const int SourceBackedLayerId = 13;
 
     private readonly FakeChangeTracker _changeTracker = new();
     private readonly FakeTemporalHistoryStore _store = new();
@@ -281,7 +283,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     public async Task RollbackPlan_ForTemporalLayer_ReportsState()
     {
         _changeTracker.CurrentGeneration = 20;
-        _store.ChangedCount = 4;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 4 };
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/rollback/plan",
@@ -300,7 +302,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     public async Task Rollback_WithoutApproval_ReturnsConflict()
     {
         _changeTracker.CurrentGeneration = 20;
-        _store.ChangedCount = 4;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 4 };
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/rollback",
@@ -314,7 +316,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     public async Task Rollback_Approved_SubmitsJobThroughRunner()
     {
         _changeTracker.CurrentGeneration = 20;
-        _store.ChangedCount = 4;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 4 };
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/rollback",
@@ -331,6 +333,58 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [InlineData(TemporalLayerId, 0, 1, "snapshot-unavailable")]
+    [InlineData(AttachmentLayerId, 1, 0, "attachments-unavailable")]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public async Task Rollback_WhenHistoryCannotRestoreTheCheckpoint_IsBlockedAndNotSubmitted(
+        int layerId, int deletedFeatures, int featuresWithoutImage, string expectedFinding)
+    {
+        _changeTracker.CurrentGeneration = 20;
+        _store.RollbackScope = new TemporalRollbackScope
+        {
+            DifferingFeatures = 1,
+            DeletedFeatures = deletedFeatures,
+            FeaturesWithoutImage = featuresWithoutImage
+        };
+        var route = $"/api/v1/temporal/services/{ServiceId}/layers/{layerId}/rollback";
+        var body = new { checkpoint = new { kind = "generation", generation = 5 }, approved = true };
+
+        var plan = (await ReadJsonAsync(await _client.PostAsJsonAsync($"{route}/plan", body))).RootElement;
+        var execute = await _client.PostAsJsonAsync(route, body);
+
+        plan.GetProperty("state").GetString().Should().Be("Blocked");
+        plan.GetRawText().Should().Contain(expectedFinding);
+        execute.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        _rollbackRunner.SubmittedTargetGeneration.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public async Task Rollback_ForLayerPublishedOverASourceTable_IsRefusedAndNotAdvertised()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        var layer = $"/api/v1/temporal/services/{ServiceId}/layers/{SourceBackedLayerId}";
+
+        var execute = await _client.PostAsJsonAsync(
+            $"{layer}/rollback",
+            new { checkpoint = new { kind = "generation", generation = 5 }, approved = true });
+        var capability = (await ReadJsonAsync(await _client.GetAsync($"{layer}/capabilities"))).RootElement;
+
+        execute.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        capability.GetProperty("deferred").GetProperty("supportsRollback").GetBoolean().Should().BeFalse();
+        capability.GetProperty("supportsHistory").GetBoolean().Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public void RollbackExecution_ResolvesFromTheApplicationServices()
+    {
+        using var scope = _fixture.Services.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Temporal.Services.TemporalRollbackExecution>()
+            .Should().NotBeNull();
+    }
+
+    [IntegrationTheory]
     [InlineData("rollback/plan")]
     [InlineData("rollback")]
     [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
@@ -338,7 +392,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     {
         _changeTracker.CurrentGeneration = 20;
         _changeTracker.CompactedThroughGeneration = 6;
-        _store.ChangedCount = 4;
+        _store.RollbackScope = new TemporalRollbackScope { DifferingFeatures = 4 };
 
         var response = await _client.PostAsJsonAsync(
             $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/{action}",
@@ -375,23 +429,9 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         var builder = new TestMetadataV2GraphBuilder()
             .AddService(ServiceId, ServiceId, accessPolicy: new Honua.Core.Features.Security.Domain.AccessPolicy { AllowAnonymous = true });
 
-        builder
-            .AddResource("res-temporal", "temporal-layer")
-            .AddStorageBinding(
-                "binding-temporal",
-                "res-temporal",
-                "temporal_features",
-                storageLayerId: TemporalLayerId,
-                options: new Dictionary<string, JsonElement>
-                {
-                    ["temporalColumn"] = JsonSerializer.SerializeToElement("valid_from")
-                })
-            .AddPublication(
-                id: "pub-temporal",
-                serviceId: ServiceId,
-                resourceId: "res-temporal",
-                layerIndex: TemporalLayerId,
-                serviceLocalId: TemporalLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        AddTemporalLayer(builder, TemporalLayerId);
+        AddTemporalLayer(builder, AttachmentLayerId, annotations: new Dictionary<string, string> { ["honua.io/attachments"] = "true" });
+        AddTemporalLayer(builder, SourceBackedLayerId, sourceBacked: true);
 
         builder
             .AddResource("res-plain", "plain-layer")
@@ -408,6 +448,28 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
                 serviceLocalId: NonTemporalLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         return builder.Build();
+    }
+
+    private static void AddTemporalLayer(
+        TestMetadataV2GraphBuilder builder,
+        int layerId,
+        IReadOnlyDictionary<string, string>? annotations = null,
+        bool sourceBacked = false)
+    {
+        var options = new Dictionary<string, JsonElement>
+        {
+            ["temporalColumn"] = JsonSerializer.SerializeToElement("valid_from"),
+            ["sourceBacked"] = JsonSerializer.SerializeToElement(sourceBacked ? "true" : "false")
+        };
+        builder
+            .AddResource($"res-{layerId}", $"layer-{layerId}", annotations: annotations)
+            .AddStorageBinding($"binding-{layerId}", $"res-{layerId}", $"temporal_features_{layerId}", storageLayerId: layerId, options: options)
+            .AddPublication(
+                id: $"pub-{layerId}",
+                serviceId: ServiceId,
+                resourceId: $"res-{layerId}",
+                layerIndex: layerId,
+                serviceLocalId: layerId.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private sealed class FakeChangeTracker : IChangeTracker
@@ -459,6 +521,16 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
             int storageLayerId, long fromGeneration, long toGeneration, CancellationToken cancellationToken = default)
             => Task.FromResult(ChangedCount);
 
+        public TemporalRollbackScope RollbackScope { get; set; } = TemporalRollbackScope.Empty;
+
+        public Task<TemporalRollbackScope> MeasureRollbackAsync(
+            TemporalGenerationWindow window, CancellationToken cancellationToken = default)
+            => Task.FromResult(RollbackScope);
+
+        public Task<IReadOnlyList<TemporalRollbackFeature>> GetRollbackFeaturesAsync(
+            TemporalGenerationWindow window, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<TemporalRollbackFeature>>(Array.Empty<TemporalRollbackFeature>());
+
         public Task<long?> ResolveCheckpointGenerationAsync(
             int storageLayerId, TemporalCheckpointKind kind, string value, long upperBoundGeneration, CancellationToken cancellationToken = default)
             => Task.FromResult<long?>(null);
@@ -471,20 +543,15 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         public string? SubmittedReason { get; private set; }
 
         public Task<TemporalRollbackJobHandle> SubmitRollbackAsync(
-            string serviceId,
-            int layerId,
-            int storageLayerId,
-            ResolvedTemporalCheckpoint target,
-            string? reason,
-            CancellationToken cancellationToken = default)
+            TemporalRollbackSubmission submission, CancellationToken cancellationToken = default)
         {
-            SubmittedTargetGeneration = target.Generation;
-            SubmittedReason = reason;
+            SubmittedTargetGeneration = submission.Target.Generation;
+            SubmittedReason = submission.Reason;
             return Task.FromResult(new TemporalRollbackJobHandle(
                 JobId: "fake-job-1",
-                ServiceId: serviceId,
-                LayerId: layerId,
-                TargetCheckpoint: target,
+                ServiceId: submission.ServiceId,
+                LayerId: submission.LayerId,
+                TargetCheckpoint: submission.Target,
                 Status: "Queued"));
         }
     }

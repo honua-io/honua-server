@@ -66,6 +66,49 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         ) AS last_change
         """;
 
+    // A feature's state at each end of the window, kept when the two differ: its first change holds the earlier
+    // state and its last change the later one. A state the log did not keep counts as different.
+    private const string DifferingFeaturesCte = """
+        WITH first_change AS (
+            SELECT DISTINCT ON (objectid) objectid, operation <> 1 AS existed, pre_attributes, pre_geometry
+            FROM honua.feature_changes
+            WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3
+            ORDER BY objectid, generation ASC, change_id ASC
+        ),
+        last_change AS (
+            SELECT DISTINCT ON (objectid) objectid, operation <> 3 AS remains, committed_attributes, committed_geometry
+            FROM honua.feature_changes
+            WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3
+            ORDER BY objectid, generation DESC, change_id DESC
+        ),
+        states AS (
+            SELECT objectid, existed, remains, pre_attributes, pre_geometry,
+                   pre_attributes IS NULL OR committed_attributes IS NULL AS image_missing,
+                   pre_attributes IS DISTINCT FROM committed_attributes AS attributes_differ,
+                   ST_AsEWKB(pre_geometry) IS DISTINCT FROM ST_AsEWKB(committed_geometry) AS geometry_differs
+            FROM first_change JOIN last_change USING (objectid)
+        ),
+        differing AS (
+            SELECT * FROM states
+            WHERE existed <> remains OR (existed AND (image_missing OR attributes_differ OR geometry_differs))
+        )
+        """;
+
+    internal const string MeasureRollbackSql = DifferingFeaturesCte + """
+
+        SELECT COUNT(*)::INT,
+               (COUNT(*) FILTER (WHERE existed AND NOT remains))::INT,
+               (COUNT(*) FILTER (WHERE existed AND pre_attributes IS NULL))::INT
+        FROM differing
+        """;
+
+    internal const string GetRollbackFeaturesSql = DifferingFeaturesCte + """
+
+        SELECT objectid, existed, remains, pre_attributes::text, ST_AsEWKB(pre_geometry), geometry_differs
+        FROM differing
+        ORDER BY objectid
+        """;
+
     internal const string CountChangedFeaturesSql = """
         SELECT COUNT(DISTINCT objectid)
         FROM honua.feature_changes
@@ -201,6 +244,57 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
 
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is long count ? (int)count : 0;
+    }
+
+    public async Task<TemporalRollbackScope> MeasureRollbackAsync(
+        TemporalGenerationWindow window,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = CreateWindowCommand(MeasureRollbackSql, connection, window);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return new TemporalRollbackScope
+        {
+            DifferingFeatures = reader.GetInt32(0),
+            DeletedFeatures = reader.GetInt32(1),
+            FeaturesWithoutImage = reader.GetInt32(2)
+        };
+    }
+
+    public async Task<IReadOnlyList<TemporalRollbackFeature>> GetRollbackFeaturesAsync(
+        TemporalGenerationWindow window,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = CreateWindowCommand(GetRollbackFeaturesSql, connection, window);
+        var features = new List<TemporalRollbackFeature>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            features.Add(new TemporalRollbackFeature
+            {
+                ObjectId = reader.GetInt64(0),
+                ExistedAtCheckpoint = reader.GetBoolean(1),
+                ExistsNow = reader.GetBoolean(2),
+                Attributes = await ReadJsonAsync(reader, 3, cancellationToken).ConfigureAwait(false),
+                Geometry = await reader.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false)
+                    ? null
+                    : reader.GetFieldValue<byte[]>(4),
+                GeometryDiffers = reader.GetBoolean(5)
+            });
+        }
+
+        return features;
+    }
+
+    private static NpgsqlCommand CreateWindowCommand(string sql, NpgsqlConnection connection, TemporalGenerationWindow window)
+    {
+        var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue(NpgsqlDbType.Integer, window.StorageLayerId);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, window.FromGeneration);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, window.ToGeneration);
+        return command;
     }
 
     public async Task<long?> ResolveCheckpointGenerationAsync(

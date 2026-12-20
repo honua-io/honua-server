@@ -4,6 +4,7 @@
 using System.Globalization;
 using FluentAssertions;
 using Honua.ControlPlane;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 using Honua.Core.Features.Temporal.Services;
@@ -17,6 +18,7 @@ using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.ObjectPool;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Temporal;
 
@@ -59,18 +61,75 @@ public sealed class TemporalRollbackRestoreTests(FeatureChangeDatabaseFixture da
         (await ResolveTimestampAsync(layer.LayerId, DateTimeOffset.UtcNow.AddDays(-1))).Should().BeLessThan(compactedThrough);
     }
 
+    [IntegrationTest(Timeout = 120000)]
+    public async Task Rollback_AfterInsertUpdateAndDelete_RestoresTheCheckpointState()
+    {
+        await using var layer = await FeatureChangeTestLayer.CreateAsync(database, 736104);
+        var updated = await layer.InsertAsync("""{"name":"updated","height":12.50,"tags":["a","b"],"note":null}""");
+        var moved = await layer.InsertAsync("""{"name":"moved"}""");
+        var deleted = await layer.InsertAsync("""{"name":"deleted","count":3}""");
+        var untouched = await layer.InsertAsync("""{"name":"untouched"}""");
+        var checkpoint = await layer.HeadAsync();
+        var expected = await ReadLayerAsync(layer.LayerId);
+
+        await layer.UpdateAsync(updated, """{"name":"changed","added":true}""");
+        await layer.ClearGeometryAsync(moved);
+        await layer.DeleteAsync(deleted);
+        await layer.InsertAsync("""{"name":"bad import"}""");
+        var transient = await layer.InsertAsync("""{"name":"transient"}""");
+        await layer.DeleteAsync(transient);
+
+        await RollbackAsync(layer.LayerId, checkpoint);
+
+        var restored = await ReadLayerAsync(layer.LayerId);
+        restored.Should().BeEquivalentTo(expected);
+        restored.Keys.Should().BeEquivalentTo([updated, moved, deleted, untouched]);
+    }
+
+    [IntegrationTest(Timeout = 120000)]
+    public async Task Rollback_WhenHistoryKeptNoImageOfAnUpdate_IsRefusedAndChangesNothing()
+    {
+        await using var layer = await FeatureChangeTestLayer.CreateAsync(database, 736105);
+        var objectId = await layer.InsertAsync("""{"name":"before"}""");
+        var checkpoint = await layer.HeadAsync();
+        await layer.UpdateAsync(objectId, """{"name":"after"}""");
+        await layer.InsertAsync("""{"name":"added later"}""");
+        await ExecuteAsync($"UPDATE honua.feature_changes SET pre_attributes = NULL, pre_geometry = NULL WHERE layer_id = {layer.LayerId}");
+        var before = await ReadLayerAsync(layer.LayerId);
+
+        var rollback = () => RollbackAsync(layer.LayerId, checkpoint);
+
+        await rollback.Should().ThrowAsync<TemporalRollbackNotPermittedException>();
+        (await ReadLayerAsync(layer.LayerId)).Should().BeEquivalentTo(before);
+    }
+
     private async Task RollbackAsync(int storageLayerId, long generation)
     {
         var connections = Connections();
-        var runner = new TemporalRollbackRunner(
-            new PostgresTemporalHistoryStore(connections),
-            CreateFeatureStore(),
-            new PostgresChangeTracker(connections),
-            new InlineJobSink());
-        await runner.SubmitRollbackAsync(
-            "svc", 0, storageLayerId,
-            new ResolvedTemporalCheckpoint(TemporalCheckpoint.ForGeneration(generation), generation),
-            "test");
+        var execution = new TemporalRollbackExecution(new TemporalRollbackDependencies
+        {
+            HistoryStore = new PostgresTemporalHistoryStore(connections),
+            FeatureWriter = CreateFeatureStore(),
+            ChangeTracker = new PostgresChangeTracker(connections),
+            Announcer = Substitute.For<ITemporalRollbackAnnouncer>()
+        });
+        await execution.RunAsync(
+            new TemporalRollbackSubmission
+            {
+                ServiceId = "svc",
+                LayerId = 0,
+                StorageLayerId = storageLayerId,
+                Publication = new MetadataV2Layer
+                {
+                    Metadata = new MetadataV2ObjectMetadata { Id = "pub", Name = "layer" },
+                    ServiceId = "svc",
+                    ResourceId = "res",
+                    LayerIndex = 0
+                },
+                Resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res", Name = "layer" } },
+                Target = new ResolvedTemporalCheckpoint(TemporalCheckpoint.ForGeneration(generation), generation)
+            },
+            CancellationToken.None);
     }
 
     private Task<long?> ResolveTimestampAsync(int storageLayerId, DateTimeOffset timestamp)
@@ -106,6 +165,12 @@ public sealed class TemporalRollbackRestoreTests(FeatureChangeDatabaseFixture da
         return features;
     }
 
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var command = database.DataSource.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private TestDatabaseConnectionProvider Connections() => new(database.DataSource);
 
     private PostgresFeatureStoreRefactored CreateFeatureStore()
@@ -131,16 +196,6 @@ public sealed class TemporalRollbackRestoreTests(FeatureChangeDatabaseFixture da
         return new PostgresFeatureStoreRefactored(
             queryBuilder, dataAccess, cacheManager, connections, dictionaryPool,
             connectionEncryptionService: null, filterExpressionService: null);
-    }
-
-    private sealed class InlineJobSink : ITemporalCorrectiveJobSink
-    {
-        public async Task<(string JobId, string Status)> SubmitAsync(
-            TemporalCorrectiveJob job, CancellationToken cancellationToken = default)
-        {
-            await job.Work(cancellationToken);
-            return ("inline", "Completed");
-        }
     }
 
     private sealed class FutureTimeProvider : TimeProvider
