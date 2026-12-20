@@ -11,6 +11,9 @@ public sealed record SceneDataset
 
     public required string Name { get; init; }
 
+    // Set for a scene the registry stores; a scene declared in configuration has none.
+    public Guid? DatasetId { get; init; }
+
     public string? Description { get; init; }
 
     public required string AssetRoot { get; init; }

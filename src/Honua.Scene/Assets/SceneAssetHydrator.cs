@@ -27,29 +27,28 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task EnsureLocalAsync(
-        SceneDatasetRecord record,
-        string localAssetRoot,
-        CancellationToken cancellationToken = default)
+    public async Task EnsureLocalAsync(SceneDataset scene, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        ArgumentException.ThrowIfNullOrEmpty(localAssetRoot);
+        ArgumentNullException.ThrowIfNull(scene);
 
-        var prefix = record.AssetStoragePrefix;
-        if (string.IsNullOrEmpty(prefix))
+        // COPC is only ever served as byte ranges of its object.
+        if (scene.DatasetId is not { } datasetId
+            || string.IsNullOrEmpty(scene.AssetStoragePrefix)
+            || SceneServingProjection.ResolveServingFormat(scene) == SceneServingFormat.Copc)
         {
-            // Legacy filesystem-only dataset: nothing to hydrate.
             return;
         }
 
-        var token = SceneAssetHydration.BuildToken(record.DatasetId, prefix);
+        var prefix = scene.AssetStoragePrefix;
+        var localAssetRoot = scene.AssetRoot;
+        var token = SceneAssetHydration.BuildToken(datasetId, prefix);
         if (SceneAssetHydration.IsMarkerCurrent(localAssetRoot, token))
         {
             // Fast path: local cache already materialized for this version.
             return;
         }
 
-        using var sceneLock = await AcquireSceneLockAsync(record.Id, cancellationToken).ConfigureAwait(false);
+        using var sceneLock = await AcquireSceneLockAsync(scene.Id, cancellationToken).ConfigureAwait(false);
 
         // Double-check under the lock: a concurrent caller may have hydrated
         // while we waited, so only one download runs per version.
@@ -58,7 +57,7 @@ internal sealed partial class SceneAssetHydrator : ISceneAssetHydrator
             return;
         }
 
-        await DownloadAndInstallAsync(record.Id, prefix, localAssetRoot, token, cancellationToken)
+        await DownloadAndInstallAsync(scene.Id, prefix, localAssetRoot, token, cancellationToken)
             .ConfigureAwait(false);
     }
 

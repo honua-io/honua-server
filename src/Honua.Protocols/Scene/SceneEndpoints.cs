@@ -80,7 +80,11 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
-            .Produces(StatusCodes.Status500InternalServerError);
+            .Produces(StatusCodes.Status412PreconditionFailed)
+            .Produces(StatusCodes.Status413PayloadTooLarge)
+            .Produces(StatusCodes.Status416RangeNotSatisfiable)
+            .Produces(StatusCodes.Status500InternalServerError)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
 
         endpoints.MapGet(
                 "/scenes/{sceneId}/exports/openusd/stage.usda",
@@ -135,7 +139,11 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
-            .Produces(StatusCodes.Status500InternalServerError);
+            .Produces(StatusCodes.Status412PreconditionFailed)
+            .Produces(StatusCodes.Status413PayloadTooLarge)
+            .Produces(StatusCodes.Status416RangeNotSatisfiable)
+            .Produces(StatusCodes.Status500InternalServerError)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
 
         return endpoints;
     }
@@ -291,6 +299,7 @@ internal static partial class SceneEndpoints
                 : null;
             var recordView = await ResolveSceneDatasetRecordViewAsync(context, scene.Id, cancellationToken)
                 .ConfigureAwait(false);
+            await EnsureLocalAssetsAsync(context, scene, cancellationToken).ConfigureAwait(false);
             var input = await OpenUsdSceneManifestReader.ReadAsync(
                 scene,
                 recordView,
@@ -397,26 +406,19 @@ internal static partial class SceneEndpoints
         activity?.SetTag(SceneTelemetry.SceneIdTag, scene.Id);
         activity?.SetTag(SceneTelemetry.AssetPathTag, resolvedAssetPath);
 
+        var caching = new SceneResponseCaching(cacheMaxAge, tokenTransport);
+        if (context.RequestServices.GetRequiredService<ISceneObjectOriginReader>().IsObjectStoreAuthoritative(scene))
+        {
+            return SceneAssetResolver.IsSafeRelativePath(resolvedAssetPath)
+                ? await ServeFromObjectOriginAsync(context, scene, resolvedAssetPath, caching, cancellationToken).ConfigureAwait(false)
+                : MapResolutionError(context, scene, resolvedAssetPath, SceneAssetResolutionError.InvalidPath, activity, logger);
+        }
+
         if (!SceneAssetResolver.TryResolve(scene, resolvedAssetPath, out var resolved, out var error))
         {
-            if (error == SceneAssetResolutionError.NotFound && !string.IsNullOrWhiteSpace(scene.AssetStoragePrefix))
-            {
-                var originReader = context.RequestServices.GetService<ISceneObjectOriginReader>();
-                if (originReader is not null)
-                {
-                    return await ServeFromObjectOriginAsync(
-                        context,
-                        scene,
-                        resolvedAssetPath,
-                        originReader,
-                        cacheMaxAge,
-                        isProtected,
-                        tokenTransport,
-                        cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            return MapResolutionError(context, scene, resolvedAssetPath, error, activity, logger);
+            return error == SceneAssetResolutionError.NotFound
+                ? await ServeFromObjectOriginAsync(context, scene, resolvedAssetPath, caching, cancellationToken).ConfigureAwait(false)
+                : MapResolutionError(context, scene, resolvedAssetPath, error, activity, logger);
         }
 
         var etag = await ConfigurationResponseETag.ForResponseAsync(context, ComputeETag(resolved.File), resolved.ContentType)
@@ -516,60 +518,6 @@ internal static partial class SceneEndpoints
                 return (StandardErrorHelpers.CreateUnauthorized(context, "Scene access envelope is invalid."),
                     SceneAccessTokenTransport.None);
         }
-    }
-
-    private static async Task<IResult> ServeFromObjectOriginAsync(
-        HttpContext context,
-        SceneDataset scene,
-        string resolvedAssetPath,
-        ISceneObjectOriginReader originReader,
-        TimeSpan cacheMaxAge,
-        bool isProtected,
-        SceneAccessTokenTransport tokenTransport,
-        CancellationToken cancellationToken)
-    {
-        var metadata = await originReader
-            .GetMetadataAsync(scene, resolvedAssetPath, cancellationToken)
-            .ConfigureAwait(false);
-        if (metadata is null)
-        {
-            return StandardErrorHelpers.CreateNotFound(context, "Scene asset was not found.");
-        }
-
-        var etag = await ConfigurationResponseETag
-            .ForResponseAsync(context, metadata.ETag, metadata.ContentType)
-            .ConfigureAwait(false);
-        SetMetadataCacheHeaders(
-            context,
-            etag,
-            metadata.LastModifiedUtc,
-            cacheMaxAge,
-            isProtected,
-            scene.CachePolicy,
-            tokenTransport);
-
-        var ifNoneMatch = context.Request.Headers[HeaderNames.IfNoneMatch].ToString();
-        if (!context.RequestServices.GetRequiredService<IETagService>().IsModified(ifNoneMatch, etag))
-        {
-            return Results.StatusCode(StatusCodes.Status304NotModified);
-        }
-
-        if (HttpMethods.IsHead(context.Request.Method))
-        {
-            context.Response.ContentType = metadata.ContentType;
-            context.Response.ContentLength = metadata.ContentLength;
-            return Results.Empty;
-        }
-
-        await using var read = await originReader
-            .OpenReadAsync(scene, resolvedAssetPath, range: null, cancellationToken)
-            .ConfigureAwait(false);
-        return await StreamOriginReadResultAsync(
-            context,
-            read,
-            metadata.ContentType,
-            StatusCodes.Status200OK,
-            cancellationToken).ConfigureAwait(false);
     }
 
     private static IResult MapResolutionError(

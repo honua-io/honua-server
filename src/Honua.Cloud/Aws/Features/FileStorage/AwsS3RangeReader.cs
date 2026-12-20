@@ -48,6 +48,52 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         string? expectedETag,
         CancellationToken cancellationToken)
     {
+        using var response = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken)
+            .ConfigureAwait(false);
+        var initialCapacity = response.ContentLength is > 0 and <= int.MaxValue
+            ? (int)Math.Min(response.ContentLength, length)
+            : Math.Min(length, 65536);
+        using var ms = new MemoryStream(initialCapacity);
+        await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+        return ms.ToArray();
+    }
+
+    public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
+        => ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag: null, cancellationToken);
+
+    public Task<Stream> ReadRangeStreamAsync(
+        string bucket,
+        string key,
+        long offset,
+        int length,
+        string expectedETag,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
+        return ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag, cancellationToken);
+    }
+
+    private async Task<Stream> ReadRangeStreamCoreAsync(
+        string bucket,
+        string key,
+        long offset,
+        int length,
+        string? expectedETag,
+        CancellationToken cancellationToken)
+    {
+        var response = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken)
+            .ConfigureAwait(false);
+        return new ResponseDisposingStream(response.ResponseStream, response);
+    }
+
+    private async Task<GetObjectResponse> OpenRangeAsync(
+        string bucket,
+        string key,
+        long offset,
+        int length,
+        string? expectedETag,
+        CancellationToken cancellationToken)
+    {
         var request = new GetObjectRequest
         {
             BucketName = bucket,
@@ -56,56 +102,17 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
             EtagToMatch = expectedETag,
         };
 
-        GetObjectResponse response;
         try
         {
-            response = await _client.GetObjectAsync(request, cancellationToken).ConfigureAwait(false);
+            return await _client.GetObjectAsync(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
         {
             throw new CloudFileRevisionChangedException();
         }
         catch (AmazonS3Exception ex) when (IsNotFound(ex))
         {
             throw new FileNotFoundException($"S3 object '{key}' was not found in bucket '{bucket}'.", ex);
-        }
-
-        using (response)
-        {
-            var initialCapacity = response.ContentLength is > 0 and <= int.MaxValue
-                ? (int)Math.Min(response.ContentLength, length)
-                : Math.Min(length, 65536);
-            using var ms = new MemoryStream(initialCapacity);
-            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-            return ms.ToArray();
-        }
-    }
-
-    public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-    {
-        var request = new GetObjectRequest
-        {
-            BucketName = bucket,
-            Key = key,
-            ByteRange = new ByteRange(offset, offset + length - 1)
-        };
-
-        GetObjectResponse response;
-        try
-        {
-            response = await _client.GetObjectAsync(request, cancellationToken).ConfigureAwait(false);
-        }
-        catch (AmazonS3Exception ex) when (IsNotFound(ex))
-        {
-            throw new FileNotFoundException($"S3 object '{key}' was not found in bucket '{bucket}'.", ex);
-        }
-
-        using (response)
-        {
-            var ms = new MemoryStream(length);
-            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-            ms.Position = 0;
-            return ms;
         }
     }
 

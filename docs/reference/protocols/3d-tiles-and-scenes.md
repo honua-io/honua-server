@@ -68,6 +68,24 @@ can both discover and load.
 
 `{sceneId}` is the registered URL slug (`[a-z0-9-]{1,64}`). Protected datasets (`requiresAuth`) refuse anonymous access; caching follows the dataset's `cachePolicy` (`maxAgeSeconds` bounded to `[0, 86400]`, or `noStore`).
 
+### Object storage delivery
+
+When file storage is Amazon S3 or Azure Blob Storage, a published scene's assets are read from the object store one at a time. A new server task serves a deep tile without downloading the rest of the scene, and files left in the local `assetRoot` are not consulted. The SceneServer, the gRPC tile service and the OpenUSD export still read local files, so their first authorized request on a task downloads the whole scene.
+
+The server always streams the bytes itself. It never redirects to the bucket or returns a presigned URL, so the scene's access policy applies to every request and no storage address reaches a client. Absolute URIs inside a tileset are served as they were published; a client must check every URI, and every redirect, against the access envelope's `assetScopes` before it sends the token.
+
+| Request for a tile or tileset | Response |
+| --- | --- |
+| One byte range inside the asset | `206` with `Content-Range` |
+| One byte range outside the asset | `416` with `Content-Range: bytes */<length>` |
+| Several ranges, a malformed range, or an object-store range longer than `Scenes:ObjectOrigin:MaxRangeReadBytes` (16 MiB) | `200` with the whole asset |
+| `If-Range` with an old or weak `ETag` | `200` with the whole asset |
+| `If-None-Match` or `If-Modified-Since`, asset unchanged | `304` |
+| Asset larger than `Scenes:ObjectOrigin:MaxSingleAssetBytes` (128 MiB) in the object store, without a range | `413` |
+| Object replaced while the server was reading it | `503` with `Retry-After` and `Cache-Control: no-store` |
+
+Changing `assetRoot` through the admin API points the scene at files you manage, so the scene stops using its published objects.
+
 Registered COPC scenes use `GET, HEAD /scenes/{sceneId}/copc`. GET accepts one
 byte range: explicit (`bytes=0-511`), open-ended (`bytes=100-`), or suffix
 (`bytes=-512`). The server resolves the range against the object length and

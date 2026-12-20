@@ -42,15 +42,16 @@ internal static partial class SceneEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status412PreconditionFailed)
             .Produces(StatusCodes.Status413PayloadTooLarge)
-            .Produces(StatusCodes.Status416RangeNotSatisfiable);
+            .Produces(StatusCodes.Status416RangeNotSatisfiable)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
     }
 
     private static async Task<IResult> HandleGetCopc(
         string sceneId,
         HttpContext context,
         [FromServices] ISceneDatasetRegistry registry,
-        [FromServices] ISceneObjectOriginReader originReader,
         [FromServices] IOptions<OutputCacheTtlOptions> cacheOptions,
         [FromServices] IOptions<SceneObjectOriginOptions> originOptions,
         [FromServices] ILoggerFactory loggerFactory,
@@ -74,178 +75,49 @@ internal static partial class SceneEndpoints
             return denied;
         }
 
-        var metadata = await originReader
-            .GetMetadataAsync(scene, scene.TilesetFileName, cancellationToken)
-            .ConfigureAwait(false);
-        if (metadata is null)
+        var asset = await FindOriginAssetAsync(
+            context,
+            scene,
+            scene.TilesetFileName,
+            new SceneResponseCaching(cacheOptions.Value.SceneTileAsset, tokenTransport),
+            cancellationToken).ConfigureAwait(false);
+        if (asset is null)
         {
             return StandardErrorHelpers.CreateNotFound(context, "COPC scene asset was not found.");
         }
 
-        var etag = await ConfigurationResponseETag
-            .ForResponseAsync(context, metadata.ETag, SceneContentTypes.CopcContentType)
-            .ConfigureAwait(false);
-        var isProtected = scene.AccessPolicy is not null;
-        SetMetadataCacheHeaders(
-            context,
-            etag,
-            metadata.LastModifiedUtc,
-            cacheOptions.Value.SceneTileAsset,
-            isProtected,
-            scene.CachePolicy,
-            tokenTransport);
-
-        var ifNoneMatch = context.Request.Headers[HeaderNames.IfNoneMatch].ToString();
-        if (!context.RequestServices.GetRequiredService<IETagService>().IsModified(ifNoneMatch, etag))
-        {
-            return Results.StatusCode(StatusCodes.Status304NotModified);
-        }
-
-        if (HttpMethods.IsHead(context.Request.Method))
-        {
-            context.Response.ContentType = SceneContentTypes.CopcContentType;
-            context.Response.ContentLength = metadata.ContentLength;
-            return Results.Empty;
-        }
-
-        return await WriteCopcBodyAsync(
-            context,
-            scene,
-            metadata,
-            originReader,
-            originOptions.Value,
-            cancellationToken).ConfigureAwait(false);
+        // The stored file may carry any extension; this route always serves it as COPC.
+        asset = asset with { Metadata = asset.Metadata with { ContentType = SceneContentTypes.CopcContentType } };
+        return AnswerWithoutBody(asset)
+            ?? await WriteCopcBodyAsync(asset, originOptions.Value, cancellationToken).ConfigureAwait(false);
     }
 
+    // A point cloud is too large to fall back to a full response, so a range that cannot be honoured is refused.
     private static async Task<IResult> WriteCopcBodyAsync(
-        HttpContext context,
-        SceneDataset scene,
-        SceneObjectAssetMetadata metadata,
-        ISceneObjectOriginReader originReader,
+        OriginAsset asset,
         SceneObjectOriginOptions originOptions,
         CancellationToken cancellationToken)
     {
-        var rangeHeader = context.Request.Headers[HeaderNames.Range].ToString();
-        if (!string.IsNullOrWhiteSpace(rangeHeader)
-            && (!context.Request.Headers.TryGetValue(HeaderNames.IfRange, out var ifRange)
-                || (EntityTagHeaderValue.TryParse(ifRange.ToString(), out var candidate)
-                    && candidate.Tag != "*"
-                    && EntityTagHeaderValue.TryParse(context.Response.Headers[HeaderNames.ETag].ToString(), out var current)
-                    && candidate.Compare(current, useStrongComparison: true))))
+        var headers = asset.Context.Request.Headers;
+        if (!string.IsNullOrWhiteSpace(headers[HeaderNames.Range])
+            && RepresentationConditions.RangeApplies(headers, EntityTagHeaderValue.Parse(asset.ETag)))
         {
-            return await WriteCopcRangeResponseAsync(
-                context,
-                scene,
-                metadata,
-                rangeHeader,
-                originReader,
-                originOptions,
-                cancellationToken).ConfigureAwait(false);
+            return ReadRequestedRange(asset, out var range) is SceneByteRangeOutcome.Satisfiable
+                && range.Length <= originOptions.RangeReadCeilingBytes
+                ? await StreamOriginAssetAsync(asset, range, cancellationToken).ConfigureAwait(false)
+                : RangeNotSatisfiable(asset);
         }
 
         var maxFullBytes = Math.Max(1, originOptions.MaxCopcFullResponseBytes);
-        if (metadata.ContentLength > maxFullBytes)
+        if (asset.Metadata.ContentLength > maxFullBytes)
         {
+            SetRepresentationHeaders(asset);
             return StandardErrorHelpers.CreatePayloadTooLarge(
-                context,
+                asset.Context,
                 string.Create(CultureInfo.InvariantCulture,
-                    $"COPC asset is {metadata.ContentLength} bytes, exceeding the {maxFullBytes}-byte full-response limit. Use HTTP Range requests (Accept-Ranges: bytes)."));
+                    $"COPC asset is {asset.Metadata.ContentLength} bytes, exceeding the {maxFullBytes}-byte full-response limit. Use HTTP Range requests (Accept-Ranges: bytes)."));
         }
 
-        await using var fullRead = await originReader
-            .OpenReadAsync(scene, scene.TilesetFileName, range: null, cancellationToken)
-            .ConfigureAwait(false);
-        return await StreamOriginReadResultAsync(
-            context,
-            fullRead,
-            SceneContentTypes.CopcContentType,
-            StatusCodes.Status200OK,
-            cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<IResult> WriteCopcRangeResponseAsync(
-        HttpContext context,
-        SceneDataset scene,
-        SceneObjectAssetMetadata metadata,
-        string rangeHeader,
-        ISceneObjectOriginReader originReader,
-        SceneObjectOriginOptions originOptions,
-        CancellationToken cancellationToken)
-    {
-        if (!CopcRangeParser.TryParseSingleByteRange(rangeHeader, metadata.ContentLength, out var start, out var end))
-        {
-            context.Response.Headers[HeaderNames.ContentRange] =
-                string.Create(CultureInfo.InvariantCulture, $"bytes */{metadata.ContentLength}");
-            return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
-        }
-
-        var length = end - start + 1;
-        var maxRange = Math.Max(1, originOptions.MaxRangeReadBytes);
-        if (length > maxRange)
-        {
-            context.Response.Headers[HeaderNames.ContentRange] =
-                string.Create(CultureInfo.InvariantCulture, $"bytes */{metadata.ContentLength}");
-            return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
-        }
-
-        await using var rangeRead = await originReader
-            .OpenReadAsync(scene, scene.TilesetFileName, new SceneByteRange(start, length), cancellationToken)
-            .ConfigureAwait(false);
-
-        if (rangeRead.Status == SceneObjectAssetReadStatus.Found)
-        {
-            context.Response.Headers[HeaderNames.ContentRange] =
-                string.Create(CultureInfo.InvariantCulture, $"bytes {start}-{end}/{metadata.ContentLength}");
-        }
-
-        return await StreamOriginReadResultAsync(
-            context,
-            rangeRead,
-            SceneContentTypes.CopcContentType,
-            StatusCodes.Status206PartialContent,
-            cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<IResult> StreamOriginReadResultAsync(
-        HttpContext context,
-        SceneObjectAssetReadResult read,
-        string contentType,
-        int successStatusCode,
-        CancellationToken cancellationToken)
-    {
-        switch (read.Status)
-        {
-            case SceneObjectAssetReadStatus.Found when read.Content is not null:
-                var contentLength = read.RangeStart.HasValue && read.RangeEnd.HasValue
-                    ? read.RangeEnd.Value - read.RangeStart.Value + 1
-                    : read.Metadata?.ContentLength;
-                context.Response.StatusCode = successStatusCode;
-                context.Response.ContentType = contentType;
-                if (contentLength.HasValue)
-                {
-                    context.Response.ContentLength = contentLength.Value;
-                }
-
-                await read.Content.CopyToAsync(context.Response.Body, cancellationToken).ConfigureAwait(false);
-                return Results.Empty;
-
-            case SceneObjectAssetReadStatus.RangeUnsatisfiable:
-                var total = read.Metadata?.ContentLength ?? 0;
-                context.Response.Headers[HeaderNames.ContentRange] =
-                    string.Create(CultureInfo.InvariantCulture, $"bytes */{total}");
-                return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
-
-            case SceneObjectAssetReadStatus.ByteBudgetExceeded:
-                return StandardErrorHelpers.CreatePayloadTooLarge(
-                    context,
-                    read.ErrorDetail ?? "Requested scene asset exceeds the direct-stream byte ceiling.");
-
-            case SceneObjectAssetReadStatus.InvalidPath:
-            case SceneObjectAssetReadStatus.OutsideRoot:
-                return StandardErrorHelpers.CreateBadRequest(context, "Invalid scene asset path.");
-
-            default:
-                return StandardErrorHelpers.CreateNotFound(context, "Scene asset was not found.");
-        }
+        return await StreamOriginAssetAsync(asset, range: null, cancellationToken).ConfigureAwait(false);
     }
 }

@@ -1,9 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
 using FluentAssertions;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Scene;
@@ -16,258 +14,221 @@ namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
 public sealed class SceneObjectOriginReaderTests : IDisposable
 {
-    private readonly string _workRoot;
+    private const string Prefix = "scenes/city";
+    private const string Tile = "tiles/deep/0.b3dm";
+    private static readonly byte[] Payload = [.. Enumerable.Range(0, 1024).Select(i => (byte)(i % 251))];
 
-    public SceneObjectOriginReaderTests()
-    {
-        _workRoot = Path.Join(Path.GetTempPath(), $"honua-origin-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_workRoot);
-    }
+    private readonly string _localRoot = Path.Join(Path.GetTempPath(), $"honua-origin-{Guid.NewGuid():N}");
 
     public void Dispose()
     {
-        if (Directory.Exists(_workRoot))
+        if (Directory.Exists(_localRoot))
         {
-            Directory.Delete(_workRoot, recursive: true);
+            Directory.Delete(_localRoot, recursive: true);
         }
     }
 
     [UnitTest]
-    public async Task OpenReadAsync_ObjectOriginWithoutLocalCache_StreamsSingleAssetWithoutHydratingSiblings()
+    public async Task OpenReadAsync_FullRead_ReadsOneObjectPinnedToItsMetadata()
     {
-        var storage = new MetadataAwareInMemoryStorage();
-        var prefix = SceneAssetHydration.BuildPrefix("replica-scene");
-        var tileBytes = Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"1.1\"}}");
-        storage.Put($"{prefix}/{SceneAssetHydration.ManifestObjectName}", Encoding.UTF8.GetBytes("tileset.json\ntiles/0.b3dm\n"));
-        storage.Put($"{prefix}/tileset.json", tileBytes);
-        storage.Put($"{prefix}/tiles/0.b3dm", new byte[4096]);
+        var storage = StoreWith(Payload);
 
-        var reader = new SceneObjectOriginReader(
-            Options.Create(new SceneObjectOriginOptions()),
-            NullLogger<SceneObjectOriginReader>.Instance,
-            storage);
+        var (metadata, read) = await OpenAsync(Reader(storage), StoredScene());
 
-        var scene = new SceneDataset
-        {
-            Id = "replica-scene",
-            Name = "Replica Scene",
-            AssetRoot = Path.Join(_workRoot, "missing-local-root"),
-            AssetStoragePrefix = prefix
-        };
-
-        await using var result = await reader.OpenReadAsync(scene, "tileset.json");
-        result.Status.Should().Be(SceneObjectAssetReadStatus.Found);
-        result.Metadata.Should().NotBeNull();
-        result.Metadata!.FromObjectStorage.Should().BeTrue();
-
-        using var ms = new MemoryStream();
-        await result.Content!.CopyToAsync(ms);
-        ms.ToArray().Should().Equal(tileBytes);
-
-        storage.RequestedKeys.Should().ContainSingle().Which.Should().Be($"{prefix}/tileset.json");
+        read.Status.Should().Be(SceneObjectAssetReadStatus.Found);
+        metadata.FromObjectStorage.Should().BeTrue();
+        (await ReadAllAsync(read)).Should().Equal(Payload);
+        storage.MetadataReads.Should().Equal($"{Prefix}/{Tile}");
+        storage.ContentReads.Should().Equal(new PinnedSceneObjectStore.ObjectRead($"{Prefix}/{Tile}", 0, Payload.Length));
+        Directory.Exists(_localRoot).Should().BeFalse("a replica must not write scene files to serve one tile");
     }
 
     [UnitTest]
-    public async Task OpenReadAsync_ObjectOriginRange_UsesRangeReaderWithoutDownloadingFullObject()
+    public async Task OpenReadAsync_Range_RequestsOnlyThoseBytes()
     {
-        var storage = new MetadataAwareInMemoryStorage();
-        var prefix = SceneAssetHydration.BuildPrefix("copc-origin");
-        var payload = Enumerable.Range(0, 1024).Select(i => (byte)(i % 251)).ToArray();
-        var key = $"{prefix}/cloud.copc.laz";
-        storage.Put(key, payload);
-        var rangeReader = new FakeLocalRangeReader(storage);
+        var storage = StoreWith(Payload);
 
-        var reader = new SceneObjectOriginReader(
-            Options.Create(new SceneObjectOriginOptions()),
+        var (_, read) = await OpenAsync(Reader(storage), StoredScene(), new SceneByteRange(100, 64));
+
+        (read.RangeStart, read.RangeEnd).Should().Be((100, 163));
+        (await ReadAllAsync(read)).Should().Equal(Payload[100..164]);
+        storage.ContentReads.Should().Equal(new PinnedSceneObjectStore.ObjectRead($"{Prefix}/{Tile}", 100, 64));
+    }
+
+    [UnitTest]
+    public async Task OpenReadAsync_RangePastTheEnd_IsClampedWithoutOverflow()
+    {
+        var storage = StoreWith(Payload);
+
+        var (_, read) = await OpenAsync(Reader(storage), StoredScene(), new SceneByteRange(1000, long.MaxValue));
+
+        (await ReadAllAsync(read)).Should().Equal(Payload[1000..]);
+    }
+
+    [UnitTest]
+    public async Task OpenReadAsync_LocalStorageProviderRange_SeeksThePinnedDownload()
+    {
+        var storage = StoreWith(Payload, CloudStorageProvider.Local);
+
+        var (_, read) = await OpenAsync(Reader(storage), StoredScene(), new SceneByteRange(10, 5));
+
+        (await ReadAllAsync(read)).Should().Equal(Payload[10..15]);
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenReadAsync_ObjectReplacedAfterMetadata_ReportsRevisionChanged(bool ranged)
+    {
+        var storage = StoreWith(Payload);
+        storage.AfterMetadataRead = key => storage.Put(key, [1, 2, 3]);
+
+        var (_, read) = await OpenAsync(Reader(storage), StoredScene(), ranged ? new SceneByteRange(0, 8) : null);
+
+        read.Status.Should().Be(SceneObjectAssetReadStatus.RevisionChanged);
+        read.Content.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task OpenReadAsync_ProviderReturnsNoETag_FailsClosed()
+    {
+        var storage = StoreWith(Payload);
+        storage.OmitETags = true;
+
+        var (_, read) = await OpenAsync(Reader(storage), StoredScene());
+
+        read.Status.Should().Be(SceneObjectAssetReadStatus.RevisionChanged);
+        storage.ContentReads.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task GetMetadataAsync_RemoteStoreAndStaleLocalFile_IgnoresTheLocalFile()
+    {
+        await WriteLocalTileAsync([9, 9]);
+        var storage = StoreWith(Payload);
+
+        var metadata = await Reader(storage).GetMetadataAsync(StoredScene(), Tile);
+
+        metadata!.FromObjectStorage.Should().BeTrue();
+        metadata.ContentLength.Should().Be(Payload.Length);
+    }
+
+    [UnitTest]
+    public async Task IsObjectStoreAuthoritative_OnlyForPublishedScenesOnARemoteStore()
+    {
+        Reader(StoreWith(Payload)).IsObjectStoreAuthoritative(StoredScene()).Should().BeTrue();
+        Reader(StoreWith(Payload, CloudStorageProvider.AzureBlob)).IsObjectStoreAuthoritative(StoredScene()).Should().BeTrue();
+        Reader(StoreWith(Payload, CloudStorageProvider.Local)).IsObjectStoreAuthoritative(StoredScene()).Should().BeFalse();
+        Reader(StoreWith(Payload)).IsObjectStoreAuthoritative(StoredScene() with { AssetStoragePrefix = null }).Should().BeFalse();
+        Reader(storage: null).IsObjectStoreAuthoritative(StoredScene()).Should().BeFalse();
+        (await Reader(storage: null).GetMetadataAsync(StoredScene(), Tile)).Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task OpenReadAsync_LocalRange_StreamsExactSlice()
+    {
+        await WriteLocalTileAsync(Payload);
+
+        var (metadata, read) = await OpenAsync(Reader(storage: null), LocalScene(), new SceneByteRange(32, 48));
+
+        metadata.FromObjectStorage.Should().BeFalse();
+        (await ReadAllAsync(read)).Should().Equal(Payload[32..80]);
+    }
+
+    [UnitTest]
+    public async Task OpenReadAsync_LocalFileReplacedAfterMetadata_ReportsRevisionChanged()
+    {
+        await WriteLocalTileAsync(Payload);
+        var reader = Reader(storage: null);
+        var metadata = await reader.GetMetadataAsync(LocalScene(), Tile);
+        await WriteLocalTileAsync([1, 2, 3]);
+
+        await using var read = await reader.OpenReadAsync(LocalScene(), metadata!);
+
+        read.Status.Should().Be(SceneObjectAssetReadStatus.RevisionChanged);
+    }
+
+    [UnitTheory]
+    [InlineData("../etc/passwd")]
+    [InlineData("/etc/passwd")]
+    [InlineData("tiles/../../secret")]
+    [InlineData("%2e%2e/secret")]
+    [InlineData(SceneAssetHydration.ManifestObjectName)]
+    [InlineData(SceneAssetHydration.MarkerFileName)]
+    public async Task OpenReadAsync_UnsafeOrInternalPath_IsRejectedBeforeStorage(string path)
+    {
+        var storage = StoreWith(Payload);
+        storage.Put($"{Prefix}/{path}", Payload);
+        var reader = Reader(storage);
+        var forged = (await reader.GetMetadataAsync(StoredScene(), Tile))! with { RelativePath = path };
+        storage.MetadataReads.Clear();
+
+        (await reader.GetMetadataAsync(StoredScene(), path)).Should().BeNull();
+        await using var read = await reader.OpenReadAsync(StoredScene(), forged);
+
+        read.Status.Should().Be(SceneObjectAssetReadStatus.InvalidPath);
+        storage.MetadataReads.Should().BeEmpty();
+        storage.ContentReads.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task OpenReadAsync_OverBudgetOrOutOfBounds_IsRefusedBeforeReadingContent()
+    {
+        var storage = StoreWith(Payload);
+        var reader = Reader(storage, new SceneObjectOriginOptions { MaxSingleAssetBytes = 512, MaxRangeReadBytes = 256 });
+
+        (await OpenAsync(reader, StoredScene())).Read.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
+        (await OpenAsync(reader, StoredScene(), new SceneByteRange(0, 300))).Read.Status
+            .Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
+        (await OpenAsync(reader, StoredScene(), new SceneByteRange(5000, 10))).Read.Status
+            .Should().Be(SceneObjectAssetReadStatus.RangeUnsatisfiable);
+        storage.ContentReads.Should().BeEmpty();
+    }
+
+    private static PinnedSceneObjectStore StoreWith(byte[] bytes, CloudStorageProvider provider = CloudStorageProvider.AwsS3)
+    {
+        var storage = new PinnedSceneObjectStore(provider);
+        storage.Put($"{Prefix}/{Tile}", bytes);
+        return storage;
+    }
+
+    private static SceneObjectOriginReader Reader(PinnedSceneObjectStore? storage, SceneObjectOriginOptions? options = null)
+        => new(
+            Options.Create(options ?? new SceneObjectOriginOptions()),
             NullLogger<SceneObjectOriginReader>.Instance,
             storage,
-            [rangeReader]);
+            storage is null ? null : [storage],
+            Options.Create(new CloudStorageOptions
+            {
+                AwsS3 = new AwsS3Options { BucketName = PinnedSceneObjectStore.Bucket },
+            }));
 
-        var scene = new SceneDataset
-        {
-            Id = "copc-origin",
-            Name = "COPC Origin",
-            AssetRoot = Path.Join(_workRoot, "missing-copc-root"),
-            AssetStoragePrefix = prefix,
-            TilesetFileName = "cloud.copc.laz",
-            ServingFormat = SceneServingFormat.Copc
-        };
+    private SceneDataset LocalScene() => new() { Id = "city", Name = "City", AssetRoot = _localRoot };
 
-        await using var result = await reader.OpenReadAsync(scene, "cloud.copc.laz", new SceneByteRange(100, 64));
-        result.Status.Should().Be(SceneObjectAssetReadStatus.Found);
-        result.RangeStart.Should().Be(100);
-        result.RangeEnd.Should().Be(163);
+    private SceneDataset StoredScene() => LocalScene() with { AssetStoragePrefix = Prefix };
 
-        using var ms = new MemoryStream();
-        await result.Content!.CopyToAsync(ms);
-        ms.ToArray().Should().Equal(payload.AsSpan(100, 64).ToArray());
-
-        rangeReader.RangeCallCount.Should().Be(1);
-        storage.RequestedKeys.Should().BeEmpty("range reader should satisfy range without full DownloadAsync");
+    private async Task WriteLocalTileAsync(byte[] bytes)
+    {
+        var path = Path.Join(_localRoot, Tile);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllBytesAsync(path, bytes);
     }
 
-    [UnitTest]
-    public async Task OpenReadAsync_LocalRevisionRootRange_StreamsExactSlice()
+    private static async Task<(SceneObjectAssetMetadata Metadata, SceneObjectAssetReadResult Read)> OpenAsync(
+        SceneObjectOriginReader reader,
+        SceneDataset scene,
+        SceneByteRange? range = null)
     {
-        var localRoot = Path.Join(_workRoot, "local-rev-1");
-        Directory.CreateDirectory(localRoot);
-        var payload = Enumerable.Range(0, 512).Select(i => (byte)(i % 256)).ToArray();
-        await File.WriteAllBytesAsync(Path.Join(localRoot, "sample.copc.laz"), payload);
-
-        var reader = new SceneObjectOriginReader(
-            Options.Create(new SceneObjectOriginOptions()),
-            NullLogger<SceneObjectOriginReader>.Instance);
-
-        var scene = new SceneDataset
-        {
-            Id = "local-copc",
-            Name = "Local COPC",
-            AssetRoot = localRoot,
-            TilesetFileName = "sample.copc.laz",
-            ServingFormat = SceneServingFormat.Copc
-        };
-
-        await using var result = await reader.OpenReadAsync(scene, "sample.copc.laz", new SceneByteRange(32, 48));
-        result.Status.Should().Be(SceneObjectAssetReadStatus.Found);
-        result.Metadata!.FromObjectStorage.Should().BeFalse();
-
-        using var ms = new MemoryStream();
-        await result.Content!.CopyToAsync(ms);
-        ms.ToArray().Should().Equal(payload.AsSpan(32, 48).ToArray());
+        var metadata = await reader.GetMetadataAsync(scene, Tile);
+        metadata.Should().NotBeNull();
+        return (metadata!, await reader.OpenReadAsync(scene, metadata!, range));
     }
 
-    [UnitTest]
-    public async Task OpenReadAsync_PathTraversalAndInternalControlFiles_Rejected()
+    private static async Task<byte[]> ReadAllAsync(SceneObjectAssetReadResult read)
     {
-        var storage = new MetadataAwareInMemoryStorage();
-        var prefix = SceneAssetHydration.BuildPrefix("guarded");
-        storage.Put($"{prefix}/{SceneAssetHydration.ManifestObjectName}", Encoding.UTF8.GetBytes("tileset.json"));
-
-        var reader = new SceneObjectOriginReader(
-            Options.Create(new SceneObjectOriginOptions()),
-            NullLogger<SceneObjectOriginReader>.Instance,
-            storage);
-
-        var scene = new SceneDataset
-        {
-            Id = "guarded",
-            Name = "Guarded",
-            AssetRoot = _workRoot,
-            AssetStoragePrefix = prefix
-        };
-
-        foreach (var badPath in new[] { "../etc/passwd", "/etc/passwd", "tiles/../../secret", "%2e%2e/secret", ".honua-manifest", ".honua-hydration" })
-        {
-            await using var result = await reader.OpenReadAsync(scene, badPath);
-            result.Status.Should().Be(SceneObjectAssetReadStatus.InvalidPath, badPath);
-        }
-
-        storage.RequestedKeys.Should().BeEmpty();
-    }
-
-    [UnitTest]
-    public async Task OpenReadAsync_ExceedsByteBudget_ReturnsByteBudgetExceeded()
-    {
-        var storage = new MetadataAwareInMemoryStorage();
-        var prefix = SceneAssetHydration.BuildPrefix("budgeted");
-        storage.Put($"{prefix}/huge.glb", new byte[2048]);
-
-        var reader = new SceneObjectOriginReader(
-            Options.Create(new SceneObjectOriginOptions { MaxSingleAssetBytes = 1024, MaxRangeReadBytes = 256 }),
-            NullLogger<SceneObjectOriginReader>.Instance,
-            storage);
-
-        var scene = new SceneDataset
-        {
-            Id = "budgeted",
-            Name = "Budgeted",
-            AssetRoot = Path.Join(_workRoot, "absent"),
-            AssetStoragePrefix = prefix
-        };
-
-        await using var full = await reader.OpenReadAsync(scene, "huge.glb");
-        full.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
-
-        await using var oversizedRange = await reader.OpenReadAsync(scene, "huge.glb", new SceneByteRange(0, 512));
-        oversizedRange.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
-
-        await using var outOfBounds = await reader.OpenReadAsync(scene, "huge.glb", new SceneByteRange(5000, 10));
-        outOfBounds.Status.Should().Be(SceneObjectAssetReadStatus.RangeUnsatisfiable);
-    }
-
-    private sealed class MetadataAwareInMemoryStorage : ICloudFileStorage
-    {
-        private readonly Dictionary<string, byte[]> _objects = new(StringComparer.Ordinal);
-        public List<string> RequestedKeys { get; } = [];
-        public CloudStorageProvider Provider => CloudStorageProvider.Local;
-
-        public void Put(string key, byte[] bytes) => _objects[key] = bytes;
-
-        public bool TryGet(string key, out byte[] bytes) => _objects.TryGetValue(key, out bytes!);
-
-        public Task<Stream?> DownloadAsync(string fileId, CancellationToken cancellationToken = default)
-        {
-            RequestedKeys.Add(fileId);
-            return Task.FromResult<Stream?>(
-                _objects.TryGetValue(fileId, out var bytes) ? new Honua.TestKit.CallerOwnedMemoryStream(bytes, writable: false) : null);
-        }
-
-        public Task<CloudFile?> GetMetadataAsync(string fileId, CancellationToken cancellationToken = default)
-            => Task.FromResult(_objects.TryGetValue(fileId, out var bytes)
-                ? new CloudFile
-                {
-                    FileId = fileId,
-                    FileName = Path.GetFileName(fileId),
-                    StoragePath = fileId,
-                    ContentType = "application/octet-stream",
-                    SizeBytes = bytes.Length,
-                    ETag = $"\"etag-{bytes.Length}\"",
-                    UploadedAt = DateTimeOffset.UtcNow,
-                    Provider = CloudStorageProvider.Local
-                }
-                : null);
-
-        public Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
-            => Task.FromResult(_objects.ContainsKey(fileId));
-
-        public Task<byte[]?> DownloadBytesAsync(string fileId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<UploadResult> UploadAsync(ByteArrayUploadRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<UploadProgress?> GetUploadProgressAsync(string uploadId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> CancelUploadAsync(string uploadId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<UploadProgress>> GetActiveUploadsAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<BatchUploadResult> UploadBatchAsync(BatchUploadRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<int> DeleteBatchAsync(string batchId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<CloudFile>> ListFilesAsync(string? folder = null, int maxResults = 1000, bool includeMetadata = true, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<string?> GetPresignedUrlAsync(string fileId, TimeSpan? expiresIn = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<(string Url, string FileId)?> GetPresignedUploadUrlAsync(string fileName, string contentType, TimeSpan? expiresIn = null, string? folder = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<int> CleanupExpiredFilesAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    private sealed class FakeLocalRangeReader(MetadataAwareInMemoryStorage storage) : ICloudRangeReader
-    {
-        public int RangeCallCount { get; private set; }
-        public CloudStorageProvider Provider => CloudStorageProvider.Local;
-
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-        {
-            RangeCallCount++;
-            storage.TryGet(key, out var bytes);
-            return Task.FromResult(bytes.AsSpan((int)offset, length).ToArray());
-        }
-
-        public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-        {
-            RangeCallCount++;
-            storage.TryGet(key, out var bytes);
-            return Task.FromResult<Stream>(new Honua.TestKit.CallerOwnedMemoryStream(bytes.AsSpan((int)offset, length).ToArray(), writable: false));
-        }
-
-        public Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
-        {
-            storage.TryGet(key, out var bytes);
-            return Task.FromResult<long>(bytes.Length);
-        }
+        await using var content = read.Content!;
+        using var buffer = new MemoryStream();
+        await content.CopyToAsync(buffer);
+        return buffer.ToArray();
     }
 }

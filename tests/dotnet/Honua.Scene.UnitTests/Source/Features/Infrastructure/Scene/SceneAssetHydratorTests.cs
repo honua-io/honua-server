@@ -36,13 +36,29 @@ public sealed class SceneAssetHydratorTests : IDisposable
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
         var localRoot = Path.Join(_workRoot, "legacy-local");
 
-        var record = BuildRecord("legacy-scene", Guid.NewGuid(), assetStoragePrefix: null, localRoot);
+        var scene = BuildScene("legacy-scene", Guid.NewGuid(), assetStoragePrefix: null, localRoot);
 
-        await hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene, CancellationToken.None);
 
         Directory.Exists(localRoot).Should().BeFalse(
             "a legacy filesystem-only record has no storage prefix and must not trigger any download.");
         storage.DownloadCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task EnsureLocalAsync_CopcOrConfiguredScene_DownloadsNothing()
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var (prefix, _) = await SeedSceneAsync(storage, "ranged-scene");
+        var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
+        var localRoot = Path.Join(_workRoot, "ranged");
+        var scene = BuildScene("ranged-scene", Guid.NewGuid(), prefix, localRoot);
+
+        await hydrator.EnsureLocalAsync(scene with { ServingFormat = SceneServingFormat.Copc }, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene with { DatasetId = null }, CancellationToken.None);
+
+        storage.DownloadCount.Should().Be(0);
+        Directory.Exists(localRoot).Should().BeFalse();
     }
 
     [UnitTest]
@@ -54,9 +70,9 @@ public sealed class SceneAssetHydratorTests : IDisposable
 
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
         var localRoot = Path.Join(_workRoot, "node-b", "hydrate-scene");
-        var record = BuildRecord("hydrate-scene", datasetId, prefix, localRoot);
+        var scene = BuildScene("hydrate-scene", datasetId, prefix, localRoot);
 
-        await hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene, CancellationToken.None);
 
         foreach (var (relative, expected) in files)
         {
@@ -85,7 +101,7 @@ public sealed class SceneAssetHydratorTests : IDisposable
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
         var localRoot = Path.Join(_workRoot, "node-c", "prefixed-scene");
         await hydrator.EnsureLocalAsync(
-            BuildRecord("prefixed-scene", Guid.NewGuid(), prefix, localRoot), localRoot, CancellationToken.None);
+            BuildScene("prefixed-scene", Guid.NewGuid(), prefix, localRoot), CancellationToken.None);
 
         foreach (var (relative, expected) in files)
         {
@@ -102,14 +118,14 @@ public sealed class SceneAssetHydratorTests : IDisposable
 
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
         var localRoot = Path.Join(_workRoot, "cached", "cached-scene");
-        var record = BuildRecord("cached-scene", datasetId, prefix, localRoot);
+        var scene = BuildScene("cached-scene", datasetId, prefix, localRoot);
 
-        await hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene, CancellationToken.None);
         var afterFirst = storage.DownloadCount;
         afterFirst.Should().BeGreaterThan(0);
 
         // Second resolution of the same version must be a marker-only fast path.
-        await hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene, CancellationToken.None);
 
         storage.DownloadCount.Should().Be(afterFirst,
             "a current local cache must not trigger any further downloads.");
@@ -125,8 +141,8 @@ public sealed class SceneAssetHydratorTests : IDisposable
         var localRoot = Path.Join(_workRoot, "republish", "republish-scene");
 
         // First registration hydrates the original bytes.
-        var firstRecord = BuildRecord("republish-scene", Guid.NewGuid(), prefix, localRoot);
-        await hydrator.EnsureLocalAsync(firstRecord, localRoot, CancellationToken.None);
+        var firstScene = BuildScene("republish-scene", Guid.NewGuid(), prefix, localRoot);
+        await hydrator.EnsureLocalAsync(firstScene, CancellationToken.None);
         (await File.ReadAllTextAsync(Path.Join(localRoot, "tileset.json")))
             .Should().Contain("v1");
 
@@ -135,8 +151,8 @@ public sealed class SceneAssetHydratorTests : IDisposable
         var updatedTileset = Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"v2\"}}");
         storage.Put(SceneAssetHydration.BuildObjectKey(prefix, "tileset.json"), updatedTileset);
 
-        var secondRecord = BuildRecord("republish-scene", Guid.NewGuid(), prefix, localRoot);
-        await hydrator.EnsureLocalAsync(secondRecord, localRoot, CancellationToken.None);
+        var secondScene = BuildScene("republish-scene", Guid.NewGuid(), prefix, localRoot);
+        await hydrator.EnsureLocalAsync(secondScene, CancellationToken.None);
 
         (await File.ReadAllTextAsync(Path.Join(localRoot, "tileset.json")))
             .Should().Contain("v2", "a changed content version must re-hydrate the local cache.");
@@ -153,10 +169,10 @@ public sealed class SceneAssetHydratorTests : IDisposable
 
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
         var localRoot = Path.Join(_workRoot, "herd", "herd-scene");
-        var record = BuildRecord("herd-scene", datasetId, prefix, localRoot);
+        var scene = BuildScene("herd-scene", datasetId, prefix, localRoot);
 
         var tasks = Enumerable.Range(0, 8)
-            .Select(_ => hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None))
+            .Select(_ => hydrator.EnsureLocalAsync(scene, CancellationToken.None))
             .ToArray();
         await Task.WhenAll(tasks);
 
@@ -187,9 +203,9 @@ public sealed class SceneAssetHydratorTests : IDisposable
             Encoding.UTF8.GetBytes("pwned"));
 
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
-        var record = BuildRecord("evil-scene", Guid.NewGuid(), prefix, localRoot);
+        var scene = BuildScene("evil-scene", Guid.NewGuid(), prefix, localRoot);
 
-        await hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene, CancellationToken.None);
 
         File.Exists(escapeTarget).Should().BeFalse(
             "a manifest '..' traversal must never write outside the scene cache directory.");
@@ -214,9 +230,9 @@ public sealed class SceneAssetHydratorTests : IDisposable
             Encoding.UTF8.GetBytes("pwned"));
 
         var hydrator = new SceneAssetHydrator(storage, NullLogger<SceneAssetHydrator>.Instance);
-        var record = BuildRecord("abs-scene", Guid.NewGuid(), prefix, localRoot);
+        var scene = BuildScene("abs-scene", Guid.NewGuid(), prefix, localRoot);
 
-        await hydrator.EnsureLocalAsync(record, localRoot, CancellationToken.None);
+        await hydrator.EnsureLocalAsync(scene, CancellationToken.None);
 
         File.Exists(absoluteTarget).Should().BeFalse(
             "a rooted manifest path must never write outside the scene cache directory.");
@@ -233,7 +249,7 @@ public sealed class SceneAssetHydratorTests : IDisposable
         var localRoot = Path.Join(_workRoot, "swap", "swap-scene");
 
         await hydrator.EnsureLocalAsync(
-            BuildRecord("swap-scene", Guid.NewGuid(), prefix, localRoot), localRoot, CancellationToken.None);
+            BuildScene("swap-scene", Guid.NewGuid(), prefix, localRoot), CancellationToken.None);
 
         // Republish new content and re-hydrate; the install swap must leave a complete tree in place
         // (never the delete-then-move window with no tree at all).
@@ -242,7 +258,7 @@ public sealed class SceneAssetHydratorTests : IDisposable
             Encoding.UTF8.GetBytes("{\"asset\":{\"version\":\"v2\"}}"));
 
         await hydrator.EnsureLocalAsync(
-            BuildRecord("swap-scene", Guid.NewGuid(), prefix, localRoot), localRoot, CancellationToken.None);
+            BuildScene("swap-scene", Guid.NewGuid(), prefix, localRoot), CancellationToken.None);
 
         Directory.Exists(localRoot).Should().BeTrue();
         File.Exists(Path.Join(localRoot, "tileset.json")).Should().BeTrue();
@@ -275,24 +291,17 @@ public sealed class SceneAssetHydratorTests : IDisposable
         return (prefix!, files);
     }
 
-    private static SceneDatasetRecord BuildRecord(
+    private static SceneDataset BuildScene(
         string sceneId,
         Guid datasetId,
         string? assetStoragePrefix,
         string assetRoot)
         => new()
         {
-            DatasetId = datasetId,
             Id = sceneId,
             Name = sceneId,
+            DatasetId = datasetId,
             AssetRoot = assetRoot,
-            AssetStoragePrefix = assetStoragePrefix,
-            TilesetFileName = "tileset.json",
-            DatasetType = SceneDatasetType.HostedTiles,
-            CachePolicy = SceneCachePolicy.Default,
-            IsPublic = true,
-            Status = SceneDatasetStatus.Active,
-            CreatedAt = DateTimeOffset.UtcNow,
-            CreatedBy = "test"
+            AssetStoragePrefix = assetStoragePrefix
         };
 }

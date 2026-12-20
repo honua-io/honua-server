@@ -82,18 +82,15 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<PostgresSceneDatasetRegistry> _logger;
-    private readonly ISceneAssetHydrator? _hydrator;
 
     public PostgresSceneDatasetRegistry(
         IPrimaryDatabaseConnectionProvider connectionProvider,
         IHostEnvironment environment,
-        ILogger<PostgresSceneDatasetRegistry> logger,
-        ISceneAssetHydrator? hydrator = null)
+        ILogger<PostgresSceneDatasetRegistry> logger)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _hydrator = hydrator;
     }
 
     public async ValueTask<SceneDataset?> FindAsync(string id, CancellationToken cancellationToken = default)
@@ -111,43 +108,15 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
 
         try
         {
-            SceneDatasetRecord? record;
+            await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.Add(new NpgsqlParameter("@id", id));
 
-            // Scope the connection/command/reader so they are disposed (returned to the pool) at the
-            // closing brace, before the potentially long-running hydration below.
-            await using (var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-            await using (var command = connection.CreateCommand())
-            {
-                command.CommandText = sql;
-                command.Parameters.Add(new NpgsqlParameter("@id", id));
-
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                record = await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-                    ? MapRow(reader)
-                    : null;
-            }
-
-            if (record is null)
-            {
-                return null;
-            }
-
-            var localAssetRoot = CanonicalizeAssetRoot(record.AssetRoot);
-
-            // Read-through hydration seam (ADR-0060): every serving path (HTTP, gRPC, I3S,
-            // OpenUSD) resolves through FindAsync, so materializing the local asset cache here — after
-            // the connection is released and before projection — makes a scene published on one node
-            // servable from any node without touching a single endpoint. A no-op for legacy rows with
-            // no storage prefix, and a fast marker check once the local cache is current.
-            // Native COPC serving opens bounded ranges directly from the origin.
-            if (_hydrator is not null
-                && SceneServingProjection.ResolveServingFormat(record) != SceneServingFormat.Copc
-                && !string.IsNullOrEmpty(record.AssetStoragePrefix))
-            {
-                await _hydrator.EnsureLocalAsync(record, localAssetRoot, cancellationToken).ConfigureAwait(false);
-            }
-
-            return ProjectToServing(record, localAssetRoot);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? ProjectToServing(MapRow(reader))
+                : null;
         }
         catch (Exception ex)
         {
@@ -397,14 +366,15 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         }
     }
 
-    private static SceneDataset ProjectToServing(SceneDatasetRecord record, string canonicalAssetRoot)
+    private SceneDataset ProjectToServing(SceneDatasetRecord record)
     {
         return new SceneDataset
         {
             Id = record.Id,
             Name = record.Name,
+            DatasetId = record.DatasetId,
             Description = record.Description,
-            AssetRoot = canonicalAssetRoot,
+            AssetRoot = CanonicalizeAssetRoot(record.AssetRoot),
             AssetStoragePrefix = record.AssetStoragePrefix,
             TilesetFileName = record.TilesetFileName,
             ServingFormat = SceneServingProjection.ResolveServingFormat(record),

@@ -107,6 +107,29 @@ public sealed class CloudRangeReaderSizeTests
     [Fact]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
+    public async Task ReadRangeStreamAsync_AzureExpectedETag_PinsTheReadAndReportsAReplacedBlob()
+    {
+        BlobDownloadOptions? sent = null;
+        var blob = new Mock<BlobClient>();
+        blob.Setup(value => value.DownloadStreamingAsync(It.IsAny<BlobDownloadOptions>(), It.IsAny<CancellationToken>()))
+            .Callback((BlobDownloadOptions options, CancellationToken _) => sent = options)
+            .ThrowsAsync(new RequestFailedException(412, "replaced"));
+        var container = new Mock<BlobContainerClient>();
+        container.Setup(value => value.GetBlobClient("key")).Returns(blob.Object);
+        var client = new Mock<BlobServiceClient>();
+        client.Setup(value => value.GetBlobContainerClient("bucket")).Returns(container.Object);
+
+        var exception = await Record.ExceptionAsync(
+            () => new AzureBlobRangeReader(client.Object).ReadRangeStreamAsync("bucket", "key", 8, 16, "revision-1"));
+
+        exception.Should().BeOfType<Honua.Core.Features.Infrastructure.Domain.CloudFileRevisionChangedException>();
+        sent!.Conditions.IfMatch.Should().Be(new ETag("revision-1"));
+        sent.Range.Should().Be(new HttpRange(8, 16));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    [Trait("Tier", "Fast")]
     public async Task ReadRangeAsync_AwsSmallPayloadWithLargeCeiling_ReturnsActualBytes()
     {
         var payload = new byte[] { 1, 2, 3, 4 };

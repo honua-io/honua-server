@@ -406,6 +406,8 @@ internal static partial class I3sSceneServerEndpoints
             }
         }
 
+        await SceneEndpoints.EnsureLocalAssetsAsync(context, scene, cancellationToken).ConfigureAwait(false);
+
         // Explicit transcoder-backed hosts retain their existing seam. The
         // production path serves validated persisted resources without inventing
         // buffers for absent nodes or unsupported source content.
@@ -486,6 +488,8 @@ internal static partial class I3sSceneServerEndpoints
                 return deniedResult;
             }
         }
+
+        await SceneEndpoints.EnsureLocalAssetsAsync(context, scene, cancellationToken).ConfigureAwait(false);
 
         // The served field set is the layer descriptor's attributeStorageInfo, so
         // an attribute request can only resolve a field the descriptor advertises.
@@ -764,6 +768,7 @@ internal static partial class I3sSceneServerEndpoints
             }
         }
 
+        await SceneEndpoints.EnsureLocalAssetsAsync(context, scene, cancellationToken).ConfigureAwait(false);
         return new SceneGateResult(scene, null);
     }
 
