@@ -174,6 +174,178 @@ The optional `worker-nvidia-geoai` image (`docker/worker-nvidia-geoai/Dockerfile
 | rasterio, GeoPandas, Shapely, pyproj, pandas, requests | pinned in `docker/worker-nvidia-geoai/Dockerfile` | BSD-3-Clause, BSD-3-Clause, BSD-3-Clause, MIT, BSD-3-Clause, Apache-2.0 | https://github.com/honua-io/honua-server |
 | `honua-nvidia-packs` (wildfire burn impact & GPU raster ops) | pinned Git SHA (`HONUA_NVIDIA_PACKS_SHA`) | Apache-2.0 | https://github.com/honua-io/honua-nvidia-packs |
 
+#### Fire-weather pack environment (`/opt/fire-venv`, Python 3.12)
+
+Installed from `docker/worker-nvidia-geoai/fire-requirements.lock` (plus `honua-fire` at `HONUA_FIRE_SHA` and `honua-nvidia-packs` at `HONUA_FIRE_WEATHER_PACK_SHA`); licenses read from installed `.dist-info` metadata:
+
+| Package | Version | License | Project |
+|---|---|---|---|
+| aiobotocore | 3.10.0 | Apache-2.0 | https://github.com/aio-libs/aiobotocore |
+| aiohappyeyeballs | 2.7.1 | PSF-2.0 | https://github.com/aio-libs/aiohappyeyeballs |
+| aiohttp | 3.14.5 | Apache-2.0 AND MIT | https://github.com/aio-libs/aiohttp |
+| aioitertools | 0.13.0 | MIT | https://aioitertools.omnilib.dev/en/latest/changelog.html |
+| aiosignal | 1.4.0 | Apache 2.0 | https://github.com/aio-libs/aiosignal |
+| anemoi-models | 0.5.1 | Apache Software License | https://github.com/ecmwf/anemoi-models/ |
+| anemoi-utils | 0.5.15 | Apache Software License | https://github.com/ecmwf/anemoi-utils/ |
+| aniso8601 | 10.0.1 | BSD License | https://codeberg.org/nielsenb-jf/aniso8601 |
+| annotated-types | 0.8.0 | MIT | https://github.com/annotated-types/annotated-types |
+| antlr4-python3-runtime | 4.9.3 | BSD | http://www.antlr.org |
+| anyio | 4.16.0 | MIT | https://github.com/agronholm/anyio |
+| attrs | 26.1.0 | MIT | https://www.attrs.org/ |
+| bokeh | 3.10.2 | BSD-3-Clause | https://bokeh.org |
+| botocore | 1.43.117 | Apache-2.0 | https://github.com/boto/botocore |
+| certifi | 2026.11.20 | MPL-2.0 | https://github.com/certifi/python-certifi |
+| cffi | 2.1.1 | MIT-0 | https://github.com/python-cffi/cffi |
+| cftime | 1.6.6.1 | MIT | https://pypi.org/project/cftime/1.6.6.1/ |
+| charset-normalizer | 3.5.3 | MIT | https://github.com/jawah/charset_normalizer/blob/master/CHANGELOG.md |
+| click | 8.5.1 | BSD-3-Clause | https://github.com/pallets/click/ |
+| cloudpickle | 3.1.3 | BSD-3-Clause | https://github.com/cloudpipe/cloudpickle |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
+| cuda-bindings | 13.0.3 | LicenseRef-NVIDIA-SOFTWARE-LICENSE | https://github.com/NVIDIA/cuda-python |
+| cuda-core | 1.3.1 | Apache-2.0 | https://nvidia.github.io/cuda-python/ |
+| cuda-pathfinder | 1.10.0 | Apache-2.0 | https://github.com/NVIDIA/cuda-python |
+| cuda-toolkit | 13.2.2 | NVIDIA CUDA Toolkit EULA | https://developer.nvidia.com/cuda-toolkit |
+| cupy-cuda13x | 14.3.0 | MIT | https://cupy.dev/ |
+| dask | 2026.11.0 | BSD-3-Clause | https://github.com/dask/dask/ |
+| decorator | 5.3.2 | BSD-2-Clause | https://github.com/micheles/decorator |
+| deprecation | 2.1.0 | Apache 2 | http://deprecation.readthedocs.io/ |
+| distributed | 2026.11.0 | BSD-3-Clause | https://distributed.dask.org |
+| donfig | 0.8.1.post1 | MIT | https://github.com/pytroll/donfig |
+| earth2studio | 1.0.0 | Apache-2.0 | https://github.com/NVIDIA/earth2studio |
+| earthkit-regrid | 0.4.0 | Apache License Version 2.0 | https://github.com/ecmwf/earthkit-regrid/ |
+| ecmwf-opendata | 0.3.35 | Apache License Version 2.0 | https://github.com/ecmwf/ecmwf-opendata |
+| einops | 0.8.2 | MIT | https://github.com/arogozhnikov/einops |
+| entrypoints | 0.4.2 | MIT | https://github.com/takluyver/entrypoints |
+| filelock | 4.6.1 | MIT | https://github.com/tox-dev/filelock |
+| flash-attn | 2.8.3 | BSD-3-Clause (from its LICENSE file) | https://github.com/Dao-AILab/flash-attention |
+| frozenlist | 1.8.0 | Apache-2.0 | https://github.com/aio-libs/frozenlist |
+| fsspec | 2026.9.0 | BSD-3-Clause | https://github.com/fsspec/filesystem_spec |
+| gcsfs | 2026.12.0 | BSD-3-Clause | https://github.com/fsspec/gcsfs |
+| google-api-core | 2.46.2 | Apache 2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-api-core |
+| google-auth | 2.63.7 | Apache 2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-auth |
+| google-auth-oauthlib | 1.6.0 | Apache 2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-auth-oauthlib |
+| google-cloud-core | 2.9.2 | Apache 2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-core |
+| google-cloud-storage | 3.18.2 | Apache-2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-storage |
+| google-cloud-storage-control | 1.17.0 | Apache-2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-cloud-storage-control |
+| google-crc32c | 1.9.1 | Apache-2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-crc32c |
+| google-resumable-media | 2.11.1 | Apache 2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/google-resumable-media |
+| googleapis-common-protos | 1.76.0 | Apache-2.0 | https://github.com/googleapis/google-cloud-python/tree/main/packages/googleapis-common-protos |
+| grpc-google-iam-v1 | 0.14.6 | Apache 2.0 | https://github.com/googleapis/google-cloud-python |
+| grpcio | 1.86.1 | Apache-2.0 | https://grpc.io |
+| grpcio-status | 1.86.1 | Apache-2.0 | https://grpc.io |
+| h11 | 0.16.0 | MIT | https://github.com/python-hyper/h11 |
+| h5netcdf | 1.9.0 | BSD License | https://h5netcdf.org |
+| h5py | 3.16.0 | BSD-3-Clause | https://www.h5py.org/ |
+| hf-xet | 1.8.2 | Apache-2.0 | https://github.com/huggingface/xet-core |
+| honua-fire | 0.3.0.dev0 | Apache-2.0 | https://pypi.org/project/honua-fire/0.3.0.dev0/ |
+| honua-nvidia-packs | 0.4.0 | Apache-2.0 | https://pypi.org/project/honua-nvidia-packs/0.4.0/ |
+| httpcore2 | 2.18.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
+| httpx2 | 2.18.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
+| huggingface_hub | 2.8.0 | Apache-2.0 | https://github.com/huggingface/huggingface_hub |
+| hydra-core | 1.3.8 | MIT | https://github.com/hydra-ecosystem/hydra |
+| idna | 3.22 | BSD-3-Clause | https://github.com/kjd/idna |
+| Jinja2 | 3.1.6 | BSD License | https://github.com/pallets/jinja/ |
+| jmespath | 1.1.0 | MIT | https://github.com/jmespath/jmespath.py |
+| joblib | 1.6.0 | BSD-3-Clause | https://joblib.readthedocs.io |
+| librmm-cu13 | 26.12.0 | Apache-2.0 | https://github.com/rapidsai/rmm |
+| locket | 1.0.0 | BSD-2-Clause | http://github.com/mwilliamson/locket.py |
+| loguru | 0.8.0 | MIT License | https://github.com/Delgan/loguru |
+| lz4 | 4.4.5 | BSD License | https://github.com/python-lz4/python-lz4 |
+| markdown-it-py | 4.4.0 | MIT License | https://github.com/executablebooks/markdown-it-py |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe/ |
+| mdurl | 0.1.2 | MIT License | https://github.com/executablebooks/mdurl |
+| mpmath | 1.3.0 | BSD | http://mpmath.org/ |
+| msgpack | 1.2.4 | Apache-2.0 | https://msgpack.org/ |
+| msgspec | 0.23.0 | BSD-3-Clause | https://msgspec.dev |
+| multidict | 7.3.0 | Apache-2.0 | https://github.com/aio-libs/multidict |
+| multiurl | 0.3.10 | Apache License Version 2.0 | https://github.com/ecmwf/multiurl |
+| narwhals | 2.31.0 | MIT | https://github.com/narwhals-dev/narwhals |
+| netCDF4 | 1.7.2 | MIT | https://github.com/Unidata/netcdf4-python |
+| networkx | 3.7 | BSD-3-Clause | https://networkx.org/ |
+| ninja | 1.13.2 | Apache-2.0 | http://ninja-build.org/ |
+| numcodecs | 0.17.1 | MIT | https://github.com/zarr-developers/numcodecs |
+| numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | https://numpy.org |
+| nvidia-cublas | 13.1.0.3 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cuda-cccl | 13.3.5.0.6 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cuda-cupti | 13.0.85 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cuda-nvrtc | 13.0.88 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cuda-runtime | 13.0.96 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cudnn-cu13 | 9.15.1.9 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cufft | 12.0.0.61 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cufile | 1.15.1.6 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-curand | 10.4.0.35 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cusolver | 12.0.4.66 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cusparse | 12.6.3.3 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-cusparselt-cu13 | 0.8.0 | NVIDIA Proprietary Software | https://developer.nvidia.com/cusparselt |
+| nvidia-nccl-cu13 | 2.28.9 | LicenseRef-NVIDIA-Proprietary (metadata); BSD-3-Clause (License.txt) | https://developer.nvidia.com/cuda-zone |
+| nvidia-nvjitlink | 13.0.88 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-nvshmem-cu13 | 3.4.5 | LicenseRef-NVIDIA-Proprietary | https://developer.nvidia.com/cuda-zone |
+| nvidia-nvtx | 13.0.85 | Apache 2.0 | https://developer.nvidia.com/cuda-zone |
+| nvmath-python | 1.1.0 | Apache-2.0 | https://pypi.org/project/nvmath-python/1.1.0/ |
+| oauthlib | 4.0.1 | BSD-3-Clause | https://github.com/oauthlib/oauthlib |
+| obspec | 0.1.0 | MIT | https://developmentseed.org/obspec/latest/ |
+| obstore | 0.12.1 | MIT License | https://developmentseed.org/obstore |
+| omegaconf | 2.3.1 | BSD License | https://github.com/omry/omegaconf |
+| opentelemetry-api | 1.46.2 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api |
+| packaging | 26.4 | Apache-2.0 OR BSD-2-Clause | https://github.com/pypa/packaging |
+| pandas | 3.1.2 | BSD-3-Clause | https://pandas.pydata.org |
+| partd | 1.4.2 | BSD | http://github.com/dask/partd/ |
+| peekle | 0.0.6 | Apache-2.0 | https://github.com/ecmwf/peekle/ |
+| pillow | 13.0.0 | MIT-CMU | https://python-pillow.org |
+| pip | 26.3.1 | MIT | https://pip.pypa.io/ |
+| propcache | 0.5.4 | Apache-2.0 | https://github.com/aio-libs/propcache |
+| proto-plus | 1.29.0 | Apache 2.0 | https://github.com/googleapis/google-cloud-python |
+| protobuf | 7.37.0 | BSD-3-Clause | https://developers.google.com/protocol-buffers/ |
+| psutil | 7.2.2 | BSD-3-Clause | https://github.com/giampaolo/psutil |
+| pyarrow | 26.0.1 | Apache-2.0 | https://arrow.apache.org/ |
+| pyasn1 | 0.6.5 | BSD-2-Clause | https://github.com/pyasn1/pyasn1 |
+| pyasn1_modules | 0.4.2 | BSD | https://github.com/pyasn1/pyasn1-modules |
+| pycparser | 3.12 | BSD-3-Clause | https://github.com/eliben/pycparser |
+| pydantic | 2.14.4 | MIT | https://github.com/pydantic/pydantic |
+| pydantic-settings | 2.16.4 | MIT | https://github.com/pydantic/pydantic-settings |
+| pydantic_core | 2.50.5 | MIT | https://github.com/pydantic/pydantic |
+| Pygments | 2.21.0 | BSD-2-Clause | https://pygments.org |
+| pygrib | 2.1.8 | MIT AND (Apache-2.0 OR BSD-2-Clause) | https://github.com/jswhit/pygrib |
+| pyparsing | 3.3.4 | MIT | https://github.com/pyparsing/pyparsing/ |
+| pyproj | 3.8.0 | MIT | https://github.com/pyproj4/pyproj |
+| python-dateutil | 2.9.0.post0 | Dual License | https://github.com/dateutil/dateutil |
+| python-dotenv | 1.2.4 | BSD-3-Clause | https://github.com/theskumar/python-dotenv |
+| pytz | 2026.6 | MIT | http://pythonhosted.org/pytz |
+| PyYAML | 6.0.5 | MIT | https://pyyaml.org/ |
+| rapids-logger | 0.3.0 | Apache-2.0 | https://github.com/rapidsai/rapids-logger |
+| requests | 2.34.2 | Apache-2.0 | https://github.com/psf/requests |
+| requests-oauthlib | 2.0.0 | ISC | https://github.com/requests/requests-oauthlib |
+| rich | 15.0.0 | MIT | https://github.com/Textualize/rich |
+| rmm-cu13 | 26.12.0 | Apache-2.0 | https://github.com/rapidsai/rmm |
+| s3fs | 2026.9.0 | BSD | http://github.com/fsspec/s3fs/ |
+| scikit-learn | 1.10.0 | BSD-3-Clause | https://scikit-learn.org |
+| scipy | 1.18.1 | BSD License | https://scipy.org/ |
+| setuptools | 84.2.1 | MIT | https://github.com/pypa/setuptools |
+| six | 1.17.0 | MIT | https://github.com/benjaminp/six |
+| sortedcontainers | 2.4.0 | Apache 2.0 | http://www.grantjenks.com/docs/sortedcontainers/ |
+| sympy | 1.14.0 | BSD | https://sympy.org |
+| tblib | 3.2.2 | BSD-2-Clause | https://github.com/ionelmc/python-tblib |
+| threadpoolctl | 3.8.0 | BSD-3-Clause | https://github.com/joblib/threadpoolctl |
+| toolz | 1.2.0 | BSD-3-Clause | https://github.com/pytoolz/toolz |
+| torch | 2.10.0+cu130 | BSD-3-Clause | https://pytorch.org |
+| torch_geometric | 2.4.0 | MIT License | https://pyg.org |
+| tornado | 6.6.2 | Apache-2.0 | http://www.tornadoweb.org/ |
+| tqdm | 4.70.2 | MPL-2.0 AND MIT | https://tqdm.github.io |
+| triton | 3.6.0 | MIT License | https://github.com/triton-lang/triton/ |
+| truststore | 0.10.5 | MIT | https://github.com/sethmlarson/truststore |
+| typing-inspection | 0.4.5 | MIT | https://github.com/pydantic/typing-inspection |
+| typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions |
+| urllib3 | 2.8.1 | MIT | https://github.com/urllib3/urllib3/blob/main/CHANGES.rst |
+| wheel | 0.48.0 | MIT | https://github.com/pypa/wheel |
+| wrapt | 2.5.2 | BSD-2-Clause | https://github.com/GrahamDumpleton/wrapt |
+| xarray | 2026.12.0 | Apache-2.0 | https://xarray.dev/ |
+| xyzservices | 2026.9.1 | BSD-3-Clause | https://github.com/geopandas/xyzservices |
+| yarl | 1.25.1 | Apache-2.0 | https://github.com/aio-libs/yarl |
+| zarr | 3.4.2 | MIT | https://github.com/zarr-developers/zarr-python |
+| zict | 3.0.0 | BSD | http://zict.readthedocs.io/en/latest/ |
+
+Two packages in `/opt/fire-venv` carry no license in their own `.dist-info` metadata: `cuda-toolkit` (NVIDIA CUDA Toolkit EULA) and `flash-attn` (BSD-3-Clause from its `LICENSE` file).
+
 Model weights (such as Clay v1.5 checkpoints) are **not** redistributed inside the container image; operators stage SHA-256-verified weights in private object storage and deliver them post-capability-redemption through the authenticated weights broker.
 
 Source code for the LGPL and GPL components above is available from the Ubuntu package archive for the release the image is built on, and from each project's upstream repository. Honua Geo Inc. will provide the corresponding source for any such component on request. Send requests by email to security@honua.io, the organization's published contact address (see the organization `SECURITY.md` and `https://honua.io/.well-known/security.txt`); requests are answered within 30 days.

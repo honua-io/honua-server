@@ -25,6 +25,9 @@ ARG GEONEMO_GIT_SHA=d7d7f93cc6d8f9fb28ed6e3d832c229bd32e9d81
 ARG CLAY_SOURCE_SHA=f14e698f3c237cabf8d28dec669a362d66625381
 ARG HONUA_NVIDIA_PACKS_REPO=https://github.com/honua-io/honua-nvidia-packs.git
 ARG HONUA_NVIDIA_PACKS_SHA=e8bc3f53a8718528e562c68f34f820085614d90c
+ARG HONUA_FIRE_REPO=https://github.com/honua-io/honua-fire.git
+ARG HONUA_FIRE_SHA=ab2b8f6344d4e2cc6dbe1ed8dbd58a7d1fa76dd4
+ARG HONUA_FIRE_WEATHER_PACK_SHA=7aae85e9937c0ad4c12278b0b5abd7c4ee1f7398
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
@@ -93,6 +96,33 @@ RUN python3 -c "import torch, timm, einops, rasterio, geopandas, shapely, pyarro
     from geonemo.packs.clay.encoder import ClayEncoder; \
     assert hasattr(h, 'run')" \
  && command -v honua-customcode-harness
+
+# Second isolated Python 3.12 environment for the fire-weather pack (does not alter /opt/conda)
+COPY docker/worker-nvidia-geoai/fire-requirements.lock /opt/honua/fire-requirements.lock
+COPY docker/worker-nvidia-geoai/fire_job.py /opt/honua/fire_job.py
+# hadolint ignore=DL3013
+RUN conda create -y --no-default-packages -p /opt/fire-venv python=3.12 pip \
+ && conda clean -afy \
+ && /opt/fire-venv/bin/python -m pip install --no-cache-dir --require-hashes --no-deps \
+      --only-binary=:all: --no-binary=antlr4-python3-runtime \
+      --extra-index-url https://download.pytorch.org/whl/cu130 \
+      -r /opt/honua/fire-requirements.lock \
+ && git clone --no-checkout "${HONUA_FIRE_REPO}" /tmp/honua-fire-src \
+ && git -C /tmp/honua-fire-src checkout "${HONUA_FIRE_SHA}" \
+ && /opt/fire-venv/bin/python -m pip install --no-cache-dir --no-deps /tmp/honua-fire-src \
+ && rm -rf /tmp/honua-fire-src \
+ && git clone --no-checkout "${HONUA_NVIDIA_PACKS_REPO}" /tmp/honua-fire-pack-src \
+ && git -C /tmp/honua-fire-pack-src checkout "${HONUA_FIRE_WEATHER_PACK_SHA}" \
+ && /opt/fire-venv/bin/python -m pip install --no-cache-dir --no-deps /tmp/honua-fire-pack-src \
+ && rm -rf /tmp/honua-fire-pack-src \
+ && /opt/fire-venv/bin/python -m pip install --no-cache-dir --no-deps /opt/honua-customcode-harness \
+ && printf '{"honua_fire":"%s","honua_nvidia_packs":"%s"}\n' "${HONUA_FIRE_SHA}" "${HONUA_FIRE_WEATHER_PACK_SHA}" > /opt/honua/fire-pack-commits.json \
+ && chmod -R a+rX /opt/honua /opt/fire-venv
+
+# Build-time ABI & import smoke check for /opt/fire-venv (no GPU required)
+RUN /opt/fire-venv/bin/python -c "import torch, earth2studio, honua_fire, honua_nvidia.fire_weather, honua_customcode_harness.local; \
+    assert torch.__version__ == '2.10.0+cu130', torch.__version__; \
+    print('fire-venv ok:', torch.__version__, earth2studio.__version__)"
 
 RUN groupadd --gid 1001 --system honua \
  && useradd --uid 1001 --gid 1001 --system --no-create-home --shell /usr/sbin/nologin honua \
