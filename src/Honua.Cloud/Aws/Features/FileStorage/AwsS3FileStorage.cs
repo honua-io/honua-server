@@ -444,6 +444,11 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         bool includeMetadata = true,
         CancellationToken cancellationToken = default)
     {
+        if (maxResults <= 0)
+        {
+            return [];
+        }
+
         var prefix = CloudStoragePath.BuildPrefix(folder, _options.KeyPrefix);
         var results = new List<CloudFile>();
         string? continuationToken = null;

@@ -211,6 +211,153 @@ public sealed class PreMigrationRestoreCoordinatorTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task Plan_NonComposeUnknownJournal_SurfacesRevisionsRequirementAndCode()
+    {
+        var harness = NewHarness();
+        harness.JournalSnapshot = SchemaJournalSnapshot.Unknown;
+        harness.Cell.Revisions.Clear();
+        var guard = GuardWithDeployTarget(harness.Coordinator);
+        var request = Request() with { ExecutionPayload = Payload(backupId: null).Serialize() };
+
+        var plan = await guard.PlanAsync(request, CancellationToken.None);
+
+        plan.Should().NotBeNull();
+        plan!.RiskLevel.Should().Be(ProposalRiskLevel.High);
+        plan.BlockingReasons.Should().ContainSingle(reason =>
+            reason.Contains(PreMigrationRestoreCodes.ReadbackIncomplete, StringComparison.Ordinal)
+            && reason.Contains("ControlPlane:Restore:Revisions", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Plan_JournalReadButPriorRevisionUnlisted_SurfacesRevisionsRequirementAndCode()
+    {
+        var harness = NewHarness();
+        harness.Cell.Revisions.Clear();
+        var guard = GuardWithDeployTarget(harness.Coordinator);
+        var request = Request() with { ExecutionPayload = Payload(backupId: null).Serialize() };
+
+        var plan = await guard.PlanAsync(request, CancellationToken.None);
+
+        plan.Should().NotBeNull();
+        plan!.RiskLevel.Should().Be(ProposalRiskLevel.High);
+        plan.BlockingReasons.Should().ContainSingle(reason =>
+            reason.Contains(PreMigrationRestoreCodes.BackupSchemaAhead, StringComparison.Ordinal)
+            && reason.Contains("ControlPlane:Restore:Revisions", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Plan_BackupSchemaNewerThanPriorImage_DoesNotBlameMissingRevisionsCatalog()
+    {
+        var harness = NewHarness();
+        harness.Snapshot = harness.Snapshot with { SchemaVersion = 142 };
+        var guard = GuardWithDeployTarget(harness.Coordinator);
+        var request = Request() with { ExecutionPayload = Payload(SnapshotId).Serialize() };
+
+        var plan = await guard.PlanAsync(request, CancellationToken.None);
+
+        plan.Should().NotBeNull();
+        plan!.RiskLevel.Should().Be(ProposalRiskLevel.High);
+        plan.BlockingReasons.Should().ContainSingle(reason =>
+            reason.Contains(PreMigrationRestoreCodes.BackupSchemaAhead, StringComparison.Ordinal)
+            && !reason.Contains("ControlPlane:Restore:Revisions", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Plan_LocalComposeTarget_BypassesServerRestoreReadinessCheck()
+    {
+        var harness = NewHarness();
+        harness.TargetKind = DeployTargetKind.LocalCompose;
+        harness.JournalSnapshot = SchemaJournalSnapshot.Unknown;
+        harness.Cell.Revisions.Clear();
+        var monitor = new StaticMonitor(harness);
+        var guard = GuardWithDeployTarget(harness.Coordinator, controlPlane: monitor);
+        var request = Request() with { ExecutionPayload = Payload(backupId: null).Serialize() };
+
+        var plan = await guard.PlanAsync(request, CancellationToken.None);
+
+        plan.Should().NotBeNull();
+        plan!.BlockingReasons.Should().NotContain(reason =>
+            reason.Contains(PreMigrationRestoreCodes.ReadbackIncomplete, StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task RollbackGuard_UnknownJournal_ThrowsPreMigrationRestoreRefusedExceptionWithSafeDetail()
+    {
+        var harness = NewHarness();
+        harness.JournalSnapshot = SchemaJournalSnapshot.Unknown;
+        harness.Cell.Revisions.Clear();
+        var guard = Guard(harness.Coordinator);
+        var payload = Payload(backupId: null).Serialize();
+
+        var act = () => guard.ExecuteAsync(Request(), payload, CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<PreMigrationRestoreRefusedException>()).Which;
+        thrown.Should().BeAssignableTo<InvalidOperationException>();
+        thrown.Code.Should().Be(PreMigrationRestoreCodes.ReadbackIncomplete);
+        thrown.Message.Should().Be(PreMigrationRestoreCodes.ReadbackIncomplete);
+        thrown.Detail.Should().Contain(PreMigrationRestoreCodes.ReadbackIncomplete)
+            .And.Contain("ControlPlane:Restore:Revisions");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task LegacyGatewayOperationAdapter_RestoreRefused_ReturnsFailedHandleWithSafeDetail()
+    {
+        var harness = NewHarness();
+        harness.JournalSnapshot = SchemaJournalSnapshot.Unknown;
+        harness.Cell.Revisions.Clear();
+        var adapter = new Honua.Server.Features.Operations.LegacyGatewayOperationAdapter(Guard(harness.Coordinator));
+        var payload = Payload(backupId: null).Serialize();
+
+        var handle = await adapter.SubmitAsync(
+            new Honua.Core.Features.Operations.Domain.OperationRequest
+            {
+                OperationId = "control-plane.deploy",
+                GatewayRequest = Request() with { ExecutionPayload = payload },
+            },
+            new Honua.Core.Features.Operations.Domain.OperationPolicyContext
+            {
+                OperationInstanceId = "opinst-1",
+                CorrelationId = "corr-1",
+            },
+            CancellationToken.None);
+
+        handle.Status.Should().Be(Honua.Core.Features.Operations.Domain.OperationHandleStatus.Failed);
+        handle.JobId.Should().BeNull();
+        handle.Reason.Should().Contain(PreMigrationRestoreCodes.ReadbackIncomplete)
+            .And.Contain("ControlPlane:Restore:Revisions")
+            .And.NotContain("InvalidOperationException");
+    }
+
+    [UnitTheory]
+    [InlineData(PreMigrationRestoreCodes.ReadbackIncomplete, PreMigrationRestoreCodes.ReadbackIncomplete)]
+    [InlineData(PreMigrationRestoreCodes.BackupSchemaAhead + ": details", PreMigrationRestoreCodes.BackupSchemaAhead)]
+    [InlineData(PreMigrationRestoreCodes.BackupRequired + ": details", PreMigrationRestoreCodes.BackupRequired)]
+    [InlineData(PreMigrationRestoreCodes.RetargetUnsupported + ": details", PreMigrationRestoreCodes.RetargetUnsupported)]
+    [Operation(Operations.TestInfrastructure)]
+    public void PreMigrationRestoreCodes_ReadRefusalCode_ReturnsCodeForReadinessRefusals(
+        string message,
+        string expectedCode)
+    {
+        PreMigrationRestoreCodes.ReadRefusalCode(message).Should().Be(expectedCode);
+    }
+
+    [UnitTheory]
+    [InlineData(PreMigrationRestoreCodes.ProviderFailed + ": provider down")]
+    [InlineData("Execution failed (InvalidOperationException).")]
+    [InlineData("")]
+    [Operation(Operations.TestInfrastructure)]
+    public void PreMigrationRestoreCodes_ReadRefusalCode_ReturnsNullForNonReadinessMessages(string message)
+    {
+        PreMigrationRestoreCodes.ReadRefusalCode(message).Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void HostSwap_ReplacesOnlyTheHost()
     {
         ConnectionStringHostSwap.TrySwapHost("Host=old.example;Username=honua;Password=secret", "db.internal", out var swapped).Should().BeTrue();
@@ -365,13 +512,44 @@ public sealed class PreMigrationRestoreCoordinatorTests
     private static SchemaJournalSnapshot Journal(int number, string classification)
         => new(true, [new AppliedSchemaMigration(number, classification, 0)]);
 
-    private static RestoreGuardedDeployOperationExecutor Guard(PreMigrationRestoreCoordinator coordinator)
+    private static RestoreGuardedDeployOperationExecutor Guard(
+        PreMigrationRestoreCoordinator coordinator,
+        IOptionsMonitor<ControlPlaneOptions>? controlPlane = null)
+        => CreateGuard(coordinator, (Substitute.For<IDeployTargetRegistry>(), []), controlPlane);
+
+    private static RestoreGuardedDeployOperationExecutor GuardWithDeployTarget(
+        PreMigrationRestoreCoordinator coordinator,
+        IOptionsMonitor<ControlPlaneOptions>? controlPlane = null)
     {
         var registry = Substitute.For<IDeployTargetRegistry>();
+        var targetKind = controlPlane?.CurrentValue.DeployTargets.FirstOrDefault()?.TargetKind ?? DeployTargetKind.AwsEcs;
+        registry.GetAsync("cell", Arg.Any<CancellationToken>()).Returns(new DeployTargetDefinition
+        {
+            TargetId = "cell",
+            TargetKind = targetKind,
+            Backend = "test",
+            Environment = "cert",
+            TargetName = "cell",
+        });
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("test");
+        backend.TargetKind.Returns(targetKind);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(new DeployBackendCapabilities { SupportsRollback = true, SupportsProgressPolling = true });
+        backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployPlan { IsReadyToSubmit = true });
+        return CreateGuard(coordinator, (registry, [backend]), controlPlane);
+    }
+
+    private static RestoreGuardedDeployOperationExecutor CreateGuard(
+        PreMigrationRestoreCoordinator coordinator,
+        (IDeployTargetRegistry Registry, List<IDeployBackend> Backends) deploy,
+        IOptionsMonitor<ControlPlaneOptions>? controlPlane)
+    {
         var store = Substitute.For<IWorkflowOperationStore>();
         var approval = Substitute.For<IOperatorApprovalEvaluator>();
-        var workflow = new DeployWorkflowService(registry, [store], [], approval, NullLogger<DeployWorkflowService>.Instance);
-        return new RestoreGuardedDeployOperationExecutor(new DeployOperationExecutor(workflow), coordinator);
+        var workflow = new DeployWorkflowService(deploy.Registry, [store], deploy.Backends, approval, NullLogger<DeployWorkflowService>.Instance);
+        return new RestoreGuardedDeployOperationExecutor(new DeployOperationExecutor(workflow), coordinator, controlPlane: controlPlane);
     }
 
     private static Harness NewHarness() => new();

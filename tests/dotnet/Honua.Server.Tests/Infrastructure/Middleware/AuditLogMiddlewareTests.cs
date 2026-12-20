@@ -45,43 +45,34 @@ public sealed class AuditLogMiddlewareTests : IAsyncLifetime
             "/api/v1/admin/cache/invalidate",
             new { scope = "all" });
 
-        // The middleware audits regardless of the handler's success/failure body.
-        var evt = await WaitForEventAsync(e => e.EventType == AuditEventType.AdminAction);
-        evt.Should().NotBeNull();
-        evt!.Action.Should().Be("cache.invalidate");
+        // The middleware records after the response is written; wait deterministically
+        // on the capturing audit log's signal instead of polling with Task.Delay.
+        var evt = await _audit.WaitForEventAsync(TimeSpan.FromSeconds(5));
+        evt.EventType.Should().Be(AuditEventType.AdminAction);
+        evt.Action.Should().Be("cache.invalidate");
         evt.ResourceType.Should().Be("cache");
         evt.ResourceId.Should().Be("/api/v1/admin/cache/invalidate");
         evt.CorrelationId.Should().NotBeNullOrWhiteSpace();
         response.StatusCode.Should().NotBe(HttpStatusCode.Unauthorized);
     }
 
-    private async Task<AuditEvent?> WaitForEventAsync(Func<AuditEvent, bool> predicate)
-    {
-        // The middleware records after the response is written; the audit write is
-        // awaited within the request, so a short poll covers test-host scheduling.
-        for (var attempt = 0; attempt < 50; attempt++)
-        {
-            var match = _audit.Events.FirstOrDefault(predicate);
-            if (match is not null)
-            {
-                return match;
-            }
-
-            await Task.Delay(20);
-        }
-
-        return _audit.Events.FirstOrDefault(predicate);
-    }
-
     private sealed class CapturingAuditLog : IAuditLog
     {
         private readonly ConcurrentQueue<AuditEvent> _events = new();
+        private readonly TaskCompletionSource<AuditEvent> _adminAction =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public IReadOnlyCollection<AuditEvent> Events => _events.ToArray();
+        public Task<AuditEvent> WaitForEventAsync(TimeSpan timeout)
+            => _adminAction.Task.WaitAsync(timeout);
 
         public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
             _events.Enqueue(auditEvent);
+            if (auditEvent.EventType == AuditEventType.AdminAction)
+            {
+                _adminAction.TrySetResult(auditEvent);
+            }
+
             return Task.FromResult<string?>("audit-test");
         }
     }

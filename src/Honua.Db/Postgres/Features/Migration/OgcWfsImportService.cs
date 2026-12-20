@@ -1029,7 +1029,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return builder.Uri.AbsoluteUri;
     }
 
-    private static string BuildTableName(string featureTypeName)
+    internal static string BuildTableName(string featureTypeName)
     {
         var withoutPrefix = featureTypeName;
         var colonIndex = withoutPrefix.LastIndexOf(':');
@@ -1049,7 +1049,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             slug = "wfs_" + slug;
         }
 
-        const int MaxIdentifierLength = 60;
+        // Leave room for the "wfs_" prefix so the full table name stays within PostgreSQL's 63-byte identifier limit.
+        const int MaxIdentifierLength = 59;
         if (slug.Length > MaxIdentifierLength)
         {
             slug = slug[..MaxIdentifierLength];
@@ -1058,7 +1059,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return $"wfs_{slug}";
     }
 
-    private static string SanitizeColumnName(string fieldName)
+    internal static string SanitizeColumnName(string fieldName)
     {
         var slug = WfsIdentifierPattern().Replace(fieldName, "_").Trim('_');
         if (slug.Length == 0)

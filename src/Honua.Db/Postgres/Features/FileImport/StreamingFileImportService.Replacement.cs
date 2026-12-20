@@ -36,6 +36,6 @@ internal sealed partial class StreamingFileImportService
 
         await ImportKeyFields.WriteAsync(
             new(transaction, new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table)), key, cancellationToken);
-        await EnsureUpsertKeyAsync(transaction.Connection!, promotion.Schema, promotion.Table, [key.Name], cancellationToken, transaction);
+        await EnsureUpsertKeyAsync(transaction.Connection!, promotion.Schema, promotion.Table, [.. key.Names], cancellationToken, transaction);
     }
 }

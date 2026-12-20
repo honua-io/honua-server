@@ -141,6 +141,80 @@ public sealed class AnalysisPlanPackageReviewAdapterTests
         source.Value.Should().BeEquivalentTo(descriptor);
     }
 
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ReviewAsync_WithUndefinedNumericArtifactKind_ReturnsInvalidPayloadFinding()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        var adapter = new AnalysisPlanPackageReviewAdapter(jobService);
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "planId": "plan-1",
+              "intentId": "intent-1",
+              "steps": [{ "stepId": "step-1", "kind": "Geoprocess", "processId": "geometry.buffer" }],
+              "outputs": [ "999" ]
+            }
+            """);
+        var request = new PackageReviewRequest
+        {
+            PackageFamily = PackageReviewFamilies.AnalysisPlan,
+            PackagePayload = document.RootElement.Clone(),
+        };
+
+        var result = await adapter.ReviewAsync(request, CreateContext(), CancellationToken.None);
+
+        result.Findings.Should().ContainSingle(f => f.Code == "invalid_analysis_plan_payload");
+        jobService.DidNotReceive().ValidatePlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ReviewAsync_WithUndefinedNumericStepKind_ReturnsInvalidPayloadFinding()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        var adapter = new AnalysisPlanPackageReviewAdapter(jobService);
+        using var document = JsonDocument.Parse(
+            """
+            {
+              "planId": "plan-1",
+              "intentId": "intent-1",
+              "steps": [{ "stepId": "step-1", "kind": "999", "processId": "geometry.buffer" }],
+              "outputs": [ "FeatureLayer" ]
+            }
+            """);
+        var request = new PackageReviewRequest
+        {
+            PackageFamily = PackageReviewFamilies.AnalysisPlan,
+            PackagePayload = document.RootElement.Clone(),
+        };
+
+        var result = await adapter.ReviewAsync(request, CreateContext(), CancellationToken.None);
+
+        result.Findings.Should().ContainSingle(f => f.Code == "invalid_analysis_plan_payload");
+        jobService.DidNotReceive().ValidatePlan(Arg.Any<AnalysisPlan>(), Arg.Any<ClaimsPrincipal>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ReviewAsync_WithMalformedPayloadJsonType_DoesNotLeakJsonExceptionDetails()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        var adapter = new AnalysisPlanPackageReviewAdapter(jobService);
+        using var document = JsonDocument.Parse("""{ "steps": "not-an-array" }""");
+        var request = new PackageReviewRequest
+        {
+            PackageFamily = PackageReviewFamilies.AnalysisPlan,
+            PackagePayload = document.RootElement.Clone(),
+        };
+
+        var result = await adapter.ReviewAsync(request, CreateContext(), CancellationToken.None);
+
+        result.Findings.Should().ContainSingle(f => f.Code == "invalid_analysis_plan_payload");
+        var actual = result.Findings[0].Evidence.Single().Actual;
+        actual.Should().Be("Analysis plan payload JSON is malformed or has an unexpected shape.");
+    }
+
     private static PackageReviewRequest CreateRequest(bool includePreview = false)
     {
         using var document = JsonDocument.Parse(

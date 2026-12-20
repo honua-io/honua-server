@@ -33,6 +33,31 @@ public sealed class AzureEventGridAlertDeliverySinkTests
     }
 
     [UnitTest]
+    public void IsRetryableStatus_ClassifiesTransientAndPermanentStatuses()
+    {
+        Assert.True(AzureEventGridAlertDeliverySink.IsRetryableStatus(0));
+        Assert.True(AzureEventGridAlertDeliverySink.IsRetryableStatus(408));
+        Assert.True(AzureEventGridAlertDeliverySink.IsRetryableStatus(429));
+        Assert.True(AzureEventGridAlertDeliverySink.IsRetryableStatus(500));
+        Assert.True(AzureEventGridAlertDeliverySink.IsRetryableStatus(503));
+        Assert.False(AzureEventGridAlertDeliverySink.IsRetryableStatus(400));
+        Assert.False(AzureEventGridAlertDeliverySink.IsRetryableStatus(401));
+        Assert.False(AzureEventGridAlertDeliverySink.IsRetryableStatus(403));
+        Assert.False(AzureEventGridAlertDeliverySink.IsRetryableStatus(404));
+        Assert.False(AzureEventGridAlertDeliverySink.IsRetryableStatus(413));
+    }
+
+    [UnitTest]
+    public void ClassifyFailure_PermanentRequestFailedException_ReturnsNonRetryable()
+    {
+        var result = AzureEventGridAlertDeliverySink.ClassifyFailure(new global::Azure.RequestFailedException(413, "too large"));
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+        Assert.DoesNotContain("too large", result.Error ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
     public void ChannelType_ReturnsAzureEventGrid()
     {
         var client = CreateDummyClient();
@@ -48,6 +73,6 @@ public sealed class AzureEventGridAlertDeliverySinkTests
     {
         return new EventGridPublisherClient(
             new Uri("https://dummy.eventgrid.azure.net/api/events"),
-            new Azure.AzureKeyCredential("dummykey"));
+            new global::Azure.AzureKeyCredential("dummykey"));
     }
 }

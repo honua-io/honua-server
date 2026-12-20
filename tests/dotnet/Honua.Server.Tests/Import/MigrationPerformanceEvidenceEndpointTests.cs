@@ -24,7 +24,7 @@ public sealed class MigrationPerformanceEvidenceEndpointTests : IAsyncLifetime
     private static readonly DateTimeOffset BaseTime =
         DateTimeOffset.Parse("2026-05-19T12:00:00Z", CultureInfo.InvariantCulture);
 
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private HttpClient _client = null!;
     private IMigrationPerformanceEvidenceStore _store = null!;
 
@@ -42,13 +42,7 @@ public sealed class MigrationPerformanceEvidenceEndpointTests : IAsyncLifetime
     public async Task GetLatest_WithNoRecords_ReturnsNoContent()
     {
         var response = await _client.GetAsync("/api/v1/admin/migration/performance-evidence/latest");
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NoContent, HttpStatusCode.OK);
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            // If another concurrent test seeded a record, the body must at least round-trip cleanly.
-            var body = await response.Content.ReadAsStringAsync();
-            body.Should().Contain("evidenceId");
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     [IntegrationTest]
