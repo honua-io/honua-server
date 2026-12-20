@@ -477,6 +477,28 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
         Assert.Contains("admin", resolved.AccessPolicy.AllowedRoles!);
     }
 
+    [IntegrationTheory]
+    [InlineData(SharedAssetRoot + "/moved", null)]
+    [InlineData(SharedAssetRoot + "/", "scenes/published")]
+    [InlineData(null, "scenes/published")]
+    [Endpoint("PUT /api/v1/admin/scenes/{id}")]
+    public async Task Update_AssetRoot_DropsPublishedObjectsOnlyWhenTheDirectoryChanges(string? assetRoot, string? expectedPrefix)
+    {
+        var initial = await CreateAsync(BuildValidRequest(NewSceneId("prefix")));
+        using var scope = _fixture.Services.CreateScope();
+        var registration = scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>();
+        var published = await registration.GetAsync(initial.DatasetId);
+        await registration.UpdateAsync(published! with { AssetStoragePrefix = "scenes/published" });
+
+        using var response = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/scenes/{initial.DatasetId}",
+            new UpdateSceneDatasetRequest { AssetRoot = assetRoot, Description = "Edited" },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(expectedPrefix, (await registration.GetAsync(initial.DatasetId))!.AssetStoragePrefix);
+    }
+
     private async Task<SceneDatasetDetail> CreateAsync(RegisterSceneDatasetRequest request)
     {
         var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
