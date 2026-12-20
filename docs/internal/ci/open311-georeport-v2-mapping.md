@@ -1,3 +1,8 @@
+---
+type: reference
+title: "Open311 GeoReport v2 mapping"
+description: "Open311 GeoReport v2 specification and WorkTaskStatus parity mapping contract."
+---
 # Open311 GeoReport v2 API Mapping (Draft)
 
 Tracking issue: `#7333` (parent: `#7300`; paired with `honua-io/honua-studio#225`).
