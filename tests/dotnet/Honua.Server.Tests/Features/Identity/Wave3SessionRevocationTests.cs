@@ -8,11 +8,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
 using Honua.Server.Features.Admin;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -115,6 +117,35 @@ public sealed class Wave3SessionRevocationTests
         Assert.True(authResult.Succeeded);
     }
 
+    [UnitTest]
+    public async Task AdminOidcSessionRefresher_ConcurrentRefreshOnTwoNodes_UsesTheRefreshTokenOnce()
+    {
+        const string issuer = "https://idp.two-nodes.example.test";
+        using var rsa = RSA.Create(2048);
+        var rsaKey = new RsaSecurityKey(rsa) { KeyId = "two-nodes-key" };
+        var now = DateTimeOffset.UtcNow;
+        var tokenStore = new InMemorySecurityTokenStore();
+        var sessionStore = new AdminAuthSessionStore(tokenStore, NullLogger<AdminAuthSessionStore>.Instance);
+        var session = CreateExpiredSession(issuer, now);
+        var sessionId = await sessionStore.CreateAuthenticatedSessionAsync(session, CancellationToken.None);
+        using var oidcHandler = new StubOidcHandler(rsaKey, issuer, now) { GrantDelay = TimeSpan.FromMilliseconds(300) };
+        var leases = new InMemoryLeaseStore();
+        var nodes = new[]
+        {
+            CreateRefresher(sessionStore, issuer, oidcHandler, leases),
+            CreateRefresher(sessionStore, issuer, oidcHandler, leases),
+        };
+        await using var requestServices = CreateRequestServices();
+
+        var refreshed = await Task.WhenAll(nodes.Select(node => node.TryRefreshAsync(
+            new AdminOidcSessionRefreshRequest(
+                new DefaultHttpContext { RequestServices = requestServices }, sessionId, session),
+            CancellationToken.None)));
+
+        Assert.All(refreshed, result => Assert.Equal("refresh-2", result?.RefreshToken));
+        Assert.Equal(1, oidcHandler.GrantCount);
+    }
+
     private static AdminAuthAuthenticatedSession CreateExpiredSession(string issuer, DateTimeOffset now) => new()
     {
         Origin = AdminAuthSessionOrigin.InteractiveOidc,
@@ -134,7 +165,7 @@ public sealed class Wave3SessionRevocationTests
     };
 
     private static AdminOidcSessionRefresher CreateRefresher(
-        AdminAuthSessionStore sessionStore, string issuer, HttpMessageHandler handler)
+        AdminAuthSessionStore sessionStore, string issuer, HttpMessageHandler handler, ILeaseStore? leases = null)
     {
         var oidcOptions = Options.Create(new OidcAuthenticationOptions
         {
@@ -151,7 +182,7 @@ public sealed class Wave3SessionRevocationTests
         });
         var factory = Substitute.For<IHttpClientFactory>();
         factory.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(handler, disposeHandler: false));
-        return new AdminOidcSessionRefresher(sessionStore, oidcOptions, factory);
+        return new AdminOidcSessionRefresher(sessionStore, oidcOptions, factory, leases);
     }
 
     private static ServiceProvider CreateRequestServices()
@@ -217,28 +248,41 @@ public sealed class Wave3SessionRevocationTests
 
     private sealed class StubOidcHandler(RsaSecurityKey rsaKey, string issuer, DateTimeOffset now) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        private int _grantCount;
+
+        public TimeSpan GrantDelay { get; init; }
+
+        public int GrantCount => _grantCount;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
             if (path.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
             {
-                return Task.FromResult(JsonResponse(new { issuer, token_endpoint = $"{issuer}/token", jwks_uri = $"{issuer}/jwks" }));
+                return JsonResponse(new { issuer, token_endpoint = $"{issuer}/token", jwks_uri = $"{issuer}/jwks" });
             }
 
             if (path.EndsWith("/jwks", StringComparison.Ordinal))
             {
                 var p = rsaKey.Rsa.ExportParameters(includePrivateParameters: false);
                 var key = new { kty = "RSA", kid = rsaKey.KeyId, use = "sig", alg = "RS256", n = Base64UrlEncoder.Encode(p.Modulus!), e = Base64UrlEncoder.Encode(p.Exponent!) };
-                return Task.FromResult(JsonResponse(new { keys = new[] { key } }));
+                return JsonResponse(new { keys = new[] { key } });
             }
 
-            return Task.FromResult(JsonResponse(new
+            // A rotating refresh token is accepted once.
+            if (Interlocked.Increment(ref _grantCount) > 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadRequest);
+            }
+
+            await Task.Delay(GrantDelay, cancellationToken);
+            return JsonResponse(new
             {
                 access_token = "access-2",
                 id_token = MintIdToken(rsaKey, issuer, now.AddMinutes(30)),
                 refresh_token = "refresh-2",
                 expires_in = 1800,
-            }));
+            });
         }
 
         private static string MintIdToken(RsaSecurityKey key, string issuer, DateTimeOffset expiresAt)

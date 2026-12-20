@@ -6,7 +6,7 @@ using Honua.Core.Exceptions;
 namespace Honua.Infrastructure.Authentication;
 
 // The authority behind a stored admin session could not answer, so the session is neither confirmed nor refused.
-internal sealed class AdminSessionVerificationUnavailableException(string message, Exception innerException)
+internal sealed class AdminSessionVerificationUnavailableException(string message, Exception? innerException = null)
     : Exception(message, innerException);
 
 // Marks a request whose admin session could not be verified: it is anonymous, but the session is kept for a retry.
