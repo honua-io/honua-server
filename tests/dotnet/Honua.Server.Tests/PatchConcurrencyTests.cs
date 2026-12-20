@@ -147,8 +147,19 @@ public sealed class PatchConcurrencyTests
         try
         {
             await barrier.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            await fixture.GetService<IFeatureWriter>().UpdateAsync(
-                0, populated with { Attributes = populated.Attributes.SetItem("population", 54321L) });
+            // Simulate a concurrent unmasked writer updating the masked column; the
+            // shared singleton mask is restored before releasing the pending delete.
+            var previousMask = mask.Fields;
+            mask.Fields = ImmutableArray<string>.Empty;
+            try
+            {
+                await fixture.GetService<IFeatureWriter>().UpdateAsync(
+                    0, populated with { Attributes = populated.Attributes.SetItem("population", 54321L) });
+            }
+            finally
+            {
+                mask.Fields = previousMask;
+            }
         }
         finally { barrier.Resume.TrySetResult(); }
 
@@ -228,12 +239,23 @@ public sealed class PatchConcurrencyTests
                 if (concurrent)
                 {
                     await barrier.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                    using var second = new HttpRequestMessage(HttpMethod.Patch, $"/odata/Features(LayerId=0,ObjectId={id})")
+                    // Simulate a concurrent unmasked writer updating the masked column; the
+                    // shared singleton mask is restored before releasing the pending patch.
+                    var previousMask = mask.Fields;
+                    mask.Fields = ImmutableArray<string>.Empty;
+                    try
                     {
-                        Content = new StringContent("""{"population":45678}""", Encoding.UTF8, "application/json")
-                    };
-                    using var secondResponse = await fixture.Client.SendAsync(second);
-                    Assert.True(secondResponse.IsSuccessStatusCode, await secondResponse.Content.ReadAsStringAsync());
+                        using var second = new HttpRequestMessage(HttpMethod.Patch, $"/odata/Features(LayerId=0,ObjectId={id})")
+                        {
+                            Content = new StringContent("""{"population":45678}""", Encoding.UTF8, "application/json")
+                        };
+                        using var secondResponse = await fixture.Client.SendAsync(second);
+                        Assert.True(secondResponse.IsSuccessStatusCode, await secondResponse.Content.ReadAsStringAsync());
+                    }
+                    finally
+                    {
+                        mask.Fields = previousMask;
+                    }
                 }
             }
             finally
