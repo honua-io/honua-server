@@ -53,7 +53,7 @@ internal sealed partial class Wfs20Handler
         public List<LayerQueryPlan> Plans { get; } = [];
     }
 
-    private readonly record struct WfsBuiltQuery(FeatureQuery Query, ImmutableArray<string>? RequestedOutFields);
+    private sealed record WfsBuiltQuery(FeatureQuery Query, ImmutableArray<string>? RequestedOutFields);
 
     private readonly record struct FesFilterInput(string? Xml)
     {
