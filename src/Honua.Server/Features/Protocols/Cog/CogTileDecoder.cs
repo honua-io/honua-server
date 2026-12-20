@@ -4,6 +4,7 @@
 using System.Runtime.InteropServices;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Logging;
 using SkiaSharp;
@@ -32,7 +33,19 @@ internal static class CogTileDecoder
             decompressedData = CogTileOverzoom.Upsample(decompressedData, metadata, quadrant);
         }
 
-        (decompressedData, contentType) = EncodeRequestedFormat((decompressedData, contentType), outputFormat, context);
+        if (context.RenderSpec is { IsDefault: false } renderSpec)
+        {
+            var rendered = CogTileRenderProcessor.Apply(metadata, decompressedData, renderSpec);
+            if (rendered is null)
+            {
+                return null;
+            }
+
+            decompressedData = rendered.Samples;
+            metadata = rendered.Metadata;
+        }
+
+        (decompressedData, contentType) = EncodeRequestedFormat((decompressedData, contentType), outputFormat, context with { Metadata = metadata });
         if (!CanServeRequestedFormat(outputFormat, contentType))
         {
             var requestedFormat = FormatName(outputFormat);
@@ -162,7 +175,7 @@ internal static class CogTileDecoder
     };
 }
 
-internal sealed class CogTileDecodeContext
+internal sealed record CogTileDecodeContext
 {
     public required long RegistrationId { get; init; }
 
@@ -179,4 +192,6 @@ internal sealed class CogTileDecodeContext
     public CogOverzoomQuadrant? Quadrant { get; init; }
 
     public required string MetadataSource { get; init; }
+
+    public RasterRenderSpec? RenderSpec { get; init; }
 }
