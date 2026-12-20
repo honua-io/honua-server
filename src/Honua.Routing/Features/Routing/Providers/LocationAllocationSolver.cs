@@ -25,16 +25,7 @@ internal static class LocationAllocationSolver
 
         // Effective cost for a (facility, demand) pair after applying the cutoff:
         // pairs beyond the cutoff are treated as unreachable (Infinity).
-        double Effective(int facility, int demand)
-        {
-            var c = matrix[facility][demand];
-            if (double.IsNaN(c) || double.IsInfinity(c))
-            {
-                return double.PositiveInfinity;
-            }
-
-            return cutoff is { } cut && c > cut ? double.PositiveInfinity : c;
-        }
+        double Effective(int facility, int demand) => EffectiveCost(matrix[facility][demand], cutoff);
 
         var chosen = new List<int>();
         // best[demand] = current best effective cost to any already-chosen facility.
@@ -45,7 +36,7 @@ internal static class LocationAllocationSolver
         {
             cancellationToken.ThrowIfCancellationRequested();
             var bestFacility = -1;
-            var bestObjectiveDelta = double.NegativeInfinity;
+            var bestScore = ObjectiveScore.Minimum;
 
             for (var f = 0; f < facilityCount; f++)
             {
@@ -55,65 +46,17 @@ internal static class LocationAllocationSolver
                     continue;
                 }
 
-                double delta = 0;
-                for (var d = 0; d < demandCount; d++)
+                var score = ScoreCandidate(request, new ScoringState(matrix, best), f);
+                if (score.IsBetterThan(bestScore))
                 {
-                    var weight = request.DemandPoints[d].Weight;
-                    var candidateCost = Effective(f, d);
-
-                    if (request.ProblemType == LocationAllocationProblemType.MaximizeCoverage)
-                    {
-                        // Gain weight only for demand newly brought within the cutoff.
-                        var alreadyCovered = !double.IsInfinity(best[d]);
-                        if (!alreadyCovered && !double.IsInfinity(candidateCost))
-                        {
-                            delta += weight;
-                        }
-                    }
-                    else if (request.ProblemType == LocationAllocationProblemType.MinimizeFacilities)
-                    {
-                        // Greedy set cover: select the candidate that reaches the
-                        // greatest number of demand points not yet covered. Demand
-                        // weights do not alter the all-demand coverage contract.
-                        if (double.IsInfinity(best[d]) && !double.IsInfinity(candidateCost))
-                        {
-                            delta++;
-                        }
-                    }
-                    else
-                    {
-                        // Reduction in weighted impedance if this facility becomes the
-                        // demand point's closest. Infinity costs contribute nothing.
-                        if (double.IsInfinity(candidateCost))
-                        {
-                            continue;
-                        }
-
-                        var current = double.IsInfinity(best[d]) ? double.PositiveInfinity : best[d];
-                        if (candidateCost < current)
-                        {
-                            var currentContribution = double.IsInfinity(current) ? 0 : current * weight;
-                            var newContribution = candidateCost * weight;
-                            // A switch from "unallocated" to allocated reduces the
-                            // unmet-demand objective; model that as positive delta of
-                            // the impedance now served (lower is better).
-                            delta += double.IsInfinity(current)
-                                ? -newContribution + LargeUnservedPenalty(weight)
-                                : currentContribution - newContribution;
-                        }
-                    }
-                }
-
-                if (delta > bestObjectiveDelta)
-                {
-                    bestObjectiveDelta = delta;
+                    bestScore = score;
                     bestFacility = f;
                 }
             }
 
             if (bestFacility < 0 ||
                 (request.ProblemType == LocationAllocationProblemType.MinimizeFacilities &&
-                 bestObjectiveDelta <= 0))
+                 bestScore.Primary <= 0))
             {
                 break;
             }
@@ -171,8 +114,72 @@ internal static class LocationAllocationSolver
             totalWeightCovered);
     }
 
-    // A constant nudge that makes the minimize-impedance greedy prefer allocating
-    // previously-unserved demand (large objective gain) over marginally improving
-    // already-served demand. Scaled by weight so heavier demand is prioritized.
-    private static double LargeUnservedPenalty(double weight) => 1_000_000.0 * weight;
+    // Lexicographic objective score: prioritize newly served demand (or coverage count
+    // for MinimizeFacilities) before impedance reduction, avoiding additive magic-constant
+    // penalties that turn negative when network cost exceeds 1,000,000.
+    private readonly record struct ObjectiveScore(double Primary, double Secondary)
+    {
+        public static ObjectiveScore Minimum => new(double.NegativeInfinity, double.NegativeInfinity);
+
+        public bool IsBetterThan(ObjectiveScore other)
+        {
+            var primaryComparison = Primary.CompareTo(other.Primary);
+            return primaryComparison > 0 || (primaryComparison == 0 && Secondary.CompareTo(other.Secondary) > 0);
+        }
+    }
+
+    private readonly record struct ScoringState(double[][] Matrix, double[] Best);
+
+    private static double EffectiveCost(double cost, double? cutoff)
+    {
+        if (double.IsNaN(cost) || double.IsInfinity(cost))
+        {
+            return double.PositiveInfinity;
+        }
+
+        return cutoff is { } cut && cost > cut ? double.PositiveInfinity : cost;
+    }
+
+    private static ObjectiveScore ScoreCandidate(
+        LocationAllocationSolveRequest request,
+        ScoringState state,
+        int facility)
+    {
+        double primary = 0;
+        double secondary = 0;
+        for (var d = 0; d < request.DemandPoints.Count; d++)
+        {
+            var weight = request.DemandPoints[d].Weight;
+            var candidateCost = EffectiveCost(state.Matrix[facility][d], request.ImpedanceCutoff);
+            var currentBest = state.Best[d];
+            if (request.ProblemType == LocationAllocationProblemType.MaximizeCoverage)
+            {
+                if (double.IsInfinity(currentBest) && !double.IsInfinity(candidateCost))
+                {
+                    primary += weight;
+                }
+            }
+            else if (request.ProblemType == LocationAllocationProblemType.MinimizeFacilities)
+            {
+                if (double.IsInfinity(currentBest) && !double.IsInfinity(candidateCost))
+                {
+                    primary++;
+                }
+            }
+            else if (!double.IsInfinity(candidateCost) && candidateCost < currentBest)
+            {
+                if (double.IsInfinity(currentBest))
+                {
+                    primary += weight;
+                    secondary -= candidateCost * weight;
+                }
+                else
+                {
+                    secondary += (currentBest - candidateCost) * weight;
+                }
+            }
+        }
+
+        return new ObjectiveScore(primary, secondary);
+    }
 }
