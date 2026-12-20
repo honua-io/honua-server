@@ -401,9 +401,11 @@ internal sealed partial class DeployWorkflowReconciler(
         IDeployTelemetrySignalEvaluator telemetrySignalEvaluator,
         CancellationToken cancellationToken)
     {
+        // A rollback that already failed transiently was decided on earlier evidence, so it is
+        // re-driven even when this cycle's signals look healthy again.
         var rollbackReason = backendRollbackRecommended
             ? backendMessage ?? "Deploy backend recommended rollback."
-            : null;
+            : HasPendingRollbackRetry(previous) ? PendingRollbackRetryReason : null;
 
         if (current.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling or WorkflowOperationStatus.Succeeded)
         {
@@ -967,6 +969,11 @@ internal sealed partial class DeployWorkflowReconciler(
 
     internal static DeployOperationSpec WithoutProtection(DeployOperationSpec spec)
         => spec.Protection == null ? spec : spec with { Protection = null };
+
+    private const string PendingRollbackRetryReason = "Retrying the automatic rollback that a transient provider error interrupted.";
+
+    private static bool HasPendingRollbackRetry(WorkflowOperationRecord operation)
+        => operation.Deploy is { } spec && ReadRollbackAttempts(spec) > 0;
 
     private static int ReadRollbackAttempts(DeployOperationSpec spec)
         => spec.Parameters.TryGetValue(RollbackTransientAttemptsParameterKey, out var raw) &&
