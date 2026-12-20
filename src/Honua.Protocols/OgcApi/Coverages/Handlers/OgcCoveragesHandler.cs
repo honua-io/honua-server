@@ -1800,21 +1800,21 @@ internal sealed partial class OgcCoveragesHandler
             $"<{basePath}{context.Request.QueryString}>; rel=\"self\"; type=\"{format.ContentType}\", <{geoTiffLink}>; rel=\"alternate\"; type=\"{GeoTiffContentType}\", <{pngLink}>; rel=\"alternate\"; type=\"{PngContentType}\"");
     }
 
-    private static string BuildCoverageAlternateLink(HttpContext context, string basePath, string format)
+    internal static string BuildCoverageAlternateLink(HttpContext context, string basePath, string format)
     {
-        var query = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var query = new Microsoft.AspNetCore.Http.Extensions.QueryBuilder();
         foreach (var (key, values) in context.Request.Query)
         {
-            if (string.Equals(key, "f", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(key, "f", StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                foreach (var value in values)
+                {
+                    query.Add(key, value ?? string.Empty);
+                }
             }
-
-            query[key] = values.Count > 0 ? values[0] : string.Empty;
         }
-
-        query["f"] = format;
-        return QueryHelpers.AddQueryString(basePath, query);
+        query.Add("f", format);
+        return $"{basePath}{query.ToQueryString()}";
     }
 
     private static ImmutableArray<string> CreateDefaultFields(RasterInfo raster)
