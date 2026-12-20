@@ -11,11 +11,13 @@ namespace Honua.Protocols.Ogc.Common;
 
 internal sealed class OgcExposedFieldMapping
 {
-    private sealed record FieldIndex(
-        Dictionary<string, string> PhysicalToExposed,
-        Dictionary<string, MetadataV2Field> ExposedToField,
-        Dictionary<string, MetadataV2Field> PhysicalToField,
-        IReadOnlyList<MetadataV2Field> ComputedFields);
+    private sealed class FieldIndex
+    {
+        public required Dictionary<string, string> PhysicalToExposed { get; init; }
+        public required Dictionary<string, MetadataV2Field> ExposedToField { get; init; }
+        public required Dictionary<string, MetadataV2Field> PhysicalToField { get; init; }
+        public required List<MetadataV2Field> ComputedFields { get; init; }
+    }
 
     private readonly FieldIndex _index;
 
@@ -62,7 +64,13 @@ internal sealed class OgcExposedFieldMapping
             }
         }
 
-        return new OgcExposedFieldMapping(new FieldIndex(physicalToExposed, exposedToField, physicalToField, computed));
+        return new OgcExposedFieldMapping(new FieldIndex
+        {
+            PhysicalToExposed = physicalToExposed,
+            ExposedToField = exposedToField,
+            PhysicalToField = physicalToField,
+            ComputedFields = computed
+        });
     }
 
     public static bool IsComputed(MetadataV2Field field) => !string.IsNullOrWhiteSpace(field.Expression);

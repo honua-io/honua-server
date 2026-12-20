@@ -17,14 +17,16 @@ internal sealed partial class OgcFeaturesQueryHandler
         OgcExposedFieldMapping ExposedFields,
         ImmutableHashSet<string>? ProjectedProperties);
 
-    private readonly record struct OgcFeatureProjection(
-        MetadataV2Object Resource,
-        AxisOrder AxisOrder,
-        OgcFeaturesGeometryServices GeometryServices,
-        ImmutableHashSet<string>? ProjectedProperties = null,
-        ImmutableArray<Link>? Links = null,
-        GeoJsonFeatureBaseBuilder.PreparedSchema? Schema = null,
-        OgcExposedFieldMapping? ExposedFields = null);
+    private sealed class OgcFeatureProjection
+    {
+        public required MetadataV2Object Resource { get; init; }
+        public required AxisOrder AxisOrder { get; init; }
+        public required OgcFeaturesGeometryServices GeometryServices { get; init; }
+        public ImmutableHashSet<string>? ProjectedProperties { get; init; }
+        public ImmutableArray<Link>? Links { get; init; }
+        public GeoJsonFeatureBaseBuilder.PreparedSchema? Schema { get; init; }
+        public OgcExposedFieldMapping? ExposedFields { get; init; }
+    }
 
     private static FeatureQuery WidenOutFieldsForComputed(FeatureQuery query, OgcExposedFieldMapping exposedFields)
         => exposedFields.ComputedFields.Count > 0 &&

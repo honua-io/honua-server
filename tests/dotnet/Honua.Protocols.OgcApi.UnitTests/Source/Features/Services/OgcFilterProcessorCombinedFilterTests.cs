@@ -41,7 +41,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?country=France");
 
         var result = await processor.ProcessFiltersAsync(
-            new OgcFilterRequest(httpContext.Request, Resource, Filter: "status = 'active' OR priority > 5"),
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Filter = "status = 'active' OR priority > 5" },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -65,7 +65,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?country=Germany");
 
         var result = await processor.ProcessFiltersAsync(
-            new OgcFilterRequest(httpContext.Request, Resource, Filter: "status = 'active'"),
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Filter = "status = 'active'" },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -87,7 +87,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?country=Japan");
 
         var result = await processor.ProcessFiltersAsync(
-            new OgcFilterRequest(httpContext.Request, Resource),
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -135,7 +135,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
 
         var httpContext = new DefaultHttpContext();
         var result = await processor.ProcessFiltersAsync(
-            new OgcFilterRequest(httpContext.Request, Resource, Bbox: bbox),
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Bbox = bbox },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
@@ -162,7 +162,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?total=10");
 
         var result = await processor.ProcessFiltersAsync(
-            new OgcFilterRequest(httpContext.Request, resource),
+            new OgcFilterRequest { Request = httpContext.Request, Resource = resource },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();

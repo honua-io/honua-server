@@ -21,14 +21,16 @@ namespace Honua.Protocols.Ogc.Api.Features.Services;
 
 internal sealed record BoundingBox(double MinX, double MinY, double MaxX, double MaxY);
 
-internal sealed record OgcFilterRequest(
-    HttpRequest Request,
-    MetadataV2Object Resource,
-    string? Filter = null,
-    string? Bbox = null,
-    string? Datetime = null,
-    string? Crs = null,
-    IReadOnlyDictionary<string, string>? FieldAliases = null);
+internal sealed class OgcFilterRequest
+{
+    public required HttpRequest Request { get; init; }
+    public required MetadataV2Object Resource { get; init; }
+    public string? Filter { get; init; }
+    public string? Bbox { get; init; }
+    public string? Datetime { get; init; }
+    public string? Crs { get; init; }
+    public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
+}
 
 internal sealed partial class OgcFilterProcessor
 {
@@ -89,17 +91,25 @@ internal sealed partial class OgcFilterProcessor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    private readonly record struct CqlFilterInput(
-        string? Filter,
-        HttpRequest Request,
-        MetadataV2Object Resource,
-        IReadOnlyDictionary<string, string>? FieldAliases);
+    private sealed class CqlFilterInput
+    {
+        public string? Filter { get; init; }
+        public required HttpRequest Request { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
+    }
 
     public async Task<FilterProcessingResult> ProcessFiltersAsync(
         OgcFilterRequest filterRequest,
         CancellationToken cancellationToken)
     {
-        var (request, resource, filter, bbox, datetime, crs, fieldAliases) = filterRequest;
+        var request = filterRequest.Request;
+        var resource = filterRequest.Resource;
+        var filter = filterRequest.Filter;
+        var bbox = filterRequest.Bbox;
+        var datetime = filterRequest.Datetime;
+        var crs = filterRequest.Crs;
+        var fieldAliases = filterRequest.FieldAliases;
         var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         try
         {
@@ -180,7 +190,13 @@ internal sealed partial class OgcFilterProcessor
             FilterExpression? filterExpression = null;
             string? combinedFilter = null;
 
-            var cqlInput = new CqlFilterInput(filter, request, resource, fieldAliases);
+            var cqlInput = new CqlFilterInput
+            {
+                Filter = filter,
+                Request = request,
+                Resource = resource,
+                FieldAliases = fieldAliases
+            };
             if (string.Equals(filterLangResult.ResolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase))
             {
                 var jsonResult = ProcessCql2JsonFilter(cqlInput);
@@ -288,7 +304,10 @@ internal sealed partial class OgcFilterProcessor
 
     private CqlFilterResult ProcessCql2JsonFilter(CqlFilterInput input)
     {
-        var (filter, request, resource, fieldAliases) = input;
+        var filter = input.Filter;
+        var request = input.Request;
+        var resource = input.Resource;
+        var fieldAliases = input.FieldAliases;
         FilterExpression? jsonFilterExpression = null;
         var jsonParseResult = _filterExpressionService.Parse(FilterLanguage.Cql2Json, filter);
         if (!jsonParseResult.IsSuccess)
@@ -298,7 +317,12 @@ internal sealed partial class OgcFilterProcessor
 
         jsonFilterExpression = jsonParseResult.Expression;
 
-        var queryableResult = TryBuildCombinedFilter(new CqlFilterInput(null, request, resource, fieldAliases));
+        var queryableResult = TryBuildCombinedFilter(new CqlFilterInput
+        {
+            Request = request,
+            Resource = resource,
+            FieldAliases = fieldAliases
+        });
         if (!queryableResult.IsSuccess)
         {
             return CqlFilterResult.Failure(queryableResult.ErrorMessage!);
@@ -369,7 +393,10 @@ internal sealed partial class OgcFilterProcessor
 
     private static CombinedFilterResult TryBuildCombinedFilter(CqlFilterInput input)
     {
-        var (filter, request, resource, fieldAliases) = input;
+        var filter = input.Filter;
+        var request = input.Request;
+        var resource = input.Resource;
+        var fieldAliases = input.FieldAliases;
         var fragments = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(filter))

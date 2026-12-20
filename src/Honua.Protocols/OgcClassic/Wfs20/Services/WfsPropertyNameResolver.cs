@@ -37,9 +37,13 @@ internal static class WfsPropertyNameResolver
 
         var localName = ExtractLocalName(requested);
         var exposed = OgcExposedFieldMapping.For(resource, request.FieldAliases);
-        if (exposed.HasAliases && ResolveExposedField(exposed, localName, request.AllowGeometryAlias) is { } aliasedField)
+        if (exposed.HasAliases && ResolveExposedField(exposed, localName) is { } aliasedField)
         {
-            return aliasedField.Name;
+            if (request.AllowGeometryAlias ||
+                aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
+            {
+                return aliasedField.Name;
+            }
         }
 
         // Prefer the schema-advertised spelling. A canonical field can itself look like an
@@ -70,23 +74,12 @@ internal static class WfsPropertyNameResolver
         return FindExactField(resource, decodedName);
     }
 
-    private static MetadataV2Field? ResolveExposedField(
-        OgcExposedFieldMapping exposed,
-        string localName,
-        bool allowGeometryAlias)
+    private static MetadataV2Field? ResolveExposedField(OgcExposedFieldMapping exposed, string localName)
     {
         var encodedMatch = exposed.ExposedEntries
             .FirstOrDefault(entry => XmlConvert.EncodeLocalName(entry.ExposedName).Equals(localName, StringComparison.OrdinalIgnoreCase))
             .Field;
-        var candidate = encodedMatch ?? exposed.FindField(localName);
-        if (candidate is null)
-        {
-            return null;
-        }
-
-        return allowGeometryAlias || candidate.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
-            ? candidate
-            : null;
+        return encodedMatch ?? exposed.FindField(localName);
     }
 
     internal static bool MatchesGeometryProperty(string requestedName, string geometryPropertyName)

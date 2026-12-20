@@ -126,21 +126,21 @@ internal sealed partial class Wfs20Handler
             var (featureType, index) = entry;
             using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
             var builtQuery = await BuildFeatureQueryWithProjectionAsync(
-                featureType,
-                propertyName,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                // A qualified RESOURCEID is scoped by its own type name. When the request
-                // selects multiple types (including the implicit all-types selection), ignore
-                // that id while building the other type's plan instead of rejecting the entire
-                // request because the prefix does not match that plan.
-                enforceResourceIdTypeMatch: featureTypes.Count == 1,
-                requireResourceIdQualifier: featureTypes.Count > 1,
-                cancellationToken: typeCancellation,
-                wfsVersion: wfsVersion);
+                new WfsFeatureQueryRequest
+                {
+                    Descriptor = featureType,
+                    PropertyName = propertyName,
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    Filter = filter,
+                    ResourceId = resourceId,
+                    SrsName = srsName,
+                    WfsVersion = wfsVersion,
+                    ResourceIdMode = featureTypes.Count == 1
+                        ? ResourceIdMatchingMode.SingleType
+                        : ResourceIdMatchingMode.MultiTypeQualified
+                },
+                typeCancellation).ConfigureAwait(false);
 
             var reader = await ResolveQueryReaderAsync(featureType, typeCancellation).ConfigureAwait(false);
             var layerMatched = await reader.CountAsync(featureType.StorageLayerId, builtQuery.Query, typeCancellation).ConfigureAwait(false);
@@ -154,147 +154,24 @@ internal sealed partial class Wfs20Handler
         // Fixing this atomically would require a distributed serialisable transaction across
         // multiple storage layers, which is not supported.  Single-type GetFeature uses cursor
         // paging and is not affected.  Tracked as a known TOCTOU limitation; not a regression.
-        var remainingOffset = offset;
-        var remainingCount = count;
+        var budget = new PagingBudget { RemainingOffset = offset, RemainingCount = count };
         long totalMatched = 0;
 
         foreach (var (featureType, builtQuery, layerMatched, reader) in perTypeResults)
         {
             totalMatched += layerMatched;
-
-            if (layerMatched == 0)
+            TryAddPagingPlan(budget, new PagingPlanCandidate
             {
-                continue;
-            }
-
-            if (remainingOffset >= layerMatched)
-            {
-                remainingOffset -= (int)Math.Min(remainingOffset, layerMatched);
-                continue;
-            }
-
-            if (remainingCount <= 0)
-            {
-                continue;
-            }
-
-            var layerOffset = remainingOffset;
-            remainingOffset = 0;
-            var availableCount = layerMatched - layerOffset;
-            var layerLimit = (int)Math.Min(remainingCount, Math.Min(availableCount, int.MaxValue));
-
-            if (layerLimit <= 0)
-            {
-                continue;
-            }
-
-            plans.Add(new LayerQueryPlan(
-                featureType,
-                builtQuery.Query with { Offset = layerOffset, Limit = layerLimit },
-                layerMatched,
-                srsName,
-                reader)
-            {
-                IncludeGeometry = ShouldProjectGeometry(featureType.Resource, propertyName),
-                RequestedOutFields = builtQuery.RequestedOutFields
+                FeatureType = featureType,
+                BuiltQuery = builtQuery,
+                LayerMatched = layerMatched,
+                Reader = reader,
+                SrsName = srsName,
+                PropertyName = propertyName
             });
-
-            remainingCount -= layerLimit;
         }
 
-        return new LayerQueryPlanSet(plans.ToImmutable(), totalMatched);
-    }
-
-
-    private readonly record struct WfsBuiltQuery(FeatureQuery Query, ImmutableArray<string>? RequestedOutFields);
-
-    private async ValueTask<FeatureQuery> BuildFeatureQueryAsync(
-        WfsFeatureTypeDescriptor descriptor,
-        string? propertyName,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        bool enforceResourceIdTypeMatch,
-        bool requireResourceIdQualifier,
-        CancellationToken cancellationToken,
-        string? wfsVersion = null)
-        => (await BuildFeatureQueryWithProjectionAsync(
-            descriptor, propertyName, sortBy, bbox, filter, resourceId, srsName,
-            enforceResourceIdTypeMatch, requireResourceIdQualifier, cancellationToken, wfsVersion).ConfigureAwait(false)).Query;
-
-    private async ValueTask<WfsBuiltQuery> BuildFeatureQueryWithProjectionAsync(
-        WfsFeatureTypeDescriptor descriptor,
-        string? propertyName,
-        string? sortBy,
-        string? bbox,
-        string? filter,
-        string? resourceId,
-        string? srsName,
-        bool enforceResourceIdTypeMatch,
-        bool requireResourceIdQualifier,
-        CancellationToken cancellationToken,
-        string? wfsVersion = null)
-    {
-        var resource = descriptor.Resource;
-        var fieldAliases = descriptor.Publication.FieldAliases;
-        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
-        var projectedFields = ResolveProjectedFields(resource, propertyName, fieldAliases);
-        var sqlOutFields = projectedFields is { } requested && requested.Any(name => exposed.IsComputedName(name))
-            ? null
-            : projectedFields;
-        var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
-        var cqlFilter = WfsCqlFilterHelper.Current;
-        var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
-            ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
-            : await TranslateFesFilterAsync(
-                resource,
-                new FesFilterInput(normalizedFilter) { LegacyXyOrdinates = IsWfs10(wfsVersion), FieldAliases = fieldAliases },
-                cancellationToken).ConfigureAwait(false);
-        var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, resource, wfsVersion), cancellationToken).ConfigureAwait(false);
-        await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
-        var resourceIds = ParseResourceIds(
-            normalizedResourceId,
-            descriptor,
-            enforceResourceIdTypeMatch,
-            requireResourceIdQualifier);
-        sqlFilter = resourceIds.MatchesNothing
-            ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
-            : sqlFilter;
-        var orderBy = ParseSortBy(resource, sortBy, fieldAliases);
-        var outputSrid = await ResolveRequestedOutputSridAsync(resource, srsName, cancellationToken).ConfigureAwait(false);
-        var outputAxisOrder = await ResolveOutputAxisOrderAsync(srsName, outputSrid, cancellationToken).ConfigureAwait(false);
-        var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
-            new Wfs20QueryRequest
-            {
-                SqlFilter = sqlFilter,
-                ObjectIds = resourceIds.ObjectIds,
-                OutFields = sqlOutFields,
-                SpatialFilter = spatialFilter,
-                OutputCrs = QueryCrs.Create(outputSrid, outputAxisOrder),
-                OrderBy = orderBy
-            },
-            cancellationToken).ConfigureAwait(false);
-        if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
-        {
-            throw new ArgumentException(queryAdapterResult.ErrorMessage ?? "Invalid WFS query parameters.");
-        }
-
-        var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
-        var validation = _queryProcessor.ValidateQuery(unifiedQuery, resource);
-        if (!validation.IsValid)
-        {
-            throw new ArgumentException(validation.ErrorMessage ?? "Invalid WFS query parameters.");
-        }
-
-        var built = _queryProcessor.ToFeatureQuery(unifiedQuery, resource) with
-        {
-            // Providers may interpret empty OutFields as all columns. Preserve an
-            // explicit geometry-only projection through the shared exclusion flag.
-            ExcludeAttributes = projectedFields is { Length: 0 }
-        };
-        return new WfsBuiltQuery(built, projectedFields);
+        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched);
     }
 
 
@@ -310,59 +187,6 @@ internal sealed partial class Wfs20Handler
     internal static bool IsRequestValidationFailure(Exception exception)
         => exception is ArgumentException or NotSupportedException or Fes20ParseException
             || ExceptionMapper.IsDataException(exception);
-
-    // WFS 1.0 filters carry GML 2 x,y ordinates, which the parser already reads as east,north for
-    // projected CRSs, so they skip the official-axis-order alignment.
-    private readonly record struct FesFilterInput(string? Xml)
-    {
-        public bool LegacyXyOrdinates { get; init; }
-        public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
-    }
-
-    private async ValueTask<SqlFragment?> TranslateFesFilterAsync(
-        MetadataV2Object resource,
-        FesFilterInput filter,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(filter.Xml))
-        {
-            return null;
-        }
-
-        // Default filter geometry without an explicit srsName to the queried feature type's
-        // storage CRS rather than an unconditional EPSG:4326 assumption.
-        resource = resource with
-        {
-            SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
-        };
-        var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var parsedFilter = Fes20Parser.ParseFilterDocument(filter.Xml);
-        var filterElement = filter.LegacyXyOrdinates
-            ? parsedFilter
-            : await ToggleOfficialAxisOrderAsync(parsedFilter, defaultSrid, cancellationToken).ConfigureAwait(false);
-        var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
-        expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
-            expression,
-            resource,
-            propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, propertyName)
-            {
-                AllowGeometryAlias = true,
-                FieldAliases = filter.FieldAliases
-            }));
-
-        if (!FilterExpressionHelpers.IsBooleanFilterExpression(expression))
-        {
-            throw new ArgumentException("FILTER expression must be a boolean predicate.");
-        }
-
-        var translation = _filterExpressionService.Translate(expression, resource);
-        if (!translation.IsSuccess)
-        {
-            throw new ArgumentException(translation.ErrorMessage ?? "Invalid filter expression.");
-        }
-
-        return translation.SqlFilter;
-    }
 
     private static (string? Filter, string? ResourceId) NormalizeFilterInputs(
         string? filter,

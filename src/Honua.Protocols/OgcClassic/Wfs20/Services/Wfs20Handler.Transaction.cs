@@ -1275,17 +1275,15 @@ internal sealed partial class Wfs20Handler
             throw new NotSupportedException("Transaction filters that combine ResourceId with other predicates are not yet supported.");
         }
 
-        var query = await BuildFeatureQueryAsync(
-            descriptor,
-            propertyName: null,
-            sortBy: null,
-            bbox: null,
-            filter: filterXml,
-            resourceId: resourceIds,
-            srsName: null,
-            enforceResourceIdTypeMatch: true,
-            requireResourceIdQualifier: false,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var query = (await BuildFeatureQueryWithProjectionAsync(
+            new WfsFeatureQueryRequest
+            {
+                Descriptor = descriptor,
+                Filter = filterXml,
+                ResourceId = resourceIds,
+                ResourceIdMode = ResourceIdMatchingMode.SingleType
+            },
+            cancellationToken).ConfigureAwait(false)).Query;
         query = query with { Limit = probeLimit };
 
         var objectIds = await (descriptor.EditStore?.Reader ?? _featureReader).QueryObjectIdsAsync(

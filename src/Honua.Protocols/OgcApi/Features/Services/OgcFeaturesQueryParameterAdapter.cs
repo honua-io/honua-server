@@ -88,14 +88,16 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 SchemaFields = callerResource.SchemaFields.Where(field => !field.Hidden).ToArray()
             };
             var filterResult = await _filterProcessor.ProcessFiltersAsync(
-                new OgcFilterRequest(
-                    parameters.Request,
-                    visibleResource,
-                    parameters.Filter,
-                    parameters.Bbox,
-                    parameters.Datetime,
-                    parameters.Crs,
-                    fieldAliases),
+                new OgcFilterRequest
+                {
+                    Request = parameters.Request,
+                    Resource = visibleResource,
+                    Filter = parameters.Filter,
+                    Bbox = parameters.Bbox,
+                    Datetime = parameters.Datetime,
+                    Crs = parameters.Crs,
+                    FieldAliases = fieldAliases
+                },
                 cancellationToken);
             if (!filterResult.IsSuccess)
             {
@@ -139,7 +141,13 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return QueryAdapterResult.Failure(propertiesResult.Error);
             }
 
-            var sortByResult = ParseSortBy(new SortByParseInput(parameters.Sortby, visibleResource, allowedCoreFields, fieldAliases));
+            var sortByResult = ParseSortBy(new SortByParseInput
+            {
+                RawSortBy = parameters.Sortby,
+                Resource = visibleResource,
+                AllowedCoreFields = allowedCoreFields,
+                FieldAliases = fieldAliases
+            });
             if (sortByResult.Error is not null)
             {
                 return QueryAdapterResult.Failure(sortByResult.Error);
@@ -208,11 +216,13 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         MetadataV2Object Resource,
         IReadOnlyDictionary<string, string>? FieldAliases);
 
-    private readonly record struct SortByParseInput(
-        string? RawSortBy,
-        MetadataV2Object Resource,
-        IReadOnlySet<string> AllowedCoreFields,
-        IReadOnlyDictionary<string, string>? FieldAliases);
+    private sealed class SortByParseInput
+    {
+        public string? RawSortBy { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required IReadOnlySet<string> AllowedCoreFields { get; init; }
+        public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
+    }
 
     private static ParameterParseResult<ImmutableArray<string>?> ParseProperties(PropertiesParseInput input)
     {
@@ -262,7 +272,10 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
 
     private static ParameterParseResult<ImmutableArray<OrderByClause>?> ParseSortBy(SortByParseInput input)
     {
-        var (rawSortBy, resource, allowedCoreFields, fieldAliases) = input;
+        var rawSortBy = input.RawSortBy;
+        var resource = input.Resource;
+        var allowedCoreFields = input.AllowedCoreFields;
+        var fieldAliases = input.FieldAliases;
         if (string.IsNullOrWhiteSpace(rawSortBy))
         {
             return ParameterParseResult<ImmutableArray<OrderByClause>?>.Ok(null);

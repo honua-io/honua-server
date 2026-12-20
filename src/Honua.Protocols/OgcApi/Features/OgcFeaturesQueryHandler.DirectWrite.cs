@@ -58,14 +58,16 @@ internal sealed partial class OgcFeaturesQueryHandler
             var feature = items[i];
             ImmutableArray<Link>? featureLinks = context.LinkTemplate?.Build(
                 OgcFeatureIdentifierResolver.FormatPublicId(feature, context.Resource));
-            result[i] = ToOgcFeature(feature, new OgcFeatureProjection(
-                context.Resource,
-                context.AxisOrder,
-                context.GeometryServices,
-                context.ProjectedProperties,
-                featureLinks,
-                context.Schema,
-                context.ExposedFields));
+            result[i] = ToOgcFeature(feature, new OgcFeatureProjection
+            {
+                Resource = context.Resource,
+                AxisOrder = context.AxisOrder,
+                GeometryServices = context.GeometryServices,
+                ProjectedProperties = context.ProjectedProperties,
+                Links = featureLinks,
+                Schema = context.Schema,
+                ExposedFields = context.ExposedFields
+            });
         }
 
         return result;

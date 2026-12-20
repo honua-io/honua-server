@@ -363,10 +363,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     {
                         ImmutableArray<Link>? links = linkTemplate?.Build(
                             OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(feature, new OgcFeatureProjection(
-                            resource, outputAxisOrder, _geometryServices, projectedProperties, links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
-                            exposedFields));
+                        return ToOgcFeature(feature, new OgcFeatureProjection
+                        {
+                            Resource = resource,
+                            AxisOrder = outputAxisOrder,
+                            GeometryServices = _geometryServices,
+                            ProjectedProperties = projectedProperties,
+                            Links = links,
+                            Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
+                            ExposedFields = exposedFields
+                        });
                     })
                     .ToArray();
             }
@@ -382,10 +388,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     {
                         ImmutableArray<Link>? links = linkTemplate?.Build(
                             OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(feature, new OgcFeatureProjection(
-                            resource, outputAxisOrder, _geometryServices, projectedProperties, links,
-                            featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
-                            exposedFields));
+                        return ToOgcFeature(feature, new OgcFeatureProjection
+                        {
+                            Resource = resource,
+                            AxisOrder = outputAxisOrder,
+                            GeometryServices = _geometryServices,
+                            ProjectedProperties = projectedProperties,
+                            Links = links,
+                            Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
+                            ExposedFields = exposedFields
+                        });
                     })
                     .ToArray();
             }
@@ -809,8 +821,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
             ImmutableArray<Link>? featureLinks = _ogcFeaturesOptions.IncludeFeatureLinks
                 ? OgcFeaturesUtilities.BuildFeatureLinks(request, collectionId, responseFeatureId, outputFormat)
                 : null;
-            var ogcFeature = ToOgcFeature(responseFeature, new OgcFeatureProjection(
-                resource, crsDefinition.AxisOrder, _geometryServices, null, featureLinks, ExposedFields: exposedFields));
+            var ogcFeature = ToOgcFeature(responseFeature, new OgcFeatureProjection
+            {
+                Resource = resource,
+                AxisOrder = crsDefinition.AxisOrder,
+                GeometryServices = _geometryServices,
+                Links = featureLinks,
+                ExposedFields = exposedFields
+            });
 
             if (string.Equals(outputFormat, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase))
             {
@@ -1385,9 +1403,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             ImmutableArray<Link>? featureLinks = linkTemplate?.Build(
                 OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-            var ogcFeature = ToOgcFeature(feature, new OgcFeatureProjection(
-                resource, axisOrder, geometryServices, projectedProperties, featureLinks,
-                featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)));
+            var ogcFeature = ToOgcFeature(feature, new OgcFeatureProjection
+            {
+                Resource = resource,
+                AxisOrder = axisOrder,
+                GeometryServices = geometryServices,
+                ProjectedProperties = projectedProperties,
+                Links = featureLinks,
+                Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false)
+            });
             JsonSerializer.Serialize(writer, ogcFeature, OgcJsonContext.Default.GeoJsonFeature);
 
             numberReturned++;
