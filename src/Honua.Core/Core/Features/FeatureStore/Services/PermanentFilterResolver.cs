@@ -21,8 +21,6 @@ internal static class PermanentFilterResolver
             return null;
         }
 
-        // Resolve the resource via the storageLayerId -> resource index and read
-        // the typed PermanentFilter from the canonical Metadata v2 resource.
         var snapshot = await v2Provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource))
         {
@@ -35,27 +33,22 @@ internal static class PermanentFilterResolver
     public static SqlFragment? Resolve(
         MetadataV2Object resource,
         IFilterExpressionService? filterExpressionService)
+        => Resolve(new LayerReadSecurityTarget(resource), filterExpressionService);
+
+    public static SqlFragment? Resolve(
+        LayerReadSecurityTarget target,
+        IFilterExpressionService? filterExpressionService)
     {
-        ArgumentNullException.ThrowIfNull(resource);
+        ArgumentNullException.ThrowIfNull(target.Resource);
+        target.ValidateOwnership();
         if (filterExpressionService == null)
         {
             return null;
         }
 
-        var expression = ParseSavedExpression(resource, filterExpressionService);
-        if (expression is null)
-        {
-            return null;
-        }
-
-        var v2Translation = filterExpressionService.Translate(expression, resource);
-        if (!v2Translation.IsSuccess)
-        {
-            throw new InvalidOperationException(
-                $"Saved permanent filter for resource '{resource.Metadata.Id}' failed SQL translation: {v2Translation.ErrorMessage ?? "Invalid filter."}");
-        }
-
-        return v2Translation.SqlFilter;
+        var resourceFilter = TranslateFilter(target.Resource.PermanentFilter, target.Resource, filterExpressionService);
+        var layerFilter = TranslateFilter(target.Layer?.PermanentFilter, target.Resource, filterExpressionService);
+        return SqlFragmentHelpers.CombineSqlFilters(resourceFilter, layerFilter);
     }
 
     public static FilterExpression? ParseSavedExpression(
@@ -63,9 +56,58 @@ internal static class PermanentFilterResolver
         IFilterExpressionService? filterExpressionService)
     {
         ArgumentNullException.ThrowIfNull(resource);
+        return ParseSavedExpression(resource.PermanentFilter, resource, filterExpressionService);
+    }
 
-        var v2Filter = resource.PermanentFilter;
-        if (v2Filter == null || string.IsNullOrWhiteSpace(v2Filter.Expression))
+    public static FilterExpression? ParseSavedExpression(
+        LayerReadSecurityTarget target,
+        IFilterExpressionService? filterExpressionService)
+    {
+        ArgumentNullException.ThrowIfNull(target.Resource);
+        target.ValidateOwnership();
+
+        var resourceExpression = ParseSavedExpression(target.Resource.PermanentFilter, target.Resource, filterExpressionService);
+        var layerExpression = ParseSavedExpression(target.Layer?.PermanentFilter, target.Resource, filterExpressionService);
+        if (resourceExpression is null)
+        {
+            return layerExpression;
+        }
+
+        if (layerExpression is null)
+        {
+            return resourceExpression;
+        }
+
+        return new BinaryExpression(resourceExpression, BinaryOperator.And, layerExpression);
+    }
+
+    private static SqlFragment? TranslateFilter(
+        MetadataV2PermanentFilter? filter,
+        MetadataV2Object resource,
+        IFilterExpressionService filterExpressionService)
+    {
+        var expression = ParseSavedExpression(filter, resource, filterExpressionService);
+        if (expression is null)
+        {
+            return null;
+        }
+
+        var translation = filterExpressionService.Translate(expression, resource);
+        if (!translation.IsSuccess)
+        {
+            throw new InvalidOperationException(
+                $"Saved permanent filter for resource '{resource.Metadata.Id}' failed SQL translation: {translation.ErrorMessage ?? "Invalid filter."}");
+        }
+
+        return translation.SqlFilter;
+    }
+
+    private static FilterExpression? ParseSavedExpression(
+        MetadataV2PermanentFilter? filter,
+        MetadataV2Object resource,
+        IFilterExpressionService? filterExpressionService)
+    {
+        if (filter == null || string.IsNullOrWhiteSpace(filter.Expression))
         {
             return null;
         }
@@ -76,13 +118,13 @@ internal static class PermanentFilterResolver
                 $"Saved permanent filter for resource '{resource.Metadata.Id}' cannot be evaluated.");
         }
 
-        if (PermanentFilterLanguages.Resolve(v2Filter.Language) is not { } v2Language)
+        if (PermanentFilterLanguages.Resolve(filter.Language) is not { } language)
         {
             throw new InvalidOperationException(
-                $"Saved permanent filter for resource '{resource.Metadata.Id}' uses unsupported language '{v2Filter.Language}'.");
+                $"Saved permanent filter for resource '{resource.Metadata.Id}' uses unsupported language '{filter.Language}'.");
         }
 
-        var parsed = filterExpressionService.ParseAndNormalize(v2Language, v2Filter.Expression, resource);
+        var parsed = filterExpressionService.ParseAndNormalize(language, filter.Expression, resource);
         if (!parsed.IsSuccess || parsed.Expression == null)
         {
             throw new InvalidOperationException(

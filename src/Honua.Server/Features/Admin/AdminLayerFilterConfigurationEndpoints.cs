@@ -120,7 +120,7 @@ internal static class AdminLayerFilterConfigurationEndpoints
             LayerFieldConfigurationJsonContext.Default.ApiResponseLayerFilterConfigurationResponse);
     }
 
-    private static (MetadataV2PermanentFilter? Filter, string? Error) ValidateAndBuildPermanentFilter(
+    internal static (MetadataV2PermanentFilter? Filter, string? Error) ValidateAndBuildPermanentFilter(
         MetadataV2Object resource,
         LayerPermanentFilterConfiguration? configuration,
         IFilterExpressionService filterExpressionService)
@@ -208,7 +208,7 @@ internal static class AdminLayerFilterConfigurationEndpoints
             PermanentFilter = BuildPermanentFilterConfiguration(filter)
         };
 
-    private static LayerPermanentFilterConfiguration? BuildPermanentFilterConfiguration(MetadataV2PermanentFilter? filter)
+    internal static LayerPermanentFilterConfiguration? BuildPermanentFilterConfiguration(MetadataV2PermanentFilter? filter)
         => filter == null
             ? null
             : new LayerPermanentFilterConfiguration

@@ -150,6 +150,8 @@ public static partial class EndpointRegistry
         new("PUT", "/api/v1/admin/metadata/layers/{storageLayerId}/display"),
         new("GET", "/api/v1/admin/metadata/layers/{storageLayerId}/spatial"),
         new("PUT", "/api/v1/admin/metadata/layers/{storageLayerId}/spatial"),
+        new("GET", "/api/v1/admin/metadata/published-layers/{layerId}/filter"),
+        new("PUT", "/api/v1/admin/metadata/published-layers/{layerId}/filter"),
 
         // v1 admin named-replica management endpoints
         new("GET", "/api/v1/admin/services/{serviceId}/replicas"),
