@@ -189,7 +189,9 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             for file_path in out.rglob("*"):
                 if file_path.is_file():
                     self.assertNotIn(secret, file_path.read_text(encoding="utf-8"))
-            verified = mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"expected_source_sha": SOURCE_SHA, "expected_producer_sha": PRODUCER_SHA, "expected_image_digest": IMAGE_DIGEST, "max_age_seconds": 300})
+            with self.assertRaisesRegex(ValueError, "non-certifying"):
+                mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json")
+            verified = mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"expected_source_sha": SOURCE_SHA, "expected_producer_sha": PRODUCER_SHA, "expected_image_digest": IMAGE_DIGEST, "max_age_seconds": 300, "allow_builtin_only": True})
             self.assertTrue(verified["verified"])
             self.assertEqual(verified["test_count"], 3)
 
@@ -207,8 +209,8 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             self.assertEqual(raw_results["failed_tests"], 1)
             self.assertEqual(evidence["receipt"]["facets"], {"media-schema": "fail"})
             with self.assertRaisesRegex(ValueError, "verdict is fail"):
-                mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json")
-            self.assertEqual(mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"allow_failed_verdict": True})["result"], "fail")
+                mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"allow_builtin_only": True})
+            self.assertEqual(mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"allow_failed_verdict": True, "allow_builtin_only": True})["result"], "fail")
 
     def test_verifier_rejects_tampering_partial_and_stale(self) -> None:
         _, base_url = self._serve(self._valid_routes())
@@ -217,7 +219,7 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             _, evidence, _ = self._run_suite(base_url, out)
             ev_path, raw_path = out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json"
             with self.assertRaisesRegex(ValueError, "stale"):
-                mod.verify_evidence(ev_path, raw_path, {"max_age_seconds": 3600, "now": datetime.now(timezone.utc) + timedelta(hours=48)})
+                mod.verify_evidence(ev_path, raw_path, {"max_age_seconds": 3600, "now": datetime.now(timezone.utc) + timedelta(hours=48), "allow_builtin_only": True})
             ev_bad = copy.deepcopy(evidence)
             del ev_bad["evidence_digest"]
             ev_path.write_text(json.dumps(ev_bad), encoding="utf-8")
@@ -231,7 +233,7 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             raw_resp.write_text(raw_resp.read_text(encoding="utf-8") + " ", encoding="utf-8")
             ev_path.write_text(json.dumps(evidence), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "raw response digest mismatch"):
-                mod.verify_evidence(ev_path, raw_path)
+                mod.verify_evidence(ev_path, raw_path, {"allow_builtin_only": True})
 
     def test_verifier_rejects_partial_execution(self) -> None:
         _, base_url = self._serve(self._valid_routes())
@@ -249,7 +251,28 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             evidence["evidence_digest"] = core.sha256_prefixed(core.canonical_json_bytes(evidence["receipt"]))
             ev_path.write_text(json.dumps(evidence), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "partial execution"):
-                mod.verify_evidence(ev_path, raw_path)
+                mod.verify_evidence(ev_path, raw_path, {"allow_builtin_only": True})
+
+    def test_rejects_json_null_and_cli_accepts_negative_bbox(self) -> None:
+        null_routes = {k: (200, "application/prs.coveragejson+json", b"null") for k in ("position", "multipoint", "cube")}
+        _, null_url = self._serve(null_routes)
+        with tempfile.TemporaryDirectory() as tmp:
+            raw, _, passed = self._run_suite(null_url, Path(tmp) / "null_out")
+            self.assertFalse(passed)
+            self.assertEqual(raw["failed_tests"], 3)
+            self.assertTrue(all(t["errors"][0]["code"] == "root_not_object" for t in raw["tests"]))
+        _, ok_url = self._serve(self._valid_routes())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "cli_out"
+            rc = mod.main([
+                "run", "--base-url", ok_url, "--collection-id", "1",
+                "--point-coords", "POINT(-122.4 37.8)", "--multipoint-coords", "MULTIPOINT((-122.4 37.8),(-122.3 37.7))",
+                "--cube-bbox=-122.5,37.7,-122.3,37.9", "--candidate-source-sha", SOURCE_SHA,
+                "--producer-source-sha", PRODUCER_SHA, "--image-digest", IMAGE_DIGEST,
+                "--candidate-cut-at", CUT_AT, "--output-dir", str(out),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads((out / "coveragejson-raw-results.json").read_text(encoding="utf-8"))["validator_commit_sha"], None)
 
 
 if __name__ == "__main__":

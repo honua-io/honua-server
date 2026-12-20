@@ -1,7 +1,7 @@
 name: CoverageJSON 1.0 Conformance (Nightly)
 
 # Tier: nightly diagnostic observation lane (not PR CI; promote to required
-# release gate after stabilization, see #3400). Validates live EDR position and
+# release gate after stabilization). Validates live EDR position and
 # cube responses from the shared candidate against the pinned CoverageJSON 1.0
 # validator and emits raw + digest-bound normalized evidence.
 
@@ -110,7 +110,7 @@ jobs:
           python3 -m unittest discover -s scripts/conformance/covjson -p 'test_*.py' -v
 
       - name: Reject missing or mutable candidate inputs
-        if: github.event_name != 'schedule'
+        if: inputs.base_url != ''
         env:
           BASE_URL: ${{ inputs.base_url }}
           SERVER_IMAGE: ${{ inputs.server_image }}
@@ -137,7 +137,7 @@ jobs:
 
       - name: Read pinned validator SHA
         id: pin
-        if: github.event_name != 'schedule'
+        if: inputs.base_url != ''
         run: |
           set -euo pipefail
           python3 -c '
@@ -147,7 +147,7 @@ jobs:
           ' >> "$GITHUB_OUTPUT"
 
       - name: Checkout pinned covjson/covjson-validator
-        if: github.event_name != 'schedule'
+        if: inputs.base_url != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: covjson/covjson-validator
@@ -155,13 +155,13 @@ jobs:
           path: .coveragejson-validator
 
       - name: Install validator schema runtime
-        if: github.event_name != 'schedule'
+        if: inputs.base_url != ''
         run: |
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check 'jsonschema==4.26.0' 'referencing==0.37.0'
 
       - name: Run live CoverageJSON 1.0 conformance lane
-        if: github.event_name != 'schedule'
+        if: inputs.base_url != ''
         id: run_suite
         env:
           BASE_URL: ${{ inputs.base_url }}
@@ -183,7 +183,7 @@ jobs:
             --collection-id "$COLLECTION_ID"
             --point-coords "$POINT_COORDS"
             --multipoint-coords "$MULTIPOINT_COORDS"
-            --cube-bbox "$CUBE_BBOX"
+            "--cube-bbox=$CUBE_BBOX"
             --candidate-source-sha "$SOURCE_SHA"
             --producer-source-sha "$GITHUB_SHA"
             --image-digest "$IMAGE_DIGEST"
@@ -200,7 +200,7 @@ jobs:
           python3 scripts/conformance/covjson/validate_coveragejson.py "${ARGS[@]}"
 
       - name: Verify emitted digest-bound evidence
-        if: always() && github.event_name != 'schedule' && hashFiles('coveragejson-conformance-results/coveragejson-evidence.json') != ''
+        if: always() && inputs.base_url != '' && hashFiles('coveragejson-conformance-results/coveragejson-evidence.json') != ''
         env:
           SERVER_IMAGE: ${{ inputs.server_image }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -215,9 +215,9 @@ jobs:
             --expected-image-digest "$IMAGE_DIGEST"
 
       - name: Explain scheduled observation awaiting candidate target wiring
-        if: github.event_name == 'schedule'
+        if: inputs.base_url == ''
         run: |
-          echo '::notice::Scheduled CoverageJSON 1.0 nightly run validates the pin metadata and unit suite until the shared candidate orchestrator supplies base_url/server_image via workflow_call (see #3400).'
+          echo '::notice::Scheduled CoverageJSON 1.0 nightly run validates the pin metadata and unit suite until the shared candidate orchestrator supplies base_url/server_image via workflow_call.'
 
       - name: Upload CoverageJSON 1.0 raw and normalized evidence
         if: always() && hashFiles('coveragejson-conformance-results/**') != ''

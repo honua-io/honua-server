@@ -89,17 +89,22 @@ def _execute_test_case(test: dict[str, Any], cfg: dict[str, Any], run_ctx: dict[
     if media_base not in run_ctx["allowed_media"]:
         errors.append({"code": "media_type_unexpected", "path": "$.http.content_type", "message": f"unexpected media type {obs['content_type']!r}"})
     parsed = None
+    parsed_ok = False
     if obs["bytes"] == 0:
         errors.append({"code": "empty_response", "path": "$", "message": "response body is empty"})
     else:
         try:
             parsed = parse_strict_json(obs["body"], test_id)
+            parsed_ok = True
         except ValueError as exc:
             errors.append({"code": "json_malformed", "path": "$", "message": str(exc)})
-    if parsed is not None:
-        errors.extend(validate_coveragejson_document(parsed, {"expected_type": test["expected_coverage_type"], "expected_domain_type": test["expected_domain_type"]}))
-        if cfg.get("validator_dir") is not None:
-            errors.extend(run_external_covjson_validator(cfg["validator_dir"], raw_file))
+    if parsed_ok:
+        if not isinstance(parsed, dict):
+            errors.append({"code": "root_not_object", "path": "$", "message": f"CoverageJSON root must be a JSON object, got {type(parsed).__name__}"})
+        else:
+            errors.extend(validate_coveragejson_document(parsed, {"expected_type": test["expected_coverage_type"], "expected_domain_type": test["expected_domain_type"]}))
+            if cfg.get("validator_dir") is not None:
+                errors.extend(run_external_covjson_validator(cfg["validator_dir"], raw_file))
     return {
         "test_id": test_id, "operation": test["operation"], "facet": test["facet"], "query_kind": test["query_kind"],
         "request_path": sanitized, "http_status": obs["status"], "content_type": obs["content_type"],
@@ -125,7 +130,7 @@ def _prepare_run_context(cfg: dict[str, Any], pin: dict[str, Any]) -> dict[str, 
         raise ValueError("invalid fixture_revision or auth_policy_revision")
     pinned_sha = pin["sources"]["validator"]["commit_sha"]
     validator_dir = cfg.get("validator_dir")
-    executed_sha = verify_validator_checkout(validator_dir, pinned_sha) if validator_dir else pinned_sha
+    executed_sha = verify_validator_checkout(validator_dir, pinned_sha) if validator_dir else None
     headers = {"Accept": ", ".join(pin["media_types"])}
     auth_token = None
     if cfg.get("auth_token_env"):
@@ -164,7 +169,7 @@ def _build_receipt(cfg: dict[str, Any], pin: dict[str, Any], meta: dict[str, Any
         "payload_base64": base64.b64encode(canonical_json_bytes(payload)).decode("ascii"),
         "identity": {
             "capability_key": pin["capability_key"], "surface": pin["surface"], "operation": pin["capability_key"],
-            "canonical_client": pin["canonical_client"], "client_version": f"{pin['sources']['validator']['repository']}@{state['executed_sha']}",
+            "canonical_client": pin["canonical_client"], "client_version": f"{pin['sources']['validator']['repository']}@{state['executed_sha']}" if state["executed_sha"] else "honua-builtin-coveragejson-1.0",
             "deployment_target": pin["deployment_target"], "source_sha": cfg["candidate_source_sha"],
             "producer_source_sha": cfg["producer_source_sha"], "image_digest": cfg["image_digest"],
             "fixture_revision": state["fixture"], "contract_revision": pin["contract_revision"],
@@ -219,10 +224,19 @@ def _verify_identity_and_times(evidence: dict[str, Any], raw_results: dict[str, 
     identity = evidence["receipt"]["identity"]
     pin = opts["pin"]
     pinned_val = pin["sources"]["validator"]["commit_sha"]
-    if raw_results.get("validator_commit_sha") != pinned_val or raw_results.get("specification_commit_sha") != pin["sources"]["specification"]["commit_sha"]:
+    mode = raw_results.get("validator_mode")
+    if raw_results.get("specification_commit_sha") != pin["sources"]["specification"]["commit_sha"]:
         raise ValueError("raw results pinned SHA mismatch")
-    if identity.get("client_version") != f"{pin['sources']['validator']['repository']}@{pinned_val}":
-        raise ValueError("receipt identity client_version does not match pinned validator SHA")
+    if mode == "builtin+covjson-validator":
+        if raw_results.get("validator_commit_sha") != pinned_val:
+            raise ValueError("raw results pinned SHA mismatch")
+        if identity.get("client_version") != f"{pin['sources']['validator']['repository']}@{pinned_val}":
+            raise ValueError("receipt identity client_version does not match pinned validator SHA")
+    elif mode == "builtin-coveragejson-1.0" and opts.get("allow_builtin_only"):
+        if raw_results.get("validator_commit_sha") is not None or identity.get("client_version") != "honua-builtin-coveragejson-1.0":
+            raise ValueError("built-in evidence must not claim a pinned validator SHA")
+    else:
+        raise ValueError(f"evidence validator_mode {mode!r} is non-certifying; pinned upstream validator execution is required")
     if identity.get("capability_key") != pin["capability_key"] or identity.get("surface") != pin["surface"]:
         raise ValueError("receipt identity capability_key/surface does not match suite pin")
     for key in ("source_sha", "producer_source_sha", "image_digest", "candidate_cut_at", "fixture_revision", "auth_policy_revision", "started_at", "completed_at"):
