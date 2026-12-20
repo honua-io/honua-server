@@ -77,6 +77,7 @@ jobs:
 
       - name: Validate pinned GeoTIFF 1.1 config and run unit tests
         run: |
+          python3 -m pip install --quiet PyYAML
           python3 scripts/conformance/geotiff/evaluate_geotiff11.py --check-config
           python3 -m unittest discover -s scripts/conformance/geotiff/tests -v
 

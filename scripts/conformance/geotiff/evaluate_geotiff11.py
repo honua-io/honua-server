@@ -96,14 +96,11 @@ def _validate_ets_block(ets: dict) -> list[str]:
     return errors
 
 
-def _validate_operation(op: dict, class_ids: set[str], seen_ids: set[str]) -> list[str]:
+def _validate_operation(op: dict, class_ids: set[str]) -> list[str]:
     errors: list[str] = []
     op_id = op.get("id")
     if not isinstance(op_id, str) or not op_id.strip():
         return ["operation is missing a non-empty id"]
-    if op_id in seen_ids:
-        errors.append(f"duplicate operation id: {op_id}")
-    seen_ids.add(op_id)
 
     applicability = op.get("applicability")
     if applicability not in VALID_APPLICABILITY:
@@ -138,7 +135,12 @@ def validate_config(config: dict) -> list[str]:
         if not isinstance(op, dict):
             errors.append("operation entry must be an object")
             continue
-        errors.extend(_validate_operation(op, class_ids, seen_ids))
+        op_id = op.get("id")
+        if isinstance(op_id, str) and op_id.strip():
+            if op_id in seen_ids:
+                errors.append(f"duplicate operation id: {op_id}")
+            seen_ids.add(op_id)
+        errors.extend(_validate_operation(op, class_ids))
     return errors
 
 
@@ -155,7 +157,7 @@ def write_test_run_props(iut_path: Path, output_path: Path) -> Path:
     comment = ET.SubElement(root, "comment")
     comment.text = "GeoTIFF 1.1 ETS test run arguments"
     entry = ET.SubElement(root, "entry", {"key": "iut"})
-    entry.text = str(iut_path)
+    entry.text = iut_path.resolve().as_uri()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     header = b'<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">\n'
@@ -262,6 +264,8 @@ def build_evidence(request: EvidenceRequest) -> dict:
     expected_sha = request.config["ets"]["commitSha"]
     effective_sha = request.observed_ets_sha if request.observed_ets_sha is not None else expected_sha
     candidate_block = validate_candidate_identity(request.candidate) if request.candidate is not None else None
+    if request.results_dir is not None and candidate_block is None:
+        raise ValueError("candidate identity is required when scoring executed results")
     ctx = EvaluationContext(request.results_dir, expected_sha, effective_sha)
     operations = [_evaluate_operation(op, ctx) for op in request.config["operations"]]
     applicable = [op for op in operations if op["applicability"] == "applicable"]

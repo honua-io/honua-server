@@ -204,13 +204,20 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 mod.build_evidence(mod.EvidenceRequest(self.config, self.config_digest, bad, None))
 
-    def test_write_test_run_props_escapes_path_and_includes_doctype(self) -> None:
+    def test_requires_candidate_identity_when_scoring_executed_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp)
+            _populate_results(results_dir, self.config, _testng_xml((2, 2, 0, 0)))
+            with self.assertRaises(ValueError):
+                mod.build_evidence(mod.EvidenceRequest(self.config, self.config_digest, None, results_dir))
+
+    def test_write_test_run_props_emits_file_uri_and_includes_doctype(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             props = Path(tmp) / "test-run-props.xml"
             mod.write_test_run_props(Path("/tmp/a&b.tif"), props)
             text = props.read_text(encoding="utf-8")
             self.assertIn('<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">', text)
-            self.assertIn('<entry key="iut">/tmp/a&amp;b.tif</entry>', text)
+            self.assertIn('<entry key="iut">file:///tmp/a%26b.tif</entry>', text)
 
 
 class GeoTiff11WorkflowTests(unittest.TestCase):

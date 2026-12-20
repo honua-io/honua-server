@@ -9,6 +9,7 @@ ETS_JAR=""
 BASE_URL="${HONUA_BASE_URL:-}"
 SERVICE_ID="${HONUA_GEOTIFF_SERVICE_ID:-cite}"
 COVERAGE_ID="${HONUA_GEOTIFF_COVERAGE_ID:-canonical}"
+COLLECTION_ID="${HONUA_GEOTIFF_COLLECTION_ID:-${COVERAGE_ID}}"
 LAYER_ID="${HONUA_GEOTIFF_LAYER_ID:-0}"
 CLOUD_RASTER_ID="${HONUA_GEOTIFF_CLOUD_RASTER_ID:-1}"
 COG_ARTIFACT_ID="${HONUA_GEOTIFF_COG_ARTIFACT_ID:-}"
@@ -71,10 +72,18 @@ PY
 for entry in "${OPS[@]}"; do
     op_id="${entry%%$'\t'*}"
     template="${entry#*$'\t'}"
+    op_dir="${OUTPUT_DIR}/${op_id}"
+    rm -rf "${op_dir}"
+
+    target_id="${LAYER_ID}"
+    if [[ "${op_id}" == "cloud-raster.get-tile.tiff" ]]; then
+        target_id="${CLOUD_RASTER_ID}"
+    fi
     url="${template//\{baseUrl\}/${BASE_URL}}"
     url="${url//\{serviceId\}/${SERVICE_ID}}"
     url="${url//\{coverageId\}/${COVERAGE_ID}}"
-    url="${url//\{id\}/${LAYER_ID}}"
+    url="${url//\{collectionId\}/${COLLECTION_ID}}"
+    url="${url//\{id\}/${target_id}}"
     url="${url//\{bbox\}/-180,-90,180,90}"
     if [[ "${op_id}" == "cloud-raster.cog-artifact-proxy" ]]; then
         if [[ -z "${COG_ARTIFACT_ID}" ]]; then
@@ -82,11 +91,8 @@ for entry in "${OPS[@]}"; do
             continue
         fi
         url="${url//\{artifactId\}/${COG_ARTIFACT_ID}}"
-    elif [[ "${op_id}" == "cloud-raster.get-tile.tiff" ]]; then
-        url="${url//\{id\}/${CLOUD_RASTER_ID}}"
     fi
 
-    op_dir="${OUTPUT_DIR}/${op_id}"
     mkdir -p "${op_dir}"
     curl --fail --silent --show-error --location --max-time 60 -o "${op_dir}/response.tif" "${url}"
     sha256sum "${op_dir}/response.tif" > "${op_dir}/response.tif.sha256"
