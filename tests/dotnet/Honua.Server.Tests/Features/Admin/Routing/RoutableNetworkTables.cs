@@ -7,10 +7,15 @@ namespace Honua.Server.Tests.Features.Admin.Routing;
 
 internal sealed record RoutableNetworkTables(string EdgeTable, string VertexTable)
 {
-    public static async Task<RoutableNetworkTables> CreateAsync(WebAppFixture fixture, string datasetId)
+    public static RoutableNetworkTables ForDataset(string datasetId)
     {
         var suffix = datasetId.Replace('-', '_');
-        var tables = new RoutableNetworkTables($"public.edges_{suffix}", $"public.vertices_{suffix}");
+        return new RoutableNetworkTables($"public.edges_{suffix}", $"public.vertices_{suffix}");
+    }
+
+    public static async Task<RoutableNetworkTables> CreateAsync(WebAppFixture fixture, string datasetId)
+    {
+        var tables = ForDataset(datasetId);
         await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema);
         await using var command = connection.CreateCommand();
         command.CommandText =
@@ -41,6 +46,14 @@ internal sealed record RoutableNetworkTables(string EdgeTable, string VertexTabl
             SELECT n, n, n + 1, n, -1, ST_SetSRID(ST_MakeLine(ST_MakePoint(n, 0), ST_MakePoint(n + 1, 0)), 4326)
             FROM generate_series(1, {edgeCount}) AS n;
             """;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public async Task ClearCostAsync(WebAppFixture fixture, long edgeGid, string costColumn)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"UPDATE {EdgeTable} SET {costColumn} = NULL WHERE gid = {edgeGid};";
         await command.ExecuteNonQueryAsync();
     }
 }

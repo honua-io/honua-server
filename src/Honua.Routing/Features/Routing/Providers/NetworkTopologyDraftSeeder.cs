@@ -9,6 +9,8 @@ namespace Honua.Routing.Features.Routing.Providers;
 
 internal static class NetworkTopologyDraftSeeder
 {
+    private const string ClosedDirectionCost = "-1";
+
     // Edges of a rebuilt topology keep the ids they were staged with. Edges of a source table have no
     // staged ids, so their gid and vertex keys become the ids that later edits refer to.
     public static async Task StageActiveEdgesAsync(
@@ -27,7 +29,9 @@ internal static class NetworkTopologyDraftSeeder
             : string.Empty;
         var costColumns = await ReadCostColumnsAsync(transaction, draft.DatasetId, edgeTable, cancellationToken)
             .ConfigureAwait(false);
-        var attributes = string.Join(", ", costColumns.Select(static column => $"'{column}', e.{column}"));
+        // A null cost closes that direction, but the rebuild gives an edit without a cost an open default.
+        var attributes = string.Join(
+            ", ", costColumns.Select(static column => $"'{column}', COALESCE(e.{column}, {ClosedDirectionCost})"));
 
         await transaction.ExecuteAsync(
                 $"""
@@ -47,7 +51,32 @@ internal static class NetworkTopologyDraftSeeder
             .ConfigureAwait(false);
     }
 
-    private static async Task<IReadOnlyList<string>> ReadCostColumnsAsync(
+    // Restrictions reference edges by id, so the draft's edges must be staged first.
+    public static async Task StageActiveRestrictionsAsync(
+        IDatabaseSession transaction,
+        NetworkTopologyGeneration draft,
+        long activeGeneration,
+        CancellationToken cancellationToken)
+        => await transaction.ExecuteAsync(
+                """
+                INSERT INTO honua.network_topology_restriction_edits
+                    (dataset_id, generation, restriction_id, from_edge_id, via_vertex_id, to_edge_id,
+                     kind, penalty, attributes)
+                SELECT dataset_id, @generation, restriction_id, from_edge_id, via_vertex_id, to_edge_id,
+                       kind, penalty, attributes
+                FROM honua.network_topology_restriction_edits
+                WHERE dataset_id = @dataset_id AND generation = @active_generation;
+                """,
+                new Dictionary<string, object?>
+                {
+                    ["dataset_id"] = draft.DatasetId,
+                    ["generation"] = draft.Generation,
+                    ["active_generation"] = activeGeneration,
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+
+    private static async Task<IReadOnlySet<string>> ReadCostColumnsAsync(
         IDatabaseSession transaction,
         string datasetId,
         string edgeTable,
@@ -60,27 +89,9 @@ internal static class NetworkTopologyDraftSeeder
             .ConfigureAwait(false)
             ?? throw new NetworkTopologyActiveGenerationMissingException(datasetId);
 
-        var declaredColumns = NetworkDatasetRegistry.ParseTravelProfiles(travelProfiles)
-            .SelectMany(static profile => new[] { profile.ForwardCostColumn, profile.ReverseCostColumn })
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-
-        var existingColumns = new List<string>();
-        await foreach (var column in transaction.QueryAsync(
-                """
-                SELECT attname::text
-                FROM pg_attribute
-                WHERE attrelid = to_regclass(@edge_table) AND NOT attisdropped AND attname = ANY(@columns);
-                """,
-                static row => row.GetFieldValue<string>(0),
-                new Dictionary<string, object?> { ["edge_table"] = edgeTable, ["columns"] = declaredColumns },
-                cancellationToken)
-            .ConfigureAwait(false))
-        {
-            existingColumns.Add(column);
-        }
-
-        return existingColumns;
+        return await NetworkDatasetRegistry.ReadNumericCostColumnsAsync(
+                transaction, edgeTable, NetworkDatasetRegistry.ParseTravelProfiles(travelProfiles), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private static string RequireTableIdentifier(string? identifier)

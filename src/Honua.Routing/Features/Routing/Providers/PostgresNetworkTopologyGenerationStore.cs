@@ -93,16 +93,17 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
 
         var active = await transaction.QuerySingleOrDefaultAsync(
                 """
-                SELECT source_revision, edge_table, vertex_table, srid
+                SELECT generation, source_revision, edge_table, vertex_table, srid
                 FROM honua.network_topology_generations
                 WHERE dataset_id = @dataset_id AND state = 'active'
                 LIMIT 1;
                 """,
                 static row => new ActiveGenerationSeed(
                     row.GetFieldValue<long>(0),
-                    row.GetFieldValue<string>(1),
+                    row.GetFieldValue<long>(1),
                     row.GetFieldValue<string>(2),
-                    row.GetFieldValue<int>(3)),
+                    row.GetFieldValue<string>(3),
+                    row.GetFieldValue<int>(4)),
                 new Dictionary<string, object?> { ["dataset_id"] = datasetId },
                 cancellationToken)
             .ConfigureAwait(false);
@@ -147,12 +148,15 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
             ?? throw new InvalidOperationException("Draft topology generation allocation could not be read back.");
 
         await NetworkTopologyDraftSeeder.StageActiveEdgesAsync(transaction, saved, cancellationToken).ConfigureAwait(false);
+        await NetworkTopologyDraftSeeder.StageActiveRestrictionsAsync(transaction, saved, active.Generation, cancellationToken)
+            .ConfigureAwait(false);
 
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return saved;
     }
 
-    private sealed record ActiveGenerationSeed(long SourceRevision, string EdgeTable, string VertexTable, int Srid);
+    private sealed record ActiveGenerationSeed(
+        long Generation, long SourceRevision, string EdgeTable, string VertexTable, int Srid);
 
     internal static NetworkTopologyGeneration MapGeneration(IDatabaseRow row) => new(
         row.GetFieldValue<string>(0),

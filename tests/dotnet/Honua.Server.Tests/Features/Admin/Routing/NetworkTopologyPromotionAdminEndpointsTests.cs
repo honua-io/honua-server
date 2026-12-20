@@ -199,6 +199,62 @@ public class NetworkTopologyPromotionAdminEndpointsTests
             await ReadActiveEdgesAsync(datasetId));
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/promote")]
+    public async Task Promote_UneditedEdgesWithNullCosts_KeepThoseDirectionsClosed()
+    {
+        var datasetId = await RegisterDatasetAsync("nullcost", edgeCount: 2);
+        var sourceTables = RoutableNetworkTables.ForDataset(datasetId);
+        await sourceTables.ClearCostAsync(_fixture, edgeGid: 1, "reverse_cost");
+        await sourceTables.ClearCostAsync(_fixture, edgeGid: 2, "cost");
+
+        var candidate = await BuildReadyGenerationAsync(
+            datasetId, new { AddEdges = new[] { EdgeDto("bypass", "1", "3", cost: "9") } });
+        await PromoteActiveToAsync(datasetId, candidate);
+
+        Assert.Equal(
+            ["1: 1->2 cost 1/-1", "2: 2->3 cost -1/-1", "bypass: 1->3 cost 9/9"],
+            await ReadActiveEdgesAsync(datasetId));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/promote")]
+    public async Task Promote_SuccessiveEditedGenerations_KeepEveryUneditedTurnRestriction()
+    {
+        var datasetId = await RegisterDatasetAsync("keepturns", edgeCount: 3);
+
+        var restrictedCandidate = await BuildReadyGenerationAsync(datasetId, new
+        {
+            AddRestrictions = new[]
+            {
+                PenaltyDto("turn-a", "1", "2", "2", penalty: 5),
+                PenaltyDto("turn-b", "2", "3", "3", penalty: 6),
+            },
+        });
+        await PromoteActiveToAsync(datasetId, restrictedCandidate);
+
+        var revisedCandidate = await BuildReadyGenerationAsync(datasetId, new
+        {
+            UpdateRestrictions = new[] { PenaltyDto("turn-a", "1", "2", "2", penalty: 50) },
+        });
+
+        Assert.Equal(
+            ["turn-a: 1 via 2 to 2 penalty 50", "turn-b: 2 via 3 to 3 penalty 6"],
+            await ReadStagedRestrictionsAsync(datasetId, revisedCandidate));
+    }
+
+    private static object PenaltyDto(string restrictionId, string fromEdge, string viaVertex, string toEdge, double penalty) => new
+    {
+        RestrictionId = restrictionId,
+        FromEdgeId = fromEdge,
+        ViaVertexId = viaVertex,
+        ToEdgeId = toEdge,
+        Kind = "penalty",
+        Penalty = penalty,
+    };
+
     private async Task PromoteActiveToAsync(string datasetId, long candidate)
     {
         var (activeGeneration, activeRowVersion) = await GetActiveGenerationAsync(datasetId);
@@ -220,24 +276,38 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         var edgeTable = dataset.RootElement.GetProperty("edgeTable").GetString();
         var vertexTable = dataset.RootElement.GetProperty("vertexTable").GetString();
 
-        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
-        await using var command = connection.CreateCommand();
-        command.CommandText =
+        return await ReadStringsAsync(
             $"""
             SELECT format('%s: %s->%s cost %s/%s', e.edge_ref, sv.vertex_ref, tv.vertex_ref, e.cost, e.reverse_cost)
             FROM {edgeTable} e
             JOIN {vertexTable} sv ON sv.id = e.source
             JOIN {vertexTable} tv ON tv.id = e.target
             ORDER BY e.edge_ref COLLATE "C";
-            """;
+            """);
+    }
+
+    private Task<List<string>> ReadStagedRestrictionsAsync(string datasetId, long generation)
+        => ReadStringsAsync(
+            $"""
+            SELECT format('%s: %s via %s to %s %s %s', restriction_id, from_edge_id, via_vertex_id, to_edge_id, kind, penalty)
+            FROM honua.network_topology_restriction_edits
+            WHERE dataset_id = '{datasetId}' AND generation = {generation}
+            ORDER BY restriction_id COLLATE "C";
+            """);
+
+    private async Task<List<string>> ReadStringsAsync(string sql)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
         await using var reader = await command.ExecuteReaderAsync();
-        var edges = new List<string>();
+        var values = new List<string>();
         while (await reader.ReadAsync())
         {
-            edges.Add(reader.GetString(0));
+            values.Add(reader.GetString(0));
         }
 
-        return edges;
+        return values;
     }
 
     [IntegrationTest]
