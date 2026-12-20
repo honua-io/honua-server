@@ -2028,8 +2028,14 @@ internal sealed partial class Wfs20Handler
         var sweep = fullCircle
             ? Math.PI * 2d
             : ccwToMiddle <= ccwToEnd ? ccwToEnd : ccwToEnd - (Math.PI * 2d);
-        var steps = Math.Max(2, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 18d)));
         var radius = Math.Sqrt(((start.X - centerX) * (start.X - centerX)) + ((start.Y - centerY) * (start.Y - centerY)));
+        if (!double.IsFinite(determinant) || !double.IsFinite(centerX) || !double.IsFinite(centerY) ||
+            !double.IsFinite(sweep) || !double.IsFinite(radius))
+        {
+            return fullCircle ? [start, middle, end, start] : [start, middle, end];
+        }
+
+        var steps = Math.Max(2, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 18d)));
         var hasZ = !double.IsNaN(start.Z) || !double.IsNaN(middle.Z) || !double.IsNaN(end.Z);
         var sampled = new Coordinate[steps + 1];
         for (var step = 0; step <= steps; step++)

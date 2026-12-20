@@ -333,21 +333,12 @@ public sealed class SpatialCorrectnessTests : IClassFixture<WebAppFixture>
 
         var response = await _fixture.Client.GetAsync(requestUri);
 
-        // Should either transform gracefully or return appropriate error
-        // Critical: Should not crash or hang the server
+        // Should transform gracefully without crashing or hanging the server
+        response.Be200Ok();
         var content = await response.Content.ReadAsStringAsync();
-
-        if (response.IsSuccessStatusCode)
-        {
-            var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
-            result.Should().NotBeNull();
-            result!.Features.Should().NotBeNull();
-        }
-        else
-        {
-            // If transformation fails, should return informative error
-            await response.AssertGeoServicesErrorAsync(400, 422);
-        }
+        var result = JsonSerializer.Deserialize(content, FeatureServerJsonContext.Default.QueryResponse);
+        result.Should().NotBeNull();
+        result!.Features.Should().NotBeNull();
     }
 
     #endregion

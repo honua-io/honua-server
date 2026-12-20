@@ -395,25 +395,39 @@ internal sealed partial class ODataQueryService
         }
 
         var value = Convert.ToString(args[0], CultureInfo.InvariantCulture) ?? string.Empty;
-        var start = (int)ToNumber(args[1]) - 1;
-        if (start < 0)
-        {
-            start = 0;
-        }
-
+        var startIndex = RequireFiniteNumber(args[1], "SUBSTRING start") - 1d;
+        var start = ClampIndex(startIndex, value.Length);
         if (args.Length == 2)
         {
             return start >= value.Length ? string.Empty : value[start..];
         }
 
-        var length = (int)ToNumber(args[2]);
-        if (length <= 0 || start >= value.Length)
+        var requestedLength = RequireFiniteNumber(args[2], "SUBSTRING length");
+        if (requestedLength <= 0d || start >= value.Length)
         {
             return string.Empty;
         }
 
-        var maxLength = Math.Min(length, value.Length - start);
+        var maxLength = ClampIndex(requestedLength, value.Length - start);
         return value.Substring(start, maxLength);
+    }
+
+    private static double RequireFiniteNumber(object? value, string argumentName)
+    {
+        var number = ToNumber(value);
+        return double.IsFinite(number)
+            ? number
+            : throw new ArgumentException($"{argumentName} must be a finite number.");
+    }
+
+    private static int ClampIndex(double value, int upperBound)
+    {
+        if (value <= 0d)
+        {
+            return 0;
+        }
+
+        return value >= upperBound ? upperBound : (int)value;
     }
 
     private static object? GetLayerPayloadPropertyValue(

@@ -56,13 +56,11 @@ public sealed class OgcTilesCrsTests : IAsyncLifetime
             "/ogc/tiles/tiles/WorldCRS84Quad/0/0/0?collections=0");
         request.Headers.Accept.ParseAdd(MediaTypes.Mvt);
         var response = await _fixture.Client.SendAsync(request);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -166,8 +164,11 @@ public sealed class OgcTilesCrsTests : IAsyncLifetime
     {
         var response = await _fixture.Client.GetAsync(
             "/ogc/tiles/collections/0/tiles/WorldCRS84Quad/0/0/0?crs=EPSG:4326");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(MediaTypes.Mvt);
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]

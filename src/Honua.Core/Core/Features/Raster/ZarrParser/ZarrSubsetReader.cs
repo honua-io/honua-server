@@ -225,67 +225,42 @@ public sealed class ZarrSubsetReader
 
     private static void ValidateCodec(ZarrArrayMetadata array)
     {
-        var compressor = array.Compressor;
-        if (compressor is null)
+        try
         {
-            return;
+            ZarrSupportMatrix.ValidateCodec(array.Compressor, (int)array.ZarrFormat);
         }
-
-        if (string.Equals(compressor, "zlib", StringComparison.Ordinal) ||
-            string.Equals(compressor, "gzip", StringComparison.Ordinal))
+        catch (InvalidDataException ex)
         {
-            return;
+            throw ToSubsetValidationException(ex);
         }
-
-        throw new ZarrSubsetValidationException(
-            $"Zarr compressor '{compressor}' is not supported by the MVP reader. Use uncompressed, zlib, or gzip chunks.");
     }
 
     internal static int ResolveElementSize(string dtype)
     {
-        var span = dtype.AsSpan();
-        if (span.IsEmpty)
+        try
         {
-            throw new InvalidDataException("Zarr dtype is empty.");
+            return ZarrSupportMatrix.ResolveElementSize(dtype);
+        }
+        catch (InvalidDataException ex) when (IsSubsetValidationDtype(dtype))
+        {
+            throw ToSubsetValidationException(ex);
+        }
+    }
+
+    private static bool IsSubsetValidationDtype(string dtype)
+        => dtype.Length > 0
+            && (dtype[0] == '>'
+                || (dtype.Length >= 3 && dtype[0] is '<' or '|' or '=' && dtype[1] is not ('f' or 'i' or 'u' or 'b')));
+
+    private static ZarrSubsetValidationException ToSubsetValidationException(InvalidDataException error)
+    {
+        var validationError = new ZarrSubsetValidationException(error.Message);
+        if (error.Data.Contains(ZarrSupportMatrix.ReasonCodeKey))
+        {
+            validationError.Data[ZarrSupportMatrix.ReasonCodeKey] = error.Data[ZarrSupportMatrix.ReasonCodeKey];
         }
 
-        // dtype follows numpy convention: [<|>|=][kind][bytes], e.g. <f4, |u1, >i8.
-        var endian = span[0];
-        if (endian is not ('<' or '>' or '|' or '='))
-        {
-            throw new InvalidDataException($"Zarr dtype '{dtype}' has unrecognized byte-order prefix.");
-        }
-        if (endian == '>')
-        {
-            throw new ZarrSubsetValidationException($"Zarr dtype '{dtype}' is big-endian; only little-endian dtypes are supported by the MVP reader.");
-        }
-
-        if (span.Length < 3)
-        {
-            throw new InvalidDataException($"Zarr dtype '{dtype}' is too short to interpret.");
-        }
-
-        var kind = span[1];
-        if (kind is not ('f' or 'i' or 'u' or 'b'))
-        {
-            throw new ZarrSubsetValidationException($"Zarr dtype kind '{kind}' is not supported by the MVP reader (use f, i, u, or b).");
-        }
-
-        if (!int.TryParse(span[2..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var bytes) || bytes <= 0)
-        {
-            throw new InvalidDataException($"Zarr dtype '{dtype}' has an invalid element size suffix.");
-        }
-
-        // All supported numeric dtypes fit within 16 bytes (f16 / complex128 is the largest).
-        // Reject unrealistic values early to prevent oversized allocation.
-        const int MaxSupportedElementBytes = 16;
-        if (bytes > MaxSupportedElementBytes)
-        {
-            throw new InvalidDataException(
-                $"Zarr dtype '{dtype}' has an element size of {bytes} bytes, which exceeds the maximum of {MaxSupportedElementBytes}.");
-        }
-
-        return bytes;
+        return validationError;
     }
 
     private static async Task CopyChunkIntoSubsetAsync(

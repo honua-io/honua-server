@@ -51,7 +51,7 @@ public sealed class PublicLayerSharedCacheTests : IAsyncLifetime
 
         using var response = await client.GetAsync(address);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl.Should().NotBeNull();
         response.Headers.CacheControl!.Public.Should().BeTrue();
         response.Headers.CacheControl.SharedMaxAge.Should().NotBeNull();

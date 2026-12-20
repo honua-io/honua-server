@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Npgsql;
 using NpgsqlTypes;
@@ -433,7 +434,9 @@ internal sealed partial class GeoservicesImportService
 
             "ESRIFIELDTYPEDATE" =>
                 element.ValueKind == JsonValueKind.Number
-                    ? DateTimeOffset.FromUnixTimeMilliseconds(element.GetInt64())
+                    && element.TryGetInt64(out var milliseconds)
+                    && milliseconds is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)
                     : null,
 
             "ESRIFIELDTYPEDATEONLY" =>

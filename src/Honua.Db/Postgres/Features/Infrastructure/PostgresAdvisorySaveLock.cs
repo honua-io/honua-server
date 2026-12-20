@@ -68,14 +68,19 @@ internal sealed class PostgresAdvisorySaveLock : IStyleSaveLock
     }
 
     // Ending the transaction releases the advisory lock; it wrote nothing, so it rolls back.
-    private static async ValueTask ReleaseAsync(NpgsqlConnectionLease lease, NpgsqlTransaction? transaction)
+    internal static async ValueTask ReleaseAsync(NpgsqlConnectionLease lease, NpgsqlTransaction? transaction)
     {
-        if (transaction is not null)
+        try
         {
-            await transaction.DisposeAsync().ConfigureAwait(false);
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync().ConfigureAwait(false);
+            }
         }
-
-        await lease.DisposeAsync().ConfigureAwait(false);
+        finally
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private sealed class Held : IAsyncDisposable

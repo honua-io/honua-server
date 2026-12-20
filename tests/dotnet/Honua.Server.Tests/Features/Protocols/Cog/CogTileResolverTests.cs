@@ -446,7 +446,10 @@ public class CogTileResolverTests
 
         for (var request = 0; request < 2; request++)
         {
-            (await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.JPEG)).Should().NotBeNull();
+            var resolved = await resolver.GetTileAsync(CreateRegistration(metadata), 0, 0, 0, RasterFormat.JPEG);
+            resolved.Should().NotBeNull();
+            resolved!.Value.ContentType.Should().Be("image/jpeg");
+            resolved!.Value.Data.Should().Equal(tile);
         }
         await metadataReader.Received(1).ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "bucket", "cog.tif", Arg.Any<CancellationToken>());
         await rangeReader.Received(1).GetObjectMetadataAsync("bucket", "cog.tif", Arg.Any<CancellationToken>());

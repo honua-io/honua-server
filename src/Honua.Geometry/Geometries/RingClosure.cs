@@ -83,17 +83,25 @@ public static class RingClosure
     {
         for (var index = 0; index < geometry.NumGeometries; index++)
         {
-            if (geometry.GetGeometryN(index) is not Polygon polygon)
+            var member = geometry.GetGeometryN(index);
+            if (member is Polygon polygon)
             {
-                continue;
-            }
-
-            foreach (var ring in polygon.InteriorRings.Prepend(polygon.ExteriorRing))
-            {
-                if (ring.Coordinates.Select(coordinate => (coordinate.X, coordinate.Y)).Distinct().Count() < 3)
+                if (polygon.IsEmpty)
                 {
-                    return false;
+                    continue;
                 }
+
+                foreach (var ring in polygon.InteriorRings.Prepend(polygon.ExteriorRing))
+                {
+                    if (ring.Coordinates.Select(coordinate => (coordinate.X, coordinate.Y)).Distinct().Count() < 3)
+                    {
+                        return false;
+                    }
+                }
+            }
+            else if (member is GeometryCollection && !EveryRingHasThreeDistinctPositions(member))
+            {
+                return false;
             }
         }
 

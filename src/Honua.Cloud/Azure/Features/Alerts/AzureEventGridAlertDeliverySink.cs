@@ -55,11 +55,10 @@ internal sealed partial class AzureEventGridAlertDeliverySink : IAlertDeliverySi
                 return new AlertDeliveryResult { Succeeded = true, Retryable = false };
             }
 
-            var retryable = response.Status >= 500 || response.Status == 429;
             return new AlertDeliveryResult
             {
                 Succeeded = false,
-                Retryable = retryable,
+                Retryable = IsRetryableStatus(response.Status),
                 Error = $"Event Grid responded with {response.Status}."
             };
         }
@@ -67,38 +66,51 @@ internal sealed partial class AzureEventGridAlertDeliverySink : IAlertDeliverySi
         {
             throw;
         }
-        catch (RequestFailedException ex) when (ex.Status == 401 || ex.Status == 403)
-        {
-            return new AlertDeliveryResult
-            {
-                Succeeded = false,
-                Retryable = false,
-                Error = "Event Grid authorization failed."
-            };
-        }
-        catch (RequestFailedException ex) when (ex.Status == 404)
-        {
-            return new AlertDeliveryResult
-            {
-                Succeeded = false,
-                Retryable = false,
-                Error = "Event Grid topic not found."
-            };
-        }
         // Intentionally generic: catches transport/serialization failures beyond the
         // specific RequestFailedException statuses handled above. Logged and converted
         // to a non-throwing AlertDeliveryResult so one sink failure never blocks others.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Log.DeliveryFailed(_logger, ex);
-            return new AlertDeliveryResult
+            if (ex is not RequestFailedException { Status: 401 or 403 or 404 })
+            {
+                Log.DeliveryFailed(_logger, ex);
+            }
+
+            return ClassifyFailure(ex);
+        }
+    }
+
+    internal static bool IsRetryableStatus(int status)
+        => status is 0 or 408 or 429 || status >= 500;
+
+    internal static AlertDeliveryResult ClassifyFailure(Exception ex)
+        => ex switch
+        {
+            RequestFailedException { Status: 401 or 403 } => new AlertDeliveryResult
+            {
+                Succeeded = false,
+                Retryable = false,
+                Error = "Event Grid authorization failed."
+            },
+            RequestFailedException { Status: 404 } => new AlertDeliveryResult
+            {
+                Succeeded = false,
+                Retryable = false,
+                Error = "Event Grid topic not found."
+            },
+            RequestFailedException rf => new AlertDeliveryResult
+            {
+                Succeeded = false,
+                Retryable = IsRetryableStatus(rf.Status),
+                Error = "Event Grid alert delivery failed."
+            },
+            _ => new AlertDeliveryResult
             {
                 Succeeded = false,
                 Retryable = true,
                 Error = "Event Grid alert delivery failed."
-            };
-        }
-    }
+            }
+        };
 
     private static partial class Log
     {

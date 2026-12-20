@@ -7,6 +7,11 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Alerts;
 
+internal enum AlertEvaluationPassBoundary
+{
+    BeforeCheckpointPersist
+}
+
 internal sealed partial class AlertEvaluationBackgroundService : BackgroundService, IAlertEvaluationHealth
 {
     private readonly IServiceScopeFactory _scopeFactory;
@@ -15,11 +20,12 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
     private readonly AlertPipelineMetrics _metrics;
     private readonly TimeProvider _time;
     private readonly ILogger<AlertEvaluationBackgroundService> _logger;
-
     private volatile bool _isRunning;
     private long _lastHeartbeatAtTicks;
     private long _lastLeaderPassAtTicks;
     private long _leaderAcquisitionFailingSinceTicks;
+
+    internal Action<AlertEvaluationPassBoundary>? FaultInjector { get; init; }
 
     public AlertEvaluationBackgroundService(
         IServiceScopeFactory scopeFactory,
@@ -206,6 +212,7 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
         if (progressed)
         {
             checkpoint = checkpoint with { LastGeneration = nextGeneration };
+            FaultInjector?.Invoke(AlertEvaluationPassBoundary.BeforeCheckpointPersist);
             await checkpointStore.SetAsync(checkpoint, passToken).ConfigureAwait(false);
         }
 

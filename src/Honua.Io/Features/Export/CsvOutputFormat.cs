@@ -38,6 +38,7 @@ internal sealed class CsvOutputFormat : IFeatureOutputFormat
 
     private static ExportFieldType ParseFieldType(string? typeName) =>
         Enum.TryParse<ExportFieldType>(typeName, ignoreCase: true, out var fieldType)
+        && Enum.IsDefined(fieldType)
             ? fieldType
             : ExportFieldType.Unknown;
 }

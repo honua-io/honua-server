@@ -97,3 +97,4 @@ breaking changes require a new major package (`Geospatial.V2`); see the
 - [`docs/cite-status.md`](../../cite-status.md) — authoritative CITE snapshot (source of truth for the numbers above).
 - [Supported clients](clients.md) — which clients consume these protocols, with tested versions.
 - [Protocols overview](../../concepts/protocols.md) — every protocol Honua speaks.
+- [CoverageJSON 1.0 conformance lane](../../internal/contributor/coveragejson-conformance.md) — nightly diagnostic lane validating live EDR responses against CoverageJSON 1.0 (`#3400`).

@@ -14,6 +14,9 @@ namespace Honua.Server.Features.Admin;
 
 internal static partial class AdminAuthEndpoints
 {
+    private const long MinUnixSeconds = -62_135_596_800L;
+    private const long MaxUnixSeconds = 253_402_300_799L;
+
     internal enum DiscoveryNetworkPolicy
     {
         PublicOnly,
@@ -48,7 +51,9 @@ internal static partial class AdminAuthEndpoints
                     CultureInfo.InvariantCulture,
                     out var epoch))
             {
-                return DateTimeOffset.FromUnixTimeSeconds(epoch);
+                return epoch is >= MinUnixSeconds and <= MaxUnixSeconds
+                    ? DateTimeOffset.FromUnixTimeSeconds(epoch)
+                    : DateTimeOffset.MinValue;
             }
         }
 

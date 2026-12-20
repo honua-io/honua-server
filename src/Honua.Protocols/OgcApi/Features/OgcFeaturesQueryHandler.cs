@@ -786,7 +786,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             stopwatch.Stop();
             OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
-            var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService);
+            var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService, resource.HiddenSchemaFieldNames());
 
             var ogcFeature = BuildSingleItemOgcFeature(new SingleItemOgcFeatureInput
             {

@@ -387,6 +387,11 @@ public static class FilterPlanCompiler
                     }
                 case JsonValueKind.Number:
                     {
+                        if (element.TryGetInt64(out var intValue))
+                        {
+                            return new Literal(intValue, LiteralType.Number);
+                        }
+
                         var num = element.GetDouble();
                         FilterParserGuard.EnsureFiniteNumber(num, "FilterPlan");
                         return new Literal(num, LiteralType.Number);
@@ -410,9 +415,9 @@ public static class FilterPlanCompiler
             case bool b:
                 return new Literal(b, LiteralType.Boolean);
             case int i:
-                return new Literal((double)i, LiteralType.Number);
+                return new Literal(i, LiteralType.Number);
             case long l:
-                return new Literal((double)l, LiteralType.Number);
+                return new Literal(l, LiteralType.Number);
             case float f:
                 FilterParserGuard.EnsureFiniteNumber(f, "FilterPlan");
                 return new Literal((double)f, LiteralType.Number);

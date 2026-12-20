@@ -51,7 +51,7 @@ public sealed class ObjectStorageConnectionEndpointsTests(ObjectStorageConnectio
 
         using var response = await client.GetAsync("/api/v1/admin/connections/object-storage/setup?bucket=customer-imports&prefix=parcels");
 
-        response.StatusCode.Should().BeOneOf([HttpStatusCode.MethodNotAllowed, HttpStatusCode.NotFound], "minting stores state, so it is never a GET");
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, "minting stores state, so it is never a GET");
     }
 
     [IntegrationTest]

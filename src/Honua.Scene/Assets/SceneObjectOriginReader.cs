@@ -183,12 +183,8 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (metadata is not null && TryResolveRangeReader(out var reader, out var bucket))
         {
-            var effectiveLength = (int)Math.Min(range.Length, metadata.ContentLength - range.Start);
-            var stream = await reader!
-                .ReadRangeStreamAsync(bucket!, objectKey, range.Start, effectiveLength, cancellationToken)
-                .ConfigureAwait(false);
-            Log.StreamingObjectRange(_logger, sceneId, relativeAssetPath, range.Start, effectiveLength);
-            return CreateBoundedResult(metadata, stream, effectiveLength, range.Start, range.Start + effectiveLength - 1);
+            var target = new RangeReadTarget { SceneId = sceneId, RelativeAssetPath = relativeAssetPath, ObjectKey = objectKey, Bucket = bucket!, Metadata = metadata, Range = range };
+            return await ReadRangeStreamResultAsync(reader!, target, cancellationToken).ConfigureAwait(false);
         }
 
         var fullStream = await _storage!.DownloadAsync(objectKey, cancellationToken).ConfigureAwait(false);
@@ -199,6 +195,50 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         return await SliceDownloadedStreamAsync(sceneId, relativeAssetPath, metadata, fullStream, range, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private sealed record RangeReadTarget
+    {
+        public required string SceneId { get; init; }
+        public required string RelativeAssetPath { get; init; }
+        public required string ObjectKey { get; init; }
+        public required string Bucket { get; init; }
+        public required SceneObjectAssetMetadata Metadata { get; init; }
+        public required SceneByteRange Range { get; init; }
+    }
+
+    private async Task<SceneObjectAssetReadResult> ReadRangeStreamResultAsync(
+        ICloudRangeReader reader,
+        RangeReadTarget target,
+        CancellationToken cancellationToken)
+    {
+        var (effectiveLength, lengthFailure) = ResolveRangeReaderLength(target.Metadata, target.Range);
+        if (lengthFailure is not null)
+        {
+            return lengthFailure;
+        }
+
+        var stream = await reader
+            .ReadRangeStreamAsync(target.Bucket, target.ObjectKey, target.Range.Start, effectiveLength, cancellationToken)
+            .ConfigureAwait(false);
+        Log.StreamingObjectRange(_logger, target.SceneId, target.RelativeAssetPath, target.Range.Start, effectiveLength);
+        return CreateBoundedResult(target.Metadata, stream, effectiveLength, target.Range.Start, target.Range.Start + effectiveLength - 1);
+    }
+
+    private static (int EffectiveLength, SceneObjectAssetReadResult? Failure) ResolveRangeReaderLength(
+        SceneObjectAssetMetadata metadata,
+        SceneByteRange range)
+    {
+        var effectiveLengthLong = Math.Min(range.Length, metadata.ContentLength - range.Start);
+        if (effectiveLengthLong > int.MaxValue)
+        {
+            return (0, SceneObjectAssetReadResult.ByteBudgetExceeded(
+                metadata,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Requested byte range ({effectiveLengthLong} bytes) exceeds the {int.MaxValue}-byte reader limit.")));
+        }
+
+        return ((int)effectiveLengthLong, null);
     }
 
     private async Task<SceneObjectAssetReadResult> SliceDownloadedStreamAsync(
@@ -232,7 +272,8 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
                 "Non-seekable object-origin stream offset exceeds the bounded skip budget.");
         }
 
-        var totalLength = resolvedMeta?.ContentLength ?? (range.Start + range.Length);
+        var fallbackTotalLength = range.Length > long.MaxValue - range.Start ? long.MaxValue : range.Start + range.Length;
+        var totalLength = resolvedMeta?.ContentLength ?? fallbackTotalLength;
         var effectiveLength = Math.Min(range.Length, totalLength - range.Start);
         var finalMeta = resolvedMeta ?? new SceneObjectAssetMetadata
         {

@@ -214,7 +214,8 @@ internal sealed partial class Wfs20Handler
                 "InvalidParameterValue",
                 DescribeValidationFailure(ex));
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException &&
+                                   (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
         {
             // Intentional catch-all: outermost GetPropertyValue request boundary.
             // Already logged (with exception) and mapped to a WFS ExceptionReport.
