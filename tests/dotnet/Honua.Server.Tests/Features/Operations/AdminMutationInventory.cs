@@ -175,6 +175,7 @@ internal static class AdminMutationInventory
         new("updateRuntimeCorsSettings", Classification.ControlPlaneOrAuth, "Platform administrator cross-origin settings; agents are refused."),
         new("updateRuntimeServerSettings", Classification.ControlPlaneOrAuth, "Platform administrator runtime server settings; agents are refused."),
         new("updateServiceMapServer", Classification.MigrationBacklog, "Pending ADR 0089 migration (Services family)."),
+        new("updateServiceSettingsCaps", Classification.MigrationBacklog, "Pending ADR 0089 migration (Services family)."),
         new("updateShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
         new("uploadLicense", Classification.ControlPlaneOrAuth, "Legacy operator license upload; admin.license.upload covers canonical upload."),
         new("validateClientCertificate", Classification.ReadOnlyPost, "Read-only client certificate validation; persists no state."),

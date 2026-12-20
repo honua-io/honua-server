@@ -63,6 +63,9 @@ internal static class Wfs20Utilities
         public const string GeoJson = "application/geo+json";
         public const string Csv = "text/csv";
         public const string Json = "application/json";
+        public const string Shapefile = "application/x-shapefile";
+        public const string GeoPackage = "application/geopackage+sqlite3";
+        public const string FlatGeobuf = "application/flatgeobuf";
 
         public const string Default = Gml32;
 
@@ -71,7 +74,10 @@ internal static class Wfs20Utilities
             Gml32Simplified,
             GeoJson,
             Csv,
-            Json);
+            Json,
+            Shapefile,
+            GeoPackage,
+            FlatGeobuf);
 
         public static string NormalizeOutputFormat(string? format)
         {
@@ -88,6 +94,9 @@ internal static class Wfs20Utilities
                 "geojson" or "application/geo+json" => GeoJson,
                 "json" or "application/json" => Json,
                 "csv" or "text/csv" => Csv,
+                "shape-zip" or "shapefile" or "shp" or "application/x-shapefile" => Shapefile,
+                "geopackage" or "gpkg" or "application/geopackage+sqlite3" => GeoPackage,
+                "flatgeobuf" or "fgb" or "application/flatgeobuf" => FlatGeobuf,
                 _ => format // Pass through unknown formats
             };
         }

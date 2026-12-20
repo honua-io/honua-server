@@ -9,6 +9,7 @@ namespace Honua.Io.Export;
 internal enum BuiltInExportFormat
 {
     Csv,
+    GeoJson,
     Shapefile,
     GeoPackage,
     GeoParquet
@@ -22,6 +23,7 @@ internal static class BuiltInExportFormats
         new Dictionary<string, BuiltInExportFormat>(StringComparer.OrdinalIgnoreCase)
         {
             ["csv"] = BuiltInExportFormat.Csv,
+            ["geojson"] = BuiltInExportFormat.GeoJson,
             ["shapefile"] = BuiltInExportFormat.Shapefile,
             ["gpkg"] = BuiltInExportFormat.GeoPackage,
             ["geoparquet"] = BuiltInExportFormat.GeoParquet,

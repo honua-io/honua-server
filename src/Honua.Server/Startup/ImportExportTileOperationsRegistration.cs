@@ -113,6 +113,7 @@ internal static class ImportExportTileOperationsRegistration
             sp.GetRequiredService<InMemoryMigrationRunCheckpointStore>());
 
         // Exports above the synchronous threshold run as Export execution jobs.
+        services.TryAddSingleton<Honua.Core.Features.Exports.IFeatureBinaryExporter, Honua.Io.Export.FeatureBinaryExporter>();
         services.AddSingleton<IExportJobService>(sp => new ExportJobService(
             sp.GetRequiredService<IUniversalProgressStore>(),
             sp.GetRequiredService<ILogger<ExportJobService>>(),

@@ -21,5 +21,7 @@ public static partial class EndpointRegistry
         new("PUT", "/api/v1/admin/observability/autonomy/policies/{rule}"),
         new("GET", "/api/v1/admin/observability/autonomy/settings"),
         new("PUT", "/api/v1/admin/observability/autonomy/settings"),
+        new("GET", "/api/v1/admin/usage/layers"),
+        new("GET", "/api/v1/admin/usage/layers/export"),
     ];
 }
