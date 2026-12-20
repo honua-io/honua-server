@@ -92,7 +92,8 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             Format = ToFallbackRasterFormat(request.OutputFormat),
             OutputFormat = request.OutputFormat,
             TenantId = request.TenantId,
-            AsyncRequested = request.AsyncRequested
+            AsyncRequested = request.AsyncRequested,
+            RenderSpec = request.RenderSpec
         };
         return await ResolveWithWarmCacheAsync(reader, tileRequest, cancellationToken).ConfigureAwait(false);
     }
@@ -355,6 +356,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
                 Overview = source.Overview,
                 Quadrant = source.Quadrant,
                 MetadataSource = serve.MetadataSource,
+                RenderSpec = serve.Request.RenderSpec,
             },
             tileData,
             _logger);

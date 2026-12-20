@@ -13,6 +13,7 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/live"),
 
         new("GET", "/api/v1/admin/folders"),
+        new("GET", "/api/v1/admin/catalog/search"),
         new("POST", "/api/v1/admin/folders"),
         new("PATCH", "/api/v1/admin/folders/{id}"),
         new("DELETE", "/api/v1/admin/folders/{id}"),
@@ -136,6 +137,8 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/admin/proposals/{id}/reject"),
         new("GET", "/api/v1/admin/services"),
         new("GET", "/api/v1/admin/services/{serviceName}/settings"),
+        new("GET", "/api/v1/admin/services/{serviceName}/settings-caps"),
+        new("PUT", "/api/v1/admin/services/{serviceName}/settings-caps"),
         new("PUT", "/api/v1/admin/services/{serviceName}/protocols"),
         new("PUT", "/api/v1/admin/services/{serviceName}/mapserver"),
         new("PUT", "/api/v1/admin/services/{serviceName}/access-policy"),
