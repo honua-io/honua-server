@@ -103,25 +103,9 @@ internal sealed partial class RateLimitingMiddleware
             return;
         }
 
-        // Check if request exceeds rate limit
-        RateLimitResult? rateLimitResult;
-        try
+        var (unavailable, rateLimitResult) = await TryCheckRateLimitAsync(context, rateLimitKey, throttle);
+        if (unavailable)
         {
-            rateLimitResult = await CheckRateLimitAsync(rateLimitKey, context, throttle);
-        }
-        catch (Exception exception) when (_postgresCounterStore is not null && exception is not OperationCanceledException and not OutOfMemoryException)
-        {
-            var (keyFamily, keyHash) = SplitRateLimitKey(rateLimitKey);
-            RateLimitingLog.RateLimitCheckFailed(_logger, keyFamily, keyHash, exception);
-            await BackpressureResponseWriter.WriteAsync(
-                context,
-                new BackpressureResponse
-                {
-                    Kind = BackpressureKind.Saturated,
-                    RetryAfterSeconds = 1,
-                    Detail = "Rate-limit state is temporarily unavailable. Please retry shortly."
-                },
-                context.RequestAborted).ConfigureAwait(false);
             return;
         }
 
@@ -140,6 +124,32 @@ internal sealed partial class RateLimitingMiddleware
         else
         {
             await HandleRateLimitExceededAsync(context, result);
+        }
+    }
+
+    private async Task<(bool Unavailable, RateLimitResult? Result)> TryCheckRateLimitAsync(
+        HttpContext context,
+        string rateLimitKey,
+        EndpointRateLimit? throttle)
+    {
+        try
+        {
+            return (false, await CheckRateLimitAsync(rateLimitKey, context, throttle));
+        }
+        catch (Exception exception) when (_postgresCounterStore is not null && exception is not OperationCanceledException and not OutOfMemoryException)
+        {
+            var (keyFamily, keyHash) = SplitRateLimitKey(rateLimitKey);
+            RateLimitingLog.RateLimitCheckFailed(_logger, keyFamily, keyHash, exception);
+            await BackpressureResponseWriter.WriteAsync(
+                context,
+                new BackpressureResponse
+                {
+                    Kind = BackpressureKind.Saturated,
+                    RetryAfterSeconds = 1,
+                    Detail = "Rate-limit state is temporarily unavailable. Please retry shortly."
+                },
+                context.RequestAborted).ConfigureAwait(false);
+            return (true, null);
         }
     }
 
