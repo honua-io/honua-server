@@ -48,7 +48,8 @@ internal static partial class McpToolHelpers
                         $"Plan output at index {i} is null; each entry must be an artifact kind string.");
                 }
 
-                if (!Enum.TryParse<ArtifactKind>(output, ignoreCase: true, out var parsed))
+                if (!Enum.TryParse<ArtifactKind>(output, ignoreCase: true, out var parsed)
+                    || !Enum.IsDefined(parsed))
                 {
                     throw new GeoprocessingValidationException(
                         $"Unsupported artifact kind '{output}'.");
@@ -89,7 +90,8 @@ internal static partial class McpToolHelpers
 
     private static AnalysisPlanStep ToDomainStep(McpPlanStepInput step, int index)
     {
-        if (!Enum.TryParse<AnalysisPlanStepKind>(step.Kind, ignoreCase: true, out var kind))
+        if (!Enum.TryParse<AnalysisPlanStepKind>(step.Kind, ignoreCase: true, out var kind)
+            || !Enum.IsDefined(kind))
         {
             throw new GeoprocessingValidationException(
                 $"Step '{step.StepId}' has unsupported step kind '{step.Kind}'.");

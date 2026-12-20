@@ -101,6 +101,39 @@ public sealed class ODataSkipTokenServiceTests
     }
 
     [Fact]
+    public void TryDecode_FilterOrderByDelimiterCollision_ReturnsFalse()
+    {
+        var token = ODataSkipTokenService.Encode(
+            offset: 25,
+            filter: "a:b",
+            orderby: "c",
+            requestDiscriminator: "tenant:alpha|subject:user:one");
+
+        var decoded = ODataSkipTokenService.TryDecode(
+            token,
+            filter: "a",
+            orderby: "b:c",
+            requestDiscriminator: "tenant:alpha|subject:user:one",
+            out _,
+            out var error);
+
+        decoded.Should().BeFalse();
+        error.Should().Contain("different filter");
+    }
+
+    [Fact]
+    public void DecodeKeyset_FilterDiscriminatorDelimiterCollision_ReturnsNull()
+    {
+        var token = ODataSkipTokenService.EncodeKeyset(
+            42,
+            new ODataSkipTokenScope("a:", "b", Bbox: null));
+
+        ODataSkipTokenService.DecodeKeyset(
+            token,
+            new ODataSkipTokenScope("a", ":b", Bbox: null)).Should().BeNull();
+    }
+
+    [Fact]
     public void IsKeysetToken_OffsetToken_ReturnsFalse()
     {
         var offsetToken = ODataSkipTokenService.Encode(25, filter: null, orderby: null, requestDiscriminator: "tenant:alpha");

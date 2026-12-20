@@ -213,90 +213,7 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             .ConfigureAwait(false);
         using var doc = JsonDocument.Parse(responseBytes);
 
-        var items = new List<McpStacItemSummary>();
-        if (doc.RootElement.TryGetProperty("features", out var features) && features.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var feature in features.EnumerateArray())
-            {
-                if (items.Count >= limit) break;
-                double? cloud = null;
-                string? dt = null;
-                if (feature.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object)
-                {
-                    if (props.TryGetProperty("datetime", out var dtProp) && dtProp.ValueKind == JsonValueKind.String)
-                        dt = dtProp.GetString();
-                    if (props.TryGetProperty("eo:cloud_cover", out var ccProp) && ccProp.TryGetDouble(out var ccVal))
-                        cloud = ccVal;
-                }
-
-                if (args.MaxCloudCover.HasValue && cloud.HasValue && cloud.Value > args.MaxCloudCover.Value)
-                {
-                    continue;
-                }
-
-                string? selfHref = null;
-                if (feature.TryGetProperty("links", out var links) && links.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var link in links.EnumerateArray())
-                    {
-                        if (link.TryGetProperty("rel", out var rel) && rel.GetString() == "self"
-                            && link.TryGetProperty("href", out var href) && href.ValueKind == JsonValueKind.String)
-                        {
-                            var candidateHref = href.GetString();
-                            if (!string.IsNullOrWhiteSpace(candidateHref)
-                                && IsAllowlistedStacUrl(candidateHref, normalizedAllowedHosts))
-                            {
-                                selfHref = candidateHref;
-                            }
-
-                            break;
-                        }
-                    }
-                }
-
-                double[]? itemBbox = null;
-                if (feature.TryGetProperty("bbox", out var bboxProp)
-                    && bboxProp.ValueKind == JsonValueKind.Array
-                    && bboxProp.GetArrayLength() is 4 or 6)
-                {
-                    var parsedBbox = new double[bboxProp.GetArrayLength()];
-                    var allNums = true;
-                    var idx = 0;
-                    foreach (var coord in bboxProp.EnumerateArray())
-                    {
-                        if (!coord.TryGetDouble(out var val) || !double.IsFinite(val))
-                        {
-                            allNums = false;
-                            break;
-                        }
-
-                        parsedBbox[idx++] = val;
-                    }
-
-                    if (allNums)
-                    {
-                        itemBbox = parsedBbox;
-                    }
-                }
-
-                var assetKeys = new List<string>();
-                if (feature.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var asset in assets.EnumerateObject()) assetKeys.Add(asset.Name);
-                }
-
-                items.Add(new McpStacItemSummary
-                {
-                    Id = feature.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty,
-                    Collection = feature.TryGetProperty("collection", out var colProp) ? colProp.GetString() : null,
-                    Datetime = dt,
-                    CloudCover = cloud,
-                    SelfHref = selfHref,
-                    Bbox = itemBbox,
-                    AssetKeys = assetKeys,
-                });
-            }
-        }
+        var items = ParseStacItems(doc.RootElement, new StacItemFilter(limit, args.MaxCloudCover, normalizedAllowedHosts));
 
         var output = new McpSearchStacOutput
         {
@@ -307,6 +224,144 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         };
 
         return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpSearchStacOutput);
+    }
+
+    private sealed record StacItemFilter(int Limit, double? MaxCloudCover, string[] NormalizedAllowedHosts);
+
+    private static List<McpStacItemSummary> ParseStacItems(JsonElement root, StacItemFilter filter)
+    {
+        var items = new List<McpStacItemSummary>();
+        if (!root.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array)
+        {
+            return items;
+        }
+
+        foreach (var feature in features.EnumerateArray())
+        {
+            if (items.Count >= filter.Limit)
+            {
+                break;
+            }
+
+            var item = ParseStacItem(feature, filter);
+            if (item is not null)
+            {
+                items.Add(item);
+            }
+        }
+
+        return items;
+    }
+
+    private static McpStacItemSummary? ParseStacItem(JsonElement feature, StacItemFilter filter)
+    {
+        var (dt, cloud) = ReadItemProperties(feature);
+        if (filter.MaxCloudCover.HasValue && cloud.HasValue && cloud.Value > filter.MaxCloudCover.Value)
+        {
+            return null;
+        }
+
+        return new McpStacItemSummary
+        {
+            Id = ReadOptionalString(feature, "id") ?? string.Empty,
+            Collection = ReadOptionalString(feature, "collection"),
+            Datetime = dt,
+            CloudCover = cloud,
+            SelfHref = ReadSelfHref(feature, filter.NormalizedAllowedHosts),
+            Bbox = ReadItemBbox(feature),
+            AssetKeys = ReadAssetKeys(feature),
+        };
+    }
+
+    private static (string? Datetime, double? CloudCover) ReadItemProperties(JsonElement feature)
+    {
+        if (!feature.TryGetProperty("properties", out var props) || props.ValueKind != JsonValueKind.Object)
+        {
+            return (null, null);
+        }
+
+        var dt = ReadOptionalString(props, "datetime");
+        double? cloud = null;
+        if (props.TryGetProperty("eo:cloud_cover", out var ccProp)
+            && ccProp.ValueKind == JsonValueKind.Number
+            && ccProp.TryGetDouble(out var ccVal)
+            && double.IsFinite(ccVal))
+        {
+            cloud = ccVal;
+        }
+
+        return (dt, cloud);
+    }
+
+    private static string? ReadOptionalString(JsonElement obj, string propertyName)
+        => obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static string? ReadSelfHref(JsonElement feature, string[] normalizedAllowedHosts)
+    {
+        if (!feature.TryGetProperty("links", out var links) || links.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var link in links.EnumerateArray())
+        {
+            if (link.TryGetProperty("rel", out var rel)
+                && rel.ValueKind == JsonValueKind.String
+                && rel.GetString() == "self"
+                && link.TryGetProperty("href", out var href)
+                && href.ValueKind == JsonValueKind.String)
+            {
+                var candidateHref = href.GetString();
+                return !string.IsNullOrWhiteSpace(candidateHref)
+                    && IsAllowlistedStacUrl(candidateHref, normalizedAllowedHosts)
+                    ? candidateHref
+                    : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static double[]? ReadItemBbox(JsonElement feature)
+    {
+        if (!feature.TryGetProperty("bbox", out var bboxProp)
+            || bboxProp.ValueKind != JsonValueKind.Array
+            || bboxProp.GetArrayLength() is not (4 or 6))
+        {
+            return null;
+        }
+
+        var parsedBbox = new double[bboxProp.GetArrayLength()];
+        var idx = 0;
+        foreach (var coord in bboxProp.EnumerateArray())
+        {
+            if (coord.ValueKind != JsonValueKind.Number
+                || !coord.TryGetDouble(out var val)
+                || !double.IsFinite(val))
+            {
+                return null;
+            }
+
+            parsedBbox[idx++] = val;
+        }
+
+        return parsedBbox;
+    }
+
+    private static List<string> ReadAssetKeys(JsonElement feature)
+    {
+        var assetKeys = new List<string>();
+        if (feature.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var asset in assets.EnumerateObject())
+            {
+                assetKeys.Add(asset.Name);
+            }
+        }
+
+        return assetKeys;
     }
 
     private static async Task<byte[]> ReadBoundedResponseBytesAsync(

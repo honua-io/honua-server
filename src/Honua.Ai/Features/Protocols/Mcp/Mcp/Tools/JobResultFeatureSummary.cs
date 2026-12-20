@@ -219,7 +219,12 @@ internal static class JobResultFeatureSummary
             if (kind == ResultKind.SpatialJoin && properties.TryGetProperty(JoinCountField, out var joinCount))
             {
                 _hasJoinCount = true;
-                _matched += joinCount.ValueKind == JsonValueKind.Number && joinCount.GetDouble() > 0 ? 1 : 0;
+                _matched += joinCount.ValueKind == JsonValueKind.Number
+                    && joinCount.TryGetDouble(out var parsedCount)
+                    && double.IsFinite(parsedCount)
+                    && parsedCount > 0
+                        ? 1
+                        : 0;
             }
         }
 

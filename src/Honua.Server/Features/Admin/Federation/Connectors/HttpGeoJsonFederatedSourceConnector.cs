@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using Honua.Core.Features.Federation.Abstractions;
 using Honua.Core.Features.Federation.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -17,6 +18,7 @@ namespace Honua.Server.Features.Admin.Federation.Connectors;
 internal abstract class HttpGeoJsonFederatedSourceConnector : IFederatedSourceConnector
 {
     public const string HttpClientName = "honua-federation";
+    internal const long MaxResponseBytes = 32L * 1024 * 1024;
 
     // Common attribute keys that carry a stable remote identifier, in priority order. Remote
     // sources rarely agree on casing, so the lookup is exhaustive before falling back to the
@@ -58,8 +60,61 @@ internal abstract class HttpGeoJsonFederatedSourceConnector : IFederatedSourceCo
         // logged for operators.
         response.EnsureSuccessStatusCode();
 
-        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var json = await ReadBoundedStringAsync(response.Content, cancellationToken).ConfigureAwait(false);
         return MapFeatures(json);
+    }
+
+    private static async Task<string> ReadBoundedStringAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is { } contentLength && contentLength > MaxResponseBytes)
+        {
+            throw CreateResponseTooLargeException();
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        long totalRead = 0;
+
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            totalRead += read;
+            if (totalRead > MaxResponseBytes)
+            {
+                throw CreateResponseTooLargeException();
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        buffer.Position = 0;
+        var encoding = ResolveResponseEncoding(content);
+        using var reader = new StreamReader(buffer, encoding, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static InvalidOperationException CreateResponseTooLargeException() =>
+        new($"Federated source response exceeded the maximum allowed size limit of {MaxResponseBytes} bytes.");
+
+    private static Encoding ResolveResponseEncoding(HttpContent content)
+    {
+        var charSet = content.Headers.ContentType?.CharSet;
+        if (string.IsNullOrWhiteSpace(charSet))
+        {
+            return Encoding.UTF8;
+        }
+
+        try
+        {
+            return Encoding.GetEncoding(charSet.Trim('"'));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException(
+                "The character set provided in ContentType is invalid. Cannot read content as string using an invalid character set.",
+                ex);
+        }
     }
 
     protected static bool TryGetPushedDownEnvelope(

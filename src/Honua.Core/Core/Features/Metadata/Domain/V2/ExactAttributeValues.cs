@@ -287,9 +287,20 @@ public static partial class ExactAttributeValues
             .ToString("yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fff'Z'", CultureInfo.InvariantCulture);
 
     public static DateTime? ToUtcInstant(long epochMilliseconds)
-        => epochMilliseconds is < MinEpochMilliseconds or > MaxUtcEpochMilliseconds
-            ? null
-            : DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds).UtcDateTime;
+        => FromUnixTimeMillisecondsOrNull(epochMilliseconds)?.UtcDateTime;
+
+    // UTC DateTimeOffset for a bounded epoch-millisecond integer; null when out of range.
+    public static DateTimeOffset? FromUnixTimeMillisecondsOrNull(long milliseconds)
+        => milliseconds is >= MinEpochMilliseconds and <= MaxUtcEpochMilliseconds
+            ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)
+            : null;
+
+    // UTC DateTimeOffset for a finite, bounded epoch-millisecond double; null otherwise.
+    public static DateTimeOffset? FromUnixTimeMillisecondsOrNull(double milliseconds)
+        => double.IsFinite(milliseconds)
+            && milliseconds is >= MinEpochMilliseconds and <= MaxUtcEpochMilliseconds
+            ? FromUnixTimeMillisecondsOrNull(Convert.ToInt64(milliseconds, CultureInfo.InvariantCulture))
+            : null;
 
     public const long MinEpochMilliseconds = -62_135_596_800_000;
     public const long MaxUtcEpochMilliseconds = 253_402_300_799_999;

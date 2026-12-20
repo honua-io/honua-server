@@ -26,7 +26,9 @@ internal static class TileMatrixSetEndpoints
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesTileMatrixSets")
             .Produces<TileMatrixSetsList>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/tileMatrixSets/{tileMatrixSetId}", HandleGetTileMatrixSet)
             .WithDisplayName("OGC API Tiles TileMatrixSet")
@@ -36,7 +38,10 @@ internal static class TileMatrixSetEndpoints
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesTileMatrixSet")
             .Produces<TileMatrixSetDefinition>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(404)
+            .Produces(406);
 
         return endpoints;
     }

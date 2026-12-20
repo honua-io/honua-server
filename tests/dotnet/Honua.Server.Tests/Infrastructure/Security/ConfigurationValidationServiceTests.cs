@@ -366,6 +366,17 @@ public sealed class ConfigurationValidationServiceTests
         TemporaryStorageRefusals(StorageConfiguration(provider, basePath), Environments.Production).Should().BeEmpty();
     }
 
+    [UnitTheory]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public void ValidateConfiguration_UndefinedDeploymentModeNumber_IsRefused(string mode)
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?> { ["Deployment:Mode"] = mode });
+
+        ConfigurationValidationService.ValidateConfiguration(configuration, NullLogger.Instance, isDevelopment: false)
+            .Should().Contain(error => error.Contains($"Deployment:Mode value '{mode}' is invalid", StringComparison.Ordinal));
+    }
+
     private static IConfiguration StorageConfiguration(string? provider, string basePath)
         => BuildConfiguration(new Dictionary<string, string?>
         {

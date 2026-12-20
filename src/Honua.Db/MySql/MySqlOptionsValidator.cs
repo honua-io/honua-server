@@ -21,7 +21,8 @@ internal static class MySqlOptionsValidator
         // axis-order-aware WKB I/O matches the active engine. Reject unknown values rather
         // than silently defaulting to Mysql, which would emit a 3-arg ST_GeomFromWKB on
         // MariaDB and fail at the first spatial query.
-        if (!Enum.TryParse<MySqlEngineFlavor>(options.EngineFlavor, ignoreCase: true, out _))
+        if (!Enum.TryParse<MySqlEngineFlavor>(options.EngineFlavor, ignoreCase: true, out var flavor)
+            || !Enum.IsDefined(flavor))
         {
             errors.Add(
                 $"MySql:EngineFlavor '{options.EngineFlavor}' is invalid. " +
@@ -81,6 +82,7 @@ internal static class MySqlOptionsValidator
             // unconditionally emits ST_AsWKB on the configured geometry column, so a
             // non-spatial layer would pass validation but fail at the first query.
             if (!Enum.TryParse<GeometryType>(layer.GeometryType, ignoreCase: true, out var parsedGeometryType) ||
+                !Enum.IsDefined(parsedGeometryType) ||
                 parsedGeometryType == GeometryType.None)
             {
                 errors.Add(

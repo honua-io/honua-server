@@ -162,6 +162,19 @@ because no lane binds the GPServer surface; map and dashboard inputs are limited
 items (`portal-map-and-dashboard-items-absent`). Stored style documents
 (`style-resources-absent`) remain a gap.
 
+### Image-layer `schemaFields` contract
+
+`res-image-layer-*` resources (`"type": "raster-dataset"`) intentionally expose an empty
+`schemaFields` array (`[]`) in both the Metadata v2 snapshot projection
+(`MetadataV2CompatSnapshotSql.cs`) and the bounded-roster raster fixture
+(`certification/bounded-roster/fixture/roster-raster-fixture.sql`). A raster resource represents
+gridded pixel data rather than a tabular feature collection; feature attribute schemas belong to
+the paired `res-layer-{layerId}` vector resource. Accordingly, client-lane schema-discovery
+assertions (`OWSLib`, `sf`, `GeoPandas` OGC API - Features driver) declare `res-image-layer-*`
+not-applicable by design rather than as an incidental gap. See
+[ADR-0092](../adr/0092-image-layer-empty-schema-fields.md). Raster attribute-table support is out
+of scope.
+
 ## 4. Auth profiles
 
 The control plane authenticates with an **API key**, not HTTP Basic and not a bearer login flow:

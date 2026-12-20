@@ -85,7 +85,7 @@ internal sealed class ManagedClusterExecutor(
             }
 
             var coord = geometry is Point p ? p.Coordinate : geometry.Centroid.Coordinate;
-            if (coord is null || double.IsNaN(coord.X) || double.IsNaN(coord.Y))
+            if (coord is null || !double.IsFinite(coord.X) || !double.IsFinite(coord.Y))
             {
                 continue;
             }
@@ -228,15 +228,15 @@ internal sealed class ManagedClusterExecutor(
             for (var i = 0; i < points.Count; i++)
             {
                 var bestCluster = 0;
-                var bestDistance = double.PositiveInfinity;
+                var bestDistance = new ScaledDistance(double.PositiveInfinity, 1.0);
                 for (var c = 0; c < k; c++)
                 {
-                    var dx = points[i].X - centroids[c].X;
-                    var dy = points[i].Y - centroids[c].Y;
-                    var distance = (dx * dx) + (dy * dy);
-                    if (distance < bestDistance)
+                    var candidate = ScaledDistance.Measure(
+                        points[i].X - centroids[c].X,
+                        points[i].Y - centroids[c].Y);
+                    if (candidate.IsLessThan(bestDistance))
                     {
-                        bestDistance = distance;
+                        bestDistance = candidate;
                         bestCluster = c;
                     }
                 }
@@ -253,21 +253,23 @@ internal sealed class ManagedClusterExecutor(
                 break;
             }
 
-            var sumX = new double[k];
-            var sumY = new double[k];
+            var meanX = new double[k];
+            var meanY = new double[k];
             var counts = new int[k];
             for (var i = 0; i < points.Count; i++)
             {
-                sumX[labels[i]] += points[i].X;
-                sumY[labels[i]] += points[i].Y;
-                counts[labels[i]]++;
+                var cluster = labels[i];
+                counts[cluster]++;
+                var count = counts[cluster];
+                meanX[cluster] += (points[i].X / count) - (meanX[cluster] / count);
+                meanY[cluster] += (points[i].Y / count) - (meanY[cluster] / count);
             }
 
             for (var c = 0; c < k; c++)
             {
                 if (counts[c] > 0)
                 {
-                    centroids[c] = (sumX[c] / counts[c], sumY[c] / counts[c]);
+                    centroids[c] = (meanX[c], meanY[c]);
                 }
             }
         }
@@ -355,6 +357,38 @@ internal sealed class ManagedClusterExecutor(
     {
         Dbscan,
         KMeans,
+    }
+
+    private readonly record struct ScaledDistance(double Scale, double NormSq)
+    {
+        public static ScaledDistance Measure(double dx, double dy)
+        {
+            var scale = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            if (scale == 0 || !double.IsFinite(scale))
+            {
+                return new ScaledDistance(scale, 1.0);
+            }
+
+            var nx = dx / scale;
+            var ny = dy / scale;
+            return new ScaledDistance(scale, (nx * nx) + (ny * ny));
+        }
+
+        public bool IsLessThan(ScaledDistance other)
+        {
+            if (Scale == 0)
+            {
+                return other.Scale > 0;
+            }
+
+            if (double.IsPositiveInfinity(other.Scale))
+            {
+                return !double.IsPositiveInfinity(Scale);
+            }
+
+            var ratio = Scale / other.Scale;
+            return ratio * ratio * NormSq < other.NormSq;
+        }
     }
 
     private readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y);

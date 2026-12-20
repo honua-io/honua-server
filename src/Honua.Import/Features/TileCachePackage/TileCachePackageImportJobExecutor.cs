@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Import.Abstractions;
@@ -9,8 +10,10 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.TileCachePackage.Domain;
 using Honua.Core.Features.TileCachePackage.Services;
+using Honua.Import.FileImport;
 using Honua.Infrastructure.Progress;
 using Honua.Migration;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Import.TileCachePackage;
 
@@ -89,11 +92,19 @@ internal sealed partial class TileCachePackageImportJobExecutor(
         var tempPath = PrivateTempFile.NewPath("honua-tpk-job-", ".tmp");
         try
         {
+            var maxPackageBytes = services.GetService<IOptions<LimitsOptions>>()?.Value.Imports.MaxTilePackageSize
+                ?? TileCachePackageEndpoints.DefaultMaxPackageBytes;
             await using (var source = await services.GetRequiredService<ICloudFileStorage>().DownloadAsync(request.PackageFileId, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidDataException("The staged package is no longer available."))
             await using (var temp = PrivateTempFile.Create(tempPath, FileOptions.SequentialScan))
             {
-                await source.CopyToAsync(temp, cancellationToken).ConfigureAwait(false);
+                var copiedBytes = await BoundedStreamCopy.CopyAsync(
+                    new BoundedStreamCopyRequest(source, temp, maxPackageBytes),
+                    cancellationToken).ConfigureAwait(false);
+                if (copiedBytes is null)
+                {
+                    throw new InvalidDataException("The staged package exceeds the maximum allowed package size.");
+                }
             }
 
             await using var package = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);

@@ -97,7 +97,7 @@ public sealed class RuntimeCorsEndpointsTests
 
         using var response = await PutAsync(anonymous, $$"""{"allowedOrigins":["{{RuntimeOrigin}}"]}""");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await AllowedOriginAsync(anonymous, RuntimeOrigin)).Should().BeNull();
     }
 

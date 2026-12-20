@@ -137,3 +137,4 @@ Registered Zarr coverages can also be rendered as PNG map tiles via `GET /api/v1
 - [Data formats matrix](../data-formats.md) — full import/export format support
 - [STAC](stac.md) — catalog discovery for these assets
 - [OGC APIs](ogc-apis.md) — coverage routes for imported rasters
+- [Zarr tile plan and explain contract v1](../../internal/ci/zarr-tile-plan-explain.md) — draft server-authored plan/explain contract (`#9892`)

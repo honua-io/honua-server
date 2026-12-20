@@ -970,9 +970,9 @@ public sealed class QueryProcessor : IQueryProcessor
         var index = new Dictionary<string, MetadataV2Field>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in resource.SchemaFields)
         {
-            // Skip geometry-typed fields to match the v1 contract where validation
-            // ran against AttributeFields (geometry columns are filtered out).
-            if (field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+            // Skip geometry-typed and hidden (including masked) fields so validation
+            // treats masked fields identically to unknown ones.
+            if (field.Hidden || field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
             {
                 continue;
             }

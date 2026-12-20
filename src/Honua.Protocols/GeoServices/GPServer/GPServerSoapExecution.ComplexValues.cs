@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.GeoServices.GPServer.Models;
 
@@ -568,6 +569,7 @@ internal static partial class GPServerSoapExecution
             "esriFieldTypeSingle" when value.ValueKind == JsonValueKind.Number
                 => ("float", XmlConvert.ToString((float)value.GetDouble())),
             "esriFieldTypeDate" when value.TryGetInt64(out var epoch)
+                && epoch is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
                 => ("dateTime", XmlConvert.ToString(DateTimeOffset.FromUnixTimeMilliseconds(epoch))),
             "esriFieldTypeDate" when value.ValueKind == JsonValueKind.String &&
                 DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
