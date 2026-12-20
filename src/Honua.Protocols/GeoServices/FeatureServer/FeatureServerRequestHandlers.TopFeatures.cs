@@ -280,7 +280,7 @@ internal static partial class FeatureServerEndpoints
 
         query = query with
         {
-            TopFilter = topFilter,
+            TopFilter = topFilter with { OrderByFields = BindToSchemaFields(resource, topFilter.OrderByFields) },
             SpatialReferenceSrid = resource.ReadSrid(),
             OutputSrid = outputSrid,
             IncludeZ = returnZ,
@@ -622,6 +622,13 @@ internal static partial class FeatureServerEndpoints
             .Concat(topFilter.OrderByFields.Select(clause => clause.Field))
             .FirstOrDefault(field => resource.FindVisibleSchemaField(field) is null &&
                 (!CallerOrderByFields.AllowedCoreOrderByFields.Contains(field) || resource.IsHiddenSchemaField(field)));
+
+    private static ImmutableArray<OrderByClause> BindToSchemaFields(
+        MetadataV2Object resource,
+        ImmutableArray<OrderByClause> orderByFields)
+        => [.. orderByFields.Select(clause => resource.FindVisibleSchemaField(clause.Field) is { } field
+            ? clause with { Field = field.Name, FieldType = field.Type }
+            : clause)];
 
     private static ImmutableArray<OrderByClause> ParseOrderByFields(string orderByFieldsStr)
     {

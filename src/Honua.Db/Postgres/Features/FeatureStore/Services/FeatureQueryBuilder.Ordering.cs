@@ -24,7 +24,7 @@ internal sealed partial class FeatureQueryBuilder
 
         // Any server-side page needs deterministic order when the caller did not
         // provide one, otherwise first pages can drift between executions.
-        if (RequiresStablePageOrder(query) && !HasObjectIdOrdering(query))
+        if (RequiresStablePageOrder(query) && !HasObjectIdOrdering(query.OrderBy))
         {
             orderClauses.Add($"{DatabaseSchema.ObjectIdColumn} ASC");
         }
@@ -134,14 +134,14 @@ internal sealed partial class FeatureQueryBuilder
            query.SpatialFilter.HasValue ||
            query.Limit.HasValue;
 
-    private static bool HasObjectIdOrdering(FeatureQuery query)
+    private static bool HasObjectIdOrdering(ImmutableArray<OrderByClause>? orderByClauses)
     {
-        if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
+        if (!orderByClauses.HasValue || orderByClauses.Value.IsDefaultOrEmpty)
         {
             return false;
         }
 
-        foreach (var orderBy in query.OrderBy.Value)
+        foreach (var orderBy in orderByClauses.Value)
         {
             var fieldLower = orderBy.Field.ToLowerInvariant();
             if (fieldLower is DatabaseSchema.ObjectIdColumn or DatabaseSchema.ObjectIdColumnAlt ||
