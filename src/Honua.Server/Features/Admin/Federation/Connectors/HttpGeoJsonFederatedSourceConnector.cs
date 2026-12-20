@@ -193,7 +193,14 @@ internal abstract class HttpGeoJsonFederatedSourceConnector : IFederatedSourceCo
             // Equals() (not ==) is intentional: this is an exact whole-number check (identifiers
             // must round-trip losslessly to long), not a tolerance-based geometry comparison.
             // IsFinite excludes NaN/Infinity, which Equals() would otherwise treat as self-equal.
+            // Upper bound is exclusive: (double)long.MaxValue rounds up to 2^63, which overflows long.
             case double d when double.IsFinite(d) && d.Equals(Math.Floor(d)):
+                if (d < long.MinValue || d >= 9223372036854775808d)
+                {
+                    result = 0;
+                    return false;
+                }
+
                 result = (long)d;
                 return true;
             case string str when long.TryParse(str, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed):

@@ -25,7 +25,7 @@ namespace Honua.Server.Tests.Features.Protocols.Scene;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Scene)]
-public sealed class I3sSceneServerEndpointTests : IClassFixture<I3sSceneServerEndpointTests.SceneHosts>
+public sealed partial class I3sSceneServerEndpointTests : IClassFixture<I3sSceneServerEndpointTests.SceneHosts>
 {
     private const string SceneId = "i3s-fixture";
     private const string ProtectedSceneId = "i3s-protected";

@@ -933,8 +933,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         // cannot be overridden by caller-supplied filters.
         if (query.EnforcedSqlFilter != null)
         {
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND ({ConvertNamedParametersToPositional(query.EnforcedSqlFilter.Sql, ref paramIndex)})");
+            var rebased = ConvertNamedParametersToPositional(query.EnforcedSqlFilter.Sql, paramIndex);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
             foreach (var param in query.EnforcedSqlFilter.Parameters)
             {
                 parameters.Add(param ?? DBNull.Value);
@@ -943,8 +944,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
         if (query.SqlFilter != null)
         {
-            sb.Append(CultureInfo.InvariantCulture,
-                $" AND ({ConvertNamedParametersToPositional(query.SqlFilter.Sql, ref paramIndex)})");
+            var rebased = ConvertNamedParametersToPositional(query.SqlFilter.Sql, paramIndex);
+            paramIndex = rebased.NextParamIndex;
+            sb.Append(CultureInfo.InvariantCulture, $" AND ({rebased.Sql})");
 
             foreach (var param in query.SqlFilter.Parameters)
             {
@@ -1164,7 +1166,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         if (query.Limit.HasValue)
         {
             sb.Append(CultureInfo.InvariantCulture, $" LIMIT ${paramIndex++}");
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
         }
 
         if (query.Offset.HasValue && query.Offset.Value > 0)
@@ -1302,73 +1304,20 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             _ => throw new ArgumentException($"Unsupported calendar unit: {unit}")
         };
 
-    [GeneratedRegex(@"@p(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex NamedParameterRegex();
+    private static readonly SqlParameterDialect PositionalParameterDialect = new('"', SqlParameterSyntax.Positional, "$");
+    private static readonly SqlParameterDialect NamedParameterDialect = new('"', SqlParameterSyntax.Named, "$");
 
-    [GeneratedRegex(@"\$(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex PositionalParameterRegex();
-
-    private static string ConvertNamedParametersToPositional(string sql, ref int paramIndex)
+    private static SqlParameterRebaseResult ConvertNamedParametersToPositional(string sql, int paramIndex)
     {
         // DuckDB's native translator emits 1-based $N placeholders. Rebase them to the
         // builder's current position so enforced filters, caller filters, object IDs, and
-        // temporal predicates cannot reuse the same parameter slots.
-        var positionalIndices = new SortedSet<int>();
-        foreach (Match match in PositionalParameterRegex().Matches(sql))
-        {
-            positionalIndices.Add(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
+        // temporal predicates cannot reuse the same parameter slots. Scan outside quoted
+        // literals and identifiers so tokens such as 'cost is $100' or "col@p0" stay intact.
+        var positional = SqlParameterTokenRebaser.Rebase(sql, paramIndex, PositionalParameterDialect);
 
-        if (positionalIndices.Count > 0)
-        {
-            var positionalStart = paramIndex;
-            var positionalMap = new Dictionary<int, int>(positionalIndices.Count);
-            var positionalRank = 0;
-            foreach (var sourceIndex in positionalIndices)
-            {
-                positionalMap[sourceIndex] = positionalStart + positionalRank++;
-            }
-
-            sql = PositionalParameterRegex().Replace(sql, match =>
-            {
-                var sourceIndex = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-                return $"${positionalMap[sourceIndex]}";
-            });
-            paramIndex = positionalStart + positionalIndices.Count;
-        }
-
-        // Collect unique @pN indices in ascending order. SqlFragment.Parameters is always
-        // ordered by @pN index, so sorting unique indices gives the correct Parameters[rank]
-        // <-> positional-$index alignment. Using a dense mapping also prevents sparse
-        // filters (@p0, @p3 with only 2 entries) from advancing paramIndex by 4 and
-        // misaligning every subsequent temporal/pagination parameter.
-        var current = paramIndex;
-        var sortedIndices = new SortedSet<int>();
-        foreach (Match m in NamedParameterRegex().Matches(sql))
-        {
-            sortedIndices.Add(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
-        if (sortedIndices.Count == 0)
-        {
-            return sql;
-        }
-
-        // Build dense mapping: @pN -> current + rank(N)
-        var indexMap = new Dictionary<int, int>(sortedIndices.Count);
-        var rank = 0;
-        foreach (var paramN in sortedIndices)
-        {
-            indexMap[paramN] = current + rank++;
-        }
-
-        var result = NamedParameterRegex().Replace(sql, m =>
-        {
-            var idx = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            return $"${indexMap[idx]}";
-        });
-        paramIndex = current + sortedIndices.Count;
-        return result;
+        // Collect unique @pN indices in ascending order and map densely so sparse filters
+        // (@p0, @p3 with only 2 entries) do not advance paramIndex past the bound count.
+        return SqlParameterTokenRebaser.Rebase(positional.Sql, positional.NextParamIndex, NamedParameterDialect);
     }
 
     private static string ParseAndParameterizeWhereClause(

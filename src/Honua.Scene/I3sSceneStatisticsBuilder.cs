@@ -100,6 +100,11 @@ public static class I3sSceneStatisticsBuilder
 
         foreach (var value in values)
         {
+            if (!double.IsFinite(value))
+            {
+                continue;
+            }
+
             total++;
             if (value < min)
             {

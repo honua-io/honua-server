@@ -19,9 +19,6 @@ internal sealed partial class FeatureQueryBuilder
     [GeneratedRegex(@"^[a-zA-Z_][a-zA-Z0-9_]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex ValidFieldNameRegex();
 
-    [GeneratedRegex(@"@p(\d+)", RegexOptions.CultureInvariant)]
-    private static partial Regex NamedParameterRegex();
-
     internal static bool IsValidFieldName(string fieldName)
     {
         if (string.IsNullOrWhiteSpace(fieldName))
@@ -72,18 +69,12 @@ internal sealed partial class FeatureQueryBuilder
     {
         var startingParamIndex = paramIndex;
 
-        // Collect unique @pN indices in ascending order. SqlFragment.Parameters is always
-        // ordered by @pN index (CombineSqlFilters renumbers right-side indices to follow
-        // the left count), so sorting unique indices gives the correct Parameters[rank]
-        // <-> positional-$index alignment. Using a dense mapping also prevents sparse
-        // filters (@p0, @p3 with only 2 entries) from advancing paramIndex by 4 and
-        // misaligning every subsequent spatial/temporal/pagination parameter.
-        var sortedIndices = new SortedSet<int>();
-        foreach (Match match in NamedParameterRegex().Matches(sql))
-        {
-            sortedIndices.Add(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-
+        // Collect unique @pN indices outside quoted literals/identifiers in ascending order.
+        // SqlFragment.Parameters is always ordered by @pN index (CombineSqlFilters renumbers
+        // right-side indices to follow the left count), so sorting unique indices gives the
+        // correct Parameters[rank] <-> positional-$index alignment without corrupting quoted
+        // JSONB keys or throwing on oversized digit runs.
+        var sortedIndices = SqlFragmentHelpers.CollectNamedParameterIndices(sql);
         if (sortedIndices.Count == 0)
         {
             return sql;
@@ -97,13 +88,9 @@ internal sealed partial class FeatureQueryBuilder
             indexMap[paramN] = startingParamIndex + rank++;
         }
 
-        var result = NamedParameterRegex().Replace(
+        var result = SqlFragmentHelpers.ReplaceNamedParameters(
             sql,
-            match =>
-            {
-                var paramNumber = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-                return $"${indexMap[paramNumber]}";
-            });
+            paramNumber => $"${indexMap[paramNumber]}");
 
         paramIndex = startingParamIndex + sortedIndices.Count;
         return result;

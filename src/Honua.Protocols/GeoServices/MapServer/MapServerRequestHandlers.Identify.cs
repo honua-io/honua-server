@@ -549,6 +549,12 @@ internal static partial class MapServerEndpoints
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateBadRequest(context, InvalidIdentifyRequestMessage);
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            MapServerLog.IdentifyFailed(logger, serviceId, ex.Message, ex);
+            scope.RecordException(ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.

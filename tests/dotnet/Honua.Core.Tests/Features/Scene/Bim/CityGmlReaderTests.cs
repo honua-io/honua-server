@@ -177,6 +177,42 @@ public sealed class CityGmlReaderTests
             "the bounded copy must stop just past the byte cap, not buffer the whole stream.");
     }
 
+    [UnitTest]
+    public void Read_NonFinitePosListCoordinate_ThrowsCityGmlFormatException()
+    {
+        var xml = System.Text.Encoding.UTF8.GetString(CityGmlFixtures.SingleBuilding())
+            .Replace("0.0 0.0 0.0 0.001 0.0 0.0", "NaN 0.0 0.0 0.001 0.0 0.0", StringComparison.Ordinal);
+
+        var act = () => CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        act.Should().Throw<CityGmlFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
+    [UnitTest]
+    public void Read_NonFiniteElevationInPosList_ThrowsCityGmlFormatException()
+    {
+        var xml = System.Text.Encoding.UTF8.GetString(CityGmlFixtures.SingleBuilding())
+            .Replace("0.0 0.0 0.0 0.001 0.0 0.0", "0.0 0.0 Infinity 0.001 0.0 0.0", StringComparison.Ordinal);
+
+        var act = () => CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        act.Should().Throw<CityGmlFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
+    [UnitTest]
+    public void Read_NonFinitePosCoordinate_ThrowsCityGmlFormatException()
+    {
+        var xml = System.Text.Encoding.UTF8.GetString(CityGmlFixtures.GmlPosEncoding())
+            .Replace("<gml:pos>0.002 0.0 0.0</gml:pos>", "<gml:pos>-Infinity 0.0 0.0</gml:pos>", StringComparison.Ordinal);
+
+        var act = () => CityGmlReader.Read(System.Text.Encoding.UTF8.GetBytes(xml));
+
+        act.Should().Throw<CityGmlFormatException>()
+            .Which.Code.Should().Be("SCENE_MODEL_ASSET_INVALID");
+    }
+
     private sealed class EndlessByteStream : Stream
     {
         public long BytesServed { get; private set; }

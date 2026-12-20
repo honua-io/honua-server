@@ -3,11 +3,68 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.TestKit.PropertyBased;
 
 namespace Honua.TestKit.Fuzzing;
 
 public static class FuzzTestScenarios
 {
+    private readonly record struct QueryFuzzTarget(HttpClient Client, string Endpoint, string ParameterName);
+
+    public static async Task<FuzzTestResult> FuzzAdversarialQueryValues(
+        HttpClient client,
+        string endpoint,
+        string parameterName)
+    {
+        var results = new List<FuzzTestAttempt>();
+        var target = new QueryFuzzTarget(client, endpoint, parameterName);
+        var corpus = AdversarialInputGenerators.NonFiniteNumberTokens()
+            .Concat(AdversarialInputGenerators.UnicodeAndControlPayloads())
+            .Append(AdversarialInputGenerators.BuildNestedParens(200, "a = 1"))
+            .ToArray();
+
+        foreach (var value in corpus)
+        {
+            await SendQueryAttemptAsync(target, value, results).ConfigureAwait(false);
+        }
+
+        return new FuzzTestResult
+        {
+            TestType = "Adversarial Query Value Fuzzing",
+            Endpoint = endpoint,
+            Iterations = corpus.Length,
+            Attempts = results
+        };
+    }
+
+    private static async Task SendQueryAttemptAsync(
+        QueryFuzzTarget target,
+        string value,
+        List<FuzzTestAttempt> results)
+    {
+        try
+        {
+            var url = $"{target.Endpoint}?{target.ParameterName}={Uri.EscapeDataString(value)}";
+            var response = await target.Client.GetAsync(url).ConfigureAwait(false);
+            results.Add(new FuzzTestAttempt
+            {
+                Input = value,
+                StatusCode = response.StatusCode,
+                ResponseContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false),
+                IsValidResponse = IsValidFuzzResponse(response)
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            results.Add(new FuzzTestAttempt
+            {
+                Input = value,
+                Exception = ex,
+                IsValidResponse = IsValidFuzzException(ex)
+            });
+        }
+    }
+
     public static async Task<FuzzTestResult> FuzzCql2FilterExpressions(
         HttpClient client,
         string endpoint,
@@ -228,9 +285,10 @@ public static class FuzzTestScenarios
                         request.Headers.Add(headerName, headerValue);
                         headerInput.Add($"{headerName}: {headerValue}");
                     }
-                    catch (FormatException)
+                    catch (Exception ex) when (ex is FormatException or InvalidOperationException)
                     {
-                        // Invalid header format - this is expected for some fuzz values
+                        // Invalid header format or content-header misuse (e.g. Content-Type on GET)
+                        // is expected for some fuzz inputs; continue sending the remaining headers.
                         headerInput.Add($"{headerName}: {headerValue} (invalid)");
                     }
                 }

@@ -220,12 +220,14 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
     public async Task ODataFilter_InvalidDateFormat_ReturnsBadRequest()
     {
         // Arrange
+        // PostgreSQL's permissive ::timestamptz cast accepts slash-separated non-ISO date strings,
+        // so this test covers inputs that are rejected with 400 BadRequest.
         var invalidDateFormats = new[]
         {
             "event_date eq 'not-a-date'",
             "event_date eq '2024-13-45'", // Invalid month/day
-            "event_date eq '2024/01/01'", // Wrong separator
-            "event_date eq 'January 1, 2024'" // Text format
+            "event_date eq datetime'not-a-date'",
+            "event_date eq datetime'2024-13-45T00:00:00Z'"
         };
 
         foreach (var filterExpression in invalidDateFormats)
@@ -235,17 +237,14 @@ public sealed class ODataTemporalFilteringTests : IClassFixture<WebAppFixture>
             var response = await _client.GetAsync($"/odata/Features({TestLayerId})?$filter={encodedFilter}");
 
             // Assert
-            // Should either return 400 Bad Request or handle gracefully
-            response.StatusCode.Should().BeOneOf(
-                new[] { HttpStatusCode.BadRequest, HttpStatusCode.OK },
-                $"Invalid date format should be handled: {filterExpression}");
-
-            if (response.StatusCode == HttpStatusCode.OK)
-            {
-                // If it returns OK, it should return empty results or handle the invalid date gracefully
-                var content = await response.Content.ReadAsStringAsync();
-                content.Should().NotBeEmpty();
-            }
+            var content = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(
+                HttpStatusCode.BadRequest,
+                $"Invalid date format must be rejected: {filterExpression}; body: {content}");
+            using var document = JsonDocument.Parse(content);
+            document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(
+                $"BadRequest response should carry an OData error envelope for {filterExpression}");
+            error.GetProperty("message").GetString().Should().NotBeNullOrWhiteSpace();
         }
     }
 

@@ -100,7 +100,7 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
         var hn0006b = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId).ToArray();
 
         Assert.Equal(4, hn0006b.Length);
-        Assert.All(hn0006b, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
+        Assert.All(hn0006b, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006b.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'EvaluateWithoutMask'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'IsAccessibleWithoutMask'", StringComparison.Ordinal));

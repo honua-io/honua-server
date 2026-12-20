@@ -356,10 +356,7 @@ internal static class ShapefileExportWriter
 
     private static string CreateUniqueDbfFieldName(string name, HashSet<string> usedNames)
     {
-        var baseName = name.Length <= MaxDbfFieldNameLength
-            ? name
-            : name[..MaxDbfFieldNameLength];
-
+        var baseName = FitDbfFieldName(name, MaxDbfFieldNameLength);
         if (usedNames.Add(baseName))
         {
             return baseName;
@@ -368,13 +365,13 @@ internal static class ShapefileExportWriter
         for (var i = 1; i < 10_000; i++)
         {
             var suffix = "_" + i.ToString(CultureInfo.InvariantCulture);
-            var prefixLength = Math.Min(baseName.Length, MaxDbfFieldNameLength - suffix.Length);
-            if (prefixLength <= 0)
+            var prefix = FitDbfFieldName(baseName, MaxDbfFieldNameLength - suffix.Length);
+            if (prefix.Length == 0)
             {
                 throw new InvalidOperationException("Unable to generate a unique DBF field name within the 10-character limit.");
             }
 
-            var candidate = string.Concat(baseName.AsSpan(0, prefixLength), suffix);
+            var candidate = string.Concat(prefix, suffix);
             if (usedNames.Add(candidate))
             {
                 return candidate;
@@ -382,6 +379,35 @@ internal static class ShapefileExportWriter
         }
 
         throw new InvalidOperationException("Unable to generate a unique DBF field name within the 10-character limit.");
+    }
+
+    // DBF field names are bounded in UTF-8 bytes and must not split a surrogate pair.
+    private static string FitDbfFieldName(string name, int maxBytes)
+    {
+        if (maxBytes <= 0 || name.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (Encoding.UTF8.GetByteCount(name) <= maxBytes)
+        {
+            return name;
+        }
+
+        var bytes = 0;
+        var length = 0;
+        foreach (var rune in name.EnumerateRunes())
+        {
+            bytes += rune.Utf8SequenceLength;
+            if (bytes > maxBytes)
+            {
+                break;
+            }
+
+            length += rune.Utf16SequenceLength;
+        }
+
+        return name[..length];
     }
 
     private static Geometry CreateNullShapeGeometry(ExportGeometryType geometryType)

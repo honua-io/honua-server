@@ -227,9 +227,12 @@ internal static partial class AttachmentEndpoints
                 return;
             }
 
+            // The caller's view of the layer: a masked field reads as an undeclared one, and a refused layer is refused.
+            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, resource.Value.Resource, cancellationToken).ConfigureAwait(false);
             var translationResult = filterService.Translate(
                 parseResult.Expression,
-                resource.Value.Resource.WithoutHiddenSchemaFields());
+                callerResource.WithoutHiddenSchemaFields());
             if (!translationResult.IsSuccess)
             {
                 await RouteValidationHelpers.WriteValidationErrorAsync(

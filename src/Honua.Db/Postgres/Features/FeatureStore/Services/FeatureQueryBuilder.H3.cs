@@ -454,8 +454,7 @@ internal sealed partial class FeatureQueryBuilder
             $", 'nullCount', COUNT(*) FILTER (WHERE {fieldExpr} IS NULL))::text AS {SanitizeAlias(summary.Id)}");
     }
 
-    private static void AppendH3HistogramSummaryColumn(
-        System.Text.StringBuilder sql,
+    private static (double Min, double Max, int Bins, double Width) ResolveHistogramBounds(
         SpatialAggregationSummaryDefinition summary)
     {
         var bins = summary.HistogramBins.GetValueOrDefault(10);
@@ -467,9 +466,22 @@ internal sealed partial class FeatureQueryBuilder
             throw new ArgumentException("Histogram summaries require finite min/max bounds and a positive bin count.", nameof(summary));
         }
 
+        var width = (max.Value - min.Value) / bins;
+        if (!double.IsFinite(width) || width <= 0)
+        {
+            throw new ArgumentException("Histogram bounds produce a non-finite bucket width.", nameof(summary));
+        }
+
+        return (min.Value, max.Value, bins, width);
+    }
+
+    private static void AppendH3HistogramSummaryColumn(
+        System.Text.StringBuilder sql,
+        SpatialAggregationSummaryDefinition summary)
+    {
+        var (min, max, bins, width) = ResolveHistogramBounds(summary);
         var fieldExpr = GetRequiredSummaryFieldExpression(summary);
         var numericExpr = $"({fieldExpr})::numeric";
-        var width = (max.Value - min.Value) / bins;
 
         sql.Append(", jsonb_build_object('kind', 'histogram', 'buckets', jsonb_build_array(");
         for (var i = 0; i < bins; i++)
@@ -479,8 +491,8 @@ internal sealed partial class FeatureQueryBuilder
                 sql.Append(", ");
             }
 
-            var lower = min.Value + (width * i);
-            var upper = i == bins - 1 ? max.Value : min.Value + (width * (i + 1));
+            var lower = min + (width * i);
+            var upper = i == bins - 1 ? max : min + (width * (i + 1));
             var lowerLiteral = lower.ToString("R", CultureInfo.InvariantCulture);
             var upperLiteral = upper.ToString("R", CultureInfo.InvariantCulture);
             var upperOperator = i == bins - 1 ? "<=" : "<";
@@ -531,12 +543,14 @@ internal sealed partial class FeatureQueryBuilder
 
             if (range.Min.HasValue)
             {
+                ValidateFiniteRangeBound(range.Min.Value, nameof(summary));
                 sql.Append(CultureInfo.InvariantCulture,
                     $", 'min', {range.Min.Value.ToString("R", CultureInfo.InvariantCulture)}");
             }
 
             if (range.Max.HasValue)
             {
+                ValidateFiniteRangeBound(range.Max.Value, nameof(summary));
                 sql.Append(CultureInfo.InvariantCulture,
                     $", 'max', {range.Max.Value.ToString("R", CultureInfo.InvariantCulture)}");
             }
@@ -573,6 +587,7 @@ internal sealed partial class FeatureQueryBuilder
         var parts = new List<string>(2);
         if (range.Min.HasValue)
         {
+            ValidateFiniteRangeBound(range.Min.Value, nameof(range));
             var op = range.IncludeMin.GetValueOrDefault(true) ? ">=" : ">";
             parts.Add(string.Create(CultureInfo.InvariantCulture,
                 $"{numericExpr} {op} {range.Min.Value.ToString("R", CultureInfo.InvariantCulture)}"));
@@ -580,12 +595,21 @@ internal sealed partial class FeatureQueryBuilder
 
         if (range.Max.HasValue)
         {
+            ValidateFiniteRangeBound(range.Max.Value, nameof(range));
             var op = range.IncludeMax.GetValueOrDefault(false) ? "<=" : "<";
             parts.Add(string.Create(CultureInfo.InvariantCulture,
                 $"{numericExpr} {op} {range.Max.Value.ToString("R", CultureInfo.InvariantCulture)}"));
         }
 
         return parts.Count == 0 ? "TRUE" : string.Join(" AND ", parts);
+    }
+
+    private static void ValidateFiniteRangeBound(double value, string paramName)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new ArgumentException("Range bucket bounds must be finite numbers.", paramName);
+        }
     }
 
     private static StatisticType ToStatisticType(SpatialAggregationSummaryKind kind) => kind switch

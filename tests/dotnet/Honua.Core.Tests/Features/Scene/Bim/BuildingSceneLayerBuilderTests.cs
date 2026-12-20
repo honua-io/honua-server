@@ -129,4 +129,18 @@ public sealed class BuildingSceneLayerBuilderTests
             .GetProperty("propertyTables")[0]
             .Clone();
     }
+
+    [UnitTest]
+    public void Build_NonFiniteTransformedCoordinate_ThrowsArgumentException()
+    {
+        var model = CityGmlReader.Read(CityGmlFixtures.SingleBuilding());
+
+        var act = () => BuildingSceneLayerBuilder.Build(
+            model,
+            (_, y, z) => (double.NaN, y, z),
+            "honua-test");
+
+        act.Should().Throw<ArgumentException>()
+            .WithMessage("*finite*");
+    }
 }

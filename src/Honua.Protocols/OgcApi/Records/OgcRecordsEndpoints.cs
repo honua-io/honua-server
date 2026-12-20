@@ -465,6 +465,7 @@ internal static partial class OgcRecordsEndpoints
                 ? svc
                 : null;
 
+            // honua-allow: HN0006b Local helper GetVisibleResourceAsync calls CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync on the next line.
             if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
                     context, resource, primaryService, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
             {
@@ -503,6 +504,7 @@ internal static partial class OgcRecordsEndpoints
                 .Where(t => snapshot.IsRoutable(t.Publication))
                 .OrderBy(t => snapshot.ResolveStorageLayerId(t.Publication) ?? int.MaxValue))
             {
+                // honua-allow: HN0006b Local helper GetVisibleResourceAsync calls CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync in the same condition.
                 if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
                         context, candidate.Resource!, candidate.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
                     && await GetVisibleResourceAsync(candidate.Resource!).ConfigureAwait(false) is { } visibleResource)

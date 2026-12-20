@@ -377,7 +377,10 @@ internal sealed partial class FeatureDataAccess
                    (SELECT base_geom FROM base), (SELECT base_attrs FROM base)
             {admission}
             ON CONFLICT (version_id, layer_id, objectid) DO UPDATE
-                SET operation = EXCLUDED.operation,
+                SET operation = CASE
+                        WHEN current_edit.operation = 1 AND EXCLUDED.operation = 2 THEN 1
+                        ELSE EXCLUDED.operation
+                    END,
                     geometry = EXCLUDED.geometry,
                     attributes = EXCLUDED.attributes,
                     modified_at = now()

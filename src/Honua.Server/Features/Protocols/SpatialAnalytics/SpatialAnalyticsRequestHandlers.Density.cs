@@ -223,6 +223,11 @@ internal static partial class SpatialAnalyticsRequestHandlers
         {
             throw;
         }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException ex)
+        {
+            LogRequestFailed(logger, (DensityOperation, layerId), ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentional catch-all request-handling boundary: this is the density
         // spatial-analytics query endpoint; the failure is logged and mapped to
         // a generic reader-failure response below.

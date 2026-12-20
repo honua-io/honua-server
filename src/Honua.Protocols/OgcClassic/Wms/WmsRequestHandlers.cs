@@ -251,6 +251,11 @@ internal static partial class WmsRequestHandlers
                 "WMS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            OgcClassicLog.WmsFailed(logger, serviceId, ex.Message, ex);
+            return CreateWmsFailure(context, ex);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all: outermost WMS request-dispatch boundary. Already
