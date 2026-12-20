@@ -36,6 +36,10 @@ internal sealed class LocalRotatingOidcServer : IDisposable
 
     public string BaseUrl { get; }
 
+    public bool EndsIssuerWithSlash { get; init; }
+
+    public string Issuer => EndsIssuerWithSlash ? BaseUrl + "/" : BaseUrl;
+
     public RsaSecurityKey CurrentKey { get; private set; }
 
     public int JwksRequestCount => Volatile.Read(ref _jwksRequestCount);
@@ -83,7 +87,7 @@ internal sealed class LocalRotatingOidcServer : IDisposable
         if (path.Equals("/.well-known/openid-configuration", StringComparison.OrdinalIgnoreCase))
         {
             body = $$"""
-                {"issuer":"{{BaseUrl}}","jwks_uri":"{{BaseUrl}}/jwks","authorization_endpoint":"{{BaseUrl}}/authorize","token_endpoint":"{{BaseUrl}}/token","response_types_supported":["code"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"]}
+                {"issuer":"{{Issuer}}","jwks_uri":"{{BaseUrl}}/jwks","authorization_endpoint":"{{BaseUrl}}/authorize","token_endpoint":"{{BaseUrl}}/token","response_types_supported":["code"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"]}
                 """;
         }
         else if (path.Equals("/jwks", StringComparison.OrdinalIgnoreCase))

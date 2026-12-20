@@ -339,6 +339,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
 
         var bound = parameters.Clone();
         manager.BindIssuerSigningKeys(bound);
+        manager.BindDiscoveredIssuers(bound);
         return new SourceTokenValidation(new JwksAutoRefreshTokenHandler(manager), bound);
     }
 

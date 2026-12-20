@@ -23,12 +23,22 @@ public sealed class PortalCredentialProviderKeyTests
     {
         using var provider = new LocalRotatingOidcServer();
         var verifier = CreateVerifier(provider);
-        (await VerifyAsync(verifier, provider, provider.BaseUrl)).Should().NotBeNull();
+        (await VerifyAsync(verifier, provider, provider.Issuer)).Should().NotBeNull();
 
         provider.RotateKey("key-2");
 
-        (await VerifyAsync(verifier, provider, provider.BaseUrl)).Should().NotBeNull();
+        (await VerifyAsync(verifier, provider, provider.Issuer)).Should().NotBeNull();
         provider.JwksRequestCount.Should().Be(2);
+    }
+
+    [UnitTest]
+    public async Task VerifyForProviderAsync_ProviderAdvertisesTrailingSlash_AcceptsOnlyItsAdvertisedIssuer()
+    {
+        using var provider = new LocalRotatingOidcServer { EndsIssuerWithSlash = true };
+        var verifier = CreateVerifier(provider);
+
+        (await VerifyAsync(verifier, provider, provider.Issuer)).Should().NotBeNull();
+        (await VerifyAsync(verifier, provider, "https://other.example/")).Should().BeNull();
     }
 
     private static Task<PortalCredentialPrincipal?> VerifyAsync(OidcPortalCredentialVerifier verifier, LocalRotatingOidcServer provider, string issuer)

@@ -749,6 +749,7 @@ public static partial class OidcAuthenticationExtensions
         options.ConfigurationManager = manager;
         options.RefreshOnIssuerKeyNotFound = false;
         manager.BindIssuerSigningKeys(options.TokenValidationParameters);
+        manager.BindDiscoveredIssuers(options.TokenValidationParameters);
         options.TokenHandlers.Clear();
         options.TokenHandlers.Add(new JwksAutoRefreshTokenHandler(manager));
     }

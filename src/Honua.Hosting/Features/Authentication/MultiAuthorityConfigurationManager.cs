@@ -25,6 +25,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
     private volatile IReadOnlyDictionary<string, IReadOnlyList<SecurityKey>> _keysByIssuer =
         new Dictionary<string, IReadOnlyList<SecurityKey>>(StringComparer.OrdinalIgnoreCase);
     private volatile IReadOnlyDictionary<string, AuthorityState> _authorityByIssuer;
+    private volatile HashSet<string> _discoveredIssuers = new(StringComparer.Ordinal);
 
     internal MultiAuthorityConfigurationManager(
         IReadOnlyCollection<string> authorities,
@@ -118,6 +119,20 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         parameters.TryAllIssuerSigningKeys = false;
         parameters.IssuerSigningKeyResolver = (_, securityToken, kid, _) =>
             ResolveSigningKeys(securityToken?.Issuer, kid);
+    }
+
+    // A provider's tokens carry the issuer its discovery document advertises, which may spell the configured authority
+    // differently (a trailing slash), so each issuer discovery accepted is valid beside the configured ones.
+    internal void BindDiscoveredIssuers(TokenValidationParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        parameters.IssuerValidator = (issuer, _, validation) =>
+            !validation.ValidateIssuer || IsConfiguredIssuer(issuer, validation) || _discoveredIssuers.Contains(issuer)
+                ? issuer
+                : throw new SecurityTokenInvalidIssuerException("The token issuer is not a configured identity provider.")
+                {
+                    InvalidIssuer = issuer,
+                };
     }
 
     // An unknown issuer returns an empty key set, never null, because a null resolver result would fall back to the merged key union.

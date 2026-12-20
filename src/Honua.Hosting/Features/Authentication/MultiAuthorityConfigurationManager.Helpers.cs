@@ -95,9 +95,15 @@ internal sealed partial class MultiAuthorityConfigurationManager
             static pair => (IReadOnlyList<SecurityKey>)pair.Value.ToArray(),
             StringComparer.OrdinalIgnoreCase);
         _authorityByIssuer = accumulator.AuthorityIndex;
+        _discoveredIssuers = accumulator.DiscoveredIssuers;
         _mergedConfiguration = accumulator.Merged;
         return accumulator.Merged;
     }
+
+    private static bool IsConfiguredIssuer(string? issuer, TokenValidationParameters validation)
+        => !string.IsNullOrWhiteSpace(issuer)
+            && (string.Equals(issuer, validation.ValidIssuer, StringComparison.Ordinal)
+                || validation.ValidIssuers?.Contains(issuer, StringComparer.Ordinal) == true);
 
     private IReadOnlyList<SecurityKey> LookupIssuerKeys(string? issuer)
     {
@@ -157,6 +163,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         public OpenIdConnectConfiguration Merged { get; } = new();
         public Dictionary<string, List<SecurityKey>> KeysByIssuer { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, AuthorityState> AuthorityIndex { get; } = authorityIndex;
+        public HashSet<string> DiscoveredIssuers { get; } = new(StringComparer.Ordinal);
     }
 
     private static void BindAuthorityKeysAndIndex(
@@ -173,6 +180,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         }
 
         accumulator.Merged.Issuer ??= configuration.Issuer;
+        accumulator.DiscoveredIssuers.Add(configuration.Issuer);
         var signingKeys = configuration.SigningKeys?.ToList() ?? [];
         foreach (var key in signingKeys)
         {
