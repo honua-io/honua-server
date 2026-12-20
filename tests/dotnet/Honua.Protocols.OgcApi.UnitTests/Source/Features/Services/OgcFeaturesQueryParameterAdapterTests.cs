@@ -39,6 +39,94 @@ public sealed class OgcFeaturesQueryParameterAdapterTests
     private readonly IFilterExpressionTranslator _translator = Substitute.For<IFilterExpressionTranslator>();
 
     [UnitTest]
+    public async Task ConvertAsync_PublicationAliasAndMappedId_UsePhysicalNamesAndPreserveSortPrecedence()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        var parameters = new OgcFeaturesQueryParameters
+        {
+            Request = context.Request,
+            FieldAliases = new Dictionary<string, string> { ["notes"] = "description" },
+            Properties = "description,notes",
+            Sortby = "-DESCRIPTION,+id"
+        };
+        var input = await OgcFeaturesQueryInput.ResolveAsync(parameters, Resource, CancellationToken.None);
+        var binding = new MetadataV2StorageBinding { StorageType = MetadataV2StorageType.RelationalTable };
+
+        var result = await input.ConvertAsync(CreateAdapter(), binding, CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        var query = result.Query!.Value;
+        Assert.Equal("notes", Assert.Single(query.OutFields!.Value));
+        Assert.Collection(query.OrderBy!.Value,
+            first =>
+            {
+                Assert.Equal("notes", first.Field);
+                Assert.False(first.Ascending);
+            },
+            second =>
+            {
+                Assert.Equal("public_id", second.Field);
+                Assert.True(second.Ascending);
+            });
+    }
+
+    [UnitTheory]
+    [InlineData("description", null, "Unknown properties field 'description'.")]
+    [InlineData(null, "-description", "Unknown sortby value: description")]
+    public async Task ConvertAsync_MaskedPublicationAlias_RejectsProjectionAndSorting(
+        string? properties, string? sortby, string expectedError)
+    {
+        _masks.ResolveAsync(Resource, CancellationToken.None).Returns(ImmutableArray.Create("notes"));
+        using var services = new ServiceCollection().AddSingleton(_masks).BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        var parameters = new OgcFeaturesQueryParameters
+        {
+            Request = context.Request,
+            FieldAliases = new Dictionary<string, string> { ["notes"] = "description" },
+            Properties = properties,
+            Sortby = sortby
+        };
+
+        var result = await CreateAdapter().ConvertAsync(parameters, Resource);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(expectedError, result.ErrorMessage);
+    }
+
+    [UnitTheory]
+    [InlineData("total")]
+    [InlineData("-amount")]
+    public async Task ConvertAsync_ComputedField_AllowsProjectionButRejectsPhysicalAndAliasedSorts(string sortby)
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        var resource = Resource with
+        {
+            SchemaFields =
+            [
+                .. Resource.SchemaFields,
+                new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "1 + 1" }
+            ]
+        };
+        var parameters = new OgcFeaturesQueryParameters
+        {
+            Request = context.Request,
+            FieldAliases = new Dictionary<string, string> { ["total"] = "amount" },
+            Properties = "amount"
+        };
+        var adapter = CreateAdapter();
+
+        var projection = await adapter.ConvertAsync(parameters, resource);
+        var sorted = await adapter.ConvertAsync(parameters with { Sortby = sortby }, resource);
+
+        Assert.True(projection.IsSuccess, projection.ErrorMessage);
+        Assert.Equal("total", Assert.Single(projection.Query!.Value.OutFields!.Value));
+        Assert.False(sorted.IsSuccess);
+        Assert.Equal($"Unknown sortby value: {sortby.TrimStart('-')}", sorted.ErrorMessage);
+    }
+
+    [UnitTest]
     public async Task ConvertAsync_CustomAdapter_ReceivesOriginalParametersAndResource()
     {
         using var cancellation = new CancellationTokenSource();
