@@ -1,3 +1,8 @@
+---
+type: reference
+title: "CoverageJSON 1.0 conformance certification"
+description: "Pinned CoverageJSON 1.0 suite configuration, nightly validator lane, and digest-bound evidence contract."
+---
 # CoverageJSON 1.0 Conformance Lane
 
 Tracking issue: `#3400` (parent: `#3386`).
