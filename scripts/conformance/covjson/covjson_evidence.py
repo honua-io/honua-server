@@ -146,6 +146,36 @@ def _prepare_run_context(cfg: dict[str, Any], pin: dict[str, Any]) -> dict[str, 
     }
 
 
+def _build_receipt(cfg: dict[str, Any], pin: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+    state, overall, completed_str, raw_digest = meta["state"], meta["overall"], meta["completed_str"], meta["raw_digest"]
+    payload = {
+        "suite_id": pin["suite_id"], "validator_commit_sha": state["executed_sha"],
+        "specification_commit_sha": pin["sources"]["specification"]["commit_sha"], "raw_results_sha256": raw_digest,
+        "tests": [{k: t[k] for k in ("test_id", "operation", "facet", "result", "response_sha256", "error_count")} for t in state["tests"]],
+    }
+    producer_run = cfg.get("producer_run") or {
+        "repository": os.environ.get("GITHUB_REPOSITORY", "local"),
+        "workflow": os.environ.get("GITHUB_WORKFLOW", "coveragejson-conformance-nightly.yml"),
+        "run_id": int(os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID", "").isdigit() else 0,
+        "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]) if os.environ.get("GITHUB_RUN_ATTEMPT", "").isdigit() else 0,
+    }
+    return {
+        "schema": RECEIPT_SCHEMA, "result": overall, "facets": {"media-schema": overall},
+        "payload_base64": base64.b64encode(canonical_json_bytes(payload)).decode("ascii"),
+        "identity": {
+            "capability_key": pin["capability_key"], "surface": pin["surface"], "operation": pin["capability_key"],
+            "canonical_client": pin["canonical_client"], "client_version": f"{pin['sources']['validator']['repository']}@{state['executed_sha']}",
+            "deployment_target": pin["deployment_target"], "source_sha": cfg["candidate_source_sha"],
+            "producer_source_sha": cfg["producer_source_sha"], "image_digest": cfg["image_digest"],
+            "fixture_revision": state["fixture"], "contract_revision": pin["contract_revision"],
+            "auth_policy_revision": state["auth"], "started_at": state["started_str"], "completed_at": completed_str,
+            "maturity": pin["maturity"], "required_tier": pin["required_tier"],
+            "requirements_revision": pin["contract_revision"], "producer_run": producer_run,
+            "candidate_cut_at": cfg["candidate_cut_at"],
+        },
+    }
+
+
 def _emit_bundle(cfg: dict[str, Any], pin: dict[str, Any], state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     tests = state["tests"]
     overall = "pass" if tests and all(t["result"] == "pass" for t in tests) else "fail"
@@ -166,32 +196,7 @@ def _emit_bundle(cfg: dict[str, Any], pin: dict[str, Any], state: dict[str, Any]
     raw_path = Path(cfg["output_dir"]) / "coveragejson-raw-results.json"
     raw_path.write_bytes(raw_bytes)
     raw_digest = sha256_prefixed(raw_bytes)
-    payload = {
-        "suite_id": pin["suite_id"], "validator_commit_sha": state["executed_sha"],
-        "specification_commit_sha": pin["sources"]["specification"]["commit_sha"], "raw_results_sha256": raw_digest,
-        "tests": [{k: t[k] for k in ("test_id", "operation", "facet", "result", "response_sha256", "error_count")} for t in tests],
-    }
-    producer_run = cfg.get("producer_run") or {
-        "repository": os.environ.get("GITHUB_REPOSITORY", "local"),
-        "workflow": os.environ.get("GITHUB_WORKFLOW", "coveragejson-conformance-nightly.yml"),
-        "run_id": int(os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID", "").isdigit() else 0,
-        "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]) if os.environ.get("GITHUB_RUN_ATTEMPT", "").isdigit() else 0,
-    }
-    receipt = {
-        "schema": RECEIPT_SCHEMA, "result": overall, "facets": {"media-schema": overall},
-        "payload_base64": base64.b64encode(canonical_json_bytes(payload)).decode("ascii"),
-        "identity": {
-            "capability_key": pin["capability_key"], "surface": pin["surface"], "operation": pin["capability_key"],
-            "canonical_client": pin["canonical_client"], "client_version": f"{pin['sources']['validator']['repository']}@{state['executed_sha']}",
-            "deployment_target": pin["deployment_target"], "source_sha": cfg["candidate_source_sha"],
-            "producer_source_sha": cfg["producer_source_sha"], "image_digest": cfg["image_digest"],
-            "fixture_revision": state["fixture"], "contract_revision": pin["contract_revision"],
-            "auth_policy_revision": state["auth"], "started_at": state["started_str"], "completed_at": completed_str,
-            "maturity": pin["maturity"], "required_tier": pin["required_tier"],
-            "requirements_revision": pin["contract_revision"], "producer_run": producer_run,
-            "candidate_cut_at": cfg["candidate_cut_at"],
-        },
-    }
+    receipt = _build_receipt(cfg, pin, {"state": state, "overall": overall, "completed_str": completed_str, "raw_digest": raw_digest})
     evidence = {
         "schema": EVIDENCE_SCHEMA, "evidence_digest": sha256_prefixed(canonical_json_bytes(receipt)),
         "raw_results_file": raw_path.name, "raw_results_sha256": raw_digest,
