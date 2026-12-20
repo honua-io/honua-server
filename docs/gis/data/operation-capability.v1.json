@@ -4820,6 +4820,16 @@
     },
     {
       "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/work-programmes/preview",
+      "operationId": "previewWorkProgrammeSchedule",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-work-programmes-preview"
+    },
+    {
+      "spec": "admin-api",
       "method": "GET",
       "path": "/api/v1/admin/zarr-stores",
       "operationId": "listZarrStores",
