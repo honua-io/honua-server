@@ -11,6 +11,7 @@ public sealed class SnowflakeProviderSmokeTests
     private const string SkipReason = "missing-credential:" + ConnectionEnvVar;
 
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: SkipReason)]
+    [Trait("Tier", "Slow")]
     public Task Snowflake_LiveHttpSmokeFixture_IsConfigured()
         => throw new NotSupportedException(
             "Live Snowflake HTTP-stack smoke fixture is not configured; provide a seeded Snowflake fixture with " + ConnectionEnvVar + ".");

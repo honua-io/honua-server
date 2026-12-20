@@ -11,6 +11,7 @@ public sealed class RedshiftProviderSmokeTests
     private const string SkipReason = "missing-credential:" + ConnectionEnvVar;
 
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: SkipReason)]
+    [Trait("Tier", "Slow")]
     public Task Redshift_LiveHttpSmokeFixture_IsConfigured()
         => throw new NotSupportedException(
             "Live Redshift HTTP-stack smoke fixture is not configured; provide a seeded Redshift fixture with " + ConnectionEnvVar + ".");
