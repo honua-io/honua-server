@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Diagnostics;
@@ -20,6 +21,7 @@ namespace Honua.Db.MySql.Features.FeatureStore.Services;
 
 internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
 {
+    internal const int MaxWkbBytes = 64 * 1024 * 1024;
     public static readonly ActivitySource ActivitySource = new("Honua.MySql.FeatureDataAccess");
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
@@ -97,7 +99,11 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
             await using var cmd = CreateCommand(connection, query);
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false) || reader.IsDBNull(0))
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false)
+                || reader.IsDBNull(0)
+                || reader.IsDBNull(1)
+                || reader.IsDBNull(2)
+                || reader.IsDBNull(3))
             {
                 return null;
             }
@@ -284,10 +290,34 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         {
             using (stream)
             {
-                using var ms = new MemoryStream();
-                stream.CopyTo(ms);
-                return ms.ToArray();
+                return ReadBoundedStream(stream, MaxWkbBytes);
             }
+        }
+    }
+
+    internal static byte[] ReadBoundedStream(Stream stream, int maxBytes)
+    {
+        using var ms = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                if (ms.Length + read > maxBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"MySQL/MariaDB WKB stream exceeds the {maxBytes}-byte limit.");
+                }
+
+                ms.Write(buffer, 0, read);
+            }
+
+            return ms.ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -342,7 +372,7 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         }
         catch (Exception ex) when (ShouldWrapException(ex))
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             MySqlLog.QueryFailed(_logger, operationType, layerId, ex);
             throw CreateSafeException(layerId, operationType, ex);
         }

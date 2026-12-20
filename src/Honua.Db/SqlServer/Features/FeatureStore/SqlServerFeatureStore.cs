@@ -114,27 +114,18 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping);
 
-        // Probe one extra row when a Limit is requested so HasMoreResults is reported correctly
-        // without paying for a separate COUNT query. The probe row is trimmed before returning.
-        // Guard against int.MaxValue: requestedLimit.Value + 1 would overflow to int.MinValue and
-        // emit a negative FETCH NEXT (mirrors MySqlFeatureStore.QueryPageAsync). At int.MaxValue
-        // there can be no further page, so skip the probe and use the limit as-is.
+        // Probe one extra row when a non-negative Limit is requested so HasMoreResults is reported
+        // correctly without paying for a separate COUNT query. Guard negative limits (which would
+        // evaluate 0 > -1 and crash in RemoveAt(-1)) and int.MaxValue (overflow to int.MinValue).
         var requestedLimit = query.Limit;
-        var probeQuery = requestedLimit.HasValue && requestedLimit.Value < int.MaxValue
-            ? query with { Limit = requestedLimit.Value + 1 }
-            : query;
+        var probeQuery = BuildProbeQuery(query);
 
         var sql = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var hasMore = false;
-        if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
-        {
-            hasMore = true;
-            features = features.RemoveAt(features.Length - 1);
-        }
+        (features, var hasMore) = TrimProbeResult(requestedLimit, features);
 
-        var offset = query.Offset ?? 0;
+        var offset = Math.Max(0, query.Offset ?? 0);
         long exactMatchCount = features.Length;
         if (hasMore || offset > 0)
         {
@@ -144,6 +135,23 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
 
         var totalCount = FeatureQueryPageTotals.ResolveReportedTotalCount(features.Length, hasMore, offset, exactMatchCount);
         return QueryResult<Feature>.Create(totalCount, features, hasMore);
+    }
+
+    internal static FeatureQuery BuildProbeQuery(FeatureQuery query)
+        => query.Limit is >= 0 and < int.MaxValue
+            ? query with { Limit = query.Limit.Value + 1 }
+            : query;
+
+    internal static (ImmutableArray<Feature> Features, bool HasMore) TrimProbeResult(
+        int? requestedLimit,
+        ImmutableArray<Feature> features)
+    {
+        if (requestedLimit is >= 0 && features.Length > requestedLimit.Value)
+        {
+            return (features.RemoveAt(features.Length - 1), true);
+        }
+
+        return (features, false);
     }
 
     public Task<byte[]?> QueryFlatGeobufAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)

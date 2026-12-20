@@ -25,6 +25,7 @@ internal sealed class DuckDBFeatureStore :
     IStreamingFeatureStore,
     IPagedFeatureReader
 {
+    private const int DefaultStreamingPageSize = 1000;
     private readonly IFeatureQueryBuilder _queryBuilder;
     private readonly IFeatureDataAccess _dataAccess;
     private readonly IFeatureCacheManager _cacheManager;
@@ -317,11 +318,12 @@ internal sealed class DuckDBFeatureStore :
     public async IAsyncEnumerable<IReadOnlyList<Feature>> StreamFeatureBatchesAsync(
         int layerId, FeatureQuery query, int batchSize = 1000, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var batch = new List<Feature>(batchSize);
+        var effectiveBatchSize = NormalizeBatchSize(batchSize);
+        var batch = new List<Feature>(Math.Min(effectiveBatchSize, DefaultStreamingPageSize));
         await foreach (var feature in StreamFeaturesAsync(layerId, query, cancellationToken))
         {
             batch.Add(feature);
-            if (batch.Count >= batchSize)
+            if (batch.Count >= effectiveBatchSize)
             {
                 yield return batch.ToArray();
                 batch.Clear();
@@ -332,6 +334,15 @@ internal sealed class DuckDBFeatureStore :
         {
             yield return batch.ToArray();
         }
+    }
+
+    internal static int NormalizeBatchSize(int batchSize)
+        => batchSize > 0 ? batchSize : DefaultStreamingPageSize;
+
+    internal static bool HasMoreAfterPage(long totalCount, int? requestedOffset, int pageCount)
+    {
+        var offset = Math.Max(0, requestedOffset ?? 0);
+        return totalCount > (long)offset + pageCount;
     }
 
     public async IAsyncEnumerable<GmlFeature> StreamGmlFeaturesAsync(
@@ -354,6 +365,11 @@ internal sealed class DuckDBFeatureStore :
         int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         query = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        if (query.Limit is < 0)
+        {
+            return PagedQueryResult<Feature>.Empty();
+        }
+
         if (!query.Limit.HasValue || query.Limit.Value == int.MaxValue)
         {
             var result = await QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
@@ -533,8 +549,7 @@ internal sealed class DuckDBFeatureStore :
             features[i] = RemoveInternalAttributes(features[i]);
         }
 
-        var offset = query.Offset ?? 0;
-        var hasMoreResults = totalCount > offset + features.Count;
+        var hasMoreResults = HasMoreAfterPage(totalCount, query.Offset, features.Count);
         return QueryResult<Feature>.Create(totalCount, features.ToImmutableArray(), hasMoreResults);
     }
 
@@ -561,8 +576,7 @@ internal sealed class DuckDBFeatureStore :
 
         var totalCount = ExtractTotalCount(features.Length > 0 ? features[0].Attributes : ImmutableDictionary<string, object?>.Empty, features.Length);
         var cleaned = features.Select(RemoveInternalAttributes).ToImmutableArray();
-        var offset = query.Offset ?? 0;
-        var hasMoreResults = totalCount > offset + cleaned.Length;
+        var hasMoreResults = HasMoreAfterPage(totalCount, query.Offset, cleaned.Length);
         return QueryResult<EncodedGeoJsonFeature>.Create(totalCount, cleaned, hasMoreResults);
     }
 
