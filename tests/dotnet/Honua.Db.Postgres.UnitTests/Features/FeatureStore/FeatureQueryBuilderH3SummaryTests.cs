@@ -169,6 +169,62 @@ public sealed class FeatureQueryBuilderH3SummaryTests
         result.Sql.Should().Contain("ST_ClipByBox2D(h3_cell_to_boundary(_h3cell)::geometry, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
     }
 
+    [Theory]
+    [InlineData(double.NaN, 10d)]
+    [InlineData(double.NegativeInfinity, 10d)]
+    [InlineData(0d, double.PositiveInfinity)]
+    [InlineData(0d, double.NaN)]
+    public void BuildH3AggregationQuery_RangeWithNonFiniteBound_ThrowsArgumentException(double min, double max)
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var h3Query = new H3AggregationQuery
+        {
+            Resolution = 7,
+            SummaryDefinitions = ImmutableArray.Create(
+                new SpatialAggregationSummaryDefinition
+                {
+                    Id = "riskRanges",
+                    Kind = SpatialAggregationSummaryKind.Range,
+                    Field = "risk",
+                    Ranges = ImmutableArray.Create(
+                        new SpatialAggregationRangeBucketDefinition
+                        {
+                            Id = "bad",
+                            Min = min,
+                            Max = max
+                        })
+                })
+        };
+
+        var act = () => queryBuilder.BuildH3AggregationQuery(layerId: 1, new FeatureQuery(), h3Query);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void BuildH3AggregationQuery_HistogramWithOverflowingFiniteSpan_ThrowsArgumentException()
+    {
+        var queryBuilder = CreateQueryBuilder();
+        var h3Query = new H3AggregationQuery
+        {
+            Resolution = 7,
+            SummaryDefinitions = ImmutableArray.Create(
+                new SpatialAggregationSummaryDefinition
+                {
+                    Id = "scoreHistogram",
+                    Kind = SpatialAggregationSummaryKind.Histogram,
+                    Field = "score",
+                    HistogramBins = 2,
+                    HistogramMin = -1e308,
+                    HistogramMax = 1e308
+                })
+        };
+
+        var act = () => queryBuilder.BuildH3AggregationQuery(layerId: 1, new FeatureQuery(), h3Query);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
     private static FeatureQueryBuilder CreateQueryBuilder()
     {
         var poolProvider = new DefaultObjectPoolProvider();

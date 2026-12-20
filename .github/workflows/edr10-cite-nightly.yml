@@ -1,0 +1,78 @@
+name: OGC API EDR 1.0 CITE Diagnostic
+
+# Tier: nightly diagnostic lane (never a per-PR job).
+# Runs the pinned opengeospatial/ets-ogcapi-edr10 suite against an exact
+# Honua Server candidate image or checkout, preserving raw TeamEngine output
+# and digest-bound serve.ogc-api-edr diagnostic evidence.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      server_image:
+        description: Optional immutable Honua Server image digest (image@sha256:...)
+        required: false
+        default: ''
+        type: string
+      source_sha:
+        description: Full Honua source SHA represented by server_image
+        required: false
+        default: ''
+        type: string
+  workflow_call:
+    inputs:
+      server_image:
+        required: false
+        default: ''
+        type: string
+      source_sha:
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  validate-inputs:
+    name: Validate optional candidate image reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Reject mutable candidate image tags or partial source SHAs
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          if [[ -n "$SERVER_IMAGE" ]]; then
+            if [[ ! "$SERVER_IMAGE" =~ ^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$ ]]; then
+              echo '::error::server_image must be a canonical lowercase immutable image@sha256 digest reference'
+              exit 1
+            fi
+            if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo '::error::source_sha must be the full lowercase source commit represented by server_image'
+              exit 1
+            fi
+          elif [[ -n "$SOURCE_SHA" && ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::source_sha must be a full lowercase 40-char git SHA'
+            exit 1
+          fi
+
+  cite:
+    needs: validate-inputs
+    uses: ./.github/workflows/cite-conformance-common.yml
+    with:
+      suite: ogcapi-edr10
+      display-name: OGC API EDR 1.0
+      runner-script: ./scripts/conformance/edr/run-cite-edr-tests.sh
+      results-dir: cite-edr-results
+      summary-file: cite-edr-summary.md
+      timeout-seconds: 2400
+      job-timeout-minutes: 50
+      cite-profile: diagnostic
+      tested-honua-git-sha: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+      honua-image: ${{ inputs.server_image || '' }}
+      extra-artifact-paths: docker/cite/ogc-api-edr/config/
+      diagnostic-only: true

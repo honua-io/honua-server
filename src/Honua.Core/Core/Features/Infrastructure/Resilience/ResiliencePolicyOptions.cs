@@ -21,6 +21,8 @@ public sealed record ResiliencePolicyOptions
 
     public static ResiliencePolicyOptions Default { get; } = new();
 
+    private static readonly double MaxDelayMilliseconds = TimeSpan.FromDays(1).TotalMilliseconds;
+
     public TimeSpan GetDelay(int attempt)
     {
         var delayMs = BaseDelay.TotalMilliseconds * Math.Pow(BackoffExponent, attempt);
@@ -30,9 +32,14 @@ public sealed record ResiliencePolicyOptions
             delayMs *= jitterMultiplier;
         }
 
-        if (delayMs < 0)
+        if (double.IsNaN(delayMs) || delayMs < 0)
         {
-            delayMs = 0;
+            return TimeSpan.Zero;
+        }
+
+        if (double.IsPositiveInfinity(delayMs) || delayMs > MaxDelayMilliseconds)
+        {
+            return TimeSpan.FromMilliseconds(MaxDelayMilliseconds);
         }
 
         return TimeSpan.FromMilliseconds(delayMs);

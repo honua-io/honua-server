@@ -549,7 +549,7 @@ internal static partial class OracleFeatureQueryBuilder
         // FROM_WKBGEOMETRY accepts OGC WKB, not EWKB. Strip the embedded SRID and assign the
         // validated layer/filter SRID explicitly so SDO_RELATE never compares an SRID-null
         // geometry with an indexed geometry in a known coordinate system.
-        var srid = filter.Srid ?? mapping.Srid;
+        var srid = filter.Srid is > 0 ? filter.Srid.Value : mapping.Srid;
         var filterExpr = BuildFilterGeometryExpression(wkbParam, srid);
 
         var clause = filter.SpatialRelationship switch
@@ -672,14 +672,14 @@ internal static partial class OracleFeatureQueryBuilder
             sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
         }
 
-        var offset = query.Offset.GetValueOrDefault(0);
+        var offset = Math.Max(0, query.Offset.GetValueOrDefault(0));
         sb.Append(" OFFSET :p").Append(parameters.Count.ToString(CultureInfo.InvariantCulture)).Append(" ROWS");
         parameters.Add(offset);
 
         if (query.Limit.HasValue)
         {
             sb.Append(" FETCH NEXT :p").Append(parameters.Count.ToString(CultureInfo.InvariantCulture)).Append(" ROWS ONLY");
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
         }
     }
 

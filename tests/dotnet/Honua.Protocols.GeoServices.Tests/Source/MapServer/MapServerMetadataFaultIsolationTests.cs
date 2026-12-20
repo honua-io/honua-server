@@ -60,6 +60,12 @@ public sealed class MapServerMetadataFaultIsolationTests
             layer.Should().NotBeNull();
             layer!.AdvancedQueryCapabilities.Should().NotBeNull();
             layer.TimeInfo.Should().BeNull();
+
+            await reader.Received().GetTemporalExtentAsync(
+                Arg.Any<int>(),
+                Arg.Any<string>(),
+                Arg.Any<TemporalPropertyType>(),
+                Arg.Any<CancellationToken>());
         }
         finally
         {

@@ -213,22 +213,28 @@ internal static class ResponseCacheUtilities
         var license = ResolveLicenseKey(request);
         var testSchema = ResolveTestSchemaKey(request);
         var keyMaterial = string.Concat(
-            request.Method, '|',
-            request.Scheme, '|',
-            request.Host.Value, '|',
-            request.PathBase.Value ?? string.Empty, '|',
-            request.Path.Value ?? string.Empty, '|',
-            canonicalQuery, '|',
-            accept, '|',
-            prefer, '|',
-            tenant, '|',
-            license, '|',
-            testSchema);
+            EncodeKeySegment(request.Method),
+            EncodeKeySegment(request.Scheme),
+            EncodeKeySegment(request.Host.Value),
+            EncodeKeySegment(request.PathBase.Value ?? string.Empty),
+            EncodeKeySegment(request.Path.Value ?? string.Empty),
+            EncodeKeySegment(canonicalQuery),
+            EncodeKeySegment(accept),
+            EncodeKeySegment(prefer),
+            EncodeKeySegment(tenant),
+            EncodeKeySegment(license),
+            EncodeKeySegment(testSchema));
 
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyMaterial)))
             .ToLowerInvariant();
 
         return string.Concat(prefix, hash);
+    }
+
+    private static string EncodeKeySegment(string? value)
+    {
+        var text = value ?? string.Empty;
+        return string.Concat(text.Length.ToString(CultureInfo.InvariantCulture), ":", text, "|");
     }
 
     private static string BuildCanonicalQueryString(IQueryCollection query)
@@ -349,7 +355,7 @@ internal static class ResponseCacheUtilities
 
     private static bool SqlFilterContainsSpatialOperation(SqlFragment? sqlFilter)
         => sqlFilter?.Sql?.Contains("ST_", StringComparison.OrdinalIgnoreCase) == true ||
-           sqlFilter?.Sql?.Contains(" && ", StringComparison.Ordinal) == true;
+           sqlFilter?.Sql?.Contains("&&", StringComparison.Ordinal) == true;
 
     private static bool FilterTextContainsSpatialOperation(string? filterText)
     {

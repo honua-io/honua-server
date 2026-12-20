@@ -423,7 +423,7 @@ class StaticCompositionTests(unittest.TestCase):
         self.assertEqual({
             "Honua.Core.Abstractions", "Honua.Core", "Honua.Geometry", "Honua.ServiceDefaults",
             "Honua.Hosting", "Honua.Protocols.OData", "Honua.TestKit.Abstractions",
-            "Honua.Protocols.OData.UnitTests"}, {Path(path).stem for path in candidate})
+            "Honua.TestKit.Core", "Honua.Protocols.OData.UnitTests"}, {Path(path).stem for path in candidate})
         self.assertIn(self.server, baseline)
         self.assertIn(self.full_testkit, baseline)
         self.assertTrue(unrelated_protocols(baseline))

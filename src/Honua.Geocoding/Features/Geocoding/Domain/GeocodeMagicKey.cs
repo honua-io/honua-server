@@ -13,6 +13,9 @@ public sealed record GeocodeMagicKey(string Text, string? Category, string? Prov
 public static class GeocodeMagicKeyCodec
 {
     private const byte Version = 1;
+    internal const int MaxPayloadEncodedLength = 4096;
+    private const int ExpectedSignatureEncodedLength = 43;
+    private const int ExpectedSignatureBytes = 32;
     private static readonly char[] FieldSeparator = ['\t'];
 
     // Fixed, well-known signing key. The signature provides tamper-evidence/opacity, not secrecy
@@ -41,13 +44,17 @@ public static class GeocodeMagicKeyCodec
         }
 
         var separatorIndex = token.IndexOf('.');
-        if (separatorIndex <= 0 || separatorIndex >= token.Length - 1)
+        if (separatorIndex <= 0
+            || separatorIndex >= token.Length - 1
+            || separatorIndex > MaxPayloadEncodedLength
+            || token.Length - separatorIndex - 1 != ExpectedSignatureEncodedLength)
         {
             return false;
         }
 
         if (!TryFromBase64Url(token.AsSpan(0, separatorIndex), out var payload) ||
-            !TryFromBase64Url(token.AsSpan(separatorIndex + 1), out var signature))
+            !TryFromBase64Url(token.AsSpan(separatorIndex + 1), out var signature) ||
+            signature.Length != ExpectedSignatureBytes)
         {
             return false;
         }

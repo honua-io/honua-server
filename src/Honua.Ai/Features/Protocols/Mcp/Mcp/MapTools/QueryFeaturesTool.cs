@@ -199,7 +199,11 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
     private McpToolsCallResult BuildPageResult(QueryPageContext context, BoundedFeaturePage page)
     {
         var exceededTransferLimit = context.HasMoreResults || page.Truncated;
-        var nextOffset = exceededTransferLimit && page.Features.Count > 0 ? context.Offset + page.Features.Count : (int?)null;
+        var nextOffset = exceededTransferLimit
+            && page.Features.Count > 0
+            && page.Features.Count <= int.MaxValue - context.Offset
+                ? context.Offset + page.Features.Count
+                : (int?)null;
         var output = new McpQueryFeaturesOutput
         {
             ServiceId = context.ServiceId,

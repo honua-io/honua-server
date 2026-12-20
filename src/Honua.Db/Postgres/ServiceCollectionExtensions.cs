@@ -721,6 +721,7 @@ internal static partial class ServiceCollectionExtensions
                         section["GeometryValidityMode"],
                         ignoreCase: true,
                         out var geometryValidityMode)
+                        && Enum.IsDefined(geometryValidityMode)
                             ? geometryValidityMode
                             : limits.GeometryValidityMode,
                     // The six keys below were declared on ImportLimits but never read

@@ -6,6 +6,7 @@ using System.Globalization;
 using Grpc.Core;
 using Honua.Infrastructure.Validation;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -1060,6 +1061,15 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         {
             FeatureQuerySecurity.ValidateFilterExpression(expression, maskedFields, "where");
         }
+        catch (MaskedFieldReferenceException ex)
+        {
+            var refusal = filterService.Translate(
+                expression,
+                resource.WithSchemaFieldsHidden(maskedFields).WithoutHiddenSchemaFields());
+            throw new RpcException(new Status(
+                StatusCode.InvalidArgument,
+                !refusal.IsSuccess ? refusal.ErrorMessage ?? ex.Message : ex.Message));
+        }
         catch (ArgumentException ex)
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
@@ -1315,6 +1325,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         // Per-operation RBAC grants are consulted first via the shared
         // seam; the coarse AccessPolicy read evaluation is the no-grant fallback.
+        // honua-allow: HN0006b Field-mask refusal is checked below via MaskedFieldNamesAsync, sharing the per-request mask cache.
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             httpContext,
             resource,
@@ -1323,6 +1334,16 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             context.CancellationToken).ConfigureAwait(false);
 
         ThrowIfAccessDenied(decision);
+
+        try
+        {
+            await MaskedFieldNamesAsync(resource, httpContext.RequestServices, context.CancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Honua.Core.Exceptions.ResourceAccessDeniedException)
+        {
+            ThrowIfAccessDenied(AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage));
+        }
     }
 
     private static void ThrowIfAccessDenied(AccessDecision decision)

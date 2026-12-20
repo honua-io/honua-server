@@ -141,6 +141,31 @@ public sealed class ManagedGpuPackTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*ceiling*");
     }
 
+    [UnitTheory]
+    [InlineData("[\"bad\", 20.0, -156.0, 21.0]")]
+    [InlineData("[null, 20.0, -156.0, 21.0]")]
+    [InlineData("[true, 20.0, -156.0, 21.0]")]
+    [InlineData("[1e999, 20.0, -156.0, 21.0]")]
+    [InlineData("{\"type\":\"Point\",\"coordinates\":[1e999,20.0]}")]
+    public void PackAdmissionValidator_RejectsNonNumericOrOverflowingAoiCoordinates(string badAoi)
+    {
+        var pack = CreateValidV2Lock().ManagedPack!;
+        var options = new GpuPacksOptions
+        {
+            Enabled = true,
+            AllowedStacHosts = ["earth-search.aws.element84.com"],
+        };
+        var inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["pre_stac_item_url"] = "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/pre",
+            ["post_stac_item_url"] = "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/post",
+            ["aoi_geojson"] = badAoi,
+        };
+
+        Action act = () => PackAdmissionValidator.ValidateAndEstimate(inputs, null, pack, options);
+        act.Should().Throw<GeoprocessingValidationException>();
+    }
+
     [UnitTest]
     public async Task ExecutionAdmissionEvaluator_EnforcesPerPartitionGpuConcurrencyLimit()
     {

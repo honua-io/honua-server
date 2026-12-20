@@ -224,7 +224,7 @@ public sealed class RuntimeServerSettingsEndpointsTests
 
         using var response = await PutAsync(anonymous, """{"publicCatalogEnabled":false}""");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await GetSettingsAsync(admin)).GetProperty("publicCatalogEnabled").GetBoolean().Should().BeTrue();
     }
 

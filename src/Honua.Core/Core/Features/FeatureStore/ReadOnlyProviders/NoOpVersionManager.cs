@@ -37,6 +37,9 @@ public sealed class NoOpVersionManager : IVersionManager
     public Task<VersionContext?> ResolveAsync(string? gdbVersion, string? callerOwner, CancellationToken cancellationToken = default)
         => ResolveAsync(gdbVersion, cancellationToken);
 
+    public Task<GdbVersion?> ResolveVisibleAsync(VersionIdentityLookup lookup, CancellationToken cancellationToken = default)
+        => Task.FromResult<GdbVersion?>(null);
+
     public Task<VersionReconcileResult> ReconcileAsync(
         Guid versionId,
         VersionReconcilePolicy policy = VersionReconcilePolicy.None,

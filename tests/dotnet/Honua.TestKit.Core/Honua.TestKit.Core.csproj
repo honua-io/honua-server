@@ -16,4 +16,8 @@
     <ProjectReference Include="../../../src/Honua.Core/Core/Honua.Core.csproj" />
     <ProjectReference Include="../Honua.TestKit.Abstractions/Honua.TestKit.Abstractions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Honua.TestKit" />
+    <InternalsVisibleTo Include="Honua.Server.Tests" />
+  </ItemGroup>
 </Project>

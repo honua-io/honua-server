@@ -114,7 +114,7 @@ public sealed class OpsIncidentEndpointsTests : IAsyncLifetime
     {
         using var anonymous = _fixture.CreateClient();
         var response = await anonymous.GetAsync(IncidentPath);
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         _reader.Query.Should().BeNull();
     }
 

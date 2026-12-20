@@ -27,6 +27,13 @@ internal static class CollectionEndpoints
 
     public static IEndpointRouteBuilder MapStacCollectionEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        MapCollectionMetadataRoutes(endpoints);
+        MapQueryablesRoutes(endpoints);
+        return endpoints;
+    }
+
+    private static void MapCollectionMetadataRoutes(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/stac/collections", HandleGetCollections)
             .WithDisplayName("STAC Collections")
             .WithName("StacCollections")
@@ -37,6 +44,7 @@ internal static class CollectionEndpoints
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .WithETag()
             .Produces<StacCollectionsResponse>(200, MediaTypes.Json)
+            .Produces(400)
             .Produces(404);
 
         endpoints.MapGet("/stac/collections/{collectionId}", HandleGetCollection)
@@ -49,11 +57,18 @@ internal static class CollectionEndpoints
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .WithETag()
             .Produces<StacCollection>(200, MediaTypes.Json)
-            .Produces(404);
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
+    }
 
-        // The Filter Extension (https://api.stacspec.org/v1.0.0/item-search#filter) requires both
-        // of these queryables endpoints to be present.  They describe the filterable properties
-        // of the catalog / a specific collection as a JSON Schema document.
+    // The Filter Extension (https://api.stacspec.org/v1.0.0/item-search#filter) requires both
+    // of these queryables endpoints to be present.  They describe the filterable properties
+    // of the catalog / a specific collection as a JSON Schema document.
+    private static void MapQueryablesRoutes(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/stac/queryables", HandleGetCatalogQueryables)
             .WithDisplayName("STAC Catalog Queryables")
             .WithName("StacCatalogQueryables")
@@ -62,6 +77,7 @@ internal static class CollectionEndpoints
             .WithTags("STAC")
             .Produces<QueryablesSchema>(200, MediaTypes.SchemaJson)
             .Produces<QueryablesSchema>(200, MediaTypes.Json)
+            .Produces(400)
             .Produces(404);
 
         endpoints.MapGet("/stac/collections/{collectionId}/queryables", HandleGetCollectionQueryables)
@@ -72,9 +88,11 @@ internal static class CollectionEndpoints
             .WithTags("STAC")
             .Produces<QueryablesSchema>(200, MediaTypes.SchemaJson)
             .Produces<QueryablesSchema>(200, MediaTypes.Json)
-            .Produces(404);
-
-        return endpoints;
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(409);
     }
 
     private static async Task<IResult> HandleGetCollections(
@@ -135,6 +153,12 @@ internal static class CollectionEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            StacTelemetry.RecordException(activity, ex);
+            StacLog.OperationFailed(logger, ex);
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Endpoint boundary: catch-all is intentional here, telemetry-recorded and logged below.
         catch (Exception ex) when (ex is not OutOfMemoryException)

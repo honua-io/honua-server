@@ -55,6 +55,8 @@ internal static partial class WmsRequestHandlers
     private const string WmsCapabilitiesSchemaLocation = "http://www.opengis.net/wms http://schemas.opengis.net/wms/1.3.0/capabilities_1_3_0.xsd";
     private const string Wms111CapabilitiesDtd = "http://schemas.opengis.net/wms/1.1.1/WMS_MS_Capabilities.dtd";
     private const double WmsWebMercatorMax = SpatialConstants.WebMercatorExtent;
+    private const long MinUnixTimeMilliseconds = -62_135_596_800_000L;
+    private const long MaxUnixTimeMilliseconds = 253_402_300_799_999L;
     private const string WmsWarningHeaderName = "Warning";
     private const string WmsProtocolName = "Wms";
     private static readonly Version _wms13SemanticVersion = new(1, 3, 0);
@@ -250,6 +252,11 @@ internal static partial class WmsRequestHandlers
                 "OperationNotSupported",
                 "WMS request includes an option the configured feature provider does not support.",
                 StatusCodes.Status400BadRequest);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            OgcClassicLog.WmsFailed(logger, serviceId, ex.Message, ex);
+            return CreateWmsFailure(context, ex);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -719,9 +726,12 @@ internal static partial class WmsRequestHandlers
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed):
                 value = parsed;
                 return true;
-            case long milliseconds:
+            case long milliseconds when milliseconds >= MinUnixTimeMilliseconds && milliseconds <= MaxUnixTimeMilliseconds:
                 value = DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
                 return true;
+            case long:
+                value = default;
+                return false;
             case int milliseconds:
                 value = DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
                 return true;
@@ -849,8 +859,17 @@ internal static partial class WmsRequestHandlers
         var translation = filterExpressionService.Translate(expression, publicResource);
         if (!translation.IsSuccess)
         {
+            var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(WmsRequestHandlers));
+            if (logger is not null)
+            {
+                OgcClassicLog.WmsFilterTranslationFailed(
+                    logger,
+                    publicResource.Metadata.Id,
+                    translation.ErrorMessage ?? "translation failed");
+            }
+
             return (null, CreateWmsServiceException(context, "InvalidParameterValue",
-                translation.ErrorMessage ?? "Invalid filter expression."));
+                "Invalid FILTER expression."));
         }
 
         return (translation.SqlFilter, null);

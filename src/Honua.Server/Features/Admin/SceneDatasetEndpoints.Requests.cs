@@ -68,7 +68,7 @@ internal static partial class SceneDatasetEndpoints
             return false;
         }
 
-        if (!SceneDatasetValidator.TryValidateExtent(extent, out var extentError))
+        if (SceneDatasetValidator.ValidateExtent(extent) is { } extentError)
         {
             error = extentError;
             return false;
@@ -211,7 +211,7 @@ internal static partial class SceneDatasetEndpoints
             extent = existing.Extent;
         }
 
-        if (!SceneDatasetValidator.TryValidateExtent(extent, out var extentError))
+        if (SceneDatasetValidator.ValidateExtent(extent) is { } extentError)
         {
             error = extentError;
             return false;

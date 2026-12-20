@@ -21,6 +21,8 @@ public interface IVersionManager
 
     Task<VersionContext?> ResolveAsync(string? gdbVersion, string? callerOwner, CancellationToken cancellationToken = default);
 
+    Task<GdbVersion?> ResolveVisibleAsync(VersionIdentityLookup lookup, CancellationToken cancellationToken = default);
+
     Task<VersionReconcileResult> ReconcileAsync(
         Guid versionId,
         VersionReconcilePolicy policy = VersionReconcilePolicy.None,

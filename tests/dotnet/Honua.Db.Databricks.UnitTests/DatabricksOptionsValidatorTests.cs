@@ -95,11 +95,14 @@ public class DatabricksOptionsValidatorTests
         DatabricksOptionsValidator.ThrowIfInvalid(options);
     }
 
-    [Fact]
-    public void ThrowIfInvalid_UnknownGeometryType_Throws()
+    [Theory]
+    [InlineData("Hyperbola")]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public void ThrowIfInvalid_UnknownGeometryType_Throws(string geometryType)
     {
         var options = Valid();
-        options.Layers = [new DatabricksLayerOptions { Id = 1, Table = "t", GeometryColumn = "geom", PrimaryKeyColumn = "id", GeometryType = "Hyperbola" }];
+        options.Layers = [new DatabricksLayerOptions { Id = 1, Table = "t", GeometryColumn = "geom", PrimaryKeyColumn = "id", GeometryType = geometryType }];
         Assert.Throws<InvalidOperationException>(() => DatabricksOptionsValidator.ThrowIfInvalid(options));
     }
 

@@ -353,13 +353,13 @@ internal sealed class ImageServerMeasureHandler
                     continue;
                 }
 
-                var ringPoints = ring.EnumerateArray()
-                    .Where(pair => pair.ValueKind == JsonValueKind.Array &&
-                        pair.GetArrayLength() >= 2 &&
-                        pair[0].ValueKind == JsonValueKind.Number &&
-                        pair[1].ValueKind == JsonValueKind.Number)
-                    .Select(pair => new MeasurePoint(pair[0].GetDouble(), pair[1].GetDouble(), null, srid))
-                    .ToArray();
+                var ringPoints = TryReadRingPoints(ring, srid);
+                if (ringPoints is null)
+                {
+                    error = $"{parameterName} polygon vertices must be finite numeric [x, y] pairs.";
+                    return false;
+                }
+
                 if (ringPoints.Length > 0)
                 {
                     parsedRings.Add(ringPoints);
@@ -381,6 +381,31 @@ internal sealed class ImageServerMeasureHandler
             error = $"{parameterName} must be valid JSON.";
             return false;
         }
+    }
+
+    private static MeasurePoint[]? TryReadRingPoints(JsonElement ring, int? srid)
+    {
+        var points = new List<MeasurePoint>();
+        foreach (var pair in ring.EnumerateArray())
+        {
+            if (pair.ValueKind != JsonValueKind.Array ||
+                pair.GetArrayLength() < 2 ||
+                pair[0].ValueKind != JsonValueKind.Number ||
+                pair[1].ValueKind != JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            if (!pair[0].TryGetDouble(out var x) || !pair[1].TryGetDouble(out var y) ||
+                !double.IsFinite(x) || !double.IsFinite(y))
+            {
+                return null;
+            }
+
+            points.Add(new MeasurePoint(x, y, null, srid));
+        }
+
+        return points.ToArray();
     }
 
     private static ImageServerMeasureResponse BuildPointResponse(string? name, MeasurePoint point)

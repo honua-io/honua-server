@@ -43,23 +43,6 @@ public static class SecurityTestScenarios
         "\\..\\..\\..\\windows\\system32\\drivers\\etc\\hosts"
     };
 
-    public static readonly string[] NoSqlInjectionPayloads = {
-        "'; return true; //",
-        "{'$gt':''}",
-        "{'$ne':null}",
-        "{'$regex':'.*'}",
-        "'; var date = new Date(); do{curDate = new Date();}while(curDate-date<10000); return false; //",
-        "'; db.dropDatabase(); //"
-    };
-
-    public static readonly string[] LdapInjectionPayloads = {
-        "*)(uid=*",
-        "*)(|(mail=*))",
-        "*)(|(password=*",
-        "admin)(&(password=*",
-        "*))%00"
-    };
-
     public static async Task<SecurityTestResult> TestCql2SqlInjection(
         HttpClient client,
         string endpoint,

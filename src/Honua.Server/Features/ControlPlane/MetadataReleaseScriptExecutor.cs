@@ -137,6 +137,7 @@ internal sealed partial class MetadataReleaseScriptExecutor(
 
     private static MetadataV2FieldType ParseFieldType(string? raw)
         => Enum.TryParse<MetadataV2FieldType>(raw, ignoreCase: true, out var parsed)
+            && Enum.IsDefined(parsed)
             ? parsed
             : MetadataV2FieldType.String;
 

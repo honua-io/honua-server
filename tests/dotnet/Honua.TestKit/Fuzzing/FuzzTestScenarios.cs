@@ -285,9 +285,10 @@ public static class FuzzTestScenarios
                         request.Headers.Add(headerName, headerValue);
                         headerInput.Add($"{headerName}: {headerValue}");
                     }
-                    catch (FormatException)
+                    catch (Exception ex) when (ex is FormatException or InvalidOperationException)
                     {
-                        // Invalid header format - this is expected for some fuzz values
+                        // Invalid header format or content-header misuse (e.g. Content-Type on GET)
+                        // is expected for some fuzz inputs; continue sending the remaining headers.
                         headerInput.Add($"{headerName}: {headerValue} (invalid)");
                     }
                 }

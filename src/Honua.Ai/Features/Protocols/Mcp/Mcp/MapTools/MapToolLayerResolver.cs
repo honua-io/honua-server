@@ -128,6 +128,9 @@ internal static class MapToolLayerResolver
                 $"You do not have read access to layer {layer.Publication.LayerIndex} of service '{layer.Service.Metadata.Name}'. "
                 + "Ask an administrator for read access to that service.");
         }
+
+        await CallerVisibleSchema.HideMaskedFieldsAsync(
+            httpContext, layer.Resource, cancellationToken).ConfigureAwait(false);
     }
 
     private static MetadataV2Service? ResolveService(MetadataV2GraphSnapshot snapshot, string serviceId)

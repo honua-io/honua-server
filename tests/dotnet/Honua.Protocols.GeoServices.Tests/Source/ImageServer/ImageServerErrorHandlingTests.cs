@@ -249,9 +249,8 @@ public class ImageServerErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{TestLayerId}/ImageServer/exportImage?f=json&bbox=180,-90,-180,90");
 
-        // Bbox parsing fails, handler uses default or returns error
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.OK, HttpStatusCode.BadRequest, HttpStatusCode.NotFound);
+        // Bbox parsing rejects inverted coordinates with a GeoServices error envelope.
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]
@@ -262,8 +261,7 @@ public class ImageServerErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{TestLayerId}/ImageServer/exportImage?f=json&bbox=-50000000,-50000000,50000000,50000000");
 
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.OK, HttpStatusCode.BadRequest, HttpStatusCode.NotFound);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     #endregion

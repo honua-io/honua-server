@@ -86,7 +86,7 @@ public sealed class TileCacheExpiryHostedServiceTests
             NullLogger<TileCacheExpiryHostedService>.Instance);
 
         await service.StartAsync(CancellationToken.None);
-        await Task.Delay(50);
+        await service.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
         await service.StopAsync(CancellationToken.None);
 
         jobService.Requests.Should().BeEmpty();

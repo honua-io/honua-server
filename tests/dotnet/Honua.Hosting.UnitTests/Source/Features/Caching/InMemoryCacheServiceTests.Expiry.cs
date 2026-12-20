@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Hosting.UnitTests.Features.SharedCaching;
 using Honua.Infrastructure.Caching;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -52,17 +53,20 @@ public sealed partial class InMemoryCacheServiceTests
     [Operation(Operations.Cache)]
     public async Task GetWithMetadataAsync_WhenExpired_ReturnsMiss()
     {
-        // Arrange
+        var clock = new ManualTimeProvider();
+        using var cache = new InMemoryCacheService(
+            Options.Create(_options),
+            NullLogger<InMemoryCacheService>.Instance,
+            _performanceMonitor,
+            clock);
         var item = new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false };
-        await _cacheService.SetAsync("meta:short", item, TimeSpan.FromMilliseconds(50));
+        await cache.SetAsync("meta:short", item, TimeSpan.FromMilliseconds(50));
 
-        // Wait for expiration
-        await Task.Delay(100);
+        clock.Advance(TimeSpan.FromMilliseconds(49));
+        (await cache.GetWithMetadataAsync<MetadataV2Field>("meta:short")).HasValue.Should().BeTrue();
 
-        // Act
-        var result = await _cacheService.GetWithMetadataAsync<MetadataV2Field>("meta:short");
-
-        // Assert
+        clock.Advance(TimeSpan.FromMilliseconds(2));
+        var result = await cache.GetWithMetadataAsync<MetadataV2Field>("meta:short");
         result.HasValue.Should().BeFalse();
     }
 
