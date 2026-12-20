@@ -66,6 +66,30 @@ public sealed class GdalRasterExecutionTelemetryTests
         GdalRasterExecutionTelemetry.ResolvePlacement("batch-job-1").Should().Be(RasterExecutionPlacement.Batch);
     }
 
+    [UnitTest]
+    public async Task Dispatch_WhenTelemetryEmitThrows_PreservesSucceededResult()
+    {
+        var executor = CreateExecutor(JobExecutionResult.Succeeded());
+        var context = new FailingLogJobExecutionContext("op-log-fail");
+
+        var result = await executor.ExecuteAsync(CreateJob("raster.test.echo", "tenant-1"), context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+    }
+
+    [UnitTest]
+    public async Task Dispatch_WhenTelemetryEmitThrows_PreservesOriginalHandlerException()
+    {
+        var executor = new GdalDispatchJobExecutor(
+            [new ThrowingProcessExecutor("raster.test.echo", new InvalidOperationException("handler-boom"))],
+            NullLogger<GdalDispatchJobExecutor>.Instance);
+        var context = new FailingLogJobExecutionContext("op-log-fail");
+
+        var act = () => executor.ExecuteAsync(CreateJob("raster.test.echo", "tenant-1"), context, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("handler-boom");
+    }
+
     private static GdalDispatchJobExecutor CreateExecutor(JobExecutionResult result)
         => new([new StubProcessExecutor("raster.test.echo", result)], NullLogger<GdalDispatchJobExecutor>.Instance);
 
@@ -113,5 +137,32 @@ public sealed class GdalRasterExecutionTelemetryTests
             IJobExecutionContext context,
             CancellationToken cancellationToken)
             => Task.FromResult(result);
+    }
+
+    private sealed class ThrowingProcessExecutor(string processId, Exception exception) : IProcessExecutor
+    {
+        public ExecutionJobKind Kind => ExecutionJobKind.Geoprocessing;
+
+        public IReadOnlySet<string> ProcessIds { get; } = new HashSet<string>(StringComparer.Ordinal) { processId };
+
+        public Task<JobExecutionResult> ExecuteAsync(
+            ExecutionJobRecord job,
+            IJobExecutionContext context,
+            CancellationToken cancellationToken)
+            => Task.FromException<JobExecutionResult>(exception);
+    }
+
+    private sealed class FailingLogJobExecutionContext(string operationId) : IJobExecutionContext
+    {
+        public string OperationId { get; } = operationId;
+
+        public Task ReportProgressAsync(double? percentComplete, string? phase, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public Task AppendLogAsync(ExecutionLogEntry entry, CancellationToken cancellationToken = default)
+            => Task.FromException(new IOException("log-store-down"));
+
+        public Task PublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
     }
 }

@@ -138,8 +138,20 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
 
         if (observation is not null)
         {
+            await TryEmitTelemetryAsync(context, observation).ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryEmitTelemetryAsync(IJobExecutionContext context, DispatchTelemetryObservation observation)
+    {
+        try
+        {
             await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None)
                 .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.TelemetryEmitFailed(_logger, context.OperationId, ex);
         }
     }
 
@@ -346,5 +358,9 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         [LoggerMessage(9230, LogLevel.Warning,
             "GDAL dispatch executor refused job {OperationId}: unsupported process id '{ProcessId}'")]
         public static partial void UnsupportedProcessId(ILogger logger, string operationId, string processId);
+
+        [LoggerMessage(9231, LogLevel.Warning,
+            "GDAL dispatch executor failed to emit raster execution telemetry for job {OperationId}")]
+        public static partial void TelemetryEmitFailed(ILogger logger, string operationId, Exception exception);
     }
 }
