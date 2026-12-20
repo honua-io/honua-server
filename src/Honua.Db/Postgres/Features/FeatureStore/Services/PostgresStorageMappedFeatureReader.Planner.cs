@@ -150,8 +150,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return ResolveSerialSpatialPlan(query, options, sql);
         }
 
+        return ResolveRasterPlan(query, options.Projection);
+    }
+
+    private ScopedPlannerStatement? ResolveRasterPlan(FeatureQuery query, FeatureSelectProjection projection)
+    {
         // A generic bbox estimate can hide useful intersections of a GiST and an attribute index.
-        if (options.Projection == FeatureSelectProjection.RasterPoints && query.StatementBudget is null &&
+        if (projection == FeatureSelectProjection.RasterPoints && query.StatementBudget is null &&
             query.SqlFilter is { Parameters.Count: > 0 } && (query.OutputSrid ?? _advertisedSrid) == _storageSrid &&
             CanUseScopedPointViewportPlan(query) && CanStreamRasterPoints(query) && CanReadNativeRasterPoints(query))
         {
@@ -159,13 +164,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
-        if (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints &&
+        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints &&
             query.StatementBudget is null &&
             GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
             SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
             CanUseScopedPointViewportPlan(query))
         {
-            return options.Projection == FeatureSelectProjection.RasterPoints &&
+            return projection == FeatureSelectProjection.RasterPoints &&
                    CanStreamRasterPoints(query) && CanReadMercatorGridPoints(query)
                 ? ProjectedGridPointPlan
                 : ProjectedPointPlan;

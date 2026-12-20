@@ -33,8 +33,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             sql.Contains("postgis_typmod_type(", StringComparison.Ordinal) &&
             sql.Contains(" && ST_MakeEnvelope(", StringComparison.Ordinal));
 
-        // A prepared statement must stop prefiltering disjoint rows as soon as
-        // the database no longer enforces the SRID. Exercise a sequential scan.
+        // Dropping the SRID constraint must disable the prepared statement's
+        // disjoint prefilter, including on a sequential scan.
         await fixture.ExecuteAsync($"""
             ALTER TABLE {_schema}.lines ALTER COLUMN geom TYPE geometry;
             INSERT INTO {_schema}.lines VALUES (7, 'other', ST_GeomFromText('LINESTRING(4 4,5 5)', 3857));

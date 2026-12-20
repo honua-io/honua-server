@@ -131,6 +131,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             points.Should().Equal(i % 2 == 0 && i % 3 != 0 ? [(49d, 0d)] : Array.Empty<(double, double)>());
         }
 
+        await AssertFilteredPointPlansAsync(mode, custom, generic);
+    }
+
+    private async Task AssertFilteredPointPlansAsync(string mode, int custom, int generic)
+    {
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
             SELECT current_setting('plan_cache_mode'), coalesce(sum(custom_plans), 0)::int, coalesce(sum(generic_plans), 0)::int

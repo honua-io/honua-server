@@ -308,17 +308,8 @@ internal static partial class MapServerEndpoints
 
             if (renderLayers.Length == 0)
             {
-                using var renderer = new SkiaMapRenderer();
-                var emptyImage = renderer.RenderMap(
-                    [],
-                    [],
-                    renderExtent,
-                    imageWidth,
-                    imageHeight,
-                    parameters.Transparent,
-                    backgroundColor,
-                    MetadataV2GeometryType.None,
-                    RenderZoom.NotDerivable("the export has no render layers"));
+                var emptyImage = RenderEmptyExport(
+                    renderExtent, new SKSizeI(imageWidth, imageHeight), (parameters.Transparent, backgroundColor));
 
                 stopwatch.Stop();
                 MapServerLog.ExportCompleted(logger, serviceId, 0, stopwatch.Elapsed.TotalMilliseconds);
@@ -371,14 +362,7 @@ internal static partial class MapServerEndpoints
 
             var canvas = surface.Canvas;
 
-            if (parameters.Transparent)
-            {
-                canvas.Clear(SKColors.Transparent);
-            }
-            else
-            {
-                canvas.Clear(backgroundColor ?? SKColors.White);
-            }
+            canvas.Clear(parameters.Transparent ? SKColors.Transparent : backgroundColor ?? SKColors.White);
 
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
 
@@ -539,6 +523,24 @@ internal static partial class MapServerEndpoints
             MapServerLog.ExportFailed(logger, serviceId, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "MapServer export failed.");
         }
+    }
+
+    private static byte[] RenderEmptyExport(
+        SkiaMapRenderer.RenderExtent extent,
+        SKSizeI size,
+        (bool Transparent, SKColor? Color) background)
+    {
+        using var renderer = new SkiaMapRenderer();
+        return renderer.RenderMap(
+            [],
+            [],
+            extent,
+            size.Width,
+            size.Height,
+            background.Transparent,
+            background.Color,
+            MetadataV2GeometryType.None,
+            RenderZoom.NotDerivable("the export has no render layers"));
     }
 
     private static async Task<IResult> ReturnImageResultAsync(

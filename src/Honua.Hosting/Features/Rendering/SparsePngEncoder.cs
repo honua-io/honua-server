@@ -32,10 +32,15 @@ internal static class SparsePngEncoder
             return null;
         }
 
+        return EncodeSparse(info, rgba, offsets[..count]);
+    }
+
+    private static byte[]? EncodeSparse(SKImageInfo info, ReadOnlySpan<uint> rgba, ReadOnlySpan<int> offsets)
+    {
         // Only an entirely zeroed pixmap can reuse this single template. Never
         // retain feature pixels or expose shared storage to a response writer.
         var size = new SKSizeI(info.Width, info.Height);
-        if (count == 0 && Volatile.Read(ref _lastTransparent) is { } blank && blank.Size == size)
+        if (offsets.IsEmpty && Volatile.Read(ref _lastTransparent) is { } blank && blank.Size == size)
         {
             return (byte[])blank.Bytes.Clone();
         }
@@ -45,7 +50,7 @@ internal static class SparsePngEncoder
         using var buffer = new PooledByteBuffer(length);
         var rows = buffer.GetSpan(length)[..length];
         rows.Clear();
-        if (count == 0)
+        if (offsets.IsEmpty)
         {
             var bytes = Encode(rows, size);
             Volatile.Write(ref _lastTransparent, new TransparentPng(size, (byte[])bytes.Clone()));
@@ -57,7 +62,7 @@ internal static class SparsePngEncoder
             return null;
         }
 
-        foreach (var index in offsets[..count])
+        foreach (var index in offsets)
         {
             var offset = index * 4 + index / info.Width + 1;
             WriteStraightRgba(rows.Slice(offset, 4), rgba[index], channels);

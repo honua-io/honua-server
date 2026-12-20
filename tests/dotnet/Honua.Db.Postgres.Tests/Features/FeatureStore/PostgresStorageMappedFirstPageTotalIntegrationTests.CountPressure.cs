@@ -130,9 +130,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await using var blocker = await fixture.DataSource.OpenConnectionAsync();
         await CreateBlockingViewAsync(blocker);
         await using var transaction = await blocker.BeginTransactionAsync();
-        await using var acquire = new NpgsqlCommand(
-            "SELECT pg_advisory_xact_lock(pg_backend_pid(), pg_backend_pid())", blocker, transaction);
-        await acquire.ExecuteNonQueryAsync();
+        await LockCountBackendAsync(blocker, transaction);
 
         using var cancellation = new CancellationTokenSource();
         async Task<long> CountForStreamAsync()
@@ -150,9 +148,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
         finally
         {
-            await cancellation.CancelAsync();
-            Func<Task> result = () => count;
-            await result.Should().ThrowAsync<OperationCanceledException>();
+            await CancelAndAssertCountAsync(cancellation, count);
         }
 
         await AssertCountSlotReleasedAsync(gate, next);
@@ -160,6 +156,20 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await ReadBackendSettingsAsync()).Should().Be(backend);
         (await reader.CountAsync(1, query)).Should().Be(150);
         gate.GetPressure().InFlight.Should().Be(0);
+    }
+
+    private static async Task LockCountBackendAsync(NpgsqlConnection blocker, NpgsqlTransaction transaction)
+    {
+        await using var acquire = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(pg_backend_pid(), pg_backend_pid())", blocker, transaction);
+        await acquire.ExecuteNonQueryAsync();
+    }
+
+    private static async Task CancelAndAssertCountAsync(CancellationTokenSource cancellation, Task<long> count)
+    {
+        await cancellation.CancelAsync();
+        Func<Task> result = () => count;
+        await result.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [IntegrationTest]

@@ -588,18 +588,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = CreateRowContext(session);
-        var omittedGeometryCount = 0L;
         try
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                var row = ReadFeatureRow(reader, rowContext);
-                if (row.GeometryOmitted)
-                {
-                    omittedGeometryCount++;
-                }
-
-                yield return row.Feature;
+                yield return ReadStreamedFeature(session, rowContext);
             }
 
             await session.DisposeQueryAsync().ConfigureAwait(false);
@@ -610,8 +603,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         finally
         {
-            ReportOmittedGeometries(omittedGeometryCount, query);
+            ReportOmittedGeometries(session.OmittedGeometryCount, query);
         }
+    }
+
+    private Feature ReadStreamedFeature(FeatureReadSession session, MappedFeatureRowContext context)
+    {
+        var row = ReadFeatureRow(session.Reader!, context);
+        if (row.GeometryOmitted)
+        {
+            session.OmittedGeometryCount++;
+        }
+
+        return row.Feature;
     }
 
     public async IAsyncEnumerable<IReadOnlyList<Feature>> StreamFeatureBatchesAsync(
