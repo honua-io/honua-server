@@ -309,7 +309,7 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata), cancellationToken);
+            return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata, context), cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -479,10 +479,16 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(request.NormalizedFormat, responseMetadata), cancellationToken);
+        return await FormatPlanSetResultAsync(
+            planSet,
+            new PlanFormatOptions(request.NormalizedFormat, responseMetadata, context),
+            cancellationToken);
     }
 
-    private readonly record struct PlanFormatOptions(string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata);
+    private readonly record struct PlanFormatOptions(
+        string NormalizedFormat,
+        FeatureCollectionResponseMetadata ResponseMetadata,
+        HttpContext Context);
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
@@ -492,6 +498,9 @@ internal sealed partial class Wfs20Handler
         var (result, returnedCount) = options.NormalizedFormat switch
         {
             Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
+            Wfs20Utilities.OutputFormats.Shapefile
+                or Wfs20Utilities.OutputFormats.GeoPackage
+                or Wfs20Utilities.OutputFormats.FlatGeobuf => await BuildBinaryExportResultAsync(planSet, options, cancellationToken),
             Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
                 planSet,
                 new JsonResultFormat(options.NormalizedFormat, options.ResponseMetadata.PagingLinks),

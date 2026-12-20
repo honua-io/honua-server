@@ -1639,7 +1639,10 @@ internal sealed partial class Wfs20Handler
                string.Equals(format, Wfs20Utilities.OutputFormats.Gml32Simplified, StringComparison.OrdinalIgnoreCase) ||
                string.Equals(format, Wfs20Utilities.OutputFormats.GeoJson, StringComparison.OrdinalIgnoreCase) ||
                string.Equals(format, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(format, Wfs20Utilities.OutputFormats.Csv, StringComparison.OrdinalIgnoreCase);
+               string.Equals(format, Wfs20Utilities.OutputFormats.Csv, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(format, Wfs20Utilities.OutputFormats.Shapefile, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(format, Wfs20Utilities.OutputFormats.GeoPackage, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(format, Wfs20Utilities.OutputFormats.FlatGeobuf, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IResult CreateEmptyFeatureCollectionResult(
