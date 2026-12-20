@@ -229,7 +229,14 @@ public sealed class CogTileRenderSpecTests
     [UnitTest]
     public void DecodeAndFormat_JpegTileWithExpression_DecodesBeforeRendering()
     {
-        var jpegBytes = EncodeSolidJpeg(width: 2, height: 2, red: 20, green: 20, blue: 20);
+        var jpegBytes = EncodeSolidJpeg(new SolidJpegRequest
+        {
+            Width = 2,
+            Height = 2,
+            Red = 20,
+            Green = 20,
+            Blue = 20,
+        });
         var metadata = CreateMetadata(width: 2, height: 2, bandCount: 3) with
         {
             Compression = "JPEG",
@@ -332,16 +339,26 @@ public sealed class CogTileRenderSpecTests
         await store.DidNotReceiveWithAnyArgs().GetAsync(default, default);
     }
 
-    private static byte[] EncodeSolidJpeg(int width, int height, byte red, byte green, byte blue)
+    private readonly record struct SolidJpegRequest
     {
-        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        public required int Width { get; init; }
+        public required int Height { get; init; }
+        public required byte Red { get; init; }
+        public required byte Green { get; init; }
+        public required byte Blue { get; init; }
+    }
+
+    private static byte[] EncodeSolidJpeg(SolidJpegRequest request)
+    {
+        var info = new SKImageInfo(request.Width, request.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         using var bitmap = new SKBitmap(info);
-        var rgba = new byte[width * height * 4];
-        for (var i = 0; i < width * height; i++)
+        var pixelCount = request.Width * request.Height;
+        var rgba = new byte[pixelCount * 4];
+        for (var i = 0; i < pixelCount; i++)
         {
-            rgba[i * 4] = red;
-            rgba[(i * 4) + 1] = green;
-            rgba[(i * 4) + 2] = blue;
+            rgba[i * 4] = request.Red;
+            rgba[(i * 4) + 1] = request.Green;
+            rgba[(i * 4) + 2] = request.Blue;
             rgba[(i * 4) + 3] = 255;
         }
 

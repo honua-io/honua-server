@@ -102,7 +102,7 @@ public static class RasterSampleRenderPipeline
     {
         var initialMode = buffer.SourceNoData is not null ? NoDataMode.ReserveZero : NoDataMode.None;
         var pass = RenderPass(buffer, spec with { NoDataMode = initialMode }, evaluatePixel);
-        if (initialMode == NoDataMode.None && pass.EncounteredInvalid)
+        if (initialMode == NoDataMode.None && pass.InvalidSamples == InvalidSampleOutcome.Encountered)
         {
             pass = RenderPass(buffer, spec with { NoDataMode = NoDataMode.ReserveZero }, evaluatePixel);
         }
@@ -117,14 +117,16 @@ public static class RasterSampleRenderPipeline
     {
         var pixelCount = buffer.Metadata.TileWidth * buffer.Metadata.TileHeight;
         var output = new byte[pixelCount * spec.OutBands];
-        var encounteredInvalid = spec.NoDataMode == NoDataMode.ReserveZero;
+        var invalidSamples = spec.NoDataMode == NoDataMode.ReserveZero
+            ? InvalidSampleOutcome.Encountered
+            : InvalidSampleOutcome.None;
 
         for (var pixel = 0; pixel < pixelCount; pixel++)
         {
             var offset = pixel * spec.OutBands;
             if (IsSourceNoDataPixel(buffer, pixel))
             {
-                encounteredInvalid = true;
+                invalidSamples = InvalidSampleOutcome.Encountered;
                 Array.Clear(output, offset, spec.OutBands);
                 continue;
             }
@@ -132,12 +134,12 @@ public static class RasterSampleRenderPipeline
             var values = evaluatePixel(pixel);
             if (spec.NoDataMode == NoDataMode.None && HasNonFiniteValue(values))
             {
-                return new RenderPassResult(output, NoDataMode.None, true);
+                return new RenderPassResult(output, NoDataMode.None, InvalidSampleOutcome.Encountered);
             }
 
             if (HasNonFiniteValue(values))
             {
-                encounteredInvalid = true;
+                invalidSamples = InvalidSampleOutcome.Encountered;
                 Array.Clear(output, offset, spec.OutBands);
                 continue;
             }
@@ -145,7 +147,7 @@ public static class RasterSampleRenderPipeline
             WriteScaledPixel(output, new PixelTarget(offset, values), spec);
         }
 
-        return new RenderPassResult(output, spec.NoDataMode, encounteredInvalid);
+        return new RenderPassResult(output, spec.NoDataMode, invalidSamples);
     }
 
     private static RasterSampleRenderResult ApplyRawBandSelection(
@@ -339,7 +341,13 @@ public static class RasterSampleRenderPipeline
 
     private readonly record struct PixelTarget(int Offset, double[] Values);
 
-    private readonly record struct RenderPassResult(byte[] Output, NoDataMode Mode, bool EncounteredInvalid);
+    private enum InvalidSampleOutcome
+    {
+        None,
+        Encountered,
+    }
+
+    private readonly record struct RenderPassResult(byte[] Output, NoDataMode Mode, InvalidSampleOutcome InvalidSamples);
 
     private readonly record struct SampleBuffer
     {

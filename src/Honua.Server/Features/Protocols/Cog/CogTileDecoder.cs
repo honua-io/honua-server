@@ -24,6 +24,35 @@ internal static class CogTileDecoder
             return null;
         }
 
+        if (TryPrepareTileSamples(context, assembled) is not { } prepared)
+        {
+            return null;
+        }
+
+        var (decompressedData, contentType, metadata) = prepared;
+        (decompressedData, contentType) = EncodeRequestedFormat((decompressedData, contentType), outputFormat, context with { Metadata = metadata });
+        if (!CanServeRequestedFormat(outputFormat, contentType))
+        {
+            var requestedFormat = FormatName(outputFormat);
+            CogLog.UnsupportedTileFormat(logger, context.RegistrationId, requestedFormat, contentType);
+            return null;
+        }
+
+        CogLog.CogTileServed(logger, context.RegistrationId, context.Tile.Z, context.Tile.Y, context.Tile.X, decompressedData.Length, context.MetadataSource);
+        return new RasterResult
+        {
+            Data = decompressedData,
+            ContentType = contentType,
+            Width = metadata.TileWidth,
+            Height = metadata.TileHeight,
+            Srid = metadata.Srid,
+        };
+    }
+
+    private static (byte[] Data, string ContentType, CogMetadata Metadata)? TryPrepareTileSamples(
+        CogTileDecodeContext context,
+        byte[] assembled)
+    {
         var metadata = context.Metadata;
         var predictor = context.Overview.Predictor > 0 ? context.Overview.Predictor : metadata.Predictor;
         var layout = new TilePixelLayout(metadata.TileWidth, metadata.BandCount, metadata.BitsPerSample, predictor, metadata.IsLittleEndian);
@@ -44,35 +73,13 @@ internal static class CogTileDecoder
             decompressedData = CogTileOverzoom.Upsample(decompressedData, metadata, quadrant);
         }
 
-        if (context.RenderSpec is { IsDefault: false } renderSpec)
+        if (context.RenderSpec is not { IsDefault: false } renderSpec)
         {
-            var rendered = CogTileRenderProcessor.Apply(metadata, decompressedData, renderSpec);
-            if (rendered is null)
-            {
-                return null;
-            }
-
-            decompressedData = rendered.Samples;
-            metadata = rendered.Metadata;
+            return (decompressedData, contentType, metadata);
         }
 
-        (decompressedData, contentType) = EncodeRequestedFormat((decompressedData, contentType), outputFormat, context with { Metadata = metadata });
-        if (!CanServeRequestedFormat(outputFormat, contentType))
-        {
-            var requestedFormat = FormatName(outputFormat);
-            CogLog.UnsupportedTileFormat(logger, context.RegistrationId, requestedFormat, contentType);
-            return null;
-        }
-
-        CogLog.CogTileServed(logger, context.RegistrationId, context.Tile.Z, context.Tile.Y, context.Tile.X, decompressedData.Length, context.MetadataSource);
-        return new RasterResult
-        {
-            Data = decompressedData,
-            ContentType = contentType,
-            Width = metadata.TileWidth,
-            Height = metadata.TileHeight,
-            Srid = metadata.Srid,
-        };
+        var rendered = CogTileRenderProcessor.Apply(metadata, decompressedData, renderSpec);
+        return rendered is null ? null : (rendered.Samples, contentType, rendered.Metadata);
     }
 
     internal static CogTileOutputFormat MapOutputFormat(RasterFormat format) => format switch
