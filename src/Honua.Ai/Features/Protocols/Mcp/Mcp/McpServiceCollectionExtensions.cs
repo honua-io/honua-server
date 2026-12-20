@@ -350,6 +350,7 @@ internal static class McpServiceCollectionExtensions
         // Access audit records are written by one background writer in batches, so MCP
         // calls never queue on the audit chain lock.
         services.TryAddSingleton<McpAccessAuditQueue>();
+        services.TryAddSingleton<McpAgentUsageTracker>();
         services.AddHostedService(static sp => sp.GetRequiredService<McpAccessAuditQueue>());
 
         // MCP transport + session-lifecycle options (A3 hardening):
