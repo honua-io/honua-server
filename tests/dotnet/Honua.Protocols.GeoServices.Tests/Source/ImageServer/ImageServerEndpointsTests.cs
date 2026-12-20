@@ -3429,6 +3429,29 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("zip")]
+    [InlineData("tpk")]
+    [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
+    [Operation(Operations.Export)]
+    public async Task ExportTiles_MoreTilesThanMaxTiles_IsRefused(string storageFormat)
+    {
+        var fixture = await UseRasterStoreAsync(CreateTileExportRasterStoreSubstitute());
+        try
+        {
+            var response = await fixture.Client.GetAsync(
+                $"/rest/services/{TestLayerId}/ImageServer/exportTiles"
+                + $"?f=json&levels=0-1&exportExtent=-180,-85,180,85&maxTiles=1&storageFormat={storageFormat}");
+            var body = await response.Content.ReadAsStringAsync();
+
+            body.Should().Contain("\"code\":400").And.Contain("exceeds the permitted maximum of 1");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("GET /rest/services/{id}/ImageServer/exportTiles")]
     [Operation(Operations.Export)]
