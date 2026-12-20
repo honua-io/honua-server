@@ -50,6 +50,74 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_PublicationAlias_ReturnsOnlyProjectedNameAndExactCount()
+    {
+        BindAliasedSource();
+        using var client = _fixture.CreateClient();
+        using var json = JsonDocument.Parse(await client.GetStringAsync(Page + "-label&properties=label"));
+        json.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(2);
+        var feature = json.RootElement.GetProperty("features").EnumerateArray().Single();
+        var property = feature.GetProperty("properties").EnumerateObject().Single();
+        property.Name.Should().Be("label");
+        property.Value.GetString().Should().Be("second");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_CsvPublicationAlias_ReturnsOnlyProjectedColumnAndValue()
+    {
+        BindAliasedSource();
+        using var client = _fixture.CreateClient();
+        using var reader = new StringReader(await client.GetStringAsync(
+            "/ogc/features/collections/1/items?f=csv&limit=1&sortby=-label&properties=label"));
+        reader.ReadLine().Should().Be("id,label,geometry");
+        reader.ReadLine().Should().StartWith("2,second,");
+        reader.ReadLine().Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_CsvAliasedIdentifier_FillsProjectedIdentifierColumn()
+    {
+        BindAliasedSource(new Dictionary<string, string> { ["objectid"] = "parcel_id" });
+        using var client = _fixture.CreateClient();
+        using var reader = new StringReader(await client.GetStringAsync(
+            "/ogc/features/collections/1/items?f=csv&limit=1&sortby=-name&properties=parcel_id"));
+        reader.ReadLine().Should().Be("id,parcel_id,geometry");
+        reader.ReadLine().Should().StartWith("2,2,");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_CsvPublicationAliasMatchingPhysicalName_ProjectsOnlySelectedColumn()
+    {
+        BindAliasedSource(new Dictionary<string, string> { ["name"] = "type", ["type"] = "category" });
+        using var client = _fixture.CreateClient();
+        using var reader = new StringReader(await client.GetStringAsync(
+            "/ogc/features/collections/1/items?f=csv&limit=1&sortby=-type&properties=category"));
+        reader.ReadLine().Should().Be("id,category,geometry");
+        reader.ReadLine().Should().StartWith("2,office,");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_CsvComputedAlias_UsesUnprojectedOperandsWithoutReturningThem()
+    {
+        var aliases = new Dictionary<string, string> { ["double_area"] = "total" };
+        var computed = new MetadataV2Field
+        {
+            Name = "double_area", Type = MetadataV2FieldType.Double, Expression = "$feature.area * 2"
+        };
+        BindAliasedSource(aliases, computed);
+        using var client = _fixture.CreateClient();
+        using var reader = new StringReader(await client.GetStringAsync(
+            "/ogc/features/collections/1/items?f=csv&limit=1&sortby=-name&properties=total"));
+        reader.ReadLine().Should().Be("id,total,geometry");
+        reader.ReadLine().Should().StartWith("2,4,");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_MappedIdAliases_OrderByPublishedKeyPreservingDirectionAndPrecedence()
     {
         BindSource();
@@ -217,6 +285,14 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         var feature = json.RootElement.GetProperty("features")[0];
         feature.GetProperty("id").GetString().Should().Be(expected);
         feature.GetProperty("properties").TryGetProperty("a", out _).Should().BeFalse();
+    }
+
+    private void BindAliasedSource(IReadOnlyDictionary<string, string>? aliases = null, params MetadataV2Field[] extraFields)
+    {
+        var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
+        aliases ??= new Dictionary<string, string> { ["name"] = "label" };
+        var publications = graph.Publications.Select(layer => layer with { FieldAliases = aliases }).ToArray();
+        SetSource(graph with { Publications = publications }, [.. graph.Resources.Single().SchemaFields, .. extraFields]);
     }
 
     private void BindSource(params MetadataV2Field[] extraFields)

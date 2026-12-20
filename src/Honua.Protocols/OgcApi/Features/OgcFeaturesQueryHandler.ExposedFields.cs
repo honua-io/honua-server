@@ -33,9 +33,7 @@ internal sealed partial class OgcFeaturesQueryHandler
     }
 
     private static FeatureQuery WidenOutFieldsForComputed(FeatureQuery query, OgcExposedFieldMapping exposedFields)
-        => exposedFields.ComputedFields.Count > 0 &&
-           query.OutFields is { } outFields &&
-           outFields.Any(exposedFields.IsComputedName)
+        => query.OutFields is { } outFields && exposedFields.IncludesComputedField(outFields)
             ? query with { OutFields = null }
             : query;
 
@@ -102,27 +100,10 @@ internal sealed partial class OgcFeaturesQueryHandler
         ExposedFieldApplication application)
     {
         var (sourceAttributes, exposedFields, projectedProperties) = application;
-        var filtered = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (key, value) in ogcFeature.Properties)
+        return ogcFeature with
         {
-            var targetName = exposedFields.FindField(key) is { } field ? exposedFields.ExposedNameOf(field) : key;
-            if (projectedProperties is null || projectedProperties.Contains(key) || projectedProperties.Contains(targetName))
-            {
-                filtered[targetName] = value;
-            }
-        }
-
-        var computed = exposedFields.ProjectProperties(sourceAttributes, projectedProperties);
-        foreach (var computedField in exposedFields.ComputedFields)
-        {
-            var exposedName = exposedFields.ExposedNameOf(computedField);
-            if (computed.TryGetValue(exposedName, out var computedValue))
-            {
-                filtered[exposedName] = computedValue;
-            }
-        }
-
-        return ogcFeature with { Properties = filtered };
+            Properties = exposedFields.ProjectPreparedProperties(ogcFeature.Properties, sourceAttributes, projectedProperties)
+        };
     }
 
     private enum SingleItemLoadError
@@ -308,7 +289,7 @@ internal sealed partial class OgcFeaturesQueryHandler
 
         var fieldNames = ResolveExposedCsvFieldNames(format.CallerResource, null, format.ExposedFields);
         var csv = OgcResponseFormatter.BuildCsvResponse(
-            [format.Feature], fieldNames, format.Resource.FindPrimaryIdField()?.Name);
+            [format.Feature], fieldNames, format.ExposedFields.ExposedIdentifierName(format.Resource));
         return Results.Text(csv, MediaTypes.Csv);
     }
 
@@ -330,12 +311,9 @@ internal sealed partial class OgcFeaturesQueryHandler
                 continue;
             }
 
-            var exposedName = exposedFields.ExposedNameOf(field);
-            if (projectedProperties is null ||
-                projectedProperties.Contains(field.Name) ||
-                projectedProperties.Contains(exposedName))
+            if (projectedProperties is null || projectedProperties.Contains(field.Name))
             {
-                names.Add(exposedName);
+                names.Add(exposedFields.ExposedNameOf(field));
             }
         }
 

@@ -237,11 +237,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             if (hasCompatibleStreamingStore && string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
-                var csvSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
-                var csvFieldNames = ResolveCsvFieldNames(csvSchema, projectedProperties);
+                var csvFieldNames = ResolveExposedCsvFieldNames(callerResource, projectedProperties, exposedFields);
                 return CreateStreamingCsvResult(streamingFeatureStore, new CsvStreamQuery(resource, layerId, query)
                 {
                     FieldNames = csvFieldNames,
+                    ExposedFields = exposedFields,
                     AxisOrder = outputAxisOrder,
                     ProjectedProperties = projectedProperties,
                     CrsUri = outputCrsUri
@@ -532,7 +532,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             if (string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
                 var fieldNames = ResolveExposedCsvFieldNames(callerResource, projectedProperties, exposedFields);
-                var csv = OgcResponseFormatter.BuildCsvResponse(features, fieldNames, resource.FindPrimaryIdField()?.Name);
+                var csv = OgcResponseFormatter.BuildCsvResponse(features, fieldNames, exposedFields.ExposedIdentifierName(resource));
                 return Results.Text(csv, MediaTypes.Csv);
             }
 

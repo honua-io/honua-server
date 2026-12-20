@@ -23,6 +23,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         FeatureQuery Query)
     {
         public required string[] FieldNames { get; init; }
+        public required OgcExposedFieldMapping ExposedFields { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public required string CrsUri { get; init; }
@@ -36,7 +37,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         return new StreamingCsvItemsResult(
             token => StreamCsvFeaturesAsync(store, query, token),
             new CsvResponseOptions(query.FieldNames,
-                query.Resource.FindPrimaryIdField()?.Name, cancellationToken),
+                query.ExposedFields.ExposedIdentifierName(query.Resource), cancellationToken),
             query.CrsUri);
     }
 
@@ -45,18 +46,19 @@ internal sealed partial class OgcFeaturesQueryHandler
         CsvStreamQuery query,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false);
+        var projection = new OgcFeatureProjection
+        {
+            Resource = query.Resource,
+            AxisOrder = query.AxisOrder,
+            GeometryServices = _geometryServices,
+            ProjectedProperties = query.ProjectedProperties,
+            ExposedFields = query.ExposedFields,
+            Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false)
+        };
         await foreach (var feature in store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken)
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            yield return ToOgcFeature(feature, new OgcFeatureProjection
-            {
-                Resource = query.Resource,
-                AxisOrder = query.AxisOrder,
-                GeometryServices = _geometryServices,
-                ProjectedProperties = query.ProjectedProperties,
-                Schema = schema
-            });
+            yield return ToOgcFeature(feature, projection);
         }
     }
 
