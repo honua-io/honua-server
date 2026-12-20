@@ -167,7 +167,8 @@ public sealed class TileMatrixSetRegistry : ITileMatrixSetRegistry
             Crs = custom.Crs,
             Srid = custom.Srid,
             IsGeographic = IsGeographicSrid(custom.Srid),
-            IsBuiltIn = false
+            IsBuiltIn = false,
+            OrderedAxes = custom.OrderedAxes,
         });
     }
 

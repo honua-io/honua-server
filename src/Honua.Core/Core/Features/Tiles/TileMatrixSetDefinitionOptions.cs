@@ -35,6 +35,8 @@ public sealed class CustomTileMatrixSet
 
     public double[] TopLeftCorner { get; set; } = [];
 
+    public string[]? OrderedAxes { get; set; }
+
     public int TileWidth { get; set; } = 256;
 
     public int TileHeight { get; set; } = 256;

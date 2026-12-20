@@ -60,6 +60,7 @@ public static class TileMatrixSetJsonLoader
         }
 
         RejectVariableMatrixWidths(doc, sourceName);
+        ValidateUniformMatrixGeometry(doc, sourceName);
         var swapAxes = ShouldSwapAxes(doc.OrderedAxes);
         var first = doc.TileMatrices[0];
         var levels = BuildLevels(doc.TileMatrices, sourceName);
@@ -72,10 +73,41 @@ public static class TileMatrixSetJsonLoader
             Crs = doc.Crs,
             Srid = ParseSridFromCrs(doc.Crs, sourceName),
             TopLeftCorner = ResolveTopLeftCorner(first.PointOfOrigin, swapAxes),
+            OrderedAxes = doc.OrderedAxes,
             TileWidth = first.TileWidth,
             TileHeight = first.TileHeight,
             Levels = levels,
         };
+    }
+
+    private static void ValidateUniformMatrixGeometry(OgcTileMatrixSetDocument doc, string sourceName)
+    {
+        var first = doc.TileMatrices[0];
+        for (var i = 1; i < doc.TileMatrices.Count; i++)
+        {
+            var matrix = doc.TileMatrices[i];
+            if (matrix.TileWidth != first.TileWidth || matrix.TileHeight != first.TileHeight)
+            {
+                throw new InvalidDataException(
+                    $"{sourceName} level '{matrix.Id}' uses tile dimensions {matrix.TileWidth}x{matrix.TileHeight}, differing from level '{first.Id}' ({first.TileWidth}x{first.TileHeight}).");
+            }
+
+            if (!OriginsEqual(first.PointOfOrigin, matrix.PointOfOrigin))
+            {
+                throw new InvalidDataException(
+                    $"{sourceName} level '{matrix.Id}' has a pointOfOrigin that differs from level '{first.Id}'.");
+            }
+        }
+    }
+
+    private static bool OriginsEqual(double[]? first, double[]? other)
+    {
+        if (first is null || other is null)
+        {
+            return first is null && other is null;
+        }
+
+        return first.Length == other.Length && first.AsSpan().SequenceEqual(other);
     }
 
     private static void RejectVariableMatrixWidths(OgcTileMatrixSetDocument doc, string sourceName)
@@ -113,7 +145,7 @@ public static class TileMatrixSetJsonLoader
         return levels;
     }
 
-    private static bool ShouldSwapAxes(string[]? orderedAxes)
+    public static bool ShouldSwapAxes(string[]? orderedAxes)
     {
         if (orderedAxes is null || orderedAxes.Length < 2)
         {

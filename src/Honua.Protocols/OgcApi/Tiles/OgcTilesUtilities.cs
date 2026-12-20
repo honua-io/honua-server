@@ -125,6 +125,10 @@ internal static class OgcTilesUtilities
         GridGeometry geometry,
         int minLevel = 0)
     {
+        var swapAxes = TileMatrixSetJsonLoader.ShouldSwapAxes(entry.OrderedAxes);
+        var origin = swapAxes
+            ? ImmutableArray.Create(geometry.TopLeftY, geometry.TopLeftX)
+            : ImmutableArray.Create(geometry.TopLeftX, geometry.TopLeftY);
         var tileMatrices = ImmutableArray.CreateBuilder<TileMatrix>(geometry.Levels.Length);
         foreach (var level in geometry.Levels)
         {
@@ -138,7 +142,7 @@ internal static class OgcTilesUtilities
                 Id = level.Level.ToString(CultureInfo.InvariantCulture),
                 ScaleDenominator = level.ScaleDenominator,
                 CellSize = level.CellSize,
-                PointOfOrigin = ImmutableArray.Create(geometry.TopLeftX, geometry.TopLeftY),
+                PointOfOrigin = origin,
                 TileWidth = geometry.TileWidth,
                 TileHeight = geometry.TileHeight,
                 MatrixWidth = checked((int)level.MatrixWidth),
@@ -154,6 +158,7 @@ internal static class OgcTilesUtilities
             Uri = entry.Uri,
             Crs = entry.Crs,
             WellKnownScaleSet = GetWellKnownScaleSet(entry),
+            OrderedAxes = entry.OrderedAxes is { Length: > 0 } axes ? [.. axes] : null,
             TileMatrices = tileMatrices.ToImmutable()
         };
     }

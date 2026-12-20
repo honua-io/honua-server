@@ -228,4 +228,46 @@ public class TileMatrixSetCatalogTests
             tempDir.Delete(recursive: true);
         }
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void CatalogDefinition_Wgs1984Quad_PreservesOrderedAxes()
+    {
+        var registry = new TileMatrixSetRegistry(new TileMatrixSetDefinitionOptions { Catalog = ["WGS1984Quad"] });
+
+        registry.TryGet("WGS1984Quad", out var entry).Should().BeTrue();
+        entry!.OrderedAxes.Should().Equal("Lat", "Lon");
+        TileMatrixSetJsonLoader.ShouldSwapAxes(entry.OrderedAxes).Should().BeTrue();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Parse_DifferingTileDimensionsOrOrigins_ThrowsInvalidDataException()
+    {
+        const string differingTileSize = """
+            {
+              "id": "BadSize",
+              "crs": "http://www.opengis.net/def/crs/EPSG/0/3857",
+              "tileMatrices": [
+                { "id": "0", "scaleDenominator": 1000, "cellSize": 1, "pointOfOrigin": [0, 10], "tileWidth": 256, "tileHeight": 256, "matrixWidth": 1, "matrixHeight": 1 },
+                { "id": "1", "scaleDenominator": 500, "cellSize": 0.5, "pointOfOrigin": [0, 10], "tileWidth": 512, "tileHeight": 256, "matrixWidth": 2, "matrixHeight": 2 }
+              ]
+            }
+            """;
+        const string differingOrigin = """
+            {
+              "id": "BadOrigin",
+              "crs": "http://www.opengis.net/def/crs/EPSG/0/3857",
+              "tileMatrices": [
+                { "id": "0", "scaleDenominator": 1000, "cellSize": 1, "pointOfOrigin": [0, 10], "tileWidth": 256, "tileHeight": 256, "matrixWidth": 1, "matrixHeight": 1 },
+                { "id": "1", "scaleDenominator": 500, "cellSize": 0.5, "pointOfOrigin": [5, 10], "tileWidth": 256, "tileHeight": 256, "matrixWidth": 2, "matrixHeight": 2 }
+              ]
+            }
+            """;
+
+        FluentActions.Invoking(() => TileMatrixSetJsonLoader.Parse(differingTileSize, "bad-size.json"))
+            .Should().Throw<InvalidDataException>().WithMessage("*tile dimensions*");
+        FluentActions.Invoking(() => TileMatrixSetJsonLoader.Parse(differingOrigin, "bad-origin.json"))
+            .Should().Throw<InvalidDataException>().WithMessage("*pointOfOrigin*");
+    }
 }
