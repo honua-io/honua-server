@@ -3432,12 +3432,6 @@
       "rule": "dataset-reference",
       "line": "            ResourceId = \"res-1\",",
       "reason": "Uses the existing canonical MetadataV2StorageBinding/MetadataV2Layer contract before the deferred vocabulary migration."
-    },
-    {
-      "path": "tests/dotnet/Honua.Protocols.GeoServices.UnitTests/Source/VersionManagementServer/VersionManagementMissingOpsUnitTests.cs",
-      "rule": "layer-type",
-      "line": "            PublicationType = MetadataV2LayerType.EsriFeatureLayer,",
-      "reason": "Uses the existing canonical MetadataV2Layer contract before the deferred vocabulary migration."
     }
   ]
 }

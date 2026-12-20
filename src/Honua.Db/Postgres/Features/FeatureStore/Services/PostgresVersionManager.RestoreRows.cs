@@ -64,11 +64,18 @@ internal sealed partial class PostgresVersionManager
         public required short InverseOperation { get; init; }
     }
 
-    private static short ResolveInverseOperation(short priorOperation, bool hasBase) => priorOperation switch
+    private static short ResolveInverseOperationWithBase(short priorOperation) => priorOperation switch
     {
         1 => 3,
         2 => 2,
-        3 when hasBase => 1,
+        3 => 1,
+        _ => 3,
+    };
+
+    private static short ResolveInverseOperationWithoutBase(short priorOperation) => priorOperation switch
+    {
+        1 => 3,
+        2 => 2,
         _ => 3,
     };
 
@@ -193,7 +200,9 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         var (target, row) = item;
-        var inverseOp = ResolveInverseOperation(row.Operation, row.HasBase);
+        var inverseOp = row.HasBase
+            ? ResolveInverseOperationWithBase(row.Operation)
+            : ResolveInverseOperationWithoutBase(row.Operation);
         return row.Operation switch
         {
             1 => DeleteOverlayRowAsync(ctx, NewDeleteTarget(target, "removed_branch_insert", inverseOp), cancellationToken),
