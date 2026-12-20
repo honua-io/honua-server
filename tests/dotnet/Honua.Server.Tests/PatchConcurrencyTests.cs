@@ -147,19 +147,8 @@ public sealed class PatchConcurrencyTests
         try
         {
             await barrier.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            // Simulate a concurrent unmasked writer updating the masked column; the
-            // shared singleton mask is restored before releasing the pending delete.
-            var previousMask = mask.Fields;
-            mask.Fields = ImmutableArray<string>.Empty;
-            try
-            {
-                await fixture.GetService<IFeatureWriter>().UpdateAsync(
-                    0, populated with { Attributes = populated.Attributes.SetItem("population", 54321L) });
-            }
-            finally
-            {
-                mask.Fields = previousMask;
-            }
+            await RunUnmaskedAsync(mask, () => fixture.GetService<IFeatureWriter>().UpdateAsync(
+                0, populated with { Attributes = populated.Attributes.SetItem("population", 54321L) }));
         }
         finally { barrier.Resume.TrySetResult(); }
 
@@ -239,23 +228,7 @@ public sealed class PatchConcurrencyTests
                 if (concurrent)
                 {
                     await barrier.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                    // Simulate a concurrent unmasked writer updating the masked column; the
-                    // shared singleton mask is restored before releasing the pending patch.
-                    var previousMask = mask.Fields;
-                    mask.Fields = ImmutableArray<string>.Empty;
-                    try
-                    {
-                        using var second = new HttpRequestMessage(HttpMethod.Patch, $"/odata/Features(LayerId=0,ObjectId={id})")
-                        {
-                            Content = new StringContent("""{"population":45678}""", Encoding.UTF8, "application/json")
-                        };
-                        using var secondResponse = await fixture.Client.SendAsync(second);
-                        Assert.True(secondResponse.IsSuccessStatusCode, await secondResponse.Content.ReadAsStringAsync());
-                    }
-                    finally
-                    {
-                        mask.Fields = previousMask;
-                    }
+                    await RunUnmaskedAsync(mask, () => SendUnmaskedPopulationPatchAsync(fixture, id, 45678));
                 }
             }
             finally
@@ -743,6 +716,35 @@ public sealed class PatchConcurrencyTests
         }
         if (ifMatch is not null) request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
         return request;
+    }
+
+    private static async Task RunUnmaskedAsync(MutableFieldMask mask, Func<Task> action)
+    {
+        // Simulate a concurrent unmasked writer updating the masked column; the
+        // shared singleton mask is restored before releasing the pending request.
+        var previousMask = mask.Fields;
+        mask.Fields = ImmutableArray<string>.Empty;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            mask.Fields = previousMask;
+        }
+    }
+
+    private static async Task SendUnmaskedPopulationPatchAsync(WebAppFixture fixture, long id, long population)
+    {
+        using var second = new HttpRequestMessage(HttpMethod.Patch, $"/odata/Features(LayerId=0,ObjectId={id})")
+        {
+            Content = new StringContent(
+                FormattableString.Invariant($$"""{"population":{{population}}}"""),
+                Encoding.UTF8,
+                "application/json")
+        };
+        using var secondResponse = await fixture.Client.SendAsync(second);
+        Assert.True(secondResponse.IsSuccessStatusCode, await secondResponse.Content.ReadAsStringAsync());
     }
 
     private static async Task<HttpStatusCode> ReadStatusAsync(HttpResponseMessage response, bool batch)
