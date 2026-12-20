@@ -80,7 +80,8 @@ internal static class DatabricksOptionsValidator
                 DatabricksIdentifier.ValidateAttributeName(attribute);
             }
 
-            if (!Enum.TryParse<GeometryType>(layer.GeometryType, ignoreCase: true, out _))
+            if (!Enum.TryParse<GeometryType>(layer.GeometryType, ignoreCase: true, out var geometryType)
+                || !Enum.IsDefined(geometryType))
             {
                 throw new InvalidOperationException(
                     $"Databricks layer {layer.Id} declares unknown GeometryType '{layer.GeometryType}'.");
