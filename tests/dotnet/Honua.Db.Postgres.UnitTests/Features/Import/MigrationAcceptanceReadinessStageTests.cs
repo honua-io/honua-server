@@ -101,44 +101,7 @@ public sealed class MigrationAcceptanceReadinessStageTests
     [Fact]
     public void ReadinessStage_ChainsScanApplyParityReadiness_ForSingleFixture()
     {
-        // A single test that drives scan -> apply -> parity -> readiness for one fixture and
-        // asserts all four artifacts emit deterministically — exercising the per-fixture path
-        // through the full acceptance suite.
-        var inventory = ScanOgcApiFeatures();
-
-        var scanReport = MigrationAcceptanceScanStageRunner.BuildReport(
-            "acceptance-scan-stage:slice-2:ogc-only",
-            [
-                new MigrationAcceptanceScanStageInput
-                {
-                    FixtureId = "ogc-api-features-demo",
-                    Inventory = inventory
-                }
-            ]);
-
-        var applyReport = MigrationAcceptanceApplyStageRunner.BuildReport(
-            "acceptance-apply-stage:slice-3:ogc-only",
-            scanReport.RunId,
-            [
-                new MigrationAcceptanceApplyStageInput
-                {
-                    FixtureId = "ogc-api-features-demo",
-                    Inventory = scanReport.Sources.Single().Inventory
-                }
-            ]);
-
-        var parityReport = MigrationAcceptanceParityStageRunner.BuildReport(
-            "acceptance-parity-stage:slice-4:ogc-only",
-            applyReport.RunId,
-            [
-                new MigrationAcceptanceParityStageInput
-                {
-                    FixtureId = "ogc-api-features-demo",
-                    Inventory = scanReport.Sources.Single().Inventory,
-                    Manifest = applyReport.Sources.Single().Outcome.Manifest
-                }
-            ]);
-
+        var (scanReport, applyReport, parityReport) = BuildSingleFixtureStageReports();
         var readinessReport = MigrationAcceptanceReadinessStageRunner.BuildReport(
             "acceptance-readiness-stage:slice-5:ogc-only",
             scanReport,
@@ -149,15 +112,7 @@ public sealed class MigrationAcceptanceReadinessStageTests
         var entry = readinessReport.Sources.Single();
         entry.FixtureId.Should().Be(scanReport.Sources.Single().FixtureId);
         entry.SourceKind.Should().Be(parityReport.Sources.Single().SourceKind);
-        var parityEntry = parityReport.Sources.Single();
-        var applyEntry = applyReport.Sources.Single();
-        var expectedStatus = parityEntry.Classification == "fail" || applyEntry.Outcome.UnsupportedItemCount > 0
-            ? "not-ready"
-            : parityEntry.Classification == "pass"
-                && applyEntry.Outcome.ManualReviewItemCount == 0
-                && parityEntry.Outcome.ManualReviewResourceCount == 0
-                ? "ready"
-                : "conditional";
+        var expectedStatus = ComputeExpectedReadinessStatus(parityReport.Sources.Single(), applyReport.Sources.Single());
         entry.Status.Should().Be(expectedStatus);
         entry.Attestation.Status.Should().Be(expectedStatus);
         entry.Attestation.EvidenceCitations.Should().HaveCount(3);
@@ -167,11 +122,38 @@ public sealed class MigrationAcceptanceReadinessStageTests
             scanReport,
             applyReport,
             parityReport);
-
         var first = JsonSerializer.Serialize(readinessReport, ArtifactJsonOptions);
         var second = JsonSerializer.Serialize(replayed, ArtifactJsonOptions);
         second.Should().Be(first, "scan -> apply -> parity -> readiness for a single fixture must replay deterministically.");
     }
+
+    private static (MigrationScanStageReport Scan, MigrationApplyStageReport Apply, MigrationParityStageReport Parity) BuildSingleFixtureStageReports()
+    {
+        var inventory = ScanOgcApiFeatures();
+        var scanReport = MigrationAcceptanceScanStageRunner.BuildReport(
+            "acceptance-scan-stage:slice-2:ogc-only",
+            [new MigrationAcceptanceScanStageInput { FixtureId = "ogc-api-features-demo", Inventory = inventory }]);
+        var applyReport = MigrationAcceptanceApplyStageRunner.BuildReport(
+            "acceptance-apply-stage:slice-3:ogc-only",
+            scanReport.RunId,
+            [new MigrationAcceptanceApplyStageInput { FixtureId = "ogc-api-features-demo", Inventory = scanReport.Sources.Single().Inventory }]);
+        var parityReport = MigrationAcceptanceParityStageRunner.BuildReport(
+            "acceptance-parity-stage:slice-4:ogc-only",
+            applyReport.RunId,
+            [new MigrationAcceptanceParityStageInput { FixtureId = "ogc-api-features-demo", Inventory = scanReport.Sources.Single().Inventory, Manifest = applyReport.Sources.Single().Outcome.Manifest }]);
+        return (scanReport, applyReport, parityReport);
+    }
+
+    private static string ComputeExpectedReadinessStatus(
+        MigrationParityStageEntry parityEntry,
+        MigrationApplyStageEntry applyEntry) =>
+        parityEntry.Classification == "fail" || applyEntry.Outcome.UnsupportedItemCount > 0
+            ? "not-ready"
+            : parityEntry.Classification == "pass"
+                && applyEntry.Outcome.ManualReviewItemCount == 0
+                && parityEntry.Outcome.ManualReviewResourceCount == 0
+                ? "ready"
+                : "conditional";
 
     [Fact]
     public async Task ReadinessStage_DeterministicReapply_MatchesReplayToken_PerSource()
