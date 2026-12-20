@@ -51,7 +51,8 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
         "Honua.Server.Migrations.267_PreserveConfigurationDocumentRevisions.sql",
         "Honua.Server.Migrations.221_CreateProposalEvidenceConsumptions.sql",
         "Honua.Server.Migrations.230_CreateAuthenticationFailureWindows.sql",
-        "Honua.Server.Migrations.245_CreateEmbedAnalyticsEvents.sql"
+        "Honua.Server.Migrations.245_CreateEmbedAnalyticsEvents.sql",
+        "Honua.Server.Migrations.272_CreateRateLimitCounters.sql"
     ];
 
     // These tables stay in the honua schema in production; the test installs them in its own schema.
@@ -198,6 +199,7 @@ internal sealed partial class ControlPlaneStateHarness : IAsyncDisposable
     public PostgresConfigurationDocuments CreateConfigurationDocuments(IDataProtectionProvider keyRing) => new(_jobs.Database, new ManagedDataProtection(keyRing));
     public JobStoreDatabase Database => _jobs.Database;
     public PostgresOidcProviderStore CreateOidcStore() => new(CreateConfigurationDocuments());
+    public Honua.Infrastructure.RateLimiting.PostgresRateLimitCounterStore CreateRateCounterStore() => new(_jobs.Database);
     public PostgresRateLimitPolicyStore CreateRateStore() => new(CreateConfigurationDocuments());
     public PostgresClientCertificateTrustStore CreateTrustStore() => new(CreateConfigurationDocuments());
 

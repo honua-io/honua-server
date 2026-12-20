@@ -212,7 +212,10 @@ public sealed partial class GrpcFeatureServiceTests
         var upload = ValidAttachmentUpload();
         upload.ContentType = contentType;
         var action = () => _sut.BeginAttachmentUpload(new Proto.BeginAttachmentUploadRequest { Upload = upload }, context);
-        (await action()).Session.Should().NotBeNull();
+        var response = await action();
+        response.Session.Should().NotBeNull();
+        response.Session.SessionId.Should().NotBeNullOrWhiteSpace();
+        response.Session.MaxChunkBytes.Should().Be(1024 * 1024);
     }
 
     [UnitTest]

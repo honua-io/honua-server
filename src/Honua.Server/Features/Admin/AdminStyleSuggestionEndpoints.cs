@@ -148,7 +148,8 @@ internal static class AdminStyleSuggestionEndpoints
 
         ClassificationMethod? method = null;
         if (!string.IsNullOrEmpty(request.PreferredMethod) &&
-            Enum.TryParse<ClassificationMethod>(request.PreferredMethod, ignoreCase: true, out var parsed))
+            Enum.TryParse<ClassificationMethod>(request.PreferredMethod, ignoreCase: true, out var parsed) &&
+            Enum.IsDefined(parsed))
         {
             method = parsed;
         }

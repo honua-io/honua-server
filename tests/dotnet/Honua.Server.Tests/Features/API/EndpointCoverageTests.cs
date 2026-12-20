@@ -381,15 +381,13 @@ public sealed class EndpointCoverageTests : IAsyncLifetime
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     public async Task MVT_GetTile_ShouldReturnProtobuf()
     {
-        // Act
-        var response = await _client.GetAsync("/tiles/1/10/512/512.mvt");
+        // Act — seeded layer 1 feature 101 (-122.4, 37.6) lies in zoom 10 tile (163, 396).
+        var response = await _client.GetAsync("/tiles/1/10/163/396.mvt");
 
         // Assert
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType!.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
+        (await response.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
     }
 
     [IntegrationTest]
