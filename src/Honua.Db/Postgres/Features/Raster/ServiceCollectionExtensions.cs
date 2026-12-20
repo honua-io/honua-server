@@ -7,6 +7,7 @@ using Honua.Core.Features.Raster.Multidimensional.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -58,6 +59,17 @@ internal static class ServiceCollectionExtensions
                 provider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 provider.GetRequiredService<ILogger<PostgresMultidimensionalCoverageStore>>(),
                 schemaName));
+
+        // Register durable Zarr store catalog as a singleton to match slice-reader lifetimes.
+        services.AddSingleton<IZarrStore>(provider =>
+        {
+            var logger = provider.GetRequiredService<ILogger<PostgresZarrStore>>();
+            PostgresRasterLog.ZarrStoreSelected(logger, nameof(PostgresZarrStore));
+            return new PostgresZarrStore(
+                provider.GetRequiredService<NpgsqlDataSource>(),
+                logger,
+                schemaName);
+        });
 
         // Register surface-analysis service
         services.AddScoped<ISurfaceAnalysisService>(provider =>

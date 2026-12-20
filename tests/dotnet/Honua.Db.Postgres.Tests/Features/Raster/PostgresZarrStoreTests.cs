@@ -1,0 +1,262 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Multidimensional.Domain;
+using Honua.Db.Postgres.Features.Raster;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using TestOperations = Honua.TestKit.Constants.Operations;
+
+namespace Honua.Db.Postgres.Tests.Features.Raster;
+
+[Collection("Database")]
+[Protocol(ProtocolNames.TestQuality)]
+public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
+{
+    private const int LayerId = 8491;
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task RegisterAndGet_AcrossFreshStoreInstances_SurvivesRestartAndKeepsCloudRasterCatalogEmpty()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: true, includeCloudRasterCatalog: true);
+            var firstStore = CreateStore(schema);
+            var created = await firstStore.RegisterAsync(CreateRequest());
+            var metadata = CreateMetadataWithAllFillValueKinds();
+
+            await firstStore.UpdateMetadataAsync(created.Id, metadata);
+
+            // Simulate process restart with a brand-new store instance over the same PostgreSQL schema.
+            var restartedStore = CreateStore(schema);
+            var loaded = await restartedStore.GetAsync(created.Id);
+            loaded.Should().NotBeNull();
+            loaded!.LayerId.Should().Be(LayerId);
+            loaded.Name.Should().Be("Sea surface temperature");
+            loaded.Description.Should().Be("Hourly v3 store");
+            loaded.Provider.Should().Be(CloudStorageProvider.AwsS3);
+            loaded.Bucket.Should().Be("climate-bucket");
+            loaded.RootPath.Should().Be("sst/v3.zarr");
+            loaded.MetadataScannedAt.Should().NotBeNull();
+            loaded.Metadata.Should().NotBeNull();
+            loaded.Metadata!.Srid.Should().Be(4326);
+            loaded.Metadata.Arrays.Should().HaveCount(metadata.Arrays.Length);
+            AssertAllFillValues(loaded.Metadata.Arrays);
+
+            (await restartedStore.ListByLayerAsync(LayerId)).Should().ContainSingle()
+                .Which.Id.Should().Be(created.Id);
+
+            await using var conn = await fixture.DataSource.OpenConnectionAsync();
+            await using var countCmd = new NpgsqlCommand($"SELECT count(*) FROM \"{schema}\".cloud_raster_catalog", conn);
+            ((long)(await countCmd.ExecuteScalarAsync())!).Should().Be(0);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static void AssertAllFillValues(ZarrArrayMetadata[] arrays)
+    {
+        AssertExactFillValue(arrays[0].FillValue, true);
+        AssertExactFillValue(arrays[1].FillValue, -42L);
+        AssertExactFillValue(arrays[2].FillValue, 12345UL);
+        arrays[3].FillValue.Should().BeOfType<float>()
+            .Which.Should().Be(float.PositiveInfinity);
+        BitConverter.SingleToUInt32Bits((float)arrays[4].FillValue!)
+            .Should().Be(0x7fc00000u);
+        arrays[5].FillValue.Should().BeOfType<double>()
+            .Which.Should().Be(double.NegativeInfinity);
+        arrays[6].FillValue.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task Migration_AppliedTwiceOnFreshAndExistingMultidimSchema_IsIdempotent()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: true, includeCloudRasterCatalog: false);
+            await ApplyZarrMigrationAsync(schema);
+
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            (await store.GetAsync(created.Id)).Should().NotBeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task RegisterUpdateUnregister_DuplicateAndMissingIds_BehaveConsistently()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: false, includeCloudRasterCatalog: false);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+
+            Func<Task> duplicate = () => store.RegisterAsync(CreateRequest());
+            await duplicate.Should().ThrowAsync<InvalidOperationException>();
+
+            Func<Task> updateMissing = () => store.UpdateMetadataAsync(created.Id + 999, CreateMetadataWithAllFillValueKinds());
+            await updateMissing.Should().ThrowAsync<InvalidOperationException>();
+
+            (await store.UnregisterAsync(created.Id)).Should().BeTrue();
+            (await store.UnregisterAsync(created.Id)).Should().BeFalse();
+            (await store.GetAsync(created.Id)).Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(TestOperations.Query)]
+    public async Task InvalidateMetadataIfRootVersionChangedAsync_NewVersion_ClearsStaleCachedMetadata()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
+        try
+        {
+            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: false, includeCloudRasterCatalog: false);
+            var store = CreateStore(schema);
+            var created = await store.RegisterAsync(CreateRequest());
+            await store.UpdateMetadataAsync(created.Id, CreateMetadataWithAllFillValueKinds());
+
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1")).Should().BeTrue();
+            var afterFirstVersion = await store.GetAsync(created.Id);
+            afterFirstVersion!.Metadata.Should().BeNull();
+            afterFirstVersion.MetadataScannedAt.Should().BeNull();
+
+            await store.UpdateMetadataAsync(created.Id, CreateMetadataWithAllFillValueKinds());
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v1")).Should().BeFalse();
+            (await store.GetAsync(created.Id))!.Metadata.Should().NotBeNull();
+
+            (await store.InvalidateMetadataIfRootVersionChangedAsync(created.Id, "etag-v2")).Should().BeTrue();
+            var invalidated = await store.GetAsync(created.Id);
+            invalidated!.Metadata.Should().BeNull();
+            invalidated.MetadataScannedAt.Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private PostgresZarrStore CreateStore(string schema)
+        => new(fixture.DataSource, NullLogger<PostgresZarrStore>.Instance, schema);
+
+    private static ZarrRegistrationRequest CreateRequest() => new()
+    {
+        LayerId = LayerId,
+        Name = "Sea surface temperature",
+        Description = "Hourly v3 store",
+        Provider = CloudStorageProvider.AwsS3,
+        Bucket = "climate-bucket",
+        RootPath = "sst/v3.zarr"
+    };
+
+    private static ZarrStoreMetadata CreateMetadataWithAllFillValueKinds() => new(
+        ZarrFormatVersion.V3,
+        4326,
+        new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 },
+        [
+            CreateArray("flag", "b1", true),
+            CreateArray("signed", "i8", -42L),
+            CreateArray("unsigned", "u8", 12345UL),
+            CreateArray("posinf", "f4", float.PositiveInfinity),
+            CreateArray("qnan", "f4", BitConverter.Int32BitsToSingle(0x7fc00000)),
+            CreateArray("neginf", "f8", double.NegativeInfinity),
+            CreateArray("undef", "f4", null)
+        ],
+        "flag",
+        "x",
+        "y",
+        "time",
+        new TemporalExtent(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero), 24),
+        [new ZarrAxis("x", 10, null, -180, 180, "degrees_east")],
+        YAxisAscending: true);
+
+    private static ZarrArrayMetadata CreateArray(string name, string dataType, object? fillValue) => new(
+        name,
+        ZarrFormatVersion.V3,
+        name,
+        [10, 10],
+        [5, 5],
+        dataType,
+        "C",
+        "gzip",
+        fillValue,
+        ["y", "x"],
+        ZarrChunkKeyEncoding.V3Default);
+
+    private static void AssertExactFillValue(object? actual, object expected)
+    {
+        actual.Should().BeOfType(expected.GetType());
+        actual.Should().Be(expected);
+    }
+
+    private async Task CreateSchemaTablesAsync(string schema, bool includeMultidimCatalog, bool includeCloudRasterCatalog)
+    {
+        await ExecuteAsync(schema, $"""
+            CREATE TABLE "{schema}".layers (
+                layer_id INTEGER PRIMARY KEY
+            );
+            INSERT INTO "{schema}".layers (layer_id) VALUES ({LayerId});
+            """);
+
+        if (includeMultidimCatalog)
+        {
+            await ExecuteAsync(schema, $"""
+                CREATE TABLE IF NOT EXISTS "{schema}".multidim_coverage_catalog (
+                    id BIGSERIAL PRIMARY KEY,
+                    layer_id INTEGER NOT NULL REFERENCES "{schema}".layers(layer_id) ON DELETE CASCADE
+                );
+                """);
+        }
+
+        if (includeCloudRasterCatalog)
+        {
+            await ExecuteAsync(schema, $"""
+                CREATE TABLE IF NOT EXISTS "{schema}".cloud_raster_catalog (
+                    id BIGSERIAL PRIMARY KEY,
+                    layer_id INTEGER NOT NULL
+                );
+                """);
+        }
+
+        await ApplyZarrMigrationAsync(schema);
+    }
+
+    private async Task ApplyZarrMigrationAsync(string schema)
+    {
+        var path = RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "270_CreateZarrStoreCatalog.sql");
+        var sql = (await File.ReadAllTextAsync(path))
+            .Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal);
+        await ExecuteAsync(schema, sql);
+    }
+
+    private async Task ExecuteAsync(string schema, string sql)
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var setPath = new NpgsqlCommand($"SET search_path TO \"{schema}\", public", connection);
+        await setPath.ExecuteNonQueryAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
+    }
+}
