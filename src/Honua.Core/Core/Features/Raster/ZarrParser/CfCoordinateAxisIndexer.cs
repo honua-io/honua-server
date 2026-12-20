@@ -21,6 +21,24 @@ public static class CfCoordinateAxisIndexer
         highInclusive = 0;
         error = null;
 
+        if (!TryValidateAxisAndBounds(axis, reqLow, reqHigh, out error))
+        {
+            return false;
+        }
+
+        return axis.Coordinates is { Length: > 0 } coords
+            ? ResolveExplicit(axis, coords, reqLow, reqHigh, out lowInclusive, out highInclusive, out error)
+            : ResolveEvenlySpaced(axis, reqLow, reqHigh, out lowInclusive, out highInclusive, out error);
+    }
+
+    private static bool TryValidateAxisAndBounds(
+        ZarrAxis axis,
+        double? reqLow,
+        double? reqHigh,
+        out string? error)
+    {
+        error = null;
+
         if (axis.Count < 1)
         {
             error = $"The coverage axis '{axis.Name}' declares no samples; subsetting is unavailable.";
@@ -46,9 +64,7 @@ public static class CfCoordinateAxisIndexer
             return false;
         }
 
-        return axis.Coordinates is { Length: > 0 } coords
-            ? ResolveExplicit(axis, coords, reqLow, reqHigh, out lowInclusive, out highInclusive, out error)
-            : ResolveEvenlySpaced(axis, reqLow, reqHigh, out lowInclusive, out highInclusive, out error);
+        return true;
     }
 
     private static bool ResolveEvenlySpaced(
