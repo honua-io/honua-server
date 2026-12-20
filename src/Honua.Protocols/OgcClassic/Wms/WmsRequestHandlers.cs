@@ -841,7 +841,7 @@ internal static partial class WmsRequestHandlers
             expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
                 expression,
                 publicResource,
-                propertyName => WfsPropertyNameResolver.Resolve(publicResource, propertyName, allowGeometryAlias: true));
+                propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(publicResource, propertyName) { AllowGeometryAlias = true }));
             expression = filterExpressionService.Normalize(expression, publicResource);
         }
         catch (ArgumentException)

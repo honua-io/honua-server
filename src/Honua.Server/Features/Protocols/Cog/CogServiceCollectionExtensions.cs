@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Tiles;
 using Honua.FileStorage;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -57,6 +58,13 @@ internal static class CogServiceCollectionExtensions
             sp.GetServices<ICloudRangeReader>(),
             sp.GetRequiredService<ICogMetadataReader>(),
             sp.GetRequiredService<ILogger<CogRegistrationSourceCheck>>()));
+        services.AddScoped(sp => new CogControlGridTransformer(
+            sp.GetService<ICoordinateTransformService>(),
+            sp.GetRequiredService<IMemoryCache>()));
+        services.AddScoped<ICogWarpedReader>(sp => new CogWarpedTileReader(
+            sp.GetServices<ICloudRangeReader>(),
+            sp.GetRequiredService<ITileMatrixSetRegistry>(),
+            sp.GetRequiredService<CogControlGridTransformer>()));
         services.AddScoped(sp => new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = sp.GetServices<ICloudRangeReader>(),
@@ -66,7 +74,8 @@ internal static class CogServiceCollectionExtensions
             Logger = sp.GetRequiredService<ILogger<CogTileResolver>>(),
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>(),
             AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>(),
-            NativeWorkers = sp.GetRequiredService<NativeGeoprocessingWorkers>()
+            NativeWorkers = sp.GetRequiredService<NativeGeoprocessingWorkers>(),
+            WarpedReader = sp.GetService<ICogWarpedReader>()
         }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
         services.AddScoped(sp => new CogTileEndpointService(new CogTileEndpointDependencies

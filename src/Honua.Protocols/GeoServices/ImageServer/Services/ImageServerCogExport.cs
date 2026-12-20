@@ -343,8 +343,25 @@ internal static class ImageServerCogExport
                 : null;
         }
 
-        private static int NeededZoom(double resolution, int tileWidth)
-            => (int)Math.Clamp(Math.Ceiling(Math.Log2(WorldSpan / (tileWidth * resolution)) - 1e-9), 0, TileMath.MaxSupportedZoomLevel);
+        internal static int NeededZoom(double resolution, int tileWidth)
+        {
+            if (double.IsNaN(resolution) || tileWidth <= 0)
+            {
+                return 0;
+            }
+
+            if (resolution <= 0d)
+            {
+                return resolution == 0d ? TileMath.MaxSupportedZoomLevel : 0;
+            }
+
+            var zoom = Math.Ceiling(Math.Log2(WorldSpan / (tileWidth * resolution)) - 1e-9);
+            return double.IsNaN(zoom) || zoom <= 0d
+                ? 0
+                : zoom >= TileMath.MaxSupportedZoomLevel
+                    ? TileMath.MaxSupportedZoomLevel
+                    : (int)zoom;
+        }
 
         internal static int ChooseZoom(int[] zooms, int needed)
             => zooms.Where(zoom => zoom >= needed).DefaultIfEmpty(zooms[^1]).Min();
@@ -381,9 +398,9 @@ internal static class ImageServerCogExport
         }
 
         private static int FirstTile(double position, int count)
-            => Math.Clamp((int)Math.Floor(position + EdgeTolerance), 0, count - 1);
+            => TileMath.ClampToTileIndex(Math.Floor(position + EdgeTolerance), count);
 
         private static int LastTile(double position, int count)
-            => Math.Clamp((int)Math.Ceiling(position - EdgeTolerance) - 1, 0, count - 1);
+            => TileMath.ClampToTileIndex(Math.Ceiling(position - EdgeTolerance) - 1d, count);
     }
 }

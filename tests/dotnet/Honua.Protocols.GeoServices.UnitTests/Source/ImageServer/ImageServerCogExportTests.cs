@@ -251,6 +251,31 @@ public sealed class ImageServerCogExportTests
         tiles.Should().HaveCount(ImageServerCogExport.MaxTiles + 1);
     }
 
+    [UnitTest]
+    public void NeededZoom_NonFiniteResolution_ReturnsClampedZoomWithoutMinValueWrap()
+    {
+        ImageServerCogExport.CogCanvas.NeededZoom(double.NaN, 256).Should().Be(0);
+        ImageServerCogExport.CogCanvas.NeededZoom(0.0, 256).Should().Be(TileMath.MaxSupportedZoomLevel);
+        ImageServerCogExport.CogCanvas.NeededZoom(-1.0, 256).Should().Be(0);
+    }
+
+    [UnitTest]
+    public void Cover_HugeExtentBeyondIntMax_CoversFullRowToLastTile()
+    {
+        var huge = new RasterExtent
+        {
+            XMin = 0,
+            YMin = 0,
+            XMax = 1e15,
+            YMax = 1e15,
+            Srid = 3857,
+        };
+
+        var tiles = ImageServerCogExport.CogCanvas.Cover(huge, zoom: 18);
+
+        tiles.Should().HaveCount(ImageServerCogExport.MaxTiles + 1);
+    }
+
     private static RasterResult? SolidRawRgbResult(SKColor color)
     {
         var raw = new byte[256 * 256 * 3];

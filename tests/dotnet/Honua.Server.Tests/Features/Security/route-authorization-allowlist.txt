@@ -574,6 +574,8 @@ none GET /ogc/tiles/tiles
 none GET /ogc/tiles/tiles/{tileMatrixSetId}
 none GET /ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}
 none GET /ogc/wcs/{serviceId}
+none GET /ogc/wms
+none GET /ogc/wmts
 none GET /openapi.json
 none GET /rest/info
 none GET /rest/services

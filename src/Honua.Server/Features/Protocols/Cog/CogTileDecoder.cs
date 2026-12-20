@@ -92,7 +92,7 @@ internal static class CogTileDecoder
         _ => CogTileOutputFormat.Png
     };
 
-    private static (byte[] Samples, CogMetadata Metadata)? TryDecodeJpegForRender(
+    internal static (byte[] Samples, CogMetadata Metadata)? TryDecodeJpegForRender(
         byte[] encodedData,
         string contentType,
         CogMetadata metadata)

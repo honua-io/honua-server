@@ -76,6 +76,13 @@ public static class TileMath
         var maxRows = Math.Pow(2, z);
         return x >= 0 && x < maxCols && y >= 0 && y < maxRows;
     }
+
+    public static int ClampToTileIndex(double value, int count)
+        => count <= 1 || double.IsNaN(value) || value <= 0d
+            ? 0
+            : value >= count - 1
+                ? count - 1
+                : (int)value;
 }
 
 public record TileBounds(double XMin, double YMin, double XMax, double YMax);
