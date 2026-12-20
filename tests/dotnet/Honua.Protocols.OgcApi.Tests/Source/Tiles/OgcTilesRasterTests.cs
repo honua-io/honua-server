@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -136,11 +137,13 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
     {
         const int FeaturesPerLayer = 5;
         var returned = new ConcurrentDictionary<int, int>();
+        var queries = new ConcurrentBag<FeatureQuery>();
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
             var layerId = call.ArgAt<int>(0);
             var query = call.ArgAt<FeatureQuery>(1);
+            queries.Add(query);
             var page = Enumerable.Range(0, FeaturesPerLayer)
                 .Skip(query.Offset ?? 0)
                 .Take(query.Limit!.Value)
@@ -161,6 +164,9 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         returned.Should().HaveCount(collections.Length).And.OnlyContain(layer => layer.Value == FeaturesPerLayer);
+        queries.Should().OnlyContain(
+            query => query.ExcludeAttributes || query.OutFields != null,
+            "a tile reads only the attributes its style uses");
         using var image = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
         for (var layer = 0; layer < collections.Length; layer++)
         {
@@ -169,6 +175,39 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
                 image.GetPixel(PixelX(index), PixelY(returned.Keys.Order().ElementAt(layer))).Alpha.Should().BePositive();
             }
         }
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?f=png")]
+    [InlineData("/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections=0,1&f=png")]
+    public async Task GetTile_PngWhileRenderCapacityIsUsedUp_ReturnsServiceUnavailableUntilCapacityFrees(string url)
+    {
+        var memory = Substitute.For<IMemoryPressureProbe>();
+        memory.Sample().Returns(new MemoryPressureSnapshot(1L << 30, 2L << 30));
+        await using var fixture = new WebAppFixture()
+            .OverrideConfiguration(new Dictionary<string, string?>
+            {
+                ["Limits:HeavyWork:MaxConcurrentOperations"] = "1",
+                ["Limits:HeavyWork:AcquireTimeoutMs"] = "0"
+            })
+            .ReplaceService(memory);
+        await fixture.InitializeAsync();
+        var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
+
+        using (var active = await gate.TryAcquireAsync("mapserver.export"))
+        {
+            active.IsAdmitted.Should().BeTrue();
+            using var refused = await fixture.Client.GetAsync(url);
+            refused.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            refused.Headers.RetryAfter.Should().NotBeNull();
+        }
+
+        using var drawn = await fixture.Client.GetAsync(url);
+        drawn.StatusCode.Should().Be(HttpStatusCode.OK);
+        gate.ActiveOperations.Should().Be(0);
     }
 
     private static int PixelX(int index) => 40 + (index * 40);

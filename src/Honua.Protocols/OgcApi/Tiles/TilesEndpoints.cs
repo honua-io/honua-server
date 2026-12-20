@@ -810,6 +810,19 @@ internal static partial class TilesEndpoints
         FeatureProviderQueryRouter? providerQueryRouter,
         CancellationToken cancellationToken)
     {
+        var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireCombinedRenderLeaseAsync(
+                context,
+                ("ogc-tiles.raster-tile", TileRenderer.TileSize, TileRenderer.TileSize),
+                (null, cancellationToken))
+            .ConfigureAwait(false);
+        if (renderError is not null)
+        {
+            return renderError;
+        }
+
+        await using var renderScope = renderLease;
+
         var activity = renderContext.Activity;
         var tileset = new TilesetAddress("OgcApiTiles", layers[0].CollectionId, renderContext.TileMatrixSetId);
         SharedCacheResponse.UseTileset(context, renderContext.TileOptions, tileset);
@@ -868,21 +881,20 @@ internal static partial class TilesEndpoints
             : filterSrid;
         var projection = CreateRasterQueryProjection(
             TileRenderer.BufferForQuery(renderContext.Bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
+        var idField = layer.Resource.FindPrimaryIdField();
         var source = new LayerFeatureSource
         {
             Reader = readerResolution.Reader,
             LayerId = layer.StorageLayerId,
-            Query = new FeatureQuery
-            {
-                SpatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid),
-                SpatialReferenceSrid = usesRoutedReader ? sourceSrid : layer.SpatialReferenceSrid,
-                OutputSrid = projection.OutputSrid,
-                Limit = renderContext.TileLimits.MaxFeaturesPerTile,
-                TemporalFilter = temporalFilter,
-                OrderBy = layer.Resource.FindPrimaryIdField() is { } idField
-                    ? [new OrderByClause(idField.Name, ascending: true, idField.Type)]
-                    : null
-            }
+            Query = RasterMapRenderingPipeline.CreateRasterFeatureQuery(
+                stylePlan,
+                CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid),
+                usesRoutedReader ? sourceSrid : layer.SpatialReferenceSrid,
+                projection.OutputSrid,
+                renderContext.TileLimits.MaxFeaturesPerTile,
+                temporalFilter: temporalFilter,
+                stableOrderField: idField?.Name,
+                stableOrderFieldType: idField?.Type)
         };
 
         try
