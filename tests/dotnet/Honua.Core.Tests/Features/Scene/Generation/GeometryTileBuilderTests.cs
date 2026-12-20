@@ -733,6 +733,49 @@ public sealed class GeometryTileBuilderTests
         return (byteOffset, byteLength);
     }
 
+    [UnitTest]
+    public void BuildGlb_ScalarColumnWithMissingValue_DeclaresANoDataValueNoFeatureHas()
+    {
+        var reading = BuildReadingColumn(int.MinValue, null, 0);
+
+        var noData = reading.Definition.GetProperty("noData").GetInt32();
+
+        noData.Should().NotBe(int.MinValue).And.NotBe(0);
+        reading.Cells.Should().Equal(int.MinValue, noData, 0);
+    }
+
+    [UnitTest]
+    public void BuildGlb_ScalarColumnWithoutMissingValues_DeclaresNoNoDataValue()
+    {
+        var reading = BuildReadingColumn(5, 7, 0);
+
+        reading.Definition.TryGetProperty("noData", out _).Should().BeFalse();
+        reading.Cells.Should().Equal(5, 7, 0);
+    }
+
+    private static (JsonElement Definition, int[] Cells) BuildReadingColumn(params int?[] readings)
+    {
+        var features = readings.Select(static (reading, index) => new SceneFeature
+        {
+            Id = index + 1,
+            Geometry = new SceneFeatureGeometry { Kind = SceneGeometryKind.Polygon, Vertices = SquareRing(index * 0.001) },
+            Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["reading"] = reading }
+        }).ToArray();
+        var glb = GeometryTileBuilder.BuildGlb(
+            features,
+            [new SceneAttributeSchema { PropertyId = "reading", FieldName = "reading", SchemaType = "SCALAR", SchemaComponentType = "INT32" }],
+            extrusion: null);
+
+        using var gltf = JsonDocument.Parse(ExtractJsonChunk(glb));
+        var metadata = gltf.RootElement.GetProperty("extensions").GetProperty("EXT_structural_metadata");
+        var definition = metadata.GetProperty("schema").GetProperty("classes")
+            .GetProperty("honua_feature_class").GetProperty("properties").GetProperty("reading").Clone();
+        var view = gltf.RootElement.GetProperty("bufferViews")[metadata.GetProperty("propertyTables")[0]
+            .GetProperty("properties").GetProperty("reading").GetProperty("values").GetInt32()];
+        var bytes = ExtractBinChunk(glb).AsSpan(view.GetProperty("byteOffset").GetInt32(), view.GetProperty("byteLength").GetInt32());
+        return (definition, System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes).ToArray());
+    }
+
     private static byte[] BuildSimpleSquare()
     {
         var features = new[]

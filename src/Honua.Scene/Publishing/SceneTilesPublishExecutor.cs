@@ -906,7 +906,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     {
         MetadataV2FieldType.Integer => ("SCALAR", "INT32"),
         MetadataV2FieldType.BigInteger => ("SCALAR", "INT64"),
-        MetadataV2FieldType.Double => ("SCALAR", "FLOAT32"),
+        MetadataV2FieldType.Double => ("SCALAR", "FLOAT64"),
         MetadataV2FieldType.Float => ("SCALAR", "FLOAT32"),
         MetadataV2FieldType.String => ("STRING", string.Empty),
         _ => (null, string.Empty)
