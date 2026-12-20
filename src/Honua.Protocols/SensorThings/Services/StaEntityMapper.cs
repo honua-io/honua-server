@@ -35,7 +35,10 @@ internal static class StaEntityMapper
     internal static System.Text.Json.JsonElement ResultValue(SensorThingsObservation observation)
     {
         if (observation.JsonResult is { } result) return result;
-        using var document = System.Text.Json.JsonDocument.Parse(observation.Result?.ToString("R", CultureInfo.InvariantCulture) ?? "null");
+        var json = observation.Result is { } value && double.IsFinite(value)
+            ? value.ToString("R", CultureInfo.InvariantCulture)
+            : "null";
+        using var document = System.Text.Json.JsonDocument.Parse(json);
         return document.RootElement.Clone();
     }
 }

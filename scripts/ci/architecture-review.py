@@ -17,7 +17,14 @@ import subprocess
 import re
 import urllib.request
 import urllib.error
+from pathlib import Path
 from typing import List, Dict, Any, Optional
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from review_paths import is_test_path
 
 def get_pr_info() -> Dict[str, Any]:
     """Get PR information from GitHub API"""
@@ -395,19 +402,6 @@ def get_changed_files(base_ref: str, head_ref: str) -> List[str]:
     except subprocess.CalledProcessError as e:
         print(f"Error getting changed files: {e}")
         return []
-
-def is_test_path(file_path: str) -> bool:
-    """Return True if the file path is considered test code."""
-    normalized = file_path.replace("\\", "/").lower()
-    if normalized.startswith("tests/") or "/tests/" in normalized:
-        return True
-    if normalized.startswith("test/") or "/test/" in normalized:
-        return True
-    if normalized.endswith(".tests.cs") or normalized.endswith(".test.cs"):
-        return True
-    if ".tests." in normalized or ".test." in normalized:
-        return True
-    return False
 
 def get_file_diff(file_path: str, base_ref: str, head_ref: str) -> str:
     """Get diff for a file."""

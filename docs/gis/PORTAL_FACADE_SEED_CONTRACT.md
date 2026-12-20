@@ -78,8 +78,10 @@ Errors follow the Esri envelope `{ "error": { "code", "message", "details" } }`.
 
 ## Conformance & evidence
 
-- **Automated (unlicensed):** evidence identifier `geoservices-rest-stub`, envelope
-  `tests/baselines/client-compat/geoservices-rest-stub/geoservices-rest-stub-portal.cert.json`,
+- **Automated (unlicensed):** evidence identifier `geoservices-rest-stub`
+  (historical baseline
+  `tests/baselines/client-compat/geoservices-rest-stub/geoservices-rest-stub-portal.cert.json`
+  was removed from this public repository in commit `94a000659d0`)
   exercises the sequence above as CERT-PRTL-\* — see the
   [certification matrix](CROSS_CLIENT_CERTIFICATION_MATRIX.md#arcgis-portal-facade-lane-geoservices-rest-stub-portal-protocol).
 - **Contract/integration (server):**

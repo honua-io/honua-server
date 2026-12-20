@@ -162,6 +162,9 @@ public static class OperationRegistry
         new(VersionManagementServer, "resolveConflicts"),
         new(VersionManagementServer, "post"),
         new(VersionManagementServer, "jobStatus"),
+        new(VersionManagementServer, "differences"),
+        new(VersionManagementServer, "restoreRows"),
+        new(VersionManagementServer, "purgeLock"),
 
         // OGC SensorThings API (STA v1.1) Phase 2 ingest operations. These are
         // surfaced on the unified operations toolset so the console + AI reach observation

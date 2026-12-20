@@ -44,8 +44,8 @@ public sealed class OgcTilesZoomLimitTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync("/ogc/tiles/collections/0/tiles/WebMercatorQuad/23/0/0");
         var content = await response.Content.ReadAsStringAsync();
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-        content.Contains("Invalid tile coordinates", StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, content);
+        content.Should().BeEmpty();
     }
 
     [IntegrationTest]

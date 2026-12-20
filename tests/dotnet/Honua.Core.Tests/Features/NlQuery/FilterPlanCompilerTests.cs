@@ -693,6 +693,26 @@ public sealed class FilterPlanCompilerTests
         result.ErrorMessage.Should().Contain("maximum nesting depth");
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void Compile_ComparisonLargeInt64_PreservesExactPrecision()
+    {
+        const long exactId = 9007199254740993L; // 2^53 + 1, not exactly representable as double
+        var plan = Deserialize("""
+        {
+          "combinator": "and",
+          "clauses": [{ "type": "comparison", "comparison": { "property": "objectid", "operator": "eq", "value": 9007199254740993 } }]
+        }
+        """);
+
+        var result = FilterPlanCompiler.Compile(plan, _testResource);
+
+        result.IsSuccess.Should().BeTrue();
+        var binary = result.Expression.Should().BeOfType<BinaryExpression>().Subject;
+        var literal = binary.Right.Should().BeOfType<Literal>().Subject;
+        literal.Value.Should().Be(exactId);
+    }
+
     private static FilterPlan Deserialize(string json)
     {
         return JsonSerializer.Deserialize<FilterPlan>(json)
