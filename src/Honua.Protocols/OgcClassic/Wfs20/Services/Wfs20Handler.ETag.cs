@@ -19,16 +19,17 @@ internal sealed partial class Wfs20Handler
         public (IResult Body, int Count)? BufferedPage { get; init; }
     }
 
+    // Only a single plan owns the entire response and its matched count.
+    private static bool CanBufferJsonPlan(LayerQueryPlan plan, IFeatureReader reader, GeoJsonPageFormat page)
+        => page.NumberMatched.HasValue && reader is IPagedFeatureReader &&
+            plan.Descriptor.Resource.ReadGeometryType() == MetadataV2GeometryType.Point;
+
     private async Task<JsonPlanBatch> ReadJsonPlanBatchAsync(
         LayerQueryPlan plan,
         GeoJsonPageFormat page,
         CancellationToken cancellationToken)
     {
         var features = new List<GeoJsonFeature>();
-        // GeoJSON positions are always longitude,latitude (RFC 7946 §3.1.1);
-        // OutputAxisOrder applies only to GML serialization.
-        const AxisOrder axisOrder = AxisOrder.EastNorth;
-        var buildOptions = page.Options;
         var reader = ReaderFor(plan);
 
         if (reader is IGeoJsonFeatureStore geoJsonFeatureStore)
@@ -37,7 +38,7 @@ internal sealed partial class Wfs20Handler
             foreach (var feature in result.Items)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
+                features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, AxisOrder.EastNorth, page.Options));
             }
 
             return new JsonPlanBatch(features, null);
@@ -47,9 +48,7 @@ internal sealed partial class Wfs20Handler
             ? await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false)
             : plan.FirstPage;
         Feature? singleFeature = rows.Length == 1 ? rows[0] : null;
-        // Only a single plan owns the entire response and its matched count.
-        if (page.NumberMatched.HasValue && reader is IPagedFeatureReader &&
-            plan.Descriptor.Resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        if (CanBufferJsonPlan(plan, reader, page) &&
             TryBufferGeoJsonPage(rows, page, cancellationToken) is { } body)
         {
             return new JsonPlanBatch(features, singleFeature) { BufferedPage = (body, rows.Length) };
@@ -58,7 +57,7 @@ internal sealed partial class Wfs20Handler
         foreach (var feature in rows)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
+            features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, AxisOrder.EastNorth, page.Options));
         }
 
         return new JsonPlanBatch(features, singleFeature);

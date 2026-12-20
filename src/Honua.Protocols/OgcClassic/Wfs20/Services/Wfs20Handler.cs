@@ -1014,14 +1014,17 @@ internal sealed partial class Wfs20Handler
                 IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
     }
 
+    private static string GeoJsonContentType(string normalizedFormat)
+        => string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
+            ? MediaTypes.Json
+            : MediaTypes.GeoJson;
+
     private async Task<FormattedPlanResult> BuildJsonResultAsync(
         LayerQueryPlanSet planSet,
         JsonResultFormat format,
         CancellationToken cancellationToken)
     {
-        var contentType = string.Equals(format.NormalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
-            ? MediaTypes.Json
-            : MediaTypes.GeoJson;
+        var contentType = GeoJsonContentType(format.NormalizedFormat);
         var links = BuildGeoJsonPagingLinks(format.PagingLinks, contentType);
         var crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query));
         var features = new List<GeoJsonFeature>();
@@ -1041,11 +1044,7 @@ internal sealed partial class Wfs20Handler
                 return new FormattedPlanResult(buffered.Body, buffered.Count) { SingleFeature = batch.SingleFeature };
             }
 
-            if (features.Count == 0 && batch.SingleFeature is { } candidate)
-            {
-                singleFeature = candidate;
-            }
-
+            singleFeature ??= batch.SingleFeature;
             features.AddRange(batch.Features);
         }
 
@@ -1091,9 +1090,7 @@ internal sealed partial class Wfs20Handler
             return await BuildPagedCsvResultAsync(input, cancellationToken).ConfigureAwait(false);
         }
 
-        var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
-            ? MediaTypes.Json
-            : MediaTypes.GeoJson;
+        var contentType = GeoJsonContentType(normalizedFormat);
         var buildOptions = PrepareGeoJsonOptions(descriptor, query);
 
         GeoJsonFeature[] features;
