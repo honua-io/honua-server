@@ -1,18 +1,25 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.Server.Features.Mobile.ScopedChangeFeed;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 
 namespace Honua.Server.Tests.Features.Mobile.FieldCollection;
 
@@ -100,6 +107,36 @@ public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
         {
             await denied.DisposeAsync();
         }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
+    public void MapEntry_SridLessWkbWithLayerSrid_PreservesGeometry()
+    {
+        var wkb = new WKBWriter().Write(new Point(-122.4, 37.8));
+        var feature = Feature.Create(42, wkb, ImmutableDictionary<string, object?>.Empty);
+        var entry = ScopedChangeEntry.Upsert(generation: 3, feature);
+
+        var mapped = ScopedChangeFeedEndpoints.MapEntry(entry, layerSrid: 4326);
+
+        mapped.Geometry.Should().NotBeNull();
+        mapped.Geometry!.Value.GetProperty("type").GetString().Should().Be("Point");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
+    public async Task AccessEvaluator_LayerWithJsonFieldAndSrid_PopulatesSecuredQuery()
+    {
+        var resolver = LayerReadSecurityResolver.FromServices(_fixture.Services);
+        var evaluator = new CanonicalScopedChangeAccessEvaluator(resolver);
+
+        var allowed = await evaluator.CanReadLayerAsync(WebAppFixture.TestLayerId, CancellationToken.None);
+
+        allowed.Should().BeTrue();
+        evaluator.SecuredQuery.Should().NotBeNull();
+        evaluator.SecuredQuery!.Value.IncludeZ.Should().BeTrue();
+        evaluator.SecuredQuery.Value.IncludeM.Should().BeTrue();
+        evaluator.LayerSrid.Should().BeGreaterThan(0);
     }
 
     private sealed class AlwaysDenyRlsSource : IRowLevelSecurityFilterSource

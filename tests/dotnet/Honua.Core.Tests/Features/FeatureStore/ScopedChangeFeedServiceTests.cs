@@ -192,6 +192,30 @@ public sealed class ScopedChangeFeedServiceTests
         response.Entries[1].Feature.Should().BeNull();
     }
 
+    [Fact]
+    public async Task PullAsync_CompactionAdvancesDuringWindowRead_ReturnsResyncRequired()
+    {
+        var tracker = new FakeChangeTracker(currentGen: 10, compactedThrough: 0)
+        {
+            CompactedAfterWindowRead = 6
+        };
+        tracker.AddChange(new FeatureChange { ChangeId = 7, Generation = 7, LayerId = 1, ObjectId = 1, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+        var service = new ScopedChangeFeedService(tracker, new FakeFeatureSource());
+
+        var response = await service.PullAsync(
+            new ScopedChangeFeedRequest
+            {
+                LayerId = 1,
+                Cursor = new ScopedChangeFeedCursor(AfterGeneration: 5, AfterObjectId: 0).Format()
+            },
+            new FakeAccess());
+
+        response.Status.Should().Be(ScopedChangeFeedStatus.ResyncRequired);
+        response.ResyncFloorGeneration.Should().Be(6);
+        response.Entries.Should().BeEmpty();
+        response.NextCursor.Should().BeNull();
+    }
+
     [Theory]
     [InlineData("garbage")]
     [InlineData("v2:1:1:-")]
@@ -214,13 +238,17 @@ public sealed class ScopedChangeFeedServiceTests
 
         public long CurrentGeneration { get; set; } = currentGen;
 
+        public long CompactedThrough { get; set; } = compactedThrough;
+
+        public long? CompactedAfterWindowRead { get; init; }
+
         public void AddChange(FeatureChange change) => _changes.Add(change);
 
         public Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(CurrentGeneration);
 
         public Task<long> GetCompactedThroughGenerationAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(compactedThrough);
+            => Task.FromResult(CompactedThrough);
 
         public Task<IReadOnlyList<FeatureChange>> GetChangesSinceAsync(
             long sinceGeneration, int[] layerIds, CancellationToken cancellationToken = default)
@@ -229,13 +257,20 @@ public sealed class ScopedChangeFeedServiceTests
 
         public Task<IReadOnlyList<FeatureChange>> GetChangesInWindowAsync(
             FeatureChangeWindow window, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<FeatureChange>>(
+        {
+            if (CompactedAfterWindowRead is { } nextFloor)
+            {
+                CompactedThrough = nextFloor;
+            }
+
+            return Task.FromResult<IReadOnlyList<FeatureChange>>(
                 _changes
                     .Where(c => c.Generation > window.SinceGeneration
                         && c.Generation <= window.ThroughGeneration
                         && window.LayerIds.Contains(c.LayerId))
                     .Take(window.Limit)
                     .ToList());
+        }
     }
 
     private sealed class FakeFeatureSource : IScopedChangeFeatureSource

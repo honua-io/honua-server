@@ -91,7 +91,7 @@ internal static class ScopedChangeFeedEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status403Forbidden, "Access to the requested layer is denied.");
         }
 
-        return Results.Json(MapResponse(response), ScopedChangeFeedJsonContext.Default.ScopedChangeFeedApiResponse);
+        return Results.Json(MapResponse(response, access.LayerSrid), ScopedChangeFeedJsonContext.Default.ScopedChangeFeedApiResponse);
     }
 
     private static (ScopedChangeFeedRequest? Request, string? Error) BuildRequest(int layerId, IQueryCollection query)
@@ -153,24 +153,24 @@ internal static class ScopedChangeFeedEndpoints
             : (null, "Query parameter 'pageSize' must be a positive integer.");
     }
 
-    private static ScopedChangeFeedApiResponse MapResponse(ScopedChangeFeedResponse response)
+    private static ScopedChangeFeedApiResponse MapResponse(ScopedChangeFeedResponse response, int? layerSrid)
         => new()
         {
             Status = response.Status.ToString(),
-            Entries = response.Entries.Select(MapEntry).ToArray(),
+            Entries = response.Entries.Select(entry => MapEntry(entry, layerSrid)).ToArray(),
             NextCursor = response.NextCursor,
             HasMore = response.HasMore,
             ThroughGeneration = response.ThroughGeneration,
             ResyncFloorGeneration = response.ResyncFloorGeneration
         };
 
-    private static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry)
+    internal static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry, int? layerSrid)
     {
         JsonElement? geometry = null;
         JsonElement? attributes = null;
         if (entry.Feature is { } feature)
         {
-            var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature);
+            var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
             geometry = ParseOptionalJson(enrichment.GeometryJson);
             attributes = ParseOptionalJson(enrichment.PropertiesJson);
         }

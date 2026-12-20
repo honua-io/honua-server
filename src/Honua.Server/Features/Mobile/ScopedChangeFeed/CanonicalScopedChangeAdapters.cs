@@ -15,17 +15,35 @@ internal sealed class CanonicalScopedChangeAccessEvaluator(LayerReadSecurityReso
 {
     public FeatureQuery? SecuredQuery { get; private set; }
 
+    public int? LayerSrid { get; private set; }
+
     public async ValueTask<bool> CanReadLayerAsync(int layerId, CancellationToken cancellationToken)
     {
         try
         {
+            var resource = await securityResolver.ResolveResourceAsync(layerId, cancellationToken).ConfigureAwait(false);
+            if (resource is not null)
+            {
+                LayerSrid = resource.Spatial?.SpatialReference?.ResolveSrid();
+                var baseQuery = new FeatureQuery
+                {
+                    IncludeZ = true,
+                    IncludeM = true,
+                    JsonFields = FeatureQuery.JsonFieldsOf(resource.SchemaFields)
+                };
+                SecuredQuery = await securityResolver.ApplyAsync(resource, baseQuery, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+
+            LayerSrid = null;
             SecuredQuery = await securityResolver
-                .ApplyAsync(layerId, new FeatureQuery(), cancellationToken)
+                .ApplyAsync(layerId, new FeatureQuery { IncludeZ = true, IncludeM = true }, cancellationToken)
                 .ConfigureAwait(false);
             return true;
         }
         catch (ResourceAccessDeniedException)
         {
+            LayerSrid = null;
             SecuredQuery = null;
             return false;
         }

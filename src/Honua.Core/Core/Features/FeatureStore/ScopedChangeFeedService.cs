@@ -58,7 +58,7 @@ public sealed class ScopedChangeFeedService
                 Request = request,
                 Access = access,
                 PageOptions = pageOptions,
-                ResyncFloor = resyncFloor
+                CurrentGen = currentGen
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -77,7 +77,7 @@ public sealed class ScopedChangeFeedService
         public required ScopedChangeFeedRequest Request { get; init; }
         public required IScopedChangeAccessEvaluator Access { get; init; }
         public required PageReadOptions PageOptions { get; init; }
-        public required long ResyncFloor { get; init; }
+        public required long CurrentGen { get; init; }
     }
 
     private sealed class PageReadOptions
@@ -97,6 +97,13 @@ public sealed class ScopedChangeFeedService
         CancellationToken cancellationToken)
     {
         var window = await ReadOrderedPageAsync(input.PageOptions, cancellationToken).ConfigureAwait(false);
+        var compactedAfter = await _changeTracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
+        var postReadFloor = ComputeResyncFloor(input.CurrentGen, compactedAfter);
+        if (IsCursorStale(input.PageOptions.Cursor, postReadFloor, input.CurrentGen))
+        {
+            return ResyncRequiredResponse(input.CurrentGen, postReadFloor);
+        }
+
         var entries = await ProjectEntriesAsync(
             new EntryProjectionOptions(input.Request, input.Access),
             window.Page,
@@ -113,7 +120,7 @@ public sealed class ScopedChangeFeedService
             NextCursor = nextCursor.Format(),
             HasMore = window.HasMore,
             ThroughGeneration = throughGen,
-            ResyncFloorGeneration = input.ResyncFloor
+            ResyncFloorGeneration = postReadFloor
         };
     }
 
