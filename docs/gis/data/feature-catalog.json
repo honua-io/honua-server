@@ -20148,6 +20148,7 @@
         "Honua.Server.Tests.Features.Geoprocessing.CustomCodeCapabilityRedemptionEndpointsTests.Redeem_AttemptNotDispatchedYet_AsksTheHarnessToRetry",
         "Honua.Server.Tests.Features.Geoprocessing.CustomCodeCapabilityRedemptionEndpointsTests.Redeem_ConcurrentRequests_ReleaseTheCapabilityExactlyOnce",
         "Honua.Server.Tests.Features.Geoprocessing.CustomCodeCapabilityRedemptionEndpointsTests.Redeem_ValidCode_ReturnsCapabilityOnceAndSpendsTheCode",
+        "Honua.Server.Tests.Features.Geoprocessing.CustomCodeCapabilityRedemptionEndpointsTests.Redeem_WithOutOfRangeStartDeadline_IsGone",
         "Honua.Server.Tests.Features.Geoprocessing.CustomCodeCapabilityRedemptionEndpointsTests.Redeem_WrongCodeAttemptOrJob_IsRefusedAndLeavesTheCodeUnspent"
       ],
       "security_tests": [],
