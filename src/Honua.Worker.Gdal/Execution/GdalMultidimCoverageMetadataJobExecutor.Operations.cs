@@ -76,6 +76,14 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             },
             toolCancellation).ConfigureAwait(false);
 
+        var (zarrRootPath, vsiOut) = await ConvertToZarrAsync(stage, toolCancellation).ConfigureAwait(false);
+        return (yAxisAscending, zarrRootPath, vsiOut);
+    }
+
+    private async Task<(string? ZarrRootPath, string VsiOut)> ConvertToZarrAsync(
+        ConvertStageRequest stage,
+        CancellationToken toolCancellation)
+    {
         // Best-effort convert so pixel slices resolve through the existing Zarr
         // reader (ADR-0039 Path B). This is a multidimensional dataset, so use
         // gdalmdimtranslate rather than the classic-raster gdal_translate CLI.
@@ -101,7 +109,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             zarrRootPath = null;
         }
 
-        return (yAxisAscending, zarrRootPath, vsiOut);
+        return (zarrRootPath, vsiOut);
     }
 
     private static async Task<bool?> ReadYAxisAscendingAsync(
