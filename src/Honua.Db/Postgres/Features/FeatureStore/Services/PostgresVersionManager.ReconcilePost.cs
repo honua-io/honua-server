@@ -105,7 +105,7 @@ internal sealed partial class PostgresVersionManager
         var version = await LoadVersionAsync(versionId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Version {versionId} does not exist.");
 
-        var stateWrittenAt = await SetVersionStateAsync(versionId, VersionState.Reconciling, cancellationToken).ConfigureAwait(false);
+        await SetVersionStateAsync(versionId, VersionState.Reconciling, cancellationToken).ConfigureAwait(false);
         try
         {
             // The visible generation and the overlap scan share one REPEATABLE READ snapshot.
@@ -160,7 +160,7 @@ internal sealed partial class PostgresVersionManager
         finally
         {
             await ResetVersionStateIfOwnedAsync(
-                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Reconciling, OwnedAt = stateWrittenAt, LockLostToken = lockLostToken })
+                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Reconciling, LockLostToken = lockLostToken })
                 .ConfigureAwait(false);
         }
     }
@@ -266,7 +266,7 @@ internal sealed partial class PostgresVersionManager
             return new VersionPostResult(Posted: false, AppliedChanges: 0, ServerGeneration: 0, BlockedByConflicts: true);
         }
 
-        var stateWrittenAt = await SetVersionStateAsync(versionId, VersionState.Posting, cancellationToken).ConfigureAwait(false);
+        await SetVersionStateAsync(versionId, VersionState.Posting, cancellationToken).ConfigureAwait(false);
         try
         {
             var replay = await ReplayOverlayOntoDefaultAsync(versionId, cancellationToken).ConfigureAwait(false);
@@ -301,7 +301,7 @@ internal sealed partial class PostgresVersionManager
         finally
         {
             await ResetVersionStateIfOwnedAsync(
-                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Posting, OwnedAt = stateWrittenAt, LockLostToken = lockLostToken })
+                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Posting, LockLostToken = lockLostToken })
                 .ConfigureAwait(false);
         }
     }
