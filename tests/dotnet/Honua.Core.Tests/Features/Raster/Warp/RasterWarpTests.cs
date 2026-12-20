@@ -27,8 +27,8 @@ public sealed class RasterWarpTests
     [Fact]
     public void ValidateRequest_EnforcesTileSizeBufferAndBandBounds()
     {
-        var target = new RasterWindowTileTarget("WebMercatorQuad", 8, 10, 20);
-        var valid = new RasterWindowRequest(target, 256, [1, 2, 3], RasterResampling.Bilinear, null, 1);
+        var target = new RasterWindowTileTarget { TileMatrixSetId = "WebMercatorQuad", TileMatrix = 8, TileRow = 10, TileCol = 20 };
+        var valid = new RasterWindowRequest { Target = target, TileSize = 256, BandIndexes = [1, 2, 3], Resampling = RasterResampling.Bilinear, BufferPixels = 1 };
 
         RasterWarpPlanner.ValidateRequest(valid).Should().BeNull();
         RasterWarpPlanner.ValidateRequest(valid with { TileSize = 512 }).Should().BeNull();
@@ -51,8 +51,8 @@ public sealed class RasterWarpTests
     [Fact]
     public void PlanSourceTiles_StraddlingFourTilesAndBudgetLimit_WorksCorrectly()
     {
-        var grid = new SourceGridSpec(1024, 1024, 256, 256);
-        var window = new SourcePixelWindow(200, 200, 300, 300);
+        var grid = new SourceGridSpec { Width = 1024, Height = 1024, TileWidth = 256, TileHeight = 256 };
+        var window = new SourcePixelWindow { MinX = 200, MinY = 200, MaxX = 300, MaxY = 300 };
 
         var ok = RasterWarpPlanner.PlanSourceTiles(window, grid, RasterResampling.Bilinear);
         ok.ExceededBudget.Should().BeFalse();
@@ -62,11 +62,11 @@ public sealed class RasterWarpTests
             new SourceTileCoord(0, 1),
             new SourceTileCoord(1, 1));
 
-        var overBudget = RasterWarpPlanner.PlanSourceTiles(new SourcePixelWindow(0, 0, 1024, 1024), grid, maxSourceTiles: 4);
+        var overBudget = RasterWarpPlanner.PlanSourceTiles(new SourcePixelWindow { MinX = 0, MinY = 0, MaxX = 1024, MaxY = 1024 }, grid, maxSourceTiles: 4);
         overBudget.ExceededBudget.Should().BeTrue();
         overBudget.ErrorMessage.Should().Be(RasterWarpPlanner.MissingOverviewMessage);
 
-        var outside = RasterWarpPlanner.PlanSourceTiles(new SourcePixelWindow(2000, 2000, 2100, 2100), grid, RasterResampling.Nearest);
+        var outside = RasterWarpPlanner.PlanSourceTiles(new SourcePixelWindow { MinX = 2000, MinY = 2000, MaxX = 2100, MaxY = 2100 }, grid, RasterResampling.Nearest);
         outside.ExceededBudget.Should().BeFalse();
         outside.Tiles.Should().BeEmpty();
     }
@@ -75,8 +75,8 @@ public sealed class RasterWarpTests
     [Fact]
     public void PlanSourceTiles_LargeGridExactBoundary_DoesNotIncludePastEndTile()
     {
-        var grid = new SourceGridSpec(33_554_432, 33_554_432, 256, 256);
-        var window = new SourcePixelWindow(33_554_176, 33_554_176, 33_554_432, 33_554_432);
+        var grid = new SourceGridSpec { Width = 33_554_432, Height = 33_554_432, TileWidth = 256, TileHeight = 256 };
+        var window = new SourcePixelWindow { MinX = 33_554_176, MinY = 33_554_176, MaxX = 33_554_432, MaxY = 33_554_432 };
 
         var plan = RasterWarpPlanner.PlanSourceTiles(window, grid, maxSourceTiles: 1);
 
@@ -106,11 +106,11 @@ public sealed class RasterWarpTests
     [Fact]
     public void SampleNearest_UsesFloorPixelIsAreaConvention()
     {
-        var plane = new SourceRasterPlane(2, 2, [10, 20, 30, 40]);
+        var plane = new SourceRasterPlane { Width = 2, Height = 2, Samples = [10, 20, 30, 40] };
 
-        RasterWarpResampler.SampleNearest(plane, 0.9, 0.9).Should().Be(new RasterSample(true, 10));
-        RasterWarpResampler.SampleNearest(plane, 1.1, 0.2).Should().Be(new RasterSample(true, 20));
-        RasterWarpResampler.SampleNearest(plane, 1.9, 1.9).Should().Be(new RasterSample(true, 40));
+        RasterWarpResampler.SampleNearest(plane, 0.9, 0.9).Should().Be(RasterSample.Valid(10));
+        RasterWarpResampler.SampleNearest(plane, 1.1, 0.2).Should().Be(RasterSample.Valid(20));
+        RasterWarpResampler.SampleNearest(plane, 1.9, 1.9).Should().Be(RasterSample.Valid(40));
         RasterWarpResampler.SampleNearest(plane, -0.01, 0.5).IsValid.Should().BeFalse();
         RasterWarpResampler.SampleNearest(plane, 2.0, 0.5).IsValid.Should().BeFalse();
     }
@@ -119,15 +119,15 @@ public sealed class RasterWarpTests
     [Fact]
     public void SampleBilinear_InterpolatesValidQuadAndNeverBleedsCheckerboardNoData()
     {
-        var validPlane = new SourceRasterPlane(2, 2, [10, 20, 30, 40]);
+        var validPlane = new SourceRasterPlane { Width = 2, Height = 2, Samples = [10, 20, 30, 40] };
         var center = RasterWarpResampler.SampleBilinear(validPlane, 1.0, 1.0);
         center.IsValid.Should().BeTrue();
         center.Value.Should().BeApproximately(25.0, 1e-9);
 
         // Checkerboard with nodata=0: bilinear falls back to nearest instead of blending 0.
-        var checkerboard = new SourceRasterPlane(2, 2, [100, 0, 0, 200], NoData: 0);
+        var checkerboard = new SourceRasterPlane { Width = 2, Height = 2, Samples = [100, 0, 0, 200], NoData = 0 };
         var nearValid = RasterWarpResampler.SampleBilinear(checkerboard, 0.6, 0.6);
-        nearValid.Should().Be(new RasterSample(true, 100));
+        nearValid.Should().Be(RasterSample.Valid(100));
 
         var nearNoData = RasterWarpResampler.SampleBilinear(checkerboard, 1.4, 0.6);
         nearNoData.IsValid.Should().BeFalse();
@@ -137,8 +137,8 @@ public sealed class RasterWarpTests
     [Fact]
     public void ResamplePlane_SetsMaskZeroForNoDataAndOutside()
     {
-        var source = new SourceRasterPlane(2, 1, [0, 42], NoData: 0);
-        var grid = new SampleCoordinateGrid(3, 1, [0.5, 1.5, 2.5], [0.5, 0.5, 0.5]);
+        var source = new SourceRasterPlane { Width = 2, Height = 1, Samples = [0, 42], NoData = 0 };
+        var grid = new SampleCoordinateGrid { OutputWidth = 3, OutputHeight = 1, SourceX = [0.5, 1.5, 2.5], SourceY = [0.5, 0.5, 0.5] };
 
         var result = RasterWarpResampler.ResamplePlane(source, grid, RasterResampling.Nearest);
 

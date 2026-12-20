@@ -5,16 +5,30 @@ using Honua.Core.Features.Rasters.Warp;
 
 namespace Honua.Core.Features.Raster.Warp;
 
-public sealed record SourceRasterPlane(
-    int Width,
-    int Height,
-    double[] Samples,
-    double? NoData = null,
-    byte[]? ValidityMask = null);
+public sealed record SourceRasterPlane
+{
+    public required int Width { get; init; }
+    public required int Height { get; init; }
+    public required double[] Samples { get; init; }
+    public double? NoData { get; init; }
+    public byte[]? ValidityMask { get; init; }
+}
 
-public readonly record struct RasterSample(bool IsValid, double Value);
+public readonly record struct RasterSample
+{
+    public bool IsValid { get; init; }
+    public double Value { get; init; }
 
-public sealed record SampleCoordinateGrid(int OutputWidth, int OutputHeight, double[] SourceX, double[] SourceY);
+    public static RasterSample Valid(double value) => new() { IsValid = true, Value = value };
+}
+
+public sealed record SampleCoordinateGrid
+{
+    public required int OutputWidth { get; init; }
+    public required int OutputHeight { get; init; }
+    public required double[] SourceX { get; init; }
+    public required double[] SourceY { get; init; }
+}
 
 public sealed record ResampledPlane(double[] Values, byte[] Mask);
 
@@ -51,7 +65,7 @@ public static class RasterWarpResampler
         var fy = shiftedY - y0;
         var top = p00.Value + ((p10.Value - p00.Value) * fx);
         var bottom = p01.Value + ((p11.Value - p01.Value) * fx);
-        return new RasterSample(true, top + ((bottom - top) * fy));
+        return RasterSample.Valid(top + ((bottom - top) * fy));
     }
 
     public static ResampledPlane ResamplePlane(
@@ -118,6 +132,6 @@ public static class RasterWarpResampler
             return default;
         }
 
-        return new RasterSample(true, value);
+        return RasterSample.Valid(value);
     }
 }

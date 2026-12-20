@@ -21,26 +21,32 @@ public enum RasterResampling
     Bilinear,
 }
 
-public sealed record RasterBlock(
-    int Width,
-    int Height,
-    IReadOnlyList<double[]> Bands,
-    byte[] Mask,
-    RasterSampleType SourceSampleType,
-    IReadOnlyList<string?> BandNames,
-    double? NoData);
+public sealed record RasterBlock
+{
+    public required int Width { get; init; }
+    public required int Height { get; init; }
+    public required IReadOnlyList<double[]> Bands { get; init; }
+    public required byte[] Mask { get; init; }
+    public required RasterSampleType SourceSampleType { get; init; }
+    public required IReadOnlyList<string?> BandNames { get; init; }
+    public double? NoData { get; init; }
+}
 
-public sealed record RasterWindowTileTarget(
-    string TileMatrixSetId,
-    int TileMatrix,
-    int TileRow,
-    int TileCol);
+public sealed record RasterWindowTileTarget
+{
+    public required string TileMatrixSetId { get; init; }
+    public required int TileMatrix { get; init; }
+    public required int TileRow { get; init; }
+    public required int TileCol { get; init; }
+}
 
-public sealed record RasterWindowRequest(
-    RasterWindowTileTarget Target,
-    int TileSize,
-    IReadOnlyList<int>? BandIndexes,
-    RasterResampling Resampling,
-    double? NoDataOverride,
-    int BufferPixels = 0,
-    IReadOnlyDictionary<string, string>? Dimensions = null);
+public sealed record RasterWindowRequest
+{
+    public required RasterWindowTileTarget Target { get; init; }
+    public required int TileSize { get; init; }
+    public IReadOnlyList<int>? BandIndexes { get; init; }
+    public required RasterResampling Resampling { get; init; }
+    public double? NoDataOverride { get; init; }
+    public int BufferPixels { get; init; }
+    public IReadOnlyDictionary<string, string>? Dimensions { get; init; }
+}

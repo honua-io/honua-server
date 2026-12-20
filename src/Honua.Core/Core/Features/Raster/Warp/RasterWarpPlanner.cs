@@ -10,18 +10,37 @@ public readonly record struct ByteRange(long Offset, long Length)
     public long End => Offset + Length;
 }
 
-public readonly record struct SourcePixelWindow(double MinX, double MinY, double MaxX, double MaxY);
+public readonly record struct SourcePixelWindow
+{
+    public required double MinX { get; init; }
+    public required double MinY { get; init; }
+    public required double MaxX { get; init; }
+    public required double MaxY { get; init; }
+}
 
-public readonly record struct SourceGridSpec(int Width, int Height, int TileWidth, int TileHeight);
+public readonly record struct SourceGridSpec
+{
+    public required int Width { get; init; }
+    public required int Height { get; init; }
+    public required int TileWidth { get; init; }
+    public required int TileHeight { get; init; }
+}
 
 public readonly record struct SourceTileCoord(int Col, int Row);
 
 public readonly record struct Vector2D(double X, double Y);
 
-public sealed record SourceTilePlan(
-    IReadOnlyList<SourceTileCoord> Tiles,
-    bool ExceededBudget,
-    string? ErrorMessage);
+public sealed record SourceTilePlan
+{
+    public required IReadOnlyList<SourceTileCoord> Tiles { get; init; }
+    public bool ExceededBudget { get; init; }
+    public string? ErrorMessage { get; init; }
+
+    public static SourceTilePlan Empty { get; } = new() { Tiles = [] };
+
+    public static SourceTilePlan BudgetExceeded(string errorMessage)
+        => new() { Tiles = [], ExceededBudget = true, ErrorMessage = errorMessage };
+}
 
 public static class RasterWarpPlanner
 {
@@ -95,27 +114,24 @@ public static class RasterWarpPlanner
     {
         if (grid.Width <= 0 || grid.Height <= 0 || grid.TileWidth <= 0 || grid.TileHeight <= 0)
         {
-            return new SourceTilePlan([], false, null);
+            return SourceTilePlan.Empty;
         }
 
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxSourceTiles);
-        var minX = Math.Max(0.0, window.MinX - options.PadPixels);
-        var minY = Math.Max(0.0, window.MinY - options.PadPixels);
-        var maxX = Math.Min(grid.Width, window.MaxX + options.PadPixels);
-        var maxY = Math.Min(grid.Height, window.MaxY + options.PadPixels);
-        if (maxX <= minX || maxY <= minY)
+        var clipped = ClipWindow(window, grid, options.PadPixels);
+        if (clipped.MaxX <= clipped.MinX || clipped.MaxY <= clipped.MinY)
         {
-            return new SourceTilePlan([], false, null);
+            return SourceTilePlan.Empty;
         }
 
-        var minCol = (int)Math.Floor(minX / grid.TileWidth);
-        var minRow = (int)Math.Floor(minY / grid.TileHeight);
-        var maxCol = (int)Math.Ceiling(maxX / grid.TileWidth) - 1;
-        var maxRow = (int)Math.Ceiling(maxY / grid.TileHeight) - 1;
+        var minCol = (int)Math.Floor(clipped.MinX / grid.TileWidth);
+        var minRow = (int)Math.Floor(clipped.MinY / grid.TileHeight);
+        var maxCol = (int)Math.Ceiling(clipped.MaxX / grid.TileWidth) - 1;
+        var maxRow = (int)Math.Ceiling(clipped.MaxY / grid.TileHeight) - 1;
         var total = ((long)maxCol - minCol + 1) * ((long)maxRow - minRow + 1);
         if (total > options.MaxSourceTiles)
         {
-            return new SourceTilePlan([], true, MissingOverviewMessage);
+            return SourceTilePlan.BudgetExceeded(MissingOverviewMessage);
         }
 
         var tiles = new List<SourceTileCoord>((int)total);
@@ -127,8 +143,17 @@ public static class RasterWarpPlanner
             }
         }
 
-        return new SourceTilePlan(tiles, false, null);
+        return new SourceTilePlan { Tiles = tiles };
     }
+
+    private static SourcePixelWindow ClipWindow(SourcePixelWindow window, SourceGridSpec grid, double padPixels)
+        => new()
+        {
+            MinX = Math.Max(0.0, window.MinX - padPixels),
+            MinY = Math.Max(0.0, window.MinY - padPixels),
+            MaxX = Math.Min(grid.Width, window.MaxX + padPixels),
+            MaxY = Math.Min(grid.Height, window.MaxY + padPixels),
+        };
 
     public static IReadOnlyList<ByteRange> CoalesceByteRanges(
         IReadOnlyList<ByteRange> ranges,
