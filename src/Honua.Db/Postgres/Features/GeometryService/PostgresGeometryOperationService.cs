@@ -93,55 +93,55 @@ internal sealed class PostgresGeometryOperationService(
         await using var cmd = connection.CreateCommand();
         // Transform to WGS84 before geography cast; PostGIS geography only supports SRID 4326.
         // Wrap result with ST_SetSRID to ensure the output geometry has SRID 4326 set explicitly.
-        var (commandText, commandDistance) = geodesic
-            ? ("SELECT ST_AsBinary(ST_SetSRID(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, 4326))", distance)
+        var (geometryExpression, commandDistance) = geodesic
+            ? ("ST_SetSRID(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, 4326)", distance)
             : ResolvePlanarBufferCommand(crsMetrics, distance);
-        cmd.CommandText = commandText;
+        cmd.CommandText = WrapBufferSql(geometryExpression);
         cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
         cmd.Parameters.Add(new NpgsqlParameter { Value = commandDistance });
 
-        object? result;
         try
         {
-            result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            var (wkbResult, hasNonFinite) = await ExecuteBufferQueryAsync(cmd, ct).ConfigureAwait(false);
+            if (hasNonFinite)
+            {
+                throw new ArgumentException("Buffer distance places the geometry outside the projection domain.", nameof(distance));
+            }
+
+            return wkbResult;
         }
         catch (PostgresException ex) when (IsProjectionDomainError(ex))
         {
             throw new ArgumentException("Buffer distance places the geometry outside the projection domain.", nameof(distance), ex);
         }
+    }
 
-        var wkbResult = result as byte[] ?? throw new InvalidOperationException("PostGIS buffer returned null.");
+    private static string WrapBufferSql(string geometryExpression)
         // PostGIS 3.6 rejects out-of-domain spheroid buffer distances with XX000, whereas
-        // PostGIS 3.4 silently returns NaN coordinates for excessive distances (for example 1e308).
-        if (HasNonFiniteCoordinate(wkbResult))
-        {
-            throw new ArgumentException("Buffer distance places the geometry outside the projection domain.", nameof(distance));
-        }
+        // PostGIS 3.4 silently returns NaN coordinates (for example for distance 1e308).
+        // Inspect coordinates in PostGIS because NTS WKBReader rejects NaN polygon rings as unclosed.
+        => $"WITH buffered AS (SELECT {geometryExpression} AS g) " +
+           "SELECT ST_AsBinary(g), EXISTS (" +
+           "SELECT 1 FROM ST_DumpPoints(g) AS dp " +
+           "WHERE NOT (ST_X(dp.geom) > '-Infinity'::float8 AND ST_X(dp.geom) < 'Infinity'::float8 " +
+           "AND ST_Y(dp.geom) > '-Infinity'::float8 AND ST_Y(dp.geom) < 'Infinity'::float8)) " +
+           "FROM buffered";
 
-        return wkbResult;
-    }
-
-    private static bool HasNonFiniteCoordinate(byte[] wkb)
+    private static async Task<(byte[] Wkb, bool HasNonFinite)> ExecuteBufferQueryAsync(DbCommand cmd, CancellationToken ct)
     {
-        if (wkb.Length == 0)
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false) || await reader.IsDBNullAsync(0, ct).ConfigureAwait(false))
         {
-            return false;
+            throw new InvalidOperationException("PostGIS buffer returned null.");
         }
 
-        var geometry = new WKBReader().Read(wkb);
-        foreach (var coordinate in geometry.Coordinates)
-        {
-            if (!double.IsFinite(coordinate.X) || !double.IsFinite(coordinate.Y))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var hasNonFinite = reader.GetBoolean(1);
+        var wkb = hasNonFinite ? [] : await reader.GetFieldValueAsync<byte[]>(0, ct).ConfigureAwait(false);
+        return (wkb, hasNonFinite);
     }
 
-    private static (string CommandText, double Distance) ResolvePlanarBufferCommand(CrsMetrics crsMetrics, double distance)
+    private static (string GeometryExpression, double Distance) ResolvePlanarBufferCommand(CrsMetrics crsMetrics, double distance)
     {
         if (crsMetrics.MeasuresOnSpheroid)
         {
@@ -149,12 +149,12 @@ internal sealed class PostgresGeometryOperationService(
             // back to the input SRID. A single Web Mercator scale factor is wrong
             // across a tall geometry and near the poles.
             return (
-                "SELECT ST_AsBinary(ST_Transform(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, $2))",
+                "ST_Transform(ST_Buffer(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography, $3)::geometry, $2)",
                 distance);
         }
 
         return (
-            "SELECT ST_AsBinary(ST_Buffer(ST_SetSRID($1::geometry, $2), $3))",
+            "ST_Buffer(ST_SetSRID($1::geometry, $2), $3)",
             ConvertMetersToNativeUnits(distance, crsMetrics.MetersPerUnit));
     }
 
