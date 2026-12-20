@@ -141,6 +141,29 @@ public sealed class PublicExportPromotionTests
     }
 
     [UnitTest]
+    public async Task PromoteAsync_WithEarlierRevocationStillRequested_FinishesItBeforeCopying()
+    {
+        var harness = PromotionHarness.Create();
+        await harness.StateStore.SaveRevocationAsync(new PublicExportRevocationRecord
+        {
+            RevocationId = "rev-stalled",
+            PublicationId = "parcels",
+            Reason = PublicExportRevocationService.ReasonAccessRestricted,
+            ChangeId = "chg-earlier",
+            State = PublicExportRevocationState.Requested,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        }, CancellationToken.None);
+
+        var result = await harness.Promoter.PromoteAsync(harness.Input, CancellationToken.None);
+
+        result.Status.Should().Be(PublicExportDeliveryStatus.Promoted);
+        (await harness.StateStore.ListPendingRevocationsAsync(CancellationToken.None)).Should().BeEmpty();
+        harness.PublicStorage.Objects.Keys.Should().Contain("data/publications/parcels/v1/collection.json");
+        (await harness.StateStore.GetPromotedAsync("parcels", CancellationToken.None)).Should().NotBeNull();
+    }
+
+    [UnitTest]
     public async Task PromoteAsync_RetryAfterCrashBetweenArtifactsAndPointer_IsIdempotentAndSkipsUploadedObjects()
     {
         var harness = PromotionHarness.Create(new PromotionScenario

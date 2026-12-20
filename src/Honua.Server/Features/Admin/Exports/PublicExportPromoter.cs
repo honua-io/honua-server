@@ -55,6 +55,7 @@ internal sealed class PublicExportPromoter(
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     internal const string NotConfiguredMessage = "public data is not configured";
+    internal const string RevocationPendingReason = "an earlier withdrawal of the public copy has not finished; publish again later";
 
     private sealed record ArtifactCopySpec
     {
@@ -78,6 +79,11 @@ internal sealed class PublicExportPromoter(
         if (await CheckPreCopyEligibilityAsync(input, cancellationToken).ConfigureAwait(false) is { } ineligible)
         {
             return ineligible;
+        }
+
+        if (!await deps.Revocation.TryCompletePendingAsync(input.Descriptor.ExportId, cancellationToken).ConfigureAwait(false))
+        {
+            return StaysSignedIn(RevocationPendingReason);
         }
 
         var provenance = new PublicPublicationProvenance(
