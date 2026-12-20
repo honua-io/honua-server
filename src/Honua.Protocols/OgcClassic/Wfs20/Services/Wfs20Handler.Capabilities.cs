@@ -225,7 +225,7 @@ internal sealed partial class Wfs20Handler
         foreach (var publication in snapshot.Graph.Publications)
         {
             if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-                !MetadataV2ServiceProtocols.IsProtocolEnabled(service, MetadataV2ServiceProtocols.Wfs20))
+                !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, MetadataV2ServiceProtocols.Wfs20))
             {
                 continue;
             }

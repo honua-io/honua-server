@@ -110,6 +110,22 @@ public static class ServiceProtocols
         return service.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase));
     }
 
+    public static bool IsProtocolEnabled(MetadataV2Service? service, MetadataV2Layer? publication, string protocol)
+    {
+        if (!IsProtocolEnabled(service, protocol))
+        {
+            return false;
+        }
+
+        if (publication is null || string.IsNullOrWhiteSpace(protocol))
+        {
+            return true;
+        }
+
+        return !publication.DisabledProtocols.Any(
+            disabled => string.Equals(disabled, protocol, StringComparison.OrdinalIgnoreCase));
+    }
+
     public static bool IsPreferredPublicationType(string? protocol, MetadataV2LayerType publicationType)
     {
         if (string.IsNullOrWhiteSpace(protocol))
