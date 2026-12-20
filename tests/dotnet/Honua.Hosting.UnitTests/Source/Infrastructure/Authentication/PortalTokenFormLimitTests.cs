@@ -22,7 +22,7 @@ public sealed class PortalTokenFormLimitTests
     private const string Referer = "https://native-proof.example/";
 
     [UnitTest]
-    public async Task AuthenticateAsync_ChunkedMultiKeyFormOverOneMib_StopsAtBodyLimitWithoutAuthenticating()
+    public async Task AuthenticateAsync_ChunkedFormOverReadOnlyCeiling_StopsAtBodyLimitWithoutAuthenticating()
     {
         await using var services = CreateServices();
         var issued = await IssueAsync(services);
@@ -39,7 +39,7 @@ public sealed class PortalTokenFormLimitTests
 
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Method = HttpMethods.Post;
-        context.Request.Path = "/rest/services/test/FeatureServer/0/applyEdits";
+        context.Request.Path = "/rest/services/test/FeatureServer/0/query";
         context.Request.ContentType = "application/x-www-form-urlencoded";
         context.Request.ContentLength = null;
         context.Request.Headers.Referer = Referer;
@@ -47,13 +47,73 @@ public sealed class PortalTokenFormLimitTests
         context.SetEndpoint(new Endpoint(
             _ => Task.CompletedTask,
             new EndpointMetadataCollection(new AllowAnonymousAttribute()),
-            "applyEdits"));
+            "query"));
 
         var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
 
         result.Succeeded.Should().BeFalse();
         nonSeekable.BytesRead.Should().BeLessThan(payload.Length);
         nonSeekable.BytesRead.Should().BeLessThanOrEqualTo(1_048_576 + 131_072);
+    }
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthenticateAsync_EditFormOverOneMib_ReadsTheTokenAndLeavesTheBodyReadable(bool declaresLength)
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var payload = EditForm("token=" + Uri.EscapeDataString(issued.Token));
+        var context = CreateEditContext(services, payload);
+        context.Request.ContentLength = declaresLength ? payload.Length : null;
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
+        using var replayed = new MemoryStream();
+        await context.Request.Body.CopyToAsync(replayed);
+        replayed.ToArray().Should().Equal(payload);
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_EditFormWithConflictingTokens_IsRefused()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var token = Uri.EscapeDataString(issued.Token);
+        var context = CreateEditContext(services, EditForm($"token={token}&Token=other&token={token}"));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure!.Message.Should().Contain("Conflicting");
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_PercentEncodedTokenField_IsRead()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var encodedToken = string.Concat(issued.Token.Select(character => $"%{(int)character:X2}"));
+        var context = CreateEditContext(services, Encoding.UTF8.GetBytes($"f=json&to%6Ben={encodedToken}&where=a=b"));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    private static byte[] EditForm(string tokenFields)
+        => Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 1_500_000) + "&" + tokenFields);
+
+    private static DefaultHttpContext CreateEditContext(IServiceProvider services, byte[] payload)
+    {
+        var context = CreateChunkedContext(
+            services, "/rest/services/test/FeatureServer/0/applyEdits", new CountingNonSeekableStream(payload));
+        context.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new AllowAnonymousAttribute()),
+            "applyEdits"));
+        return context;
     }
 
     [UnitTest]

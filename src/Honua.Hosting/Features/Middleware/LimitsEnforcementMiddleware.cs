@@ -26,7 +26,7 @@ internal sealed class LimitsEnforcementMiddleware(
     public async Task InvokeAsync(HttpContext context)
     {
         // 1. Apply request body size limits early across every HTTP method (covers chunked uploads and GET/DELETE bodies)
-        var maxPayloadSize = ResolveMaxPayloadSize(context);
+        var maxPayloadSize = ResolveMaxPayloadSize(context, _limits);
         ApplyRequestBodyLimit(context, maxPayloadSize);
 
         // 2. Validate request payload size early when Content-Length is present
@@ -132,11 +132,11 @@ internal sealed class LimitsEnforcementMiddleware(
         return true;
     }
 
-    private long ResolveMaxPayloadSize(HttpContext context)
+    internal static long ResolveMaxPayloadSize(HttpContext context, LimitsOptions limits)
     {
         if (!HasRequestBody(context))
         {
-            return ResolveReadOnlyCeiling(_limits);
+            return ResolveReadOnlyCeiling(limits);
         }
 
         // Implicit routing has already run, so a missing endpoint is a path that
@@ -145,18 +145,18 @@ internal sealed class LimitsEnforcementMiddleware(
         var endpoint = context.GetEndpoint();
         if (endpoint is null)
         {
-            return _limits.Edits.MaxPayloadSize;
+            return limits.Edits.MaxPayloadSize;
         }
 
         if (endpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>() is not null
             || IsAnonymousNonEditEndpoint(context, endpoint))
         {
-            return ResolveReadOnlyCeiling(_limits);
+            return ResolveReadOnlyCeiling(limits);
         }
 
         var classified = endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>()?.MaxRequestBytes
-            ?? ImportPayloadSize.Resolve(context.Request.Path.Value, _limits);
-        if (classified <= _limits.Edits.MaxPayloadSize)
+            ?? ImportPayloadSize.Resolve(context.Request.Path.Value, limits);
+        if (classified <= limits.Edits.MaxPayloadSize)
         {
             return classified;
         }
@@ -167,7 +167,7 @@ internal sealed class LimitsEnforcementMiddleware(
         // after authentication.
         return IsStreamedUpload(context, endpoint)
             ? classified
-            : _limits.Edits.MaxPayloadSize;
+            : limits.Edits.MaxPayloadSize;
     }
 
     private static bool IsStreamedUpload(HttpContext context, Endpoint? endpoint)
