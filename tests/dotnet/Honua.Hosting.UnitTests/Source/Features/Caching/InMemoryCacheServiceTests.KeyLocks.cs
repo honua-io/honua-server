@@ -67,7 +67,7 @@ public sealed partial class InMemoryCacheServiceTests
     {
         var keyLocksField = typeof(InMemoryCacheService).GetField("_keyLocks", BindingFlags.NonPublic | BindingFlags.Instance);
         keyLocksField.Should().NotBeNull();
-        return ((System.Collections.ICollection)keyLocksField!.GetValue(cacheService)!).Count;
+        return ((Honua.Infrastructure.Caching.KeyedAsyncLock)keyLocksField!.GetValue(cacheService)!).Count;
     }
 
     [UnitTest]
