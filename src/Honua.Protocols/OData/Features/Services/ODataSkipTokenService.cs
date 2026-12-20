@@ -166,11 +166,12 @@ internal static class ODataSkipTokenService
 
     private static string ComputeFingerprint(string? filter, string? orderby, string requestDiscriminator, string? bbox)
     {
-        var input = $"{filter ?? string.Empty}:{orderby ?? string.Empty}:{requestDiscriminator}";
-        if (!string.IsNullOrEmpty(bbox))
-        {
-            input += $":bbox:{bbox.Length}:{bbox}";
-        }
+        var f = filter ?? string.Empty;
+        var o = orderby ?? string.Empty;
+        var b = bbox ?? string.Empty;
+        var input = string.Create(
+            CultureInfo.InvariantCulture,
+            $"f:{f.Length}:{f}|o:{o.Length}:{o}|d:{requestDiscriminator.Length}:{requestDiscriminator}|b:{b.Length}:{b}");
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
         return Convert.ToHexString(hashBytes)[..FingerprintLength].ToLowerInvariant();
     }
