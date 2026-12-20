@@ -83,7 +83,8 @@ internal sealed class LocalBatchComputeBackend(
             };
         }
 
-        var mappedStatus = job.Spec.Kind is ExecutionJobKind.Export or ExecutionJobKind.TileCache
+        var mappedStatus = job.Spec.Kind is ExecutionJobKind.Geoprocessing
+            or ExecutionJobKind.Export or ExecutionJobKind.TileCache
             or ExecutionJobKind.GeoservicesImport or ExecutionJobKind.GeoServerImport
             or ExecutionJobKind.TileCachePackageImport or ExecutionJobKind.LayerFeatureCleanup
             ? job.Status

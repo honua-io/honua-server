@@ -212,35 +212,44 @@ public sealed partial class ExecutionJobReconcilerTests
     }
 
     [Fact]
-    public async Task ReconcileExecutionJob_LocalRunningWorkerProgress_BridgesToRunning()
+    [Trait("Tier", "Fast")]
+    public async Task ReconcileExecutionJob_ClaimedLocalRetry_StaleTerminalProgress_KeepsAttemptRunning()
     {
         var job = CreateJobRecord(
-            operationId: "job-local-running",
-            status: ExecutionJobStatus.Queued,
+            operationId: "job-local-claimed-retry",
+            status: ExecutionJobStatus.Running,
             backend: LocalBatchComputeBackend.BackendId,
-            targetKind: BatchComputeTargetKind.KubernetesJob);
+            targetKind: BatchComputeTargetKind.KubernetesJob,
+            currentPhase: "Running") with
+        {
+            AttemptCount = 1,
+            ClaimedBy = "worker-a",
+            ClaimedAt = DateTimeOffset.UtcNow
+        };
         var jobStore = new InMemoryExecutionJobStore(job);
         var progressStore = new InMemoryProgressStore();
-        var workerProgress = GeoprocessingProgress.CreateForSubmittedJob("job-local-running", "plan-local") with
+        var previousAttemptProgress = GeoprocessingProgress.CreateForSubmittedJob("job-local-claimed-retry", "plan-local") with
         {
-            WorkflowStatus = GeoprocessingWorkflowStatus.Running,
-            CurrentStageStatus = GeoprocessingStageStatus.Pending,
-            CurrentPhase = "Executing buffer analysis"
+            WorkflowStatus = GeoprocessingWorkflowStatus.Failed,
+            CurrentStageStatus = GeoprocessingStageStatus.Failed,
+            ErrorMessage = "Previous attempt failed"
         };
-        await progressStore.SetProgressAsync("job-local-running", workerProgress);
+        await progressStore.SetProgressAsync("job-local-claimed-retry", previousAttemptProgress);
+        var callback = new RecordingTerminalCallback();
         var backend = new LocalBatchComputeBackend(progressStore, [Substitute.For<IJobCancellationNotifier>()]);
         var sut = new ExecutionJobReconciler(
             jobStore,
             [backend],
             progressStore,
-            NullLogger<ExecutionJobReconciler>.Instance);
+            NullLogger<ExecutionJobReconciler>.Instance,
+            terminalCallbacks: [callback]);
 
-        await sut.ReconcileExecutionJobAsync("job-local-running");
+        await sut.ReconcileExecutionJobAsync("job-local-claimed-retry");
 
-        var stored = await jobStore.GetAsync("job-local-running");
-        stored.Should().NotBeNull();
+        var stored = await jobStore.GetAsync("job-local-claimed-retry");
         stored!.Status.Should().Be(ExecutionJobStatus.Running);
-        stored.CurrentPhase.Should().Be("Executing buffer analysis");
+        stored.ErrorMessage.Should().BeNull();
+        callback.Calls.Should().BeEmpty();
     }
 
     [Fact]
