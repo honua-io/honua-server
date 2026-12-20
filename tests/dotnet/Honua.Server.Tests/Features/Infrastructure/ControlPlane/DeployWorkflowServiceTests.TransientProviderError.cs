@@ -11,30 +11,21 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
 public sealed partial class DeployWorkflowServiceTests
 {
-    [UnitTheory]
-    [InlineData(ICheckpointedDeployBackend.PreparedPhase, WorkflowOperationStatus.Submitted)]
-    [InlineData(ICheckpointedDeployBackend.CutoverPhase, WorkflowOperationStatus.Submitted)]
-    public async Task Reconciler_TransientProviderErrorDuringCheckpointStep_KeepsTheStepForRetry(
-        string phase, WorkflowOperationStatus status)
+    [UnitTest]
+    public async Task Reconciler_TransientProviderErrorDuringCheckpointActivation_KeepsTheStepForRetry()
     {
-        var store = new TestWorkflowOperationStore();
-        var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
-        backend.BackendName.Returns("honua-gitops-kubernetes");
-        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
-        ((ICheckpointedDeployBackend)backend).RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
-        ((ICheckpointedDeployBackend)backend).ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
-            .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
-        backend.PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
-            .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
-        var operation = CreateOperationRecord(status) with { CurrentPhase = phase };
-        await store.TryCreateAsync(operation);
+        var backend = await ReconcileCheckpointStepWithTransientErrorAsync(ICheckpointedDeployBackend.PreparedPhase);
 
-        await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
+        await ((ICheckpointedDeployBackend)backend).Received(1)
+            .ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+    }
 
-        var retained = (await store.GetAsync(operation.OperationId))!;
-        retained.Status.Should().Be(status);
-        retained.CurrentPhase.Should().Be(phase);
-        retained.CompletedAt.Should().BeNull();
+    [UnitTest]
+    public async Task Reconciler_TransientProviderErrorDuringCutover_KeepsTheStepForRetry()
+    {
+        var backend = await ReconcileCheckpointStepWithTransientErrorAsync(ICheckpointedDeployBackend.CutoverPhase);
+
+        await backend.Received(1).PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
@@ -72,6 +63,30 @@ public sealed partial class DeployWorkflowServiceTests
         retained.Status.Should().Be(WorkflowOperationStatus.Reconciling);
         retained.CompletedAt.Should().BeNull();
         retained.Deploy!.Protection!.Phase.Should().Be(DeployProtectionPhase.Observing);
+        await backend.Received(1).CompleteProtectionAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    private static async Task<IDeployBackend> ReconcileCheckpointStepWithTransientErrorAsync(string phase)
+    {
+        var store = new TestWorkflowOperationStore();
+        var backend = Substitute.For<IDeployBackend, ICheckpointedDeployBackend>();
+        backend.BackendName.Returns("honua-gitops-kubernetes");
+        backend.TargetKind.Returns(DeployTargetKind.Kubernetes);
+        ((ICheckpointedDeployBackend)backend).RequiresCheckpoint(Arg.Any<WorkflowOperationRecord>()).Returns(true);
+        ((ICheckpointedDeployBackend)backend).ActivateCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
+        backend.PromoteAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>())
+            .Returns<Task<DeployObservation>>(_ => throw TransientProviderError());
+        var operation = CreateOperationRecord(WorkflowOperationStatus.Submitted) with { CurrentPhase = phase };
+        await store.TryCreateAsync(operation);
+
+        await CreateReconciler(store, backend).ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        var retained = (await store.GetAsync(operation.OperationId))!;
+        retained.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        retained.CurrentPhase.Should().Be(phase);
+        retained.CompletedAt.Should().BeNull();
+        return backend;
     }
 
     private static DeployProviderTransientException TransientProviderError()
