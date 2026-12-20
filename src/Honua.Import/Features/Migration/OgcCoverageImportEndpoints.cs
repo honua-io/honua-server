@@ -52,40 +52,27 @@ internal static partial class OgcCoverageImportEndpoints
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(request.ServiceUrl))
+        var validatedMode = await OgcCoverageImportRequestValidation.ValidateAndResolveModeAsync(
+            context,
+            new OgcCoverageImportValidationInput(
+                request.ServiceUrl,
+                request.Inventory != null,
+                request.TimeoutSeconds,
+                request.DryRun,
+                request.ApplyMode,
+                "Non-dry-run OGC coverage imports require applyMode=true to acknowledge that GeoTIFF/COG coverage data will be written to the Honua raster store."))
+            .ConfigureAwait(false);
+        if (validatedMode is not { } mode)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "ServiceUrl is required.", StatusCodes.Status400BadRequest);
             return;
         }
 
-        if (request.Inventory == null)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, "Inventory is required.", StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        // Safety gate mirrors GeoServer import: explicit applyMode=true required to mutate state.
-        var dryRun = request.DryRun ?? true;
-        var applyMode = request.ApplyMode ?? false;
-        if (!dryRun && !applyMode)
-        {
-            await AdminResponseWriter.WriteErrorAsync(
-                context,
-                "Non-dry-run OGC coverage imports require applyMode=true to acknowledge that GeoTIFF/COG coverage data will be written to the Honua raster store.",
-                StatusCodes.Status400BadRequest);
-            return;
-        }
+        var (serviceUrl, dryRun, applyMode) = mode;
 
         var allowUnsafeLocalUrls = GeoServerImportExecutionSettings.ShouldAllowUnsafeLocalUrls(context.RequestServices);
         var allowedHostSuffixes = context.RequestServices.GetAllowedMigrationServiceHostSuffixes();
         var urlValidation = await OgcServiceUrlValidation.ValidateAsync(
-            request.ServiceUrl,
+            serviceUrl,
             allowUnsafeLocalUrls,
             allowedHostSuffixes,
             cancellationToken).ConfigureAwait(false);
@@ -101,9 +88,9 @@ internal static partial class OgcCoverageImportEndpoints
         var importRequest = new OgcCoverageImportRequest
         {
             ServiceType = request.ServiceType,
-            ServiceUrl = request.ServiceUrl,
+            ServiceUrl = serviceUrl,
             Version = request.Version,
-            Inventory = request.Inventory,
+            Inventory = request.Inventory!,
             CoverageSelection = request.CoverageSelection ?? [],
             Targets = request.Targets ?? new Dictionary<string, OgcCoverageImportTarget>(StringComparer.Ordinal),
             ApplyMode = applyMode,
