@@ -154,35 +154,9 @@ public sealed class GpDiagnosticBundleExporterTests
             CorrelationId = "corr-7",
             GeneratedAt = now,
             View = "operator",
-            Identity = new ConsoleJobDiagnosticIdentity
-            {
-                Kind = "Geoprocessing",
-                Backend = "local",
-                TargetKind = "KubernetesJob",
-                WorkloadName = "buffer",
-                Priority = "Normal",
-                ContractVersion = 1,
-                ResourceRefs = [],
-            },
-            Release = new ConsoleJobDiagnosticRelease
-            {
-                State = "partial",
-                ServerVersion = "2026.2.0-test",
-                Runtime = "python",
-                SourceRepository = "honua-io/honua-samples",
-                SourceRef = "0123456789abcdef0123456789abcdef01234567",
-                WorkerImage = "ghcr.io/honua-io/honua-gp-worker@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                ProcessDefinitions = ["geometry.buffer"],
-                Missing = ["release.dependencyLockDigest"],
-            },
-            Lifecycle = new ConsoleJobDiagnosticLifecycle
-            {
-                Status = "Failed",
-                Phase = "failed",
-                CreatedAt = now,
-                UpdatedAt = now,
-                TimingSource = "measured",
-            },
+            Identity = BuildIdentity(),
+            Release = BuildRelease(),
+            Lifecycle = BuildLifecycle(now),
             Attempt = new ConsoleJobDiagnosticAttempt
             {
                 Number = 1,
@@ -203,22 +177,7 @@ public sealed class GpDiagnosticBundleExporterTests
                 Recovery = "fix the input",
             },
             Steps = [],
-            Events = new ConsoleJobDiagnosticEvents
-            {
-                State = "available",
-                Items =
-                [
-                    new ConsoleJobLogEntry
-                    {
-                        Timestamp = now,
-                        Level = "error",
-                        Message = "native step failed",
-                    },
-                ],
-                TotalCount = 1,
-                Limit = 50,
-                Truncated = false,
-            },
+            Events = BuildEvents(now),
             Artifacts = new ConsoleJobDiagnosticArtifacts
             {
                 State = "none",
@@ -233,15 +192,63 @@ public sealed class GpDiagnosticBundleExporterTests
                 Truncated = [],
                 Notes = [],
             },
-            Links = new ConsoleJobLinks
-            {
-                Self = "/api/v1/admin/jobs/job-7",
-                Logs = "/api/v1/admin/jobs/job-7/logs",
-                Artifacts = "/api/v1/admin/jobs/job-7/artifacts",
-                Actions = "/api/v1/admin/jobs/job-7/actions",
-                Steps = "/api/v1/admin/jobs/job-7/steps",
-                Diagnostics = "/api/v1/admin/jobs/job-7/diagnostics",
-            },
+            Links = BuildLinks(),
         };
     }
+
+    private static ConsoleJobDiagnosticIdentity BuildIdentity()
+        => new()
+        {
+            Kind = "Geoprocessing",
+            Backend = "local",
+            TargetKind = "KubernetesJob",
+            WorkloadName = "buffer",
+            Priority = "Normal",
+            ContractVersion = 1,
+            ResourceRefs = [],
+        };
+
+    private static ConsoleJobDiagnosticRelease BuildRelease()
+        => new()
+        {
+            State = "partial",
+            ServerVersion = "2026.2.0-test",
+            Runtime = "python",
+            SourceRepository = "honua-io/honua-samples",
+            SourceRef = "0123456789abcdef0123456789abcdef01234567",
+            WorkerImage = "ghcr.io/honua-io/honua-gp-worker@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            ProcessDefinitions = ["geometry.buffer"],
+            Missing = ["release.dependencyLockDigest"],
+        };
+
+    private static ConsoleJobDiagnosticLifecycle BuildLifecycle(DateTimeOffset now)
+        => new()
+        {
+            Status = "Failed",
+            Phase = "failed",
+            CreatedAt = now,
+            UpdatedAt = now,
+            TimingSource = "measured",
+        };
+
+    private static ConsoleJobDiagnosticEvents BuildEvents(DateTimeOffset now)
+        => new()
+        {
+            State = "available",
+            Items = [new ConsoleJobLogEntry { Timestamp = now, Level = "error", Message = "native step failed" }],
+            TotalCount = 1,
+            Limit = 50,
+            Truncated = false,
+        };
+
+    private static ConsoleJobLinks BuildLinks()
+        => new()
+        {
+            Self = "/api/v1/admin/jobs/job-7",
+            Logs = "/api/v1/admin/jobs/job-7/logs",
+            Artifacts = "/api/v1/admin/jobs/job-7/artifacts",
+            Actions = "/api/v1/admin/jobs/job-7/actions",
+            Steps = "/api/v1/admin/jobs/job-7/steps",
+            Diagnostics = "/api/v1/admin/jobs/job-7/diagnostics",
+        };
 }

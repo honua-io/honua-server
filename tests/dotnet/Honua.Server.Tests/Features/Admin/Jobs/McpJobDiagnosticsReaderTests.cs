@@ -289,8 +289,7 @@ public sealed class McpJobDiagnosticsReaderTests
 
         public Task<ConsoleJobDiagnosticBundleExportResult?> ExportDiagnosticBundleAsync(
             HttpContext context,
-            string jobId,
-            ConsoleJobDiagnosticBundleRequest request,
+            ConsoleJobDiagnosticBundleExportParams export,
             CancellationToken cancellationToken)
             => throw new NotSupportedException();
 

@@ -117,12 +117,12 @@ internal static class GpDiagnosticBundleExporter
             ArtifactsState = projection.Artifacts.State,
             Artifacts = BuildArtifacts(projection.Artifacts.Items),
             Inputs = inputs?.ToArray() ?? ResourceInputs(projection),
-            Notes = projection.Evidence.Missing
-                .Concat(projection.Evidence.Truncated)
-                .Concat(projection.Evidence.Notes)
-                .ToArray(),
+            Notes = BuildNotes(projection.Evidence),
         };
     }
+
+    private static string[] BuildNotes(ConsoleJobDiagnosticEvidence evidence)
+        => evidence.Missing.Concat(evidence.Truncated).Concat(evidence.Notes).ToArray();
 
     private static List<GpDiagnosticDependencyDraft> BuildDependencies(ConsoleJobDiagnosticRelease release)
     {

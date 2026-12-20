@@ -162,6 +162,12 @@ internal sealed record ConsoleJobDiagnosticBundleRequest
     public bool ShareWithSupport { get; init; }
 }
 
+internal sealed record ConsoleJobDiagnosticBundleExportParams
+{
+    public required string JobId { get; init; }
+    public required ConsoleJobDiagnosticBundleRequest Request { get; init; }
+}
+
 internal sealed record ConsoleJobDiagnosticBundleExportResult
 {
     public required string BundleJson { get; init; }
