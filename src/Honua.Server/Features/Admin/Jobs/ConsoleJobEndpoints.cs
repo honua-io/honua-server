@@ -1,8 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
+using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Geoprocessing.Diagnostics;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -59,6 +62,14 @@ internal static class ConsoleJobEndpoints
             .WithName("GetConsoleJobDiagnostics")
             .WithSummary("Get the versioned job diagnostics projection: release identity, lifecycle phase, attempt and worker liveness, structured failure, steps, recent events, artifact availability and disclosed evidence gaps")
             .Produces<ConsoleJobDiagnostics>()
+            .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPost("/{jobId}/diagnostics/bundle", HandleExportDiagnosticBundle)
+            .WithName("ExportConsoleJobDiagnosticBundle")
+            .WithSummary("Export a versioned GP diagnostic bundle (honua.gp-diagnostic-evidence/v1) with explicit input selection and server-recorded authorization")
+            .Produces(StatusCodes.Status200OK, contentType: "application/json")
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound);
 
         group.MapPost("/{jobId}/cancel", HandleCancel)
@@ -322,6 +333,88 @@ internal static class ConsoleJobEndpoints
             return Unavailable(ex.Message);
         }
     }
+
+    private static async Task<IResult> HandleExportDiagnosticBundle(
+        HttpContext context,
+        string jobId,
+        [FromServices] IConsoleJobService service)
+    {
+        SetNoStore(context);
+        var authResult = await AuthorizeReadAsync(context, jobId).ConfigureAwait(false);
+        if (authResult is not null)
+        {
+            return authResult;
+        }
+
+        var (request, parseError) = await ReadBundleRequestAsync(context).ConfigureAwait(false);
+        if (parseError is not null)
+        {
+            return parseError;
+        }
+
+        var export = new ConsoleJobDiagnosticBundleExportParams { JobId = jobId, Request = request! };
+        return await ExecuteBundleExportAsync(context, service, export).ConfigureAwait(false);
+    }
+
+    private static async Task<(ConsoleJobDiagnosticBundleRequest? Request, IResult? Error)> ReadBundleRequestAsync(
+        HttpContext context)
+    {
+        try
+        {
+            var request = await JsonSerializer.DeserializeAsync(
+                context.Request.Body,
+                ConsoleJobJsonContext.Default.ConsoleJobDiagnosticBundleRequest,
+                context.RequestAborted).ConfigureAwait(false);
+            return request is null
+                ? (null, BadRequest("Request body is required and must explicitly specify includeInputData."))
+                : (request, null);
+        }
+        catch (JsonException)
+        {
+            return (null, BadRequest("Request body must be a valid diagnostic bundle export JSON object."));
+        }
+    }
+
+    private static async Task<IResult> ExecuteBundleExportAsync(
+        HttpContext context,
+        IConsoleJobService service,
+        ConsoleJobDiagnosticBundleExportParams export)
+    {
+        try
+        {
+            var result = await service.ExportDiagnosticBundleAsync(context, export, context.RequestAborted)
+                .ConfigureAwait(false);
+            if (result is null)
+            {
+                return NotFound(export.JobId);
+            }
+
+            SetCorrelationHeader(context, result.CorrelationId);
+            return Results.Content(result.BundleJson, "application/json", Encoding.UTF8);
+        }
+        catch (Exception ex) when (ex is ConsoleJobApprovalRequiredException
+            or GpDiagnosticExportUnauthorizedException
+            or GpDiagnosticBundleException
+            or ArgumentException
+            or ConsoleJobServiceUnavailableException)
+        {
+            return MapBundleExportError(ex);
+        }
+    }
+
+    private static IResult MapBundleExportError(Exception exception)
+        => exception switch
+        {
+            ConsoleJobApprovalRequiredException approval => approval.Result,
+            GpDiagnosticExportUnauthorizedException => ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status403Forbidden,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status403Forbidden),
+                "Input data export requires execute permission and an attributable operator identity."),
+            GpDiagnosticBundleException => BadRequest("Diagnostic bundle envelope or requested input selection is invalid."),
+            ArgumentException argument => BadRequest(argument.Message),
+            ConsoleJobServiceUnavailableException unavailable => Unavailable(unavailable.Message),
+            _ => throw new InvalidOperationException("Unexpected diagnostic bundle error.", exception),
+        };
 
     private static async Task<IResult> HandleCancel(
         HttpContext context,

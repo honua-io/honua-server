@@ -37,6 +37,7 @@ namespace Honua.Server.Features.Admin.Jobs;
 [JsonSerializable(typeof(ConsoleJobDiagnosticEvents))]
 [JsonSerializable(typeof(ConsoleJobDiagnosticArtifacts))]
 [JsonSerializable(typeof(ConsoleJobDiagnosticEvidence))]
+[JsonSerializable(typeof(ConsoleJobDiagnosticBundleRequest))]
 [JsonSerializable(typeof(McpJobDiagnosis))]
 [JsonSerializable(typeof(McpJobDiagnosisObserved))]
 [JsonSerializable(typeof(McpJobDiagnosisWorkerObserved))]

@@ -96,6 +96,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.CloudIntegration.Tests" />
     <InternalsVisibleTo Include="Honua.Ai.Tests" />
+    <InternalsVisibleTo Include="Honua.ProviderSmoke.Tests" />
   </ItemGroup>
 
   <ItemGroup>

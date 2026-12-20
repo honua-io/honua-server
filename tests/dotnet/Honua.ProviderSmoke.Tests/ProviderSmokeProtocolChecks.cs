@@ -1,0 +1,86 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+
+namespace Honua.ProviderSmoke.Tests;
+
+internal static class ProviderSmokeProtocolChecks
+{
+    internal static async Task AssertFeatureServerWhereAsync(HttpClient client)
+    {
+        var response = await client.GetAsync(
+            $"/rest/services/{ProviderSmokeGraph.ServiceName}/FeatureServer/{ProviderSmokeGraph.LayerId}/query" +
+            $"?where={Uri.EscapeDataString("type='commercial'")}&outFields=*&f=json");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
+
+        features.Should().HaveCount(ProviderSmokeData.CommercialCount);
+        foreach (var feature in features)
+        {
+            feature.GetProperty("attributes").GetProperty("type").GetString().Should().Be("commercial");
+        }
+    }
+
+    internal static async Task AssertFeatureServerBboxAsync(HttpClient client)
+    {
+        var (west, south, east, north) = ProviderSmokeData.NarrowBbox;
+        var response = await client.GetAsync(
+            $"/rest/services/{ProviderSmokeGraph.ServiceName}/FeatureServer/{ProviderSmokeGraph.LayerId}/query" +
+            $"?where=1%3D1&geometry={west},{south},{east},{north}&geometryType=esriGeometryEnvelope" +
+            "&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=json");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
+
+        features.Should().HaveCount(ProviderSmokeData.NarrowBboxCount);
+    }
+
+    internal static async Task AssertOgcFeaturesItemsAsync(HttpClient client)
+    {
+        var response = await client.GetAsync($"/ogc/features/collections/{ProviderSmokeGraph.LayerId}/items");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
+    }
+
+    internal static async Task AssertODataFeaturesAsync(HttpClient client)
+    {
+        var response = await client.GetAsync($"/odata/Features({ProviderSmokeGraph.LayerId})");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("value").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
+    }
+
+    internal static async Task AssertTileJsonAsync(HttpClient client)
+    {
+        var response = await client.GetAsync($"/tiles/{ProviderSmokeGraph.LayerId}/tile.json");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    internal static async Task AssertRasterTileAsync(HttpClient client)
+    {
+        var response = await client.GetAsync(
+            $"/ogc/tiles/collections/{ProviderSmokeGraph.LayerId}/tiles/WorldCRS84Quad/0/0/0?f=png");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Length.Should().BeGreaterThan(0);
+    }
+}
