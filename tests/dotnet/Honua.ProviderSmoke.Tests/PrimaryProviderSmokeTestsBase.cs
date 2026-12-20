@@ -132,33 +132,13 @@ public abstract class PrimaryProviderSmokeTestsBase
     [Protocol(ProtocolNames.OgcApiTiles)]
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /tiles/{layerId}/tile.json")]
-    public async Task Tiles_TileJson_ReturnsMetadata()
-    {
-        var response = await Client.GetAsync($"/tiles/{ProviderSmokeGraph.LayerId}/tile.json");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-    }
+    public Task Tiles_TileJson_ReturnsMetadata()
+        => ProviderSmokeProtocolChecks.AssertTileJsonAsync(Client);
 
     [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiTiles)]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public async Task Tiles_RasterTile_ReturnsNonEmptyPng()
-    {
-        // WorldCRS84Quad (native EPSG:4326, matching the seeded layer's storage SRID), not
-        // WebMercatorQuad (EPSG:3857): a WebMercatorQuad tile request would require the
-        // provider to reproject 4326 storage geometry into 3857 tile space. WorldCRS84Quad
-        // needs no reprojection. Zoom 0 / row 0 / col 0 covers the western hemisphere
-        // (-180..0 longitude), so the seeded parcels (~-122 longitude) always fall inside it.
-        // The tile renderer's envelope-intersects query depends on the same EWKB/plain-WKB
-        // conversion as the explicit bbox path; a wrong WKB flavor matches zero rows on MySQL
-        // (a silent empty 204 tile).
-        var response = await Client.GetAsync(
-            $"/ogc/tiles/collections/{ProviderSmokeGraph.LayerId}/tiles/WorldCRS84Quad/0/0/0?f=png");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-
-        var bytes = await response.Content.ReadAsByteArrayAsync();
-        bytes.Length.Should().BeGreaterThan(0);
-    }
+    public Task Tiles_RasterTile_ReturnsNonEmptyPng()
+        => ProviderSmokeProtocolChecks.AssertRasterTileAsync(Client);
 }
