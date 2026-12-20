@@ -26,6 +26,7 @@ internal sealed record GpPublishResult
 internal sealed class WorkflowPackagePublishClient
 {
     private const string ApiKeyHeader = "X-API-Key";
+    private const int MaxResponseBytes = 4 * 1024 * 1024;
 
     private readonly HttpClient _http;
 
@@ -112,39 +113,41 @@ internal sealed class WorkflowPackagePublishClient
         CancellationToken cancellationToken)
     {
         using var content = JsonContent.Create(request, options: GpPublishJson.Options);
-        using var response = await _http.PostAsync(BasePath, content, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPackage>(response, "save package", cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<WorkflowPackageVersion> CreateVersionAsync(string packageId, CancellationToken cancellationToken)
-    {
-        var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions";
-        using var response = await _http.PostAsync(path, content: null, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPackageVersion>(response, "create version", cancellationToken)
+        return await PostAndReadDataAsync<WorkflowPackage>(
+                new PostDataRequest(BasePath, content, "save package"),
+                cancellationToken)
             .ConfigureAwait(false);
     }
 
-    private async Task<WorkflowPackageValidationResult> ValidateVersionAsync(
+    private Task<WorkflowPackageVersion> CreateVersionAsync(string packageId, CancellationToken cancellationToken)
+        => PostAndReadDataAsync<WorkflowPackageVersion>(
+            new PostDataRequest(
+                $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions",
+                Content: null,
+                "create version"),
+            cancellationToken);
+
+    private Task<WorkflowPackageValidationResult> ValidateVersionAsync(
         string packageId,
         int version,
         CancellationToken cancellationToken)
-    {
-        var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/validate";
-        using var response = await _http.PostAsync(path, content: null, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPackageValidationResult>(response, "validate version", cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => PostAndReadDataAsync<WorkflowPackageValidationResult>(
+            new PostDataRequest(
+                $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/validate",
+                Content: null,
+                "validate version"),
+            cancellationToken);
 
-    private async Task<WorkflowDryRunResult> DryRunVersionAsync(
+    private Task<WorkflowDryRunResult> DryRunVersionAsync(
         string packageId,
         int version,
         CancellationToken cancellationToken)
-    {
-        var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/dry-run";
-        using var response = await _http.PostAsync(path, content: null, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowDryRunResult>(response, "dry-run version", cancellationToken)
-            .ConfigureAwait(false);
-    }
+        => PostAndReadDataAsync<WorkflowDryRunResult>(
+            new PostDataRequest(
+                $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/dry-run",
+                Content: null,
+                "dry-run version"),
+            cancellationToken);
 
     private async Task<WorkflowPublication> PublishVersionAsync(
         string packageId,
@@ -154,9 +157,62 @@ internal sealed class WorkflowPackagePublishClient
     {
         var path = $"{BasePath}/{Uri.EscapeDataString(packageId)}/versions/{version}/publish";
         using var content = JsonContent.Create(request, options: GpPublishJson.Options);
-        using var response = await _http.PostAsync(path, content, cancellationToken).ConfigureAwait(false);
-        return await ReadDataAsync<WorkflowPublication>(response, "publish version", cancellationToken)
+        return await PostAndReadDataAsync<WorkflowPublication>(
+                new PostDataRequest(path, content, "publish version"),
+                cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private sealed record PostDataRequest(string Path, HttpContent? Content, string Operation);
+
+    private async Task<T> PostAndReadDataAsync<T>(
+        PostDataRequest request,
+        CancellationToken cancellationToken)
+    {
+        // ResponseHeadersRead ends HttpClient.Timeout when headers arrive, so keep a
+        // linked deadline active through response-body consumption.
+        using var timeoutCts = CreateRequestTimeoutCts(cancellationToken);
+        var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+        try
+        {
+            using var response = await PostBoundedAsync(request.Path, request.Content, effectiveToken).ConfigureAwait(false);
+            return await ReadDataAsync<T>(response, request.Operation, effectiveToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+            when (timeoutCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TaskCanceledException(
+                $"The request timed out while attempting to {request.Operation}.",
+                new TimeoutException(ex.Message, ex),
+                ex.CancellationToken);
+        }
+    }
+
+    private CancellationTokenSource? CreateRequestTimeoutCts(CancellationToken cancellationToken)
+    {
+        var timeout = _http.Timeout;
+        if (timeout == Timeout.InfiniteTimeSpan)
+        {
+            return null;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(timeout);
+        return cts;
+    }
+
+    private async Task<HttpResponseMessage> PostBoundedAsync(
+        string path,
+        HttpContent? content,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
+        var response = await _http
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        // Prevent request disposal from disposing caller-owned content passed via `using var content`.
+        request.Content = null;
+        return response;
     }
 
     private static async Task<T> ReadDataAsync<T>(
@@ -164,7 +220,7 @@ internal sealed class WorkflowPackagePublishClient
         string operation,
         CancellationToken cancellationToken)
     {
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var body = await ReadBoundedStringAsync(response.Content, operation, cancellationToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -190,6 +246,38 @@ internal sealed class WorkflowPackagePublishClient
         }
 
         return envelope.Data;
+    }
+
+    private static async Task<string> ReadBoundedStringAsync(
+        HttpContent content,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is { } contentLength && contentLength > MaxResponseBytes)
+        {
+            throw new GpPublishHttpException(
+                $"Failed to {operation}: server response exceeded the {MaxResponseBytes}-byte size limit.");
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return System.Text.Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+            }
+
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw new GpPublishHttpException(
+                    $"Failed to {operation}: server response exceeded the {MaxResponseBytes}-byte size limit.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
     }
 
     private static string? ExtractMessage(string body)
