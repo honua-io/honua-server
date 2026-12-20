@@ -52,6 +52,36 @@ Besides the progress fields (`status`, `featuresProcessed`, `currentPhase`, `err
 
 With a durable runner the job is stored in the system PostgreSQL database, so it survives a restart of the server that accepted the upload. If the worker stops before it records an outcome (crash, timeout, cancellation, or a rejected batch submission), the status reflects the durable job's terminal state instead of staying `processing`. A host that cannot run background imports answers `503 Background import service not available` on the upload; the `import.background` capability states the runner (`batch`, `in-process` or `unavailable`) and, when unavailable, the cause in `reasonCode`.
 
+## Resumable upload sessions
+
+An upload session sends one large file in parts and publishes it as an immutable staged artifact. It needs the Local file storage provider and the PostgreSQL system database; without them the routes are not available. Replicas that accept parts for the same session must share the storage volume. Only a platform administrator can use these routes, agents are refused, and a session is visible only to the caller who created it.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/v1/admin/upload-sessions` | Create a session, or return the one this `Idempotency-Key` created |
+| GET | `/api/v1/admin/upload-sessions/{sessionId}` | Get the state and the parts already stored |
+| PUT | `/api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}` | Upload one part |
+| POST | `/api/v1/admin/upload-sessions/{sessionId}/complete` | Verify the file and publish the staged artifact |
+| DELETE | `/api/v1/admin/upload-sessions/{sessionId}` | Abort an unfinished upload |
+
+1. Create the session with the file's name, media type, size and SHA-256 digest. The response states `partSizeBytes` and `partCount`.
+2. Upload parts `1` to `partCount` in any order. Every part has `partSizeBytes` bytes except the last, and each needs a `Content-Digest` header with its SHA-256 digest.
+3. After an interruption, get the session and send only the parts missing from `acknowledgedParts`.
+4. Complete the session. Repeating the request returns the same reference.
+
+The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. After a digest mismatch on completion, abort the session and start again with a new key.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `StagedUploads__MaxFileBytes` | 50 GiB | Largest file. A file also cannot need more than 10,000 parts. |
+| `StagedUploads__PartBytes` | 8 MiB | Part size for new sessions, capped by `Limits__Edits__MaxPayloadSize` |
+| `StagedUploads__SessionLifetime` | 24 hours | Time to finish an upload |
+| `StagedUploads__ArtifactRetention` | 7 days | Time a completed artifact is kept when no job holds it |
+| `StagedUploads__TombstoneRetention` | 7 days | Time an aborted or expired session stays readable |
+| `StagedUploads__MaxLeaseDuration` | 1 hour | Longest lease a job can take at once; it renews for longer work |
+
+Completion needs free disk space for a second copy of the file until the parts are removed.
+
 ## Migration scan
 
 | Method | Path | Purpose |

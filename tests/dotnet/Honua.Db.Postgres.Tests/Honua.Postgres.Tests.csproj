@@ -31,6 +31,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadSchema.cs" Link="Shared/StagedUploadSchema.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="../../../src/Honua.Server/Migrations/169_CreateOpsIncidentObservations.sql" Link="Migrations/169_CreateOpsIncidentObservations.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/172_CreateOpsIncidentEpisodes.sql" Link="Migrations/172_CreateOpsIncidentEpisodes.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/161_CreateOpsExternalEvents.sql" Link="Migrations/161_CreateOpsExternalEvents.sql" CopyToOutputDirectory="PreserveNewest" />

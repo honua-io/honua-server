@@ -111,5 +111,6 @@
     <Compile Include="../Shared/ProtocolUnits/Ai/SpecGroundingTestSupport.cs" Link="Shared/SpecGroundingTestSupport.cs" />
     <Compile Include="../Shared/MetadataReleaseSupport/MetadataReleaseParcelsGraph.cs" Link="Shared/MetadataReleaseParcelsGraph.cs" />
     <Compile Include="../Shared/ParquetUnitSupport/ArrowParquetTestReader.cs" Link="Shared/ArrowParquetTestReader.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadSchema.cs" Link="Shared/StagedUploadSchema.cs" />
   </ItemGroup>
 </Project>

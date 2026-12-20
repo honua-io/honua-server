@@ -260,6 +260,11 @@
     },
     {
       "family": "Admin API",
+      "routePrefix": "/api/v1/admin/upload-sessions",
+      "capability": "import.file"
+    },
+    {
+      "family": "Admin API",
       "routePrefix": "/api/v1/admin/geocoding/",
       "capability": "geocoding.forward"
     },

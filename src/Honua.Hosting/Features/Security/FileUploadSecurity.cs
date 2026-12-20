@@ -278,52 +278,8 @@ internal static class FileUploadSecurity
         {
             ArgumentNullException.ThrowIfNull(openReadStream);
 
-            var scanLimit = ResolveScanLimit(fileSize, maxScanSizeBytes);
-            if (scanLimit <= 0)
-            {
-                return FileValidationResult.Valid();
-            }
-
-            using var stream = openReadStream();
-
-            // Read first few KB for magic number detection
-            var signatureLength = (int)Math.Min(8192, scanLimit);
-            var buffer = ArrayPool<byte>.Shared.Rent(signatureLength);
-            try
-            {
-                var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, signatureLength), cancellationToken);
-
-                if (bytesRead == 0)
-                {
-                    return FileValidationResult.Invalid("File appears to be empty or cannot be read.");
-                }
-
-                var signatureResult = UploadContentSignature.Validate(buffer.AsSpan(0, bytesRead), fileName);
-                if (!signatureResult.IsValid)
-                {
-                    return signatureResult;
-                }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-            }
-
-            // Additional content validation for text files. The deep dangerous-pattern scan reads
-            // the full stream (not the binary-signature scan prefix) so that malicious script
-            // content placed beyond the configured security-scan limit is still detected.
-            var extension = Path.GetExtension(fileName).ToLowerInvariant();
-            if (IsTextFile(extension))
-            {
-                await using var textStream = openReadStream();
-                var textValidationResult = await ValidateTextFileContentAsync(textStream, cancellationToken);
-                if (!textValidationResult.IsValid)
-                {
-                    return textValidationResult;
-                }
-            }
-
-            return FileValidationResult.Valid();
+            return await ScanContentAsync(
+                fileName, ResolveScanLimit(fileSize, maxScanSizeBytes), () => Task.FromResult(openReadStream()), cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -335,6 +291,60 @@ internal static class FileUploadSecurity
             // must fail closed as an invalid file rather than propagate to the caller.
             return FileValidationResult.Invalid("Error validating file content.");
         }
+    }
+
+    // Storage failures propagate, so a caller can tell an unreadable store from rejected content.
+    public static async Task<FileValidationResult> ScanContentAsync(
+        string fileName,
+        long scanLimit,
+        Func<Task<Stream>> openReadStream,
+        CancellationToken cancellationToken = default)
+    {
+        if (scanLimit <= 0)
+        {
+            return FileValidationResult.Valid();
+        }
+
+        await using var stream = await openReadStream();
+
+        // Read first few KB for magic number detection
+        var signatureLength = (int)Math.Min(8192, scanLimit);
+        var buffer = ArrayPool<byte>.Shared.Rent(signatureLength);
+        try
+        {
+            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, signatureLength), cancellationToken);
+
+            if (bytesRead == 0)
+            {
+                return FileValidationResult.Invalid("File appears to be empty or cannot be read.");
+            }
+
+            var signatureResult = UploadContentSignature.Validate(buffer.AsSpan(0, bytesRead), fileName);
+            if (!signatureResult.IsValid)
+            {
+                return signatureResult;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+
+        // Additional content validation for text files. The deep dangerous-pattern scan reads
+        // the full stream (not the binary-signature scan prefix) so that malicious script
+        // content placed beyond the configured security-scan limit is still detected.
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        if (IsTextFile(extension))
+        {
+            await using var textStream = await openReadStream();
+            var textValidationResult = await ValidateTextFileContentAsync(textStream, cancellationToken);
+            if (!textValidationResult.IsValid)
+            {
+                return textValidationResult;
+            }
+        }
+
+        return FileValidationResult.Valid();
     }
 
     private static async Task<FileValidationResult> ValidateTextFileContentAsync(Stream stream, CancellationToken cancellationToken)
@@ -413,7 +423,7 @@ internal static class FileUploadSecurity
         }
     }
 
-    private static long ResolveScanLimit(long fileLength, long? maxScanSizeBytes)
+    internal static long ResolveScanLimit(long fileLength, long? maxScanSizeBytes)
     {
         var limit = maxScanSizeBytes.GetValueOrDefault(MaxSecurityScanSize);
         if (limit <= 0)

@@ -1,0 +1,228 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Infrastructure.Models;
+using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Infrastructure;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Microsoft.AspNetCore.Hosting;
+
+namespace Honua.Server.Tests.Features.StagedUploads;
+
+[Collection("Database")]
+[Protocol(TestProtocols.Admin)]
+[Operation(Operations.Import)]
+public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPartHost host)
+    : IClassFixture<StagedUploadEndpointTests.SmallPartHost>
+{
+    private static readonly byte[] _content = "abcdefghij"u8.ToArray();
+
+    public sealed class SmallPartHost : IAsyncLifetime
+    {
+        public const int MaxFileBytes = 64;
+        private const string AdminPassword = "staged-upload-test-admin-key";
+
+        public WebAppFixture Fixture { get; } = new WebAppFixture()
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+            })
+            .OverrideConfiguration(new Dictionary<string, string?>
+            {
+                ["StagedUploads:PartBytes"] = "4",
+                ["StagedUploads:MaxFileBytes"] = MaxFileBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            });
+
+        public HttpClient CreateAdminClient() => CreateClient(AdminPassword);
+
+        public HttpClient CreateClient(string apiKey)
+            => Fixture.CreateClient(http => http.DefaultRequestHeaders.Add("X-API-Key", apiKey));
+
+        public Task InitializeAsync() => Fixture.InitializeAsync();
+
+        public Task DisposeAsync() => Fixture.DisposeAsync();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions")]
+    public async Task Create_NewThenRepeated_Returns201Then200WithTheSameSession()
+    {
+        using var client = NewClient();
+        var request = UploadSessionClient.Describe(_content);
+        var key = Guid.NewGuid().ToString("N");
+
+        using var created = await client.CreateAsync(request, key);
+        using var replayed = await client.CreateAsync(request, key);
+
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        replayed.StatusCode.Should().Be(HttpStatusCode.OK);
+        var session = await UploadSessionClient.ReadSessionAsync(created);
+        created.Headers.Location!.ToString().Should().EndWith($"{UploadSessionClient.Path}/{session.SessionId}");
+        session.Should().BeEquivalentTo(new { State = "uploading", PartSizeBytes = 4, PartCount = 3, ContractVersion = 1 });
+        (await UploadSessionClient.ReadSessionAsync(replayed)).SessionId.Should().Be(session.SessionId);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions")]
+    public async Task Create_UnacceptableRequest_ReturnsTheStableCode()
+    {
+        using var client = NewClient();
+        var valid = UploadSessionClient.Describe(_content);
+        var key = Guid.NewGuid().ToString("N");
+        await UploadSessionClient.ShouldSucceedAsync(await client.CreateAsync(valid, key));
+
+        await ShouldFailAsync(await client.CreateAsync(valid, null), HttpStatusCode.BadRequest, "upload.invalid_request");
+        await ShouldFailAsync(await client.CreateAsync(valid with { FileName = "../terrain.las" }, "a"), HttpStatusCode.BadRequest, "upload.invalid_request");
+        await ShouldFailAsync(await client.CreateAsync(valid with { MediaType = "nonsense" }, "b"), HttpStatusCode.BadRequest, "upload.invalid_request");
+        await ShouldFailAsync(await client.CreateAsync(valid with { Sha256 = "zz" }, "c"), HttpStatusCode.BadRequest, "upload.invalid_request");
+        await ShouldFailAsync(await client.CreateAsync(valid with { SizeBytes = 0 }, "d"), HttpStatusCode.BadRequest, "upload.invalid_request");
+        await ShouldFailAsync(
+            await client.CreateAsync(valid with { SizeBytes = SmallPartHost.MaxFileBytes + 1 }, "e"),
+            HttpStatusCode.RequestEntityTooLarge, "upload.too_large");
+        await ShouldFailAsync(await client.CreateAsync(valid with { SizeBytes = 9 }, key), HttpStatusCode.Conflict, "upload.idempotency_conflict");
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
+    public async Task PutPart_InvalidOrConflictingContent_ReturnsTheStableCode()
+    {
+        using var client = NewClient();
+        var id = (await client.CreateSessionAsync(_content)).SessionId;
+        await UploadSessionClient.ShouldSucceedAsync(await client.PutPartAsync(id, 1, "abcd"u8.ToArray()));
+        await UploadSessionClient.ShouldSucceedAsync(await client.PutPartAsync(id, 1, "abcd"u8.ToArray()));
+
+        await ShouldFailAsync(await client.PutPartAsync(id, 1, "abcx"u8.ToArray()), HttpStatusCode.Conflict, "upload.part_conflict");
+        await ShouldFailAsync(await client.PutPartAsync(id, 2, "efg"u8.ToArray()), HttpStatusCode.UnprocessableEntity, "upload.size_mismatch");
+        await ShouldFailAsync(await client.PutPartAsync(id, 4, "abcd"u8.ToArray()), HttpStatusCode.BadRequest, "upload.invalid_request");
+        await ShouldFailAsync(
+            await client.PutPartAsync(id, 2, new ByteArrayContent("efgh"u8.ToArray()), new byte[32]),
+            HttpStatusCode.UnprocessableEntity, "upload.digest_mismatch");
+        await ShouldFailAsync(
+            await client.PutPartAsync(id, 2, new ByteArrayContent("efgh"u8.ToArray()), null), HttpStatusCode.BadRequest, "upload.invalid_request");
+        (await client.GetSessionAsync(id)).AcknowledgedParts.Should().Equal(1);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    [Endpoint("GET /api/v1/admin/upload-sessions/{sessionId}")]
+    public async Task Complete_AllParts_ReturnsTheSameReferenceEveryTime()
+    {
+        using var client = NewClient();
+        var id = (await client.CreateSessionAsync(_content)).SessionId;
+        await ShouldFailAsync(await client.CompleteAsync(id), HttpStatusCode.Conflict, "upload.incomplete");
+        await PutPartsAsync(client, id, 3, 1, 2);
+
+        var reference = await client.CompleteSessionAsync(id);
+
+        (await client.CompleteSessionAsync(id)).Should().Be(reference);
+        var session = await client.GetSessionAsync(id);
+        session.State.Should().Be("completed");
+        session.Artifact.Should().Be(reference);
+        await ShouldFailAsync(await client.PutPartAsync(id, 1, "abcd"u8.ToArray()), HttpStatusCode.Conflict, "upload.invalid_state");
+        await ShouldFailAsync(await client.AbortAsync(id), HttpStatusCode.Conflict, "upload.invalid_state");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    public async Task Complete_WrongDigestOrForbiddenContent_IsRejected()
+    {
+        using var client = NewClient();
+        using var created = await client.CreateAsync(
+            UploadSessionClient.Describe(_content) with { Sha256 = new string('0', 64) }, Guid.NewGuid().ToString("N"));
+        var mismatched = (await UploadSessionClient.ReadSessionAsync(created)).SessionId;
+        await PutPartsAsync(client, mismatched, 1, 2, 3);
+        await ShouldFailAsync(await client.CompleteAsync(mismatched), HttpStatusCode.UnprocessableEntity, "upload.digest_mismatch");
+
+        var script = "<script>x</script>"u8.ToArray();
+        using var scripted = await client.CreateAsync(
+            UploadSessionClient.Describe(script) with { FileName = "notes.html", MediaType = "text/html" }, Guid.NewGuid().ToString("N"));
+        var rejected = (await UploadSessionClient.ReadSessionAsync(scripted)).SessionId;
+        foreach (var (part, index) in script.Chunk(4).Select((part, index) => (part, index)))
+        {
+            await UploadSessionClient.ShouldSucceedAsync(await client.PutPartAsync(rejected, index + 1, part));
+        }
+
+        await ShouldFailAsync(await client.CompleteAsync(rejected), HttpStatusCode.UnprocessableEntity, "upload.content_rejected");
+    }
+
+    [IntegrationTest]
+    [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
+    public async Task Abort_Repeated_Returns204AndClosesTheSession()
+    {
+        using var client = NewClient();
+        var id = (await client.CreateSessionAsync(_content)).SessionId;
+
+        (await client.AbortAsync(id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await client.AbortAsync(id)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await client.GetSessionAsync(id)).State.Should().Be("aborted");
+        await ShouldFailAsync(await client.CompleteAsync(id), HttpStatusCode.Conflict, "upload.invalid_state");
+        await ShouldFailAsync(await client.AbortAsync(Guid.NewGuid()), HttpStatusCode.NotFound, "upload.not_found");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/upload-sessions/{sessionId}")]
+    [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
+    public async Task EveryRoute_ForAnotherAdministrator_IsNotFound()
+    {
+        using var client = NewClient();
+        var id = (await client.CreateSessionAsync(_content)).SessionId;
+        using var other = await NewOtherAdministratorAsync();
+
+        await ShouldFailAsync(await other.GetAsync(id), HttpStatusCode.NotFound, "upload.not_found");
+        await ShouldFailAsync(await other.PutPartAsync(id, 1, "abcd"u8.ToArray()), HttpStatusCode.NotFound, "upload.not_found");
+        await ShouldFailAsync(await other.CompleteAsync(id), HttpStatusCode.NotFound, "upload.not_found");
+        await ShouldFailAsync(await other.AbortAsync(id), HttpStatusCode.NotFound, "upload.not_found");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions")]
+    public async Task Create_WithoutCredentials_IsUnauthorized()
+    {
+        using var client = new UploadSessionClient(host.Fixture.CreateClient());
+
+        using var response = await client.CreateAsync(UploadSessionClient.Describe(_content), "key");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private UploadSessionClient NewClient() => new(host.CreateAdminClient());
+
+    private async Task<UploadSessionClient> NewOtherAdministratorAsync()
+    {
+        using var admin = host.CreateAdminClient();
+        using var response = await admin.PostAsJsonAsync(
+            "/api/v1/admin/api-keys", new CreateAdminApiKeyRequest { Name = $"uploader-{Guid.NewGuid():N}", Permissions = ["admin:*"] });
+        await UploadSessionClient.ShouldSucceedAsync(response);
+        var key = (await response.Content.ReadFromJsonAsync<ApiResponse<AdminApiKeySecretResponse>>())!.Data!.Key;
+        return new UploadSessionClient(host.CreateClient(key));
+    }
+
+    private static async Task PutPartsAsync(UploadSessionClient client, Guid id, params int[] numbers)
+    {
+        foreach (var number in numbers)
+        {
+            await UploadSessionClient.ShouldSucceedAsync(await client.PutPartAsync(id, number, _content.Chunk(4).ElementAt(number - 1)));
+        }
+    }
+
+    private static async Task ShouldFailAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        using (response)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(status, body);
+            response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+            using var problem = JsonDocument.Parse(body);
+            problem.RootElement.GetProperty("code").GetString().Should().Be(code);
+        }
+    }
+}

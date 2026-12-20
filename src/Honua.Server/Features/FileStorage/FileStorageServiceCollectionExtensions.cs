@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,6 +58,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
+                services.AddSingleton<IStagedContentStore, LocalStagedContentStore>();
                 break;
 
             case CloudStorageProvider.AwsS3:
@@ -142,6 +144,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
+                services.AddSingleton<IStagedContentStore, LocalStagedContentStore>();
                 break;
 
             case CloudStorageProvider.AwsS3:
