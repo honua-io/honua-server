@@ -185,7 +185,15 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         {
             return await ReadRangeStreamResultAsync(
                 reader!,
-                new RangeReadTarget(sceneId, relativeAssetPath, objectKey, bucket!, metadata, range),
+                new RangeReadTarget
+                {
+                    SceneId = sceneId,
+                    RelativeAssetPath = relativeAssetPath,
+                    ObjectKey = objectKey,
+                    Bucket = bucket!,
+                    Metadata = metadata,
+                    Range = range
+                },
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -199,13 +207,15 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             .ConfigureAwait(false);
     }
 
-    private sealed record RangeReadTarget(
-        string SceneId,
-        string RelativeAssetPath,
-        string ObjectKey,
-        string Bucket,
-        SceneObjectAssetMetadata Metadata,
-        SceneByteRange Range);
+    private sealed record RangeReadTarget
+    {
+        public required string SceneId { get; init; }
+        public required string RelativeAssetPath { get; init; }
+        public required string ObjectKey { get; init; }
+        public required string Bucket { get; init; }
+        public required SceneObjectAssetMetadata Metadata { get; init; }
+        public required SceneByteRange Range { get; init; }
+    }
 
     private async Task<SceneObjectAssetReadResult> ReadRangeStreamResultAsync(
         ICloudRangeReader reader,
