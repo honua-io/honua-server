@@ -62,6 +62,29 @@ public sealed class AwsSnsPublisherRequestTests
         Assert.Equal("json", Assert.IsType<PublishRequest>(client.Captured).MessageStructure);
     }
 
+    [UnitTheory]
+    [InlineData(HttpStatusCode.TooManyRequests, true)]
+    [InlineData(HttpStatusCode.RequestTimeout, true)]
+    [InlineData((HttpStatusCode)0, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    public async Task PublishAsync_NonSuccessStatusCode_ClassifiesRetryability(HttpStatusCode statusCode, bool expectedRetryable)
+    {
+        using var client = new FixedStatusSnsClient(statusCode);
+        using var publisher = new AwsSnsPublisher(client);
+
+        var result = await publisher.PublishAsync(new SnsMessage { TopicArn = TopicArn, Message = "body" }, CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(expectedRetryable, result.Retryable);
+    }
+
+    private sealed class FixedStatusSnsClient(HttpStatusCode statusCode)
+        : AmazonSimpleNotificationServiceClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)
+    {
+        public override Task<PublishResponse> PublishAsync(PublishRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(new PublishResponse { HttpStatusCode = statusCode });
+    }
+
     private sealed class CapturingSnsClient() : AmazonSimpleNotificationServiceClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)
     {
         public PublishRequest? Captured { get; private set; }

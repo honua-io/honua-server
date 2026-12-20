@@ -62,7 +62,7 @@ internal sealed class AwsSqsPublisher : ISqsPublisher, IDisposable
                 return new SqsPublishResult(true, false, null);
             }
 
-            var retryable = (int)response.HttpStatusCode >= 500;
+            var retryable = AwsAlertDeliveryHelpers.IsRetryableStatus(response.HttpStatusCode);
             return new SqsPublishResult(false, retryable, $"SQS send responded with {(int)response.HttpStatusCode}.");
         }
         catch (QueueDoesNotExistException)

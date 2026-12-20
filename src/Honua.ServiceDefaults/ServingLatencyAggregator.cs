@@ -32,7 +32,8 @@ public sealed class ServingLatencyAggregator
         _window = window;
         _samplesPerProtocol = samplesPerProtocol;
         _timestamp = timestampProvider ?? Stopwatch.GetTimestamp;
-        _windowTicks = Math.Max(1L, (long)(window.TotalSeconds * Stopwatch.Frequency));
+        var rawTicks = window.TotalSeconds * Stopwatch.Frequency;
+        _windowTicks = rawTicks >= long.MaxValue ? long.MaxValue : Math.Max(1L, (long)rawTicks);
     }
 
     public void Record(string protocol, double durationMs, int statusCode)

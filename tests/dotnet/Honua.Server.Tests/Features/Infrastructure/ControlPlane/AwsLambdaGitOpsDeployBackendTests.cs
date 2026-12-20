@@ -23,6 +23,21 @@ public sealed class AwsLambdaGitOpsDeployBackendTests
         plan.BlockingReasons.Should().Contain(reason => reason.Contains("$LATEST", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("+1")]
+    [InlineData(" 1 ")]
+    public async Task PlanAsync_RejectsNonCanonicalNumericDesiredRevision(string desiredRevision)
+    {
+        var backend = new AwsLambdaGitOpsDeployBackend(
+            new StubAwsLambdaAliasClient(),
+            NullLogger<AwsLambdaGitOpsDeployBackend>.Instance);
+
+        var plan = await backend.PlanAsync(CreateSpec(desiredRevision));
+
+        plan.IsReadyToSubmit.Should().BeFalse();
+        plan.BlockingReasons.Should().Contain(reason => reason.Contains("published numeric version", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task StartAsync_UpdatesAliasToDesiredVersionAndCapturesPreviousRevision()
     {

@@ -243,6 +243,35 @@ public sealed class CustomCodeBatchBoundaryTests
         await issuer.DidNotReceive().IssueAsync(Arg.Any<ScopedJobTokenRequest>(), Arg.Any<CancellationToken>());
     }
 
+    [UnitTheory]
+    [InlineData("-999999999", 1)]
+    [InlineData("2000000000", 86400)]
+    public async Task PrepareSubmissionAsync_ExtremeTimeoutSeconds_ClampsTokenExpiry(string rawTimeout, int expectedTimeoutSeconds)
+    {
+        var client = new StubAwsBatchJobClient();
+        var issuer = Substitute.For<IScopedJobTokenIssuer>();
+        ScopedJobTokenRequest? captured = null;
+        issuer.IssueAsync(Arg.Do<ScopedJobTokenRequest>(req => captured = req), Arg.Any<CancellationToken>())
+            .Returns(new ScopedJobTokenIssuance("capability-1", DateTimeOffset.UtcNow.AddHours(1)));
+        var backend = new AwsBatchComputeBackend(client, Options.Create(new AwsBatchExecutionOptions()),
+            NullLogger<AwsBatchComputeBackend>.Instance, issuer);
+        var job = AwsBatchComputeBackendTests.CreateJob() with
+        {
+            Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
+        };
+        var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal)
+        {
+            [AwsBatchParameterKeys.TimeoutSeconds] = rawTimeout
+        };
+
+        var prepared = await backend.PrepareSubmissionAsync(job with { Spec = job.Spec with { Parameters = parameters } }, CancellationToken.None);
+
+        var startDeadline = DateTimeOffset.FromUnixTimeSeconds(long.Parse(prepared!["env.HONUA_JOB_START_DEADLINE"], System.Globalization.CultureInfo.InvariantCulture));
+        Assert.NotNull(captured);
+        var expectedExpiry = startDeadline.AddSeconds(expectedTimeoutSeconds).AddMinutes(5);
+        Assert.InRange(Math.Abs((captured!.ExpiresAt - expectedExpiry).TotalSeconds), 0, 2);
+    }
+
     private static JobDefinition SafeDefinition() => new()
     {
         PlatformCapabilities = ["FARGATE"],

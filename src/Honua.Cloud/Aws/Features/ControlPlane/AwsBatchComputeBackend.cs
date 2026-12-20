@@ -367,7 +367,7 @@ internal sealed partial class AwsBatchComputeBackend(
         var issuance = await scopedTokenIssuer.IssueAsync(new ScopedJobTokenRequest(
             owner.PrincipalId, owner.TenantId, owner.Roles, owner.Grants,
             job.OperationId, owner.DeclaredScope,
-            startDeadline.AddSeconds(TryParseInt(job.Spec.Parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? 3600).AddMinutes(5))
+            startDeadline.AddSeconds(Math.Clamp(TryParseInt(job.Spec.Parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? 3600, 1, 86400)).AddMinutes(5))
         { Attempt = attempt }, cancellationToken).ConfigureAwait(false);
         var prepared = new Dictionary<string, string>(StringComparer.Ordinal)
         {

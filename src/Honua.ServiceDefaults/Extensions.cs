@@ -495,15 +495,37 @@ public static partial class Extensions
         private static void RedactCredentialPaths(Activity activity)
         {
             RedactTag(activity, "url.path");
+            RedactQueryTag(activity, "url.query");
             RedactTag(activity, "http.target");
             RedactTag(activity, "url.full");
             RedactTag(activity, "http.url");
 
             var displayName = activity.DisplayName;
-            var redacted = CredentialPathRedaction.Redact(displayName);
+            var redacted = HonuaTelemetry.RedactUrlCredentials(displayName);
             if (!string.Equals(displayName, redacted, StringComparison.Ordinal))
             {
                 activity.DisplayName = redacted;
+            }
+        }
+
+        private static void RedactQueryTag(Activity activity, string key)
+        {
+            if (activity.GetTagItem(key) is not string current || current.Length == 0)
+            {
+                return;
+            }
+
+            var hasLeadingQuestion = current[0] == '?';
+            var normalized = hasLeadingQuestion ? current : "?" + current;
+            var redacted = HonuaTelemetry.RedactUrlCredentials(normalized);
+            if (!hasLeadingQuestion && redacted.StartsWith('?'))
+            {
+                redacted = redacted[1..];
+            }
+
+            if (!string.Equals(current, redacted, StringComparison.Ordinal))
+            {
+                activity.SetTag(key, redacted);
             }
         }
 
@@ -661,7 +683,14 @@ public static partial class Extensions
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     MemoryMonitoringLog.MemoryMonitoringServiceFailed(_logger, ex);
-                    await Task.Delay(_interval, stoppingToken).ConfigureAwait(false);
+                    try
+                    {
+                        await Task.Delay(_interval, stoppingToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
                 }
             }
         }
