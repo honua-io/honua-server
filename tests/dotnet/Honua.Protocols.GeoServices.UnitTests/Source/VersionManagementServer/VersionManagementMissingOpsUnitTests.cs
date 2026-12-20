@@ -170,34 +170,19 @@ public sealed partial class VersionManagementMissingOpsUnitTests
     }
 
     [UnitTest]
-    public async Task HandleStartEditing_PublicVersion_AllowsNonOwnerEditor()
+    public async Task HandleStartEditing_PublicVersion_ForbidsNonOwnerEditor()
     {
         var versionId = Guid.NewGuid();
-        var sessionId = Guid.NewGuid();
         var manager = Substitute.For<IVersionManager>();
         manager.SupportsVersioning.Returns(true);
         manager.ListAsync(Arg.Any<CancellationToken>()).Returns([MakeVersion(versionId, "alice", VersionAccess.Public)]);
-        manager.StartSessionAsync(Arg.Any<VersionSessionRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new VersionSessionInfo
-            {
-                SessionId = sessionId,
-                VersionId = versionId,
-                Mode = VersionSessionMode.Edit,
-                Owner = "bob",
-                AcquiredAt = DateTimeOffset.UtcNow,
-                LastHeartbeatAt = DateTimeOffset.UtcNow,
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30),
-                Moment = 9,
-            });
 
         var context = CreateFormContext(new TestRequest { User = "bob", Manager = manager });
         var method = typeof(VersionManagementServerEndpoints).GetMethod("HandleStartEditing", PrivateStatic)!;
         var result = await (Task<IResult>)method.Invoke(null, ["svc", versionId.ToString(), context, manager, CancellationToken.None])!;
 
-        var body = await ExecuteResultAsync(context, result);
-        using var doc = JsonDocument.Parse(body);
-        doc.RootElement.GetProperty("moment").GetInt64().Should().Be(9);
-        Guid.Parse(doc.RootElement.GetProperty("sessionId").GetString()!).Should().Be(sessionId);
+        (result as IStatusCodeHttpResult)?.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        await manager.DidNotReceiveWithAnyArgs().StartSessionAsync(default!, default);
     }
 
     [UnitTest]

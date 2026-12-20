@@ -13,12 +13,6 @@ namespace Honua.Protocols.GeoServices.VersionManagementServer;
 
 internal static class VersionManagementAuthorization
 {
-    public static async Task<IResult?> RequireServiceWriteAccessAsync(
-        string serviceId,
-        HttpContext context,
-        CancellationToken cancellationToken)
-        => (await AuthorizeServiceWriteAsync(serviceId, context, cancellationToken).ConfigureAwait(false)).Error;
-
     public static async Task<(IResult? Error, MetadataV2Service? Service)> AuthorizeServiceWriteAsync(
         string serviceId,
         HttpContext context,

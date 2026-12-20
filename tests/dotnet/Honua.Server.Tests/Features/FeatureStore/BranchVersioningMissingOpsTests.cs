@@ -253,7 +253,7 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         })).Should().ThrowAsync<NotSupportedException>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task NoOpVersionManager_ReturnsEmptyForReads_AndThrowsForMutations()
     {
         var noop = new NoOpVersionManager();
