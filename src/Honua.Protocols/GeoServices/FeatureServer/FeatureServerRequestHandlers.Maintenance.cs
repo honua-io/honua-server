@@ -1755,7 +1755,7 @@ internal static partial class FeatureServerEndpoints
         private static bool TryGetDecimal(object? value, out decimal number)
         {
             number = 0;
-            return value is not null && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out number);
+            return value is not null && decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out number);
         }
 
         private bool Expect(TokenKind kind, out string? error)
