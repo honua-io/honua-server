@@ -119,7 +119,7 @@ public sealed class OgcCoveragesZarrGeoTiffTests
     [Endpoint("GET /ogc/coverages/collections/{collectionId}/coverage")]
     public async Task Coverage_ZarrBacked_WhenRenderCapacityExhausted_ReturnsServiceUnavailable()
     {
-        using var limiter = new RasterRenderCapacityLimiter(
+        var limiter = new RasterRenderCapacityLimiter(
             maxConcurrentRenders: 1,
             maxReservedBytes: 1024 * 1024,
             acquireTimeout: TimeSpan.Zero);
@@ -150,7 +150,7 @@ public sealed class OgcCoveragesZarrGeoTiffTests
     {
         // A 1024x1024 array would exceed a 1 MiB budget if charged at full array size (4 MiB),
         // but a 16x16 unscaled subset only needs 1 KiB and must succeed when planned accurately.
-        using var limiter = new RasterRenderCapacityLimiter(
+        var limiter = new RasterRenderCapacityLimiter(
             maxConcurrentRenders: 1,
             maxReservedBytes: 1024 * 1024,
             acquireTimeout: TimeSpan.Zero);

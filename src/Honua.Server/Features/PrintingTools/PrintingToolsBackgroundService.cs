@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.Licensing.Abstractions;
 using System.Threading.Channels;
@@ -57,6 +58,8 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
     {
         await foreach (var job in _channel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
         {
+            using var queueSlot = job.QueueSlot;
+            using var submitter = WorkCaller.Begin(job.Submitter);
             try
             {
                 await ProcessJobAsync(job, stoppingToken).ConfigureAwait(false);

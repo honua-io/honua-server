@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -59,7 +61,7 @@ public sealed class WmsGetMapAdmissionTests
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     [InlineData(null)]
-    [InlineData("0")]
+    [InlineData("1")]
     [InlineData("2")]
     public async Task GetMap_OneActiveAndOneWaiting_HonorsConfiguredQueueLimit(string? queueLimit)
     {
@@ -80,7 +82,7 @@ public sealed class WmsGetMapAdmissionTests
         }
 
         using var response = await pending;
-        if (queueLimit == "2")
+        if (queueLimit != "1")
         {
             response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
         }
@@ -91,6 +93,34 @@ public sealed class WmsGetMapAdmissionTests
 
         gate.ActiveOperations.Should().Be(0);
         gate.WaitingOperations.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task GetMap_AnonymousCallersAtTheirShare_ShedsAnonymousRequestsAndServesSignedInOnes()
+    {
+        await using var fixture = CreateFixture(new Dictionary<string, string?>
+        {
+            ["Limits:HeavyWork:MaxConcurrentOperations"] = "4",
+            ["Limits:HeavyWork:AcquireTimeoutMs"] = "0"
+        }).WithTestAuthorization();
+        await fixture.InitializeAsync();
+        var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
+        for (var source = 1; source <= 4; source++)
+        {
+            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            await gate.TryAcquireAsync("wms.getmap");
+        }
+
+        using var anonymousClient = fixture.CreateClient();
+        using var anonymousResponse = await anonymousClient.GetAsync(GetMapPath);
+        using var signedInClient = fixture.CreateAdminClient();
+        using var signedInResponse = await signedInClient.GetAsync(GetMapPath);
+
+        await AssertShedAsync(anonymousResponse);
+        signedInResponse.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
     }
 
     private static async Task WaitForAdmissionAsync(Task request, HeavyWorkAdmissionGate gate, int initialWaiters)
@@ -129,8 +159,9 @@ public sealed class WmsGetMapAdmissionTests
         return new WebAppFixture().OverrideConfiguration(settings).ReplaceService(memory);
     }
 
-    private static Task<HttpResponseMessage> GetMapAsync(WebAppFixture fixture)
-        => fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=64&HEIGHT=64&FORMAT=image/png");
+    private static Task<HttpResponseMessage> GetMapAsync(WebAppFixture fixture) => fixture.Client.GetAsync(GetMapPath);
+
+    private static string GetMapPath =>
+        $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+        $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=64&HEIGHT=64&FORMAT=image/png";
 }
