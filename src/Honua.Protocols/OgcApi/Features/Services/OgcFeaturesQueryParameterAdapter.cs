@@ -88,16 +88,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 SchemaFields = callerResource.SchemaFields.Where(field => !field.Hidden).ToArray()
             };
             var filterResult = await _filterProcessor.ProcessFiltersAsync(
-                new OgcFilterRequest
-                {
-                    Request = parameters.Request,
-                    Resource = visibleResource,
-                    Filter = parameters.Filter,
-                    Bbox = parameters.Bbox,
-                    Datetime = parameters.Datetime,
-                    Crs = parameters.Crs,
-                    FieldAliases = fieldAliases
-                },
+                BuildFilterRequest(parameters, visibleResource, fieldAliases),
                 cancellationToken);
             if (!filterResult.IsSuccess)
             {
@@ -136,21 +127,10 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             }
 
             var propertiesResult = ParseProperties(new PropertiesParseInput(parameters.Properties, visibleResource, fieldAliases));
-            if (propertiesResult.Error is not null)
+            var sortByResult = ParseSortBy(BuildSortByInput(parameters.Sortby, visibleResource, (allowedCoreFields, fieldAliases)));
+            if (propertiesResult.Error is not null || sortByResult.Error is not null)
             {
-                return QueryAdapterResult.Failure(propertiesResult.Error);
-            }
-
-            var sortByResult = ParseSortBy(new SortByParseInput
-            {
-                RawSortBy = parameters.Sortby,
-                Resource = visibleResource,
-                AllowedCoreFields = allowedCoreFields,
-                FieldAliases = fieldAliases
-            });
-            if (sortByResult.Error is not null)
-            {
-                return QueryAdapterResult.Failure(sortByResult.Error);
+                return QueryAdapterResult.Failure(propertiesResult.Error ?? sortByResult.Error!);
             }
 
             var selectedProperties = propertiesResult.Value;
@@ -215,6 +195,33 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         string? RawProperties,
         MetadataV2Object Resource,
         IReadOnlyDictionary<string, string>? FieldAliases);
+
+    private static OgcFilterRequest BuildFilterRequest(
+        OgcFeaturesQueryParameters parameters,
+        MetadataV2Object visibleResource,
+        IReadOnlyDictionary<string, string>? fieldAliases)
+        => new()
+        {
+            Request = parameters.Request,
+            Resource = visibleResource,
+            Filter = parameters.Filter,
+            Bbox = parameters.Bbox,
+            Datetime = parameters.Datetime,
+            Crs = parameters.Crs,
+            FieldAliases = fieldAliases
+        };
+
+    private static SortByParseInput BuildSortByInput(
+        string? rawSortBy,
+        MetadataV2Object visibleResource,
+        (IReadOnlySet<string> AllowedCoreFields, IReadOnlyDictionary<string, string>? FieldAliases) context)
+        => new()
+        {
+            RawSortBy = rawSortBy,
+            Resource = visibleResource,
+            AllowedCoreFields = context.AllowedCoreFields,
+            FieldAliases = context.FieldAliases
+        };
 
     private sealed class SortByParseInput
     {

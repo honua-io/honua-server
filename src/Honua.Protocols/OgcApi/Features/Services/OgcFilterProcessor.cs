@@ -190,44 +190,20 @@ internal sealed partial class OgcFilterProcessor
             FilterExpression? filterExpression = null;
             string? combinedFilter = null;
 
-            var cqlInput = new CqlFilterInput
+            var cqlResult = ParseAndRewriteCqlFilter(
+                new CqlFilterInput { Filter = filter, Request = request, Resource = resource, FieldAliases = fieldAliases },
+                filterLangResult.ResolvedLanguage,
+                exposed);
+            if (!cqlResult.IsSuccess)
             {
-                Filter = filter,
-                Request = request,
-                Resource = resource,
-                FieldAliases = fieldAliases
-            };
-            if (string.Equals(filterLangResult.ResolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase))
-            {
-                var jsonResult = ProcessCql2JsonFilter(cqlInput);
-                if (!jsonResult.IsSuccess)
-                {
-                    return FilterProcessingResult.Failure(jsonResult.ErrorMessage!);
-                }
-                filterExpression = jsonResult.FilterExpression;
-                combinedFilter = jsonResult.CombinedFilter;
+                return FilterProcessingResult.Failure(cqlResult.ErrorMessage!);
             }
-            else
-            {
-                var textResult = ProcessCql2TextFilter(cqlInput);
-                if (!textResult.IsSuccess)
-                {
-                    return FilterProcessingResult.Failure(textResult.ErrorMessage!);
-                }
-                filterExpression = textResult.FilterExpression;
-                combinedFilter = textResult.CombinedFilter;
-            }
+
+            filterExpression = cqlResult.FilterExpression;
+            combinedFilter = cqlResult.CombinedFilter;
 
             if (filterExpression != null)
             {
-                var computedFilterField = exposed.FindComputedFieldInFilter(filterExpression);
-                if (computedFilterField is not null)
-                {
-                    return FilterProcessingResult.Failure(
-                        $"{InvalidCqlFilterPrefix}: Computed field '{computedFilterField}' is not filterable.");
-                }
-
-                filterExpression = exposed.RewriteFilter(filterExpression);
                 var supportedSrids = supportedCrs.Values
                     .Select(static definition => definition.Srid)
                     .ToHashSet();
@@ -300,6 +276,29 @@ internal sealed partial class OgcFilterProcessor
             FilterLog.FilterProcessingFailed(_logger, ex);
             return FilterProcessingResult.Failure(InvalidFilterProcessingMessage);
         }
+    }
+
+    private CqlFilterResult ParseAndRewriteCqlFilter(
+        CqlFilterInput cqlInput,
+        string resolvedLanguage,
+        OgcExposedFieldMapping exposed)
+    {
+        var parsed = string.Equals(resolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase)
+            ? ProcessCql2JsonFilter(cqlInput)
+            : ProcessCql2TextFilter(cqlInput);
+        if (!parsed.IsSuccess || parsed.FilterExpression is null)
+        {
+            return parsed;
+        }
+
+        var computedFilterField = exposed.FindComputedFieldInFilter(parsed.FilterExpression);
+        if (computedFilterField is not null)
+        {
+            return CqlFilterResult.Failure(
+                $"{InvalidCqlFilterPrefix}: Computed field '{computedFilterField}' is not filterable.");
+        }
+
+        return CqlFilterResult.Success(exposed.RewriteFilter(parsed.FilterExpression), parsed.CombinedFilter);
     }
 
     private CqlFilterResult ProcessCql2JsonFilter(CqlFilterInput input)

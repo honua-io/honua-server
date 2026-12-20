@@ -101,6 +101,26 @@ internal sealed partial class Wfs20Handler
         budget.RemainingCount -= layerLimit;
     }
 
+    private sealed class ResolvedWfsQueryParts
+    {
+        public required MetadataV2Object Resource { get; init; }
+        public required SqlFragment? SqlFilter { get; init; }
+        public required ImmutableArray<long>? ObjectIds { get; init; }
+        public required ImmutableArray<string>? SqlOutFields { get; init; }
+        public required ImmutableArray<string>? ProjectedFields { get; init; }
+        public required SpatialFilter? SpatialFilter { get; init; }
+        public required ImmutableArray<OrderByClause>? OrderBy { get; init; }
+        public required string? SrsName { get; init; }
+    }
+
+    private sealed class FesParseInput
+    {
+        public required MetadataV2Object Resource { get; init; }
+        public required FesFilterInput Filter { get; init; }
+        public required int DefaultSrid { get; init; }
+        public required System.Xml.Linq.XElement FilterElement { get; init; }
+    }
+
     private async ValueTask<WfsBuiltQuery> BuildFeatureQueryWithProjectionAsync(
         WfsFeatureQueryRequest request,
         CancellationToken cancellationToken)
@@ -125,18 +145,34 @@ internal sealed partial class Wfs20Handler
         sqlFilter = resourceIds.MatchesNothing
             ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
             : sqlFilter;
-        var orderBy = ParseSortBy(resource, request.SortBy, fieldAliases);
-        var outputSrid = await ResolveRequestedOutputSridAsync(resource, request.SrsName, cancellationToken).ConfigureAwait(false);
-        var outputAxisOrder = await ResolveOutputAxisOrderAsync(request.SrsName, outputSrid, cancellationToken).ConfigureAwait(false);
+        return await ConvertAndBuildFeatureQueryAsync(new ResolvedWfsQueryParts
+        {
+            Resource = resource,
+            SqlFilter = sqlFilter,
+            ObjectIds = resourceIds.ObjectIds,
+            SqlOutFields = sqlOutFields,
+            ProjectedFields = projectedFields,
+            SpatialFilter = spatialFilter,
+            OrderBy = ParseSortBy(resource, request.SortBy, fieldAliases),
+            SrsName = request.SrsName
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask<WfsBuiltQuery> ConvertAndBuildFeatureQueryAsync(
+        ResolvedWfsQueryParts parts,
+        CancellationToken cancellationToken)
+    {
+        var outputSrid = await ResolveRequestedOutputSridAsync(parts.Resource, parts.SrsName, cancellationToken).ConfigureAwait(false);
+        var outputAxisOrder = await ResolveOutputAxisOrderAsync(parts.SrsName, outputSrid, cancellationToken).ConfigureAwait(false);
         var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
             new Wfs20QueryRequest
             {
-                SqlFilter = sqlFilter,
-                ObjectIds = resourceIds.ObjectIds,
-                OutFields = sqlOutFields,
-                SpatialFilter = spatialFilter,
+                SqlFilter = parts.SqlFilter,
+                ObjectIds = parts.ObjectIds,
+                OutFields = parts.SqlOutFields,
+                SpatialFilter = parts.SpatialFilter,
                 OutputCrs = QueryCrs.Create(outputSrid, outputAxisOrder),
-                OrderBy = orderBy
+                OrderBy = parts.OrderBy
             },
             cancellationToken).ConfigureAwait(false);
         if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
@@ -144,20 +180,18 @@ internal sealed partial class Wfs20Handler
             throw new ArgumentException(queryAdapterResult.ErrorMessage ?? "Invalid WFS query parameters.");
         }
 
-        var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
-        var validation = _queryProcessor.ValidateQuery(unifiedQuery, resource);
+        var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, parts.Resource);
+        var validation = _queryProcessor.ValidateQuery(unifiedQuery, parts.Resource);
         if (!validation.IsValid)
         {
             throw new ArgumentException(validation.ErrorMessage ?? "Invalid WFS query parameters.");
         }
 
-        var built = _queryProcessor.ToFeatureQuery(unifiedQuery, resource) with
+        var built = _queryProcessor.ToFeatureQuery(unifiedQuery, parts.Resource) with
         {
-            // Providers may interpret empty OutFields as all columns. Preserve an
-            // explicit geometry-only projection through the shared exclusion flag.
-            ExcludeAttributes = projectedFields is { Length: 0 }
+            ExcludeAttributes = parts.ProjectedFields is { Length: 0 }
         };
-        return new WfsBuiltQuery(built, projectedFields);
+        return new WfsBuiltQuery(built, parts.ProjectedFields);
     }
 
     private async ValueTask<SqlFragment?> BuildSqlFilterAsync(
@@ -200,27 +234,29 @@ internal sealed partial class Wfs20Handler
         var filterElement = IsWfs10(filter.WfsVersion)
             ? parsedFilter
             : await ToggleOfficialAxisOrderAsync(parsedFilter, defaultSrid, cancellationToken).ConfigureAwait(false);
-        var expression = ParseAndNormalizeFesExpression(visibleResource, filter, defaultSrid, filterElement);
+        var expression = ParseAndNormalizeFesExpression(new FesParseInput
+        {
+            Resource = visibleResource,
+            Filter = filter,
+            DefaultSrid = defaultSrid,
+            FilterElement = filterElement
+        });
         var translation = _filterExpressionService.Translate(expression, visibleResource);
         return translation.IsSuccess
             ? translation.SqlFilter
             : throw new ArgumentException(translation.ErrorMessage ?? "Invalid filter expression.");
     }
 
-    private static FilterExpression ParseAndNormalizeFesExpression(
-        MetadataV2Object resource,
-        FesFilterInput filter,
-        int defaultSrid,
-        System.Xml.Linq.XElement filterElement)
+    private static FilterExpression ParseAndNormalizeFesExpression(FesParseInput input)
     {
-        var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
+        var expression = Fes20Parser.ParseFilter(input.FilterElement, input.DefaultSrid);
         expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
             expression,
-            resource,
-            propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, propertyName)
+            input.Resource,
+            propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(input.Resource, propertyName)
             {
                 AllowGeometryAlias = true,
-                FieldAliases = filter.FieldAliases
+                FieldAliases = input.Filter.FieldAliases
             }));
 
         return FilterExpressionHelpers.IsBooleanFilterExpression(expression)
