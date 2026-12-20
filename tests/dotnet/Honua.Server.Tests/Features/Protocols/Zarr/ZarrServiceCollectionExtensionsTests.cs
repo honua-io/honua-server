@@ -9,9 +9,11 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Protocols.Zarr;
+using Honua.Server.Tests.Features.OperationsToolset;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Zarr;
@@ -88,6 +90,44 @@ public sealed class ZarrServiceCollectionExtensionsTests
 
         Action resolveFromRoot = () => provider.GetRequiredService<IZarrTileService>();
         resolveFromRoot.Should().Throw<InvalidOperationException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AddZarrServices_WithPreRegisteredStore_PreservesExistingImplementation()
+    {
+        var services = new ServiceCollection();
+        var existing = Substitute.For<IZarrStore>();
+        services.AddLogging();
+        services.AddScoped(_ => Substitute.For<IMetadataV2GraphProvider>());
+        services.AddScoped(_ => Substitute.For<ILayerAccessAuthorizer>());
+        services.AddSingleton(Substitute.For<ITileMatrixSetRegistry>());
+        services.AddSingleton<IZarrStore>(existing);
+        ZarrServiceCollectionExtensions.AddZarrServices(services);
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+        provider.GetRequiredService<IZarrStore>().Should().BeSameAs(existing);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AddZarrServices_WithoutDatabaseStore_LogsInMemoryFallback()
+    {
+        var logs = new TypedProposalCurrentApiKeyTests.RecordingLogs();
+        var services = CreateServices();
+        services.AddSingleton<ILoggerProvider>(logs);
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        });
+        provider.GetRequiredService<IZarrStore>().Should().BeOfType<InMemoryZarrStore>();
+        logs.Messages.Should().Contain(message => message.Contains(nameof(InMemoryZarrStore), StringComparison.Ordinal));
     }
 
     private static ServiceCollection CreateServices()
