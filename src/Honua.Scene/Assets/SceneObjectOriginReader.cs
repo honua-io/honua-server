@@ -183,17 +183,10 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (metadata is not null && TryResolveRangeReader(out var reader, out var bucket))
         {
-            var (effectiveLength, lengthFailure) = ResolveRangeReaderLength(metadata, range);
-            if (lengthFailure is not null)
-            {
-                return lengthFailure;
-            }
-
-            var stream = await reader!
-                .ReadRangeStreamAsync(bucket!, objectKey, range.Start, effectiveLength, cancellationToken)
-                .ConfigureAwait(false);
-            Log.StreamingObjectRange(_logger, sceneId, relativeAssetPath, range.Start, effectiveLength);
-            return CreateBoundedResult(metadata, stream, effectiveLength, range.Start, range.Start + effectiveLength - 1);
+            return await ReadRangeStreamResultAsync(
+                reader!,
+                new RangeReadTarget(sceneId, relativeAssetPath, objectKey, bucket!, metadata, range),
+                cancellationToken).ConfigureAwait(false);
         }
 
         var fullStream = await _storage!.DownloadAsync(objectKey, cancellationToken).ConfigureAwait(false);
@@ -204,6 +197,32 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         return await SliceDownloadedStreamAsync(sceneId, relativeAssetPath, metadata, fullStream, range, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private sealed record RangeReadTarget(
+        string SceneId,
+        string RelativeAssetPath,
+        string ObjectKey,
+        string Bucket,
+        SceneObjectAssetMetadata Metadata,
+        SceneByteRange Range);
+
+    private async Task<SceneObjectAssetReadResult> ReadRangeStreamResultAsync(
+        ICloudRangeReader reader,
+        RangeReadTarget target,
+        CancellationToken cancellationToken)
+    {
+        var (effectiveLength, lengthFailure) = ResolveRangeReaderLength(target.Metadata, target.Range);
+        if (lengthFailure is not null)
+        {
+            return lengthFailure;
+        }
+
+        var stream = await reader
+            .ReadRangeStreamAsync(target.Bucket, target.ObjectKey, target.Range.Start, effectiveLength, cancellationToken)
+            .ConfigureAwait(false);
+        Log.StreamingObjectRange(_logger, target.SceneId, target.RelativeAssetPath, target.Range.Start, effectiveLength);
+        return CreateBoundedResult(target.Metadata, stream, effectiveLength, target.Range.Start, target.Range.Start + effectiveLength - 1);
     }
 
     private static (int EffectiveLength, SceneObjectAssetReadResult? Failure) ResolveRangeReaderLength(
