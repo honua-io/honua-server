@@ -1350,6 +1350,82 @@
         }
       }
     },
+    "/capabilities/omissions": {
+      "get": {
+        "tags": [
+          "Admin",
+          "Capabilities"
+        ],
+        "summary": "List Capabilities Omissions",
+        "description": "Lists active (non-expired) layers omitted from capabilities documents across replicas. Returns only canonical resource, protocol, scope, sanitized error class, and observation/expiry timestamps. Requires platform admin authority.",
+        "operationId": "getCapabilitiesOmissions",
+        "parameters": [
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": false,
+            "description": "Optional exact protocol filter (normalized to lowercase, for example wms, wfs, or wmts).",
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "description": "Optional exact service or catalog scope filter.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "resourceId",
+            "in": "query",
+            "required": false,
+            "description": "Optional exact canonical resource identifier filter.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of entries to return (1 to 500, default 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active omitted layer observations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseCapabilitiesOmissionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/connections": {
       "get": {
         "tags": [
@@ -20063,6 +20139,47 @@
         }
       }
     },
+    "/work-programmes/preview": {
+      "post": {
+        "tags": [
+          "Assets"
+        ],
+        "summary": "Preview scheduled cycles for a recurring due-date work programme",
+        "description": "Validates a work programme schedule and returns scheduled due-date cycles for the requested window without persisting state.",
+        "operationId": "previewWorkProgrammeSchedule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Computed work programme preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/zarr-stores": {
       "get": {
         "tags": [
@@ -29265,6 +29382,84 @@
             "type": "string"
           },
           "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApiResponseCapabilitiesOmissionsResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CapabilitiesOmissionsResponse"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CapabilitiesOmissionsResponse": {
+        "type": "object",
+        "required": [
+          "omissions",
+          "generatedAt",
+          "ttlSeconds",
+          "maxEntries"
+        ],
+        "properties": {
+          "omissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilitiesOmissionItem"
+            }
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ttlSeconds": {
+            "type": "integer"
+          },
+          "maxEntries": {
+            "type": "integer"
+          }
+        }
+      },
+      "CapabilitiesOmissionItem": {
+        "type": "object",
+        "required": [
+          "resourceId",
+          "protocol",
+          "scope",
+          "errorClass",
+          "observedAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "resourceId": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "errorClass": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
             "type": "string",
             "format": "date-time"
           }
