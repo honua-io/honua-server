@@ -10,6 +10,7 @@ using Honua.Db.Postgres.Features.Alerts;
 using Honua.Server.Features.Streaming;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Server.Tests.Realtime;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -161,19 +162,12 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         const long ruleId = 38810301;
         var workerName = $"evaluator-sse-{Guid.NewGuid():N}";
         var marker = $"handoff-{Guid.NewGuid():N}";
-        var host = TwoHostFeatureHarness.NewHost();
-        await host.InitializeAsync();
-        TwoHostFeatureHarness.EnableEditing(host);
-
-        var client = host.CreateAdminClient();
-        var warmupObjectId = await AddFeatureAsync(client, new SpatialEdit { Name = $"{marker}-warmup", Category = "routine", X = 20, Y = 20 }, ct);
-        await TwoHostFeatureHarness.WaitForRelayAsync(host, ct);
-
+        var (host, client, warmupObjectId) = await StartWarmStreamHostAsync(marker, ct);
         var dataSource = NpgsqlDataSource.Create(host.DatabaseConnectionProvider.GetConnectionString());
         var provider = new TestDatabaseConnectionProvider(dataSource);
         var checkpoints = new PostgresAlertCheckpointStore(provider);
         var graphProvider = host.GetService<IMetadataV2GraphProvider>();
-        var seed = new StreamSeedRequest
+        var layerId = await SeedStreamSessionAsync(new StreamSeedRequest
         {
             DataSource = dataSource,
             Checkpoints = checkpoints,
@@ -181,8 +175,7 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
             WarmupObjectId = warmupObjectId,
             RuleId = ruleId,
             WorkerName = workerName,
-        };
-        var layerId = await SeedStreamSessionAsync(seed, ct);
+        }, ct);
         var (sseResponse, sseReader) = await OpenSseAsync(client, ct);
         return new StreamSession(host, dataSource, client)
         {
@@ -197,6 +190,18 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
             SseResponse = sseResponse,
             SseReader = sseReader,
         };
+    }
+
+    private static async Task<(WebAppFixture Host, HttpClient Client, long WarmupObjectId)>
+        StartWarmStreamHostAsync(string marker, CancellationToken ct)
+    {
+        var host = TwoHostFeatureHarness.NewHost();
+        await host.InitializeAsync();
+        TwoHostFeatureHarness.EnableEditing(host);
+        var client = host.CreateAdminClient();
+        var warmupObjectId = await AddFeatureAsync(client, new SpatialEdit { Name = $"{marker}-warmup", Category = "routine", X = 20, Y = 20 }, ct);
+        await TwoHostFeatureHarness.WaitForRelayAsync(host, ct);
+        return (host, client, warmupObjectId);
     }
 
     private static async Task<int> SeedStreamSessionAsync(StreamSeedRequest seed, CancellationToken ct)

@@ -95,7 +95,10 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
             new PostgresAlertRuleRepository(config.Provider, NullLogger<PostgresAlertRuleRepository>.Instance),
             new PostgresAlertStateStore(config.Provider, NullLogger<PostgresAlertStateStore>.Instance),
             Substitute.For<IFeatureReader>(), config.GraphProvider, new DefaultAlertEvaluator(),
-            edition, writer, NullLogger<AlertPipeline>.Instance, config.PipelineFaultInjector);
+            edition, writer, NullLogger<AlertPipeline>.Instance)
+        {
+            FaultInjector = config.PipelineFaultInjector,
+        };
         var leases = new PostgresLeaseStore(new PostgresExecutionJobStore(
             new JobStoreDatabase(config.DataSource, SystemSchema),
             Options.Create(new JobStoreOptions()), NullLogger<PostgresExecutionJobStore>.Instance));
@@ -106,7 +109,10 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
             .BuildServiceProvider();
         var service = new AlertEvaluationBackgroundService(
             services.GetRequiredService<IServiceScopeFactory>(), leader, optionValues, metrics,
-            NullLogger<AlertEvaluationBackgroundService>.Instance, faultInjector: config.PassFaultInjector);
+            NullLogger<AlertEvaluationBackgroundService>.Instance)
+        {
+            FaultInjector = config.PassFaultInjector,
+        };
         return new RunningEvaluator(service, services);
     }
 
