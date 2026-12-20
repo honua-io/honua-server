@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 552,
+    "operationCount": 556,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 481,
+      "admin-api": 485,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -20,7 +20,7 @@
       "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 315,
+      "admin.control-plane": 319,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -447,6 +447,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-capabilities"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/capabilities/omissions",
+      "operationId": "getCapabilitiesOmissions",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-capabilities-omissions"
     },
     {
       "spec": "admin-api",
@@ -2587,6 +2597,26 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-metadata-prevalidate"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/metadata/published-layers/{layerId}/filter",
+      "operationId": "getAdminPublishedLayerFilter",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-metadata-published-layers-layerid-filter"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/metadata/published-layers/{layerId}/filter",
+      "operationId": "updateAdminPublishedLayerFilter",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-metadata-published-layers-layerid-filter"
     },
     {
       "spec": "admin-api",
@@ -4807,6 +4837,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-version"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/work-programmes/preview",
+      "operationId": "previewWorkProgrammeSchedule",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-work-programmes-preview"
     },
     {
       "spec": "admin-api",

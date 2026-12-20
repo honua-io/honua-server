@@ -631,14 +631,15 @@ internal sealed partial class ZarrCoverageService
             }
         }
 
-        if (!CfCoordinateAxisIndexer.TryResolveIndexRange(axis, low, high, out var lowIndex, out var highIndex, out var indexError))
+        var resolved = CfCoordinateAxisIndexer.ResolveIndexRange(axis, low, high);
+        if (!resolved.Succeeded)
         {
-            error = indexError ?? $"The requested subset on axis '{axis.Name}' could not be resolved.";
+            error = resolved.Error ?? $"The requested subset on axis '{axis.Name}' could not be resolved.";
             return false;
         }
 
         // OGC subset bounds are closed intervals; the planner expects an exclusive stop.
-        subset = new ZarrCoverageDimensionSubset(axis.Name, lowIndex, highIndex + 1);
+        subset = new ZarrCoverageDimensionSubset(axis.Name, resolved.LowInclusive, resolved.HighInclusive + 1);
         return true;
     }
 

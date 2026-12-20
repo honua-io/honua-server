@@ -4,34 +4,47 @@
 using System.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Helpers;
+using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
+internal sealed record WfsPropertyNameRequest(MetadataV2Object Resource, string RequestedName)
+{
+    public bool AllowGeometryAlias { get; init; }
+    public bool IncludeHiddenFields { get; init; }
+    public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
+}
+
 internal static class WfsPropertyNameResolver
 {
-    internal static string? Resolve(
-        MetadataV2Object resource,
-        string requestedName,
-        bool allowGeometryAlias,
-        bool includeHiddenFields = false)
+    internal static string? Resolve(WfsPropertyNameRequest request)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        ArgumentNullException.ThrowIfNull(requestedName);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Resource);
+        ArgumentNullException.ThrowIfNull(request.RequestedName);
 
-        if (!includeHiddenFields)
-        {
-            resource = resource with
+        var resource = request.IncludeHiddenFields
+            ? request.Resource
+            : request.Resource with
             {
-                SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
+                SchemaFields = request.Resource.SchemaFields.Where(field => !field.Hidden).ToArray()
             };
-        }
-        var requested = requestedName.Trim();
+        var requested = request.RequestedName.Trim();
         if (requested.Length == 0)
         {
             return null;
         }
 
         var localName = ExtractLocalName(requested);
+        var exposed = OgcExposedFieldMapping.For(resource, request.FieldAliases);
+        if (exposed.HasAliases && ResolveExposedField(exposed, localName) is { } aliasedField)
+        {
+            if (request.AllowGeometryAlias ||
+                aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
+            {
+                return aliasedField.Name;
+            }
+        }
 
         // Prefer the schema-advertised spelling. A canonical field can itself look like an
         // XML escape, but EncodeLocalName escapes its underscore and therefore advertises a
@@ -51,7 +64,7 @@ internal static class WfsPropertyNameResolver
             return exactField;
         }
 
-        var resolved = FilterExpressionHelpers.ResolveFieldName(resource, requested, allowGeometryAlias);
+        var resolved = FilterExpressionHelpers.ResolveFieldName(resource, requested, request.AllowGeometryAlias);
         if (resolved is not null)
         {
             return resolved;
@@ -59,6 +72,14 @@ internal static class WfsPropertyNameResolver
 
         var decodedName = XmlConvert.DecodeName(localName);
         return FindExactField(resource, decodedName);
+    }
+
+    private static MetadataV2Field? ResolveExposedField(OgcExposedFieldMapping exposed, string localName)
+    {
+        var encodedMatch = exposed.ExposedEntries
+            .FirstOrDefault(entry => XmlConvert.EncodeLocalName(entry.ExposedName).Equals(localName, StringComparison.OrdinalIgnoreCase))
+            .Field;
+        return encodedMatch ?? exposed.FindField(localName);
     }
 
     internal static bool MatchesGeometryProperty(string requestedName, string geometryPropertyName)

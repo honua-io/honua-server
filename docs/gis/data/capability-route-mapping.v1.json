@@ -31,6 +31,18 @@
       "capability": "serve.geoservices-root"
     },
     {
+      "family": "uncategorized",
+      "routePrefix": "/ogc/wms",
+      "method": "GET",
+      "capability": "serve.wms"
+    },
+    {
+      "family": "uncategorized",
+      "routePrefix": "/ogc/wmts",
+      "method": "GET",
+      "capability": "serve.wmts"
+    },
+    {
       "family": "GeoServices REST FeatureServer",
       "routeContains": [
         "/applyEdits",

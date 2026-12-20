@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Classic;
 using Honua.Protocols.Ogc.Classic.Wcs20;
@@ -191,6 +192,30 @@ public sealed class OgcClassicRasterWave4Tests
 
         await rasterStore.DidNotReceiveWithAnyArgs()
             .ExportMosaicAsync(default, default!, default, default!, default, default, default);
+    }
+
+    [UnitTest]
+    public void NeededCogZoom_NonFiniteResolution_ReturnsClampedZoomWithoutMinValueWrap()
+    {
+        OgcClassicRasterSupport.NeededCogZoom(double.NaN, 256).Should().Be(0);
+        OgcClassicRasterSupport.NeededCogZoom(0.0, 256).Should().Be(TileMath.MaxSupportedZoomLevel);
+        OgcClassicRasterSupport.NeededCogZoom(-1.0, 256).Should().Be(0);
+    }
+
+    [UnitTest]
+    public void CoverMercatorExtent_HugeExtentBeyondIntMax_CoversUpToMaxTilesPlusOne()
+    {
+        var extent = new OgcClassicRasterSupport.CogMercatorExtent
+        {
+            XMin = 0,
+            YMin = 0,
+            XMax = 1e15,
+            YMax = 1e15,
+        };
+
+        var tiles = OgcClassicRasterSupport.CoverMercatorExtent(extent, zoom: 18, maxTiles: 64);
+
+        tiles.Should().HaveCount(65);
     }
 
     private static ServiceProvider CreateServices(IRasterStore rasterStore, InMemoryRasterAdmissionPolicy policy)

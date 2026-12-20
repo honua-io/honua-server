@@ -41,12 +41,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?country=France");
 
         var result = await processor.ProcessFiltersAsync(
-            httpContext.Request,
-            Resource,
-            filter: "status = 'active' OR priority > 5",
-            bbox: null,
-            datetime: null,
-            crs: null,
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Filter = "status = 'active' OR priority > 5" },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -70,12 +65,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?country=Germany");
 
         var result = await processor.ProcessFiltersAsync(
-            httpContext.Request,
-            Resource,
-            filter: "status = 'active'",
-            bbox: null,
-            datetime: null,
-            crs: null,
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Filter = "status = 'active'" },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -97,12 +87,7 @@ public sealed class OgcFilterProcessorCombinedFilterTests
         httpContext.Request.QueryString = new QueryString("?country=Japan");
 
         var result = await processor.ProcessFiltersAsync(
-            httpContext.Request,
-            Resource,
-            filter: null,
-            bbox: null,
-            datetime: null,
-            crs: null,
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue(result.ErrorMessage);
@@ -150,16 +135,38 @@ public sealed class OgcFilterProcessorCombinedFilterTests
 
         var httpContext = new DefaultHttpContext();
         var result = await processor.ProcessFiltersAsync(
-            httpContext.Request,
-            Resource,
-            filter: null,
-            bbox: bbox,
-            datetime: null,
-            crs: null,
+            new OgcFilterRequest { Request = httpContext.Request, Resource = Resource, Bbox = bbox },
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorMessage.Should().Contain("valid numbers");
+    }
+
+    [UnitTest]
+    public async Task ProcessFiltersAsync_ComputedQueryableParam_IsRejected()
+    {
+        var resource = Resource with
+        {
+            SchemaFields =
+            [
+                .. Resource.SchemaFields,
+                new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.priority * 2" }
+            ]
+        };
+        var processor = new OgcFilterProcessor(
+            new CapturingFilterService(),
+            new StubCrsRegistry(),
+            NullLogger<OgcFilterProcessor>.Instance);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.QueryString = new QueryString("?total=10");
+
+        var result = await processor.ProcessFiltersAsync(
+            new OgcFilterRequest { Request = httpContext.Request, Resource = resource },
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("not filterable");
     }
 
     // -------------------------------------------------------------------------

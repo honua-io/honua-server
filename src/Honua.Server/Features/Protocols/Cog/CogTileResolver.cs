@@ -29,6 +29,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
     private readonly ILogger<CogTileResolver> _logger;
     private readonly IRasterAdmissionPolicy? _admissionPolicy;
     private readonly NativeGeoprocessingWorkers? _nativeWorkers;
+    private readonly ICogWarpedReader? _warpedReader;
 
     public CogTileResolver(
         IEnumerable<ICloudRangeReader> rangeReaders,
@@ -55,6 +56,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         _licenseEntitlementService = dependencies.LicenseEntitlementService;
         _admissionPolicy = dependencies.AdmissionPolicy;
         _nativeWorkers = dependencies.NativeWorkers;
+        _warpedReader = dependencies.WarpedReader;
         _cache = dependencies.Cache;
         _logger = dependencies.Logger;
     }
@@ -311,18 +313,12 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         var support = CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
         if (!support.IsSupported)
         {
-            if (support.Disposition == CogSupportDisposition.UnsupportedCompression)
-            {
-                CogLog.UnsupportedCompression(_logger, metadata.Compression, serve.Request.Registration.Id);
-            }
-
-            return new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
+            return await HandleUnsupportedSourceAsync(serve, support, cancellationToken).ConfigureAwait(false);
         }
 
         if (ResolveTileSource(metadata, serve.Request.Tile) is not { } source)
         {
-            CogLog.CogTileNotFound(_logger, serve.Request.Registration.Id, serve.Request.Tile.Z, serve.Request.Tile.Y, serve.Request.Tile.X);
-            return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };
+            return await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
         }
 
         var spec = new TileReadSpec(serve.Request, serve.Pinned, source);
@@ -360,13 +356,6 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             },
             tileData,
             _logger);
-    }
-
-    private (long Offset, int Length)? TryGetValidatedTileRange(TileReadSpec spec)
-    {
-        var offset = spec.Source.Overview.TileOffsets[spec.Source.TileIndex];
-        var length = spec.Source.Overview.TileByteCounts[spec.Source.TileIndex];
-        return IsTileByteRangeInObject(spec, offset, length) ? (offset, length) : null;
     }
 
     private async Task<byte[]?> ReadValidatedTileBytesAsync(
