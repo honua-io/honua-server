@@ -13,6 +13,7 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/live"),
 
         new("GET", "/api/v1/admin/folders"),
+        new("GET", "/api/v1/admin/catalog/search"),
         new("POST", "/api/v1/admin/folders"),
         new("PATCH", "/api/v1/admin/folders/{id}"),
         new("DELETE", "/api/v1/admin/folders/{id}"),

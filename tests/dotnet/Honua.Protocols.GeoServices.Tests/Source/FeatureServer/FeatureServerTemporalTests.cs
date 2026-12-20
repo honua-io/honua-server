@@ -652,14 +652,8 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
             $"/rest/services/{serviceId}/FeatureServer/{layerId}/query?time={unixTimestamp}&f=json");
 
         // Assert
-        // Should return an appropriate error when no temporal field is available
-        await response.AssertGeoServicesErrorAsync(400, 404, 500);
-
-        if (response.StatusCode == HttpStatusCode.BadRequest)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().ContainEquivalentOf("temporal");
-        }
+        // Non-existent service returns a GeoServices 404 error envelope (HTTP 200).
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]

@@ -280,49 +280,10 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
             uploadResult.File.FileId,
             keywords);
 
+        Attachment updated;
         try
         {
-            var updated = await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
-
-            if (!string.Equals(existing.StoragePath, updated.StoragePath, StringComparison.Ordinal))
-            {
-                try
-                {
-                    var deleted = await RequireFileStorage().DeleteAsync(existing.StoragePath, cancellationToken).ConfigureAwait(false);
-                    if (!deleted)
-                    {
-                        // ICloudFileStorage.DeleteAsync defines false as "file was not found",
-                        // so the superseded object is already gone and the two stores agree.
-                        // Nothing to reconcile: log it, but do not report an orphan.
-                        AttachmentLog.AttachmentFileMissing(_logger, existing.StoragePath, layerId, featureId);
-                    }
-                }
-                catch (OperationCanceledException ex)
-                {
-                    // The update is already committed and the row no longer names this object,
-                    // so a cancellation here leaks it exactly as a storage failure would.
-                    await RecordOrphanAsync(
-                        existing.StoragePath,
-                        layerId,
-                        featureId,
-                        AttachmentOrphanKind.UndeletedObject,
-                        $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})").ConfigureAwait(false);
-                    throw;
-                }
-                // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata update is not rolled back
-                catch (Exception ex)
-                {
-                    AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, existing.StoragePath);
-                    await RecordOrphanAsync(
-                        existing.StoragePath,
-                        layerId,
-                        featureId,
-                        AttachmentOrphanKind.UndeletedObject,
-                        ex.Message).ConfigureAwait(false);
-                }
-            }
-
-            return updated;
+            updated = await UpdateAsync(layerId, featureId, updatedAttachment, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception updateException)
         {
@@ -345,6 +306,43 @@ internal sealed partial class PostgresAttachmentStore : IAttachmentStore, IImpor
 
             throw;
         }
+
+        // Delete the superseded blob outside the update catch block so a timeout or cancellation
+        // here cannot trigger compensating deletion of the newly committed object.
+        if (!string.Equals(existing.StoragePath, updated.StoragePath, StringComparison.Ordinal))
+        {
+            try
+            {
+                var deleted = await RequireFileStorage().DeleteAsync(existing.StoragePath, cancellationToken).ConfigureAwait(false);
+                if (!deleted)
+                {
+                    AttachmentLog.AttachmentFileMissing(_logger, existing.StoragePath, layerId, featureId);
+                }
+            }
+            catch (OperationCanceledException ex)
+            {
+                await RecordOrphanAsync(
+                    existing.StoragePath,
+                    layerId,
+                    featureId,
+                    AttachmentOrphanKind.UndeletedObject,
+                    $"superseded-object delete was canceled after the metadata update committed ({ex.GetType().Name})").ConfigureAwait(false);
+                throw;
+            }
+            // codeql[cs/catch-of-all-exceptions]: any storage failure becomes an orphan record so the committed metadata update is not rolled back
+            catch (Exception ex)
+            {
+                AttachmentLog.AttachmentFileDeleteFailed(_logger, ex, existing.StoragePath);
+                await RecordOrphanAsync(
+                    existing.StoragePath,
+                    layerId,
+                    featureId,
+                    AttachmentOrphanKind.UndeletedObject,
+                    ex.Message).ConfigureAwait(false);
+            }
+        }
+
+        return updated;
     }
 
     public async Task<bool> DeleteAsync(int layerId, long featureId, long attachmentId, CancellationToken cancellationToken = default)

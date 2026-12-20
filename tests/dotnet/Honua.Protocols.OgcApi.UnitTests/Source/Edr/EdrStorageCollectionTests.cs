@@ -405,96 +405,19 @@ public sealed class EdrStorageCollectionTests
     }
 
     private static (IServiceProvider Services, EdrHandler Handler) BuildTestHandler()
-    {
-        var rasterStore = Substitute.For<IRasterStore>();
-        var raster = new RasterInfo
-        {
-            Id = RasterId,
-            LayerId = SharedStorageId,
-            Name = "shared",
-            Width = 8,
-            Height = 8,
-            BandCount = 1,
-            PixelType = "F32",
-        };
-        rasterStore.GetPrimaryRasterInfoAsync(SharedStorageId, Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<RasterInfo?>(raster));
-        rasterStore.IdentifyAsync(
-                Arg.Any<int>(),
-                Arg.Any<long>(),
-                Arg.Any<double>(),
-                Arg.Any<double>(),
-                Arg.Any<int?>(),
-                Arg.Any<RasterIdentifyRendering?>(),
-                Arg.Any<CancellationToken>())
-            .Returns(call => Task.FromResult(new PixelValueResult
-            {
-                X = call.ArgAt<double>(2),
-                Y = call.ArgAt<double>(3),
-                HasData = true,
-                BandValues = new Dictionary<int, object?> { [1] = 3d },
-            }));
-
-        var graph = new TestMetadataV2GraphBuilder()
-            .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages])
-            .AddResource("west", "west-dem", MetadataV2ObjectType.RasterDataset, accessPolicy: Anonymous())
-            .AddStorageBinding("west-binding", "west", "west", storageLayerId: SharedStorageId)
-            .AddPublication(
-                "pub-west",
-                "svc",
-                "west",
-                storageBindingId: "west-binding",
-                serviceLocalId: "west-dem",
-                isPrimary: true,
-                publicationType: MetadataV2LayerType.OgcCollection)
-            .BuildProvider();
-        var services = new ServiceCollection()
-            .AddSingleton<IMetadataV2GraphProvider>(graph)
-            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
-            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
-            .AddLogging()
-            .BuildServiceProvider();
-        var handler = new EdrHandler(new EdrDependencies(
-            graph,
-            rasterStore,
-            Substitute.For<ICoordinateTransformService>()));
-        return (services, handler);
-    }
+        => EdrTestHarness.CreateHandler();
 
     private static AccessPolicy Anonymous() => new() { AllowAnonymous = true };
 
     private static DefaultHttpContext Context(IServiceProvider services, string path, string query, string? accept = null)
     {
-        var context = new DefaultHttpContext { RequestServices = services };
-        context.Request.Path = path;
-        if (query.Length > 0)
-        {
-            context.Request.QueryString = new QueryString(query);
-        }
-
-        if (!string.IsNullOrEmpty(accept))
-        {
-            context.Request.Headers.Accept = accept;
-        }
-
-        context.Response.Body = new MemoryStream();
-        context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
-        return context;
+        var context = EdrTestHarness.Context(services, path, query);
+        return string.IsNullOrEmpty(accept) ? context : EdrTestHarness.ContextWithAccept(context, accept);
     }
 
-    private static async Task<int> StatusAsync(IServiceProvider services, IResult result)
-    {
-        var context = Context(services, "/", "");
-        await result.ExecuteAsync(context);
-        return context.Response.StatusCode;
-    }
+    private static Task<int> StatusAsync(IServiceProvider services, IResult result)
+        => EdrTestHarness.StatusAsync(services, result);
 
-    private static async Task<JsonDocument> ExecuteAsync(IServiceProvider services, IResult result)
-    {
-        var context = Context(services, "/", "");
-        await result.ExecuteAsync(context);
-        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        context.Response.Body.Position = 0;
-        return await JsonDocument.ParseAsync(context.Response.Body);
-    }
+    private static Task<JsonDocument> ExecuteAsync(IServiceProvider services, IResult result)
+        => EdrTestHarness.ExecuteAsync(services, result);
 }

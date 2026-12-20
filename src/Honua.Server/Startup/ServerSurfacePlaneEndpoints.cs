@@ -159,6 +159,7 @@ internal static class ServerSurfacePlaneEndpoints
         app.MapServiceSettingsEndpoints();
         app.MapLayerProtocolEndpoints();
         app.MapFolderEndpoints();
+        app.MapCatalogSearchEndpoints();
         app.MapMetadataReleaseEndpoints();
         app.MapMetadataReleaseOperationEndpoints();
         app.MapMetadataReleaseControlEndpoints();

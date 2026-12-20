@@ -60,4 +60,41 @@ public sealed class NoOpVersionManager : IVersionManager
 
     public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
+
+    public Task<VersionDifferencesResult> GetDifferencesAsync(
+        VersionDifferencesRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new VersionDifferencesResult
+        {
+            FromMoment = request.FromMoment ?? 0,
+            ToMoment = 0,
+            Differences = System.Collections.Immutable.ImmutableArray<VersionDifferenceFeature>.Empty,
+            ExceededTransferLimit = false,
+            TotalCount = 0,
+        });
+
+    public Task<VersionRestoreRowsResult> RestoreRowsAsync(
+        VersionRestoreRowsRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
+
+    public Task<VersionSessionInfo> StartSessionAsync(
+        VersionSessionRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
+
+    public Task<bool> StopSessionAsync(
+        VersionStopSessionRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
+
+    public Task<IReadOnlyList<VersionSessionInfo>> GetActiveSessionsAsync(
+        Guid versionId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<VersionSessionInfo>>(Array.Empty<VersionSessionInfo>());
+
+    public Task<VersionPurgeLockResult> PurgeLockAsync(
+        VersionPurgeLockRequest request,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
 }

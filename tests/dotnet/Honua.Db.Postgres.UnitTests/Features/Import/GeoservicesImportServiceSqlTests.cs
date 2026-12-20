@@ -270,4 +270,21 @@ public sealed class GeoservicesImportServiceSqlTests
         polygons[0].GetArrayLength().Should().Be(2, "the first shell should retain its hole");
         polygons[1].GetArrayLength().Should().Be(1, "the disjoint shell should become a second polygon");
     }
+
+    [Theory]
+    [InlineData("99999999999999999")]
+    [InlineData("-99999999999999999")]
+    [InlineData("1.5")]
+    public void ConvertJsonValue_OutOfRangeOrNonIntegerDate_ReturnsNull(string rawJson)
+    {
+        using var document = JsonDocument.Parse(rawJson);
+        var method = typeof(GeoservicesImportService).GetMethod(
+            "ConvertJsonValue",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        method.Should().NotBeNull();
+
+        var converted = method!.Invoke(null, [document.RootElement, "esriFieldTypeDate"]);
+
+        converted.Should().BeNull();
+    }
 }

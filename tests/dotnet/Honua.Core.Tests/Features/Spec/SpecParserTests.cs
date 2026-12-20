@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Spec.Domain;
 using Honua.Core.Features.Spec.Grammar;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Spec;
 
@@ -297,5 +298,34 @@ public sealed class SpecParserTests
         // Each comment is keyed by a JSON-Pointer path (# disambiguates within a section).
         result.Document.Comments.Keys.Should().AllSatisfy(
             k => k.StartsWith('/').Should().BeTrue());
+    }
+
+    [UnitTheory]
+    [InlineData("1e999")]
+    [InlineData("99999999999999999999")]
+    public void Parse_OverflowingNumericLiteral_ReportsSyntaxError(string literal)
+    {
+        var text = $"grammar \"v1.0\"\nsource a {{ type = \"layer\", n = {literal} }}";
+
+        var result = Parse(text);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Diagnostics.Should().Contain(d =>
+            d.Severity == SpecDiagnosticSeverity.Error
+            && d.Code == SpecDiagnosticCode.SyntaxError);
+    }
+
+    [UnitTheory]
+    [InlineData("""{"grammar":"v1.0","sources":[123]}""")]
+    [InlineData("""{"grammar":"v1.0","scope":["bad"]}""")]
+    [InlineData("""{"grammar":"v1.0","compute":[null]}""")]
+    [InlineData("""{"grammar":"v1.0","outputs":[42]}""")]
+    [InlineData("""{"grammar":"v1.0","compute":[{"id":"c","op":"buffer","params":{"d":{"kind":"distance","unit":"m","value":"bad"}}}]}""")]
+    [InlineData("""{"grammar":"v1.0","compute":[{"id":"c","op":"buffer","params":{"d":{"kind":"distance","unit":123,"value":5}}}]}""")]
+    public void SpecJsonReader_MalformedElementKind_ThrowsFormatException(string json)
+    {
+        var act = () => Honua.Core.Features.Spec.Canonical.SpecJsonReader.Read(json);
+
+        act.Should().Throw<FormatException>();
     }
 }

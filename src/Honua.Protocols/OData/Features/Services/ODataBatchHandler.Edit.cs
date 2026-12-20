@@ -194,43 +194,36 @@ internal sealed partial class ODataBatchHandler
         return axisOrder;
     }
 
-    private async Task<(bool IsValid, string? ErrorMessage)> ValidatePreconditionsAsync(
+    private Task<(bool IsValid, string? ErrorMessage)> ValidatePreconditionsAsync(
         ODataBatchLayerContext layer,
         Feature feature,
         Dictionary<string, string>? headers,
         CancellationToken cancellationToken)
     {
+        _ = cancellationToken;
         var ifMatch = GetHeaderValue(headers, "If-Match");
         var ifNoneMatch = GetHeaderValue(headers, "If-None-Match");
 
         if (string.IsNullOrWhiteSpace(ifMatch) && string.IsNullOrWhiteSpace(ifNoneMatch))
         {
-            return (true, null);
+            return Task.FromResult<(bool, string?)>((true, null));
         }
 
-        var axisOrder = await ResolveAxisOrderAsync(layer, cancellationToken);
-        var geometry = ODataGeometryConverter.ConvertWkbToGeometry(
-            _geometryService,
-            feature.Geometry,
-            layer.Srid,
-            axisOrder);
-        var attributes = ODataAttributeSerializer.Serialize(feature.Attributes);
-        var payload = ODataUtilityService.BuildFeaturePayload(new() { LayerId = layer.PublicLayerId, Feature = feature, Geometry = geometry, Attributes = attributes, HiddenFields = layer.Resource.HiddenSchemaFieldNames() });
-        var etag = ComputeFeatureEtag(payload);
+        var etag = FeatureVersionToken.Compute(feature, layer.Resource.HiddenSchemaFieldNames());
 
         if (!string.IsNullOrWhiteSpace(ifMatch) &&
             !_etagService.MatchesPrecondition(ifMatch, etag))
         {
-            return (false, "ETag does not match the current resource.");
+            return Task.FromResult<(bool, string?)>((false, "ETag does not match the current resource."));
         }
 
         if (!string.IsNullOrWhiteSpace(ifNoneMatch) &&
             !_etagService.IsModified(ifNoneMatch, etag))
         {
-            return (false, "Resource has not changed.");
+            return Task.FromResult<(bool, string?)>((false, "Resource has not changed."));
         }
 
-        return (true, null);
+        return Task.FromResult<(bool, string?)>((true, null));
     }
 
     private static void RegisterPrecondition(

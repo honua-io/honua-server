@@ -149,6 +149,18 @@ public sealed class ExpressionEngineTests
         act.Should().Throw<ExpressionEvaluationException>();
     }
 
+    [UnitTheory]
+    [InlineData(1e20)]
+    [InlineData(-1e20)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Evaluate_ParseDateOutOfRangeEpoch_ThrowsEvaluationError(double epochMs)
+    {
+        var context = new MapContext { ["d"] = epochMs };
+        var act = () => ExpressionEngine.Evaluate("parsedate(d)", context);
+        act.Should().Throw<ExpressionEvaluationException>();
+    }
+
     [UnitTest]
     public void ParsedTree_IsReusable_AcrossManyContexts()
     {
@@ -157,7 +169,7 @@ public sealed class ExpressionEngineTests
         tree.Evaluate(new MapContext { ["a"] = 10d }).Should().Be(20d);
     }
 
-    private sealed class MapContext : IExpressionContext
+    internal sealed class MapContext : IExpressionContext
     {
         private readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);
 

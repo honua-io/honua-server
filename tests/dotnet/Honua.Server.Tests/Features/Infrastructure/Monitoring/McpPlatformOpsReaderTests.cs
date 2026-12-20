@@ -16,6 +16,7 @@ using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -407,6 +408,45 @@ public sealed partial class McpPlatformOpsReaderTests
         payload.Rollback.Should().BeTrue();
         payload.BackupId.Should().Be("honua-cert-snap");
         payload.ParameterOverrides.Should().ContainKey("backupId");
+        output.BlockingReasons.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ProposeRollback_WithBlockingReasons_SurfacesBlockingReasonsInOutput()
+    {
+        const string blockingReason =
+            "restore-readback-incomplete: Reader compatibility is unknown, so the prior image was not started. Ensure the database schema journal is readable and configure ControlPlane:Restore:Revisions with the prior revision's MaxSchema.";
+        var gateway = new RecordingGateway(new OperationGatewayResult
+        {
+            Outcome = OperationGatewayOutcome.ProposalCreated,
+            Decision = new GuardrailDecision(
+                GuardrailTier.RequiresApproval,
+                OperationClass.Deploy,
+                HonuaEdition.Pro,
+                "test"),
+            ProposalId = "proposal-blocked",
+            BlockingReasons = [blockingReason],
+            Message = $"Proposal created and awaiting approval, but plan has blocking reasons: {blockingReason}",
+        });
+        using var services = CreateServices(gateway);
+        var reader = CreateReader(services: services);
+
+        var output = await reader.ProposeRollbackAsync(
+            CreatePrincipal(),
+            new McpProposeRollbackArgument
+            {
+                TargetId = "serving-us-west",
+                ToRevision = "rev-9",
+            },
+            CancellationToken.None);
+
+        output.Outcome.Should().Be(nameof(OperationGatewayOutcome.ProposalCreated));
+        output.RequiresApproval.Should().BeTrue();
+        output.ProposalId.Should().Be("proposal-blocked");
+        output.BlockingReasons.Should().Equal(blockingReason);
+        output.Message.Should().Contain(PreMigrationRestoreCodes.ReadbackIncomplete)
+            .And.Contain("ControlPlane:Restore:Revisions");
     }
 
     [UnitTheory]

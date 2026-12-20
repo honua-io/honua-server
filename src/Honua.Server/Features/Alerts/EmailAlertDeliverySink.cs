@@ -4,6 +4,8 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Mail;
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Alerts.Ops;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
@@ -40,7 +42,9 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
             };
         }
 
-        var recipient = dispatchItem.Destination ?? emailOptions.DefaultRecipient;
+        var recipient = string.IsNullOrWhiteSpace(dispatchItem.Destination)
+            ? emailOptions.DefaultRecipient
+            : dispatchItem.Destination;
         if (string.IsNullOrWhiteSpace(recipient))
         {
             return new AlertDeliveryResult
@@ -68,7 +72,7 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
                 message.Headers.Add("X-Honua-Alert-Rule", content.RuleHeader);
             }
 
-            message.Headers.Add("X-Honua-Alert-Event", alertEvent.DedupeKey);
+            message.Headers.Add("X-Honua-Alert-Event", SanitizeHeaderValue(alertEvent.DedupeKey));
 
             using var client = new SmtpClient(emailOptions.SmtpHost, emailOptions.SmtpPort)
             {
@@ -135,15 +139,29 @@ internal sealed partial class EmailAlertDeliverySink : IAlertDeliverySink
         if (OpsNotificationPresentation.TryResolve(alertEvent) is { } ops)
         {
             return new EmailAlertContent(
-                Subject: OpsNotificationPresentation.Subject(ops),
+                Subject: SanitizeSubject(OpsNotificationPresentation.Subject(ops)),
                 Body: OpsNotificationPresentation.PlainText(ops),
                 RuleHeader: null);
         }
 
         return new EmailAlertContent(
-            Subject: $"[Honua Alert] {alertEvent.Severity}: {alertEvent.TriggerType} on layer {alertEvent.LayerId}",
+            Subject: SanitizeSubject($"[Honua Alert] {alertEvent.Severity}: {alertEvent.TriggerType} on layer {alertEvent.LayerId}"),
             Body: alertEvent.PayloadJson,
             RuleHeader: alertEvent.RuleId.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private static string SanitizeSubject(string value)
+    {
+        var sanitized = new string(value.Select(static c => c < 0x20 || c == 0x7f ? ' ' : c).ToArray());
+        return sanitized.Trim();
+    }
+
+    private static string SanitizeHeaderValue(string value)
+    {
+        var sanitized = new string(value.Where(static c => c >= 0x20 && c != 0x7f).ToArray());
+        return sanitized.Length > 0
+            ? sanitized
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     }
 
     internal readonly record struct EmailAlertContent(string Subject, string Body, string? RuleHeader);

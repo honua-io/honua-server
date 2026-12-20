@@ -180,6 +180,33 @@ public sealed class FeatureQueryBuilderFlatGeobufTests
         logger.Messages.Should().ContainSingle().Which.Should().Contain("FlatGeobuf").And.EndWith("closed (1), opened (2)");
     }
 
+    [Fact]
+    public void WriteFlatGeobuf_OutOfRangeEpochDateTime_KeepsTextAndReportsWarning()
+    {
+        var resource = CreateResource(Field("opened", MetadataV2FieldType.DateTime));
+        var logger = new RecordingLogger();
+        var rows = new[]
+        {
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("opened", long.MaxValue)),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("opened", long.MinValue)),
+        };
+
+        var payload = FlatGeobufFeatureWriter.Write(
+            rows,
+            new FlatGeobufFeatureWriter.ExportOptions
+            {
+                Resource = resource,
+                Query = new FeatureQuery(),
+                ProjectedFields = resource.SchemaFields,
+                OutputSrid = 4326,
+                Logger = logger
+            },
+            CancellationToken.None);
+
+        FlatGeobuf.NTS.FeatureCollectionConversions.Deserialize(payload).Should().HaveCount(2);
+        logger.Messages.Should().ContainSingle().Which.Should().Contain("FlatGeobuf").And.EndWith("opened (2)");
+    }
+
     private sealed class RecordingLogger : Microsoft.Extensions.Logging.ILogger
     {
         public List<string> Messages { get; } = [];

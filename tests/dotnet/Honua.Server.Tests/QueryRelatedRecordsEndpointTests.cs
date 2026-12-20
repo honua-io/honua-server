@@ -88,20 +88,15 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
         queryResponse.Fields.Should().Contain(f => f.Name == "objectid");
         queryResponse.ObjectIdFieldName.Should().Be("objectid");
 
-        // Validate each related record group
-        foreach (var group in queryResponse.RelatedRecordGroups)
-        {
-            group.ObjectId.Should().BeOneOf(1L, 2L);
-            group.RelatedRecords.Should().NotBeNull();
+        // Seeded relationship: origin objectid 1 -> related 101,102; origin objectid 2 -> related 103,104.
+        RelatedIds(queryResponse, originObjectId: 1L).Should().BeEquivalentTo(new long[] { 101, 102 });
+        RelatedIds(queryResponse, originObjectId: 2L).Should().BeEquivalentTo(new long[] { 103, 104 });
 
-            // Validate flat-array feature structure
-            foreach (var feature in group.RelatedRecords!)
-            {
-                feature.Attributes.Should().NotBeNull();
-                feature.Attributes.Should().ContainKey("objectid");
-                feature.Geometry.Should().NotBeNull();
-            }
-        }
+        // Validate flat-array feature structure
+        var allRecords = queryResponse.RelatedRecordGroups.SelectMany(group => group.RelatedRecords!).ToArray();
+        allRecords.Should().HaveCount(4);
+        allRecords.Should().OnlyContain(feature => feature.Attributes != null && feature.Attributes.ContainsKey("objectid"));
+        allRecords.Should().OnlyContain(feature => feature.Geometry != null);
     }
 
     [IntegrationTest]
@@ -136,6 +131,7 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
         relatedRecords.ValueKind.Should().Be(JsonValueKind.Array,
             "the Esri queryRelatedRecords spec defines relatedRecords as a flat array");
 
+        relatedRecords.GetArrayLength().Should().Be(2, "seeded origin objectid 1 relates to records 101 and 102");
         foreach (var record in relatedRecords.EnumerateArray())
         {
             record.ValueKind.Should().Be(JsonValueKind.Object);
@@ -214,6 +210,13 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
             }
         }
     }
+
+    private static long[] RelatedIds(QueryRelatedRecordsResponse response, long originObjectId)
+        => response.RelatedRecordGroups
+            .Single(group => group.ObjectId == originObjectId)
+            .RelatedRecords!
+            .Select(record => ReadAttributeAsInt64(record.Attributes.GetValueOrDefault("objectid")))
+            .ToArray();
 
     private static long ReadAttributeAsInt64(object? value) => value switch
     {
@@ -304,11 +307,9 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
         queryResponse!.RelatedRecordGroups.Should().HaveCount(1);
 
         var relatedRecords = queryResponse.RelatedRecordGroups[0].RelatedRecords;
-        if (relatedRecords?.Length > 0)
-        {
-            relatedRecords.Should().AllSatisfy(f =>
-                f.Attributes.Should().ContainKey("name"));
-        }
+        relatedRecords.Should().ContainSingle("only record 101 is named 'Related Feature 1'");
+        ReadAttributeAsInt64(relatedRecords![0].Attributes.GetValueOrDefault("objectid")).Should().Be(101L);
+        relatedRecords[0].Attributes.Should().ContainKey("name");
     }
 
     [IntegrationTest]
@@ -330,15 +331,9 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
         queryResponse.Should().NotBeNull();
         var relatedRecords = queryResponse!.RelatedRecordGroups[0].RelatedRecords;
 
-        if (relatedRecords?.Length > 0)
-        {
-            relatedRecords.Should().AllSatisfy(f =>
-            {
-                f.Attributes.Keys.Should().Contain("objectid");
-                f.Attributes.Keys.Should().Contain("name");
-                f.Attributes.Keys.Count.Should().BeLessThanOrEqualTo(2);
-            });
-        }
+        relatedRecords.Should().HaveCount(2, "seeded origin objectid 1 relates to records 101 and 102");
+        relatedRecords!.Should().AllSatisfy(f =>
+            f.Attributes.Keys.Should().BeEquivalentTo(new[] { "objectid", "name" }));
     }
 
     [IntegrationTest]

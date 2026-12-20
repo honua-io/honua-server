@@ -86,8 +86,6 @@ internal static partial class ODataComputeService
         out string? errorMessage)
     {
         expression = default;
-        errorMessage = null;
-
         var match = ComputeExpressionRegex().Match(segment);
         if (!match.Success)
         {
@@ -95,49 +93,80 @@ internal static partial class ODataComputeService
             return false;
         }
 
-        var func = ODataComputeFunction.None;
-        if (match.Groups["func"].Success && match.Groups["func"].Value.Length > 0 &&
-            !TryMapFunction(match.Groups["func"].Value, out func))
+        var (func, funcError) = ParseFunction(match);
+        if (funcError is not null)
         {
-            errorMessage = $"Unsupported $compute function '{match.Groups["func"].Value}'.";
+            errorMessage = funcError;
+            return false;
+        }
+
+        var (tail, tailError) = ParseBinaryTail(match);
+        if (tail is not { } parsedTail)
+        {
+            errorMessage = tailError;
             return false;
         }
 
         var left = match.Groups["left"].Value;
-        var alias = match.Groups["alias"].Value;
-
-        var hasOperator = match.Groups["op"].Success && match.Groups["op"].Value.Length > 0;
-        var op = ODataComputeOperator.Add;
-        var right = string.Empty;
-        var rightIsLiteral = false;
-        var rightLiteral = 0d;
-
-        if (hasOperator)
+        errorMessage = IsFiniteLiteralOrField(left)
+            ? null
+            : $"Non-finite numeric literal '{left}' is not supported in $compute.";
+        if (errorMessage is not null)
         {
-            if (!TryMapOperator(match.Groups["op"].Value, out op))
-            {
-                errorMessage = $"Unsupported $compute operator '{match.Groups["op"].Value}'.";
-                return false;
-            }
-
-            right = match.Groups["right"].Value;
-            rightIsLiteral = double.TryParse(
-                right,
-                NumberStyles.Float,
-                CultureInfo.InvariantCulture,
-                out rightLiteral);
+            return false;
         }
 
         expression = new ODataComputeExpression(
-            left,
-            hasOperator,
-            op,
-            right,
-            rightIsLiteral,
-            rightLiteral,
-            func,
-            alias);
+            left, parsedTail.Operator.HasValue, parsedTail.Operator ?? ODataComputeOperator.Add,
+            parsedTail.RightOperand, parsedTail.RightLiteral.HasValue, parsedTail.RightLiteral ?? 0d,
+            func, match.Groups["alias"].Value);
         return true;
+    }
+
+    private static (ODataComputeFunction Function, string? ErrorMessage) ParseFunction(Match match)
+    {
+        if (!match.Groups["func"].Success || match.Groups["func"].Value.Length == 0)
+        {
+            return (ODataComputeFunction.None, null);
+        }
+
+        return TryMapFunction(match.Groups["func"].Value, out var func)
+            ? (func, null)
+            : (ODataComputeFunction.None, $"Unsupported $compute function '{match.Groups["func"].Value}'.");
+    }
+
+    private static (ComputeBinaryTail? Tail, string? ErrorMessage) ParseBinaryTail(Match match)
+    {
+        if (!match.Groups["op"].Success || match.Groups["op"].Value.Length == 0)
+        {
+            return (ComputeBinaryTail.None, null);
+        }
+
+        if (!TryMapOperator(match.Groups["op"].Value, out var op))
+        {
+            return (null, $"Unsupported $compute operator '{match.Groups["op"].Value}'.");
+        }
+
+        var right = match.Groups["right"].Value;
+        var rightIsLiteral = double.TryParse(
+            right,
+            NumberStyles.Float,
+            CultureInfo.InvariantCulture,
+            out var rightLiteral);
+        if (rightIsLiteral && !double.IsFinite(rightLiteral))
+        {
+            return (null, $"Non-finite numeric literal '{right}' is not supported in $compute.");
+        }
+
+        return (new ComputeBinaryTail(op, right, rightIsLiteral ? rightLiteral : null), null);
+    }
+
+    private readonly record struct ComputeBinaryTail(
+        ODataComputeOperator? Operator,
+        string RightOperand,
+        double? RightLiteral)
+    {
+        public static ComputeBinaryTail None => new(null, string.Empty, null);
     }
 
     public static void ApplyCompute(
@@ -159,7 +188,7 @@ internal static partial class ODataComputeService
         IReadOnlyDictionary<string, object?> values,
         ODataComputeExpression expression)
     {
-        if (!TryResolveOperand(values, expression.LeftOperand, out var left))
+        if (ResolveOperand(values, expression.LeftOperand) is not { } left)
         {
             return null;
         }
@@ -171,12 +200,10 @@ internal static partial class ODataComputeService
         }
         else
         {
-            double right;
-            if (expression.RightIsLiteral)
-            {
-                right = expression.RightLiteral;
-            }
-            else if (!TryResolveOperand(values, expression.RightOperand, out right))
+            var resolvedRight = expression.RightIsLiteral
+                ? expression.RightLiteral
+                : ResolveOperand(values, expression.RightOperand);
+            if (resolvedRight is not { } right)
             {
                 return null;
             }
@@ -206,77 +233,78 @@ internal static partial class ODataComputeService
             }
         }
 
-        return expression.Function switch
+        var evaluated = expression.Function switch
         {
             ODataComputeFunction.Floor => Math.Floor(result),
             ODataComputeFunction.Ceiling => Math.Ceiling(result),
             ODataComputeFunction.Round => Math.Round(result, MidpointRounding.ToEven),
             _ => result
         };
+        return double.IsFinite(evaluated) ? evaluated : null;
     }
 
-    private static bool TryResolveOperand(
-        IReadOnlyDictionary<string, object?> values,
-        string operand,
-        out double numericValue)
-    {
-        numericValue = default;
+    private static bool IsFiniteLiteralOrField(string operand)
+        => !double.TryParse(operand, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+           || double.IsFinite(parsed);
 
+    private static double? ResolveOperand(
+        IReadOnlyDictionary<string, object?> values,
+        string operand)
+    {
         if (double.TryParse(operand, NumberStyles.Float, CultureInfo.InvariantCulture, out var literal))
         {
-            numericValue = literal;
-            return true;
+            return double.IsFinite(literal) ? literal : null;
         }
 
         if (!values.TryGetValue(operand, out var raw) || raw == null)
         {
-            return false;
+            return null;
         }
 
+        return ConvertRawOperand(raw) is { } converted && double.IsFinite(converted)
+            ? converted
+            : null;
+    }
+
+    private static double? ConvertRawOperand(object raw)
+    {
         // byte/short/int always round-trip through double exactly (double's 53-bit mantissa
-        // covers the full int32 range), so those arms can assign unconditionally. long and
+        // covers the full int32 range), so those arms can return unconditionally. long and
         // decimal can lose precision converting to double; round-trip back to the source type
         // and compare there (not on the double itself) to detect that loss.
         switch (raw)
         {
             case byte b:
-                numericValue = b;
-                return true;
+                return b;
             case short s:
-                numericValue = s;
-                return true;
+                return s;
             case int i:
-                numericValue = i;
-                return true;
+                return i;
             case long l:
-                numericValue = l;
-                return (long)numericValue == l;
+                var fromLong = (double)l;
+                return (long)fromLong == l ? fromLong : null;
             case float f:
-                numericValue = f;
-                return true;
+                return f;
             case double d:
-                numericValue = d;
-                return true;
+                return d;
             case decimal dec:
-                numericValue = (double)dec;
+                var fromDecimal = (double)dec;
                 try
                 {
                     // A double that round-trips outside decimal's representable range is just
                     // another way the conversion lost precision, not an exceptional condition.
-                    return (decimal)numericValue == dec;
+                    return (decimal)fromDecimal == dec ? fromDecimal : null;
                 }
                 catch (OverflowException)
                 {
-                    return false;
+                    return null;
                 }
             case string text when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
-                numericValue = parsed;
-                return true;
+                return parsed;
             case System.Text.Json.JsonElement json when json.ValueKind == System.Text.Json.JsonValueKind.Number && json.TryGetDouble(out var parsed):
-                numericValue = parsed;
-                return true;
+                return parsed;
             default:
-                return false;
+                return null;
         }
     }
 

@@ -65,13 +65,16 @@ public sealed class VersionManagementServerEndpointTests
         capabilities.ValueKind.Should().Be(JsonValueKind.Object,
             "VersionManagementServer capabilities use named boolean flags, not a FeatureServer operation list");
         capabilities.GetProperty("supportsConflictDetectionByAttribute").GetBoolean().Should().BeTrue();
+        capabilities.GetProperty("supportsDifferencesFromMoment").GetBoolean().Should().BeTrue();
+        capabilities.GetProperty("supportsDifferencesWithLayers").GetBoolean().Should().BeTrue();
         capabilities.GetProperty("supportsAsyncReconcile").GetBoolean().Should().BeTrue();
         capabilities.GetProperty("supportsAsyncPost").GetBoolean().Should().BeTrue();
+        capabilities.GetProperty("supportsMultipleReadersSingleWriterLocking").GetBoolean().Should().BeTrue();
         foreach (var unsupported in new[]
                  {
-                     "supportsPartialPost", "supportsDifferencesFromMoment", "supportsDifferencesWithLayers",
+                     "supportsPartialPost",
                      "supportsAsyncDifferences", "supportsOutSR", "supportsPartialPostOperation",
-                     "supportsVersionInfosNameFilter", "supportsMultipleReadersSingleWriterLocking",
+                     "supportsVersionInfosNameFilter",
                      "supportsLockInfos", "supportsCreateWithMoment"
                  })
         {

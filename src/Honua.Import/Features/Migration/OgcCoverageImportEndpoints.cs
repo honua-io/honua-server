@@ -37,29 +37,12 @@ internal static partial class OgcCoverageImportEndpoints
     {
         var cancellationToken = context.RequestAborted;
 
-        OgcCoverageImportApiRequest? request;
-        try
-        {
-            request = await context.Request.ReadFromJsonAsync(
-                OgcCoverageImportJsonContext.Default.OgcCoverageImportApiRequest,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: ReadFromJsonAsync can throw JsonException, NotSupportedException,
-        // or IOException for malformed/unreadable request bodies; map all of them to a 400 response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.RequestDeserializationFailed(GetLogger(context), ex);
-            await AdminResponseWriter.WriteErrorAsync(context, "Invalid request body", StatusCodes.Status400BadRequest);
-            return;
-        }
-
+        var request = await MigrationRequestReader.ReadRequiredJsonAsync(
+            context,
+            OgcCoverageImportJsonContext.Default.OgcCoverageImportApiRequest,
+            ex => Log.RequestDeserializationFailed(GetLogger(context), ex)).ConfigureAwait(false);
         if (request == null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -69,34 +52,29 @@ internal static partial class OgcCoverageImportEndpoints
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(request.ServiceUrl))
+        var validatedMode = await OgcCoverageImportRequestValidation.ValidateAndResolveModeAsync(
+            context,
+            new OgcCoverageImportValidationInput
+            {
+                ServiceUrl = request.ServiceUrl,
+                HasInventory = request.Inventory != null,
+                TimeoutSeconds = request.TimeoutSeconds,
+                DryRun = request.DryRun,
+                ApplyMode = request.ApplyMode,
+                ApplyModeErrorMessage = "Non-dry-run OGC coverage imports require applyMode=true to acknowledge that GeoTIFF/COG coverage data will be written to the Honua raster store."
+            })
+            .ConfigureAwait(false);
+        if (validatedMode is not { } mode)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "ServiceUrl is required.", StatusCodes.Status400BadRequest);
             return;
         }
 
-        if (request.Inventory == null)
-        {
-            await AdminResponseWriter.WriteErrorAsync(context, "Inventory is required.", StatusCodes.Status400BadRequest);
-            return;
-        }
-
-        // Safety gate mirrors GeoServer import: explicit applyMode=true required to mutate state.
-        var dryRun = request.DryRun ?? true;
-        var applyMode = request.ApplyMode ?? false;
-        if (!dryRun && !applyMode)
-        {
-            await AdminResponseWriter.WriteErrorAsync(
-                context,
-                "Non-dry-run OGC coverage imports require applyMode=true to acknowledge that GeoTIFF/COG coverage data will be written to the Honua raster store.",
-                StatusCodes.Status400BadRequest);
-            return;
-        }
+        var (serviceUrl, dryRun, applyMode) = mode;
 
         var allowUnsafeLocalUrls = GeoServerImportExecutionSettings.ShouldAllowUnsafeLocalUrls(context.RequestServices);
         var allowedHostSuffixes = context.RequestServices.GetAllowedMigrationServiceHostSuffixes();
         var urlValidation = await OgcServiceUrlValidation.ValidateAsync(
-            request.ServiceUrl,
+            serviceUrl,
             allowUnsafeLocalUrls,
             allowedHostSuffixes,
             cancellationToken).ConfigureAwait(false);
@@ -112,9 +90,9 @@ internal static partial class OgcCoverageImportEndpoints
         var importRequest = new OgcCoverageImportRequest
         {
             ServiceType = request.ServiceType,
-            ServiceUrl = request.ServiceUrl,
+            ServiceUrl = serviceUrl,
             Version = request.Version,
-            Inventory = request.Inventory,
+            Inventory = request.Inventory!,
             CoverageSelection = request.CoverageSelection ?? [],
             Targets = request.Targets ?? new Dictionary<string, OgcCoverageImportTarget>(StringComparer.Ordinal),
             ApplyMode = applyMode,
