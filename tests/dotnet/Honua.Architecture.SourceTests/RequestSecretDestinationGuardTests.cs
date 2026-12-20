@@ -37,6 +37,7 @@ public sealed class RequestSecretDestinationGuardTests
             .Select(entry => entry.Relative)
             .ToList();
 
+        callers.Should().NotBeEmpty("the guard must still find the data-connection resolver it protects");
         callers.Should().BeSubsetOf(
             DataConnectionResolvers,
             "a request-supplied secret sent to a remote service must be resolved with ResolveForDestinationsAsync, "

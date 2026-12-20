@@ -92,6 +92,8 @@ public sealed class SamlManagedUserSessionTests : IAsyncLifetime
         var matched = await ReadSessionAsync(await SignInAsync("persistent-id-roles"));
         var sameUserNameOnly = await ReadSessionAsync(await SignInAsync("ROLES@example.com"));
 
+        Assert.True(matched.IsAuthenticated);
+        Assert.True(sameUserNameOnly.IsAuthenticated);
         Assert.DoesNotContain("viewer", matched.Roles);
         Assert.Contains("viewer", sameUserNameOnly.Roles);
     }
