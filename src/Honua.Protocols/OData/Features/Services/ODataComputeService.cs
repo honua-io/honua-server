@@ -117,8 +117,8 @@ internal static partial class ODataComputeService
         }
 
         expression = new ODataComputeExpression(
-            left, parsedTail.HasOperator, parsedTail.Operator,
-            parsedTail.RightOperand, parsedTail.RightIsLiteral, parsedTail.RightLiteral,
+            left, parsedTail.Operator.HasValue, parsedTail.Operator ?? ODataComputeOperator.Add,
+            parsedTail.RightOperand, parsedTail.RightLiteral.HasValue, parsedTail.RightLiteral ?? 0d,
             func, match.Groups["alias"].Value);
         return true;
     }
@@ -139,7 +139,7 @@ internal static partial class ODataComputeService
     {
         if (!match.Groups["op"].Success || match.Groups["op"].Value.Length == 0)
         {
-            return (new ComputeBinaryTail(false, ODataComputeOperator.Add, string.Empty, false, 0d), null);
+            return (ComputeBinaryTail.None, null);
         }
 
         if (!TryMapOperator(match.Groups["op"].Value, out var op))
@@ -158,15 +158,16 @@ internal static partial class ODataComputeService
             return (null, $"Non-finite numeric literal '{right}' is not supported in $compute.");
         }
 
-        return (new ComputeBinaryTail(true, op, right, rightIsLiteral, rightLiteral), null);
+        return (new ComputeBinaryTail(op, right, rightIsLiteral ? rightLiteral : null), null);
     }
 
     private readonly record struct ComputeBinaryTail(
-        bool HasOperator,
-        ODataComputeOperator Operator,
+        ODataComputeOperator? Operator,
         string RightOperand,
-        bool RightIsLiteral,
-        double RightLiteral);
+        double? RightLiteral)
+    {
+        public static ComputeBinaryTail None => new(null, string.Empty, null);
+    }
 
     public static void ApplyCompute(
         Dictionary<string, object?> payload,
