@@ -8,6 +8,7 @@ using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
+using Honua.Core.Features.Rasters.Warp;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -59,10 +60,19 @@ internal sealed record CogTileResolverDependencies
     public IRasterAdmissionPolicy? AdmissionPolicy { get; init; }
 
     public NativeGeoprocessingWorkers? NativeWorkers { get; init; }
+
+    public ICogWarpedReader? WarpedReader { get; init; }
 }
 
 internal sealed partial class CogTileResolver
 {
+    private (long Offset, int Length)? TryGetValidatedTileRange(TileReadSpec spec)
+    {
+        var offset = spec.Source.Overview.TileOffsets[spec.Source.TileIndex];
+        var length = spec.Source.Overview.TileByteCounts[spec.Source.TileIndex];
+        return IsTileByteRangeInObject(spec, offset, length) ? (offset, length) : null;
+    }
+
     private static bool ExtentIntersectsTile(CogMetadata metadata, TileBounds tileBounds)
     {
         if (metadata.Srid != 3857)
@@ -243,9 +253,16 @@ internal sealed partial class CogTileResolver
         return true;
     }
 
-    private async Task<RasterAdmissionDecision?> AdmitTileWorkAsync(
+    private async ValueTask<RasterAdmissionDecision?> AdmitTileWorkAsync(
         TileReadSpec spec,
         long tileByteLength,
+        CancellationToken cancellationToken)
+        => await AdmitEstimateAsync(spec.Request, RasterWorkEstimators.ForCogTile(spec.Pinned.Metadata, tileByteLength), cancellationToken)
+            .ConfigureAwait(false);
+
+    private async ValueTask<RasterAdmissionDecision?> AdmitEstimateAsync(
+        TileRequest request,
+        RasterWorkEstimate estimate,
         CancellationToken cancellationToken)
     {
         if (_admissionPolicy is null)
@@ -257,13 +274,12 @@ internal sealed partial class CogTileResolver
             ? null
             : await _nativeWorkers.PromotionProcessIdAsync(CogSupportMatrix.DefaultPromotionProcessId, cancellationToken)
                 .ConfigureAwait(false);
-        var estimate = RasterWorkEstimators.ForCogTile(spec.Pinned.Metadata, tileByteLength) with
+        return _admissionPolicy.Admit(estimate with
         {
-            TenantId = spec.Request.TenantId,
-            AsyncRequested = spec.Request.AsyncRequested,
+            TenantId = request.TenantId,
+            AsyncRequested = request.AsyncRequested,
             PromotionProcessId = promotionProcessId
-        };
-        return _admissionPolicy.Admit(estimate);
+        });
     }
 
     private static RasterFormat ToFallbackRasterFormat(CogTileOutputFormat outputFormat) => outputFormat switch

@@ -54,4 +54,37 @@ public static class OverviewLevelSelector
 
         return bestIndex;
     }
+
+    // Selects the coarsest overview whose geometric-mean resolution is <= outputResolution
+    // (ties pick the finer level). Returns -1 when full resolution is required.
+    public static int SelectByResolution(
+        double outputResolution,
+        IReadOnlyList<(double ResolutionX, double ResolutionY)> candidateResolutions)
+    {
+        ArgumentNullException.ThrowIfNull(candidateResolutions);
+        if (!double.IsFinite(outputResolution) || outputResolution <= 0)
+        {
+            return -1;
+        }
+
+        var bestIndex = -1;
+        var bestResolution = double.NegativeInfinity;
+        for (var i = 0; i < candidateResolutions.Count; i++)
+        {
+            var (resX, resY) = candidateResolutions[i];
+            if (!double.IsFinite(resX) || !double.IsFinite(resY) || resX <= 0 || resY <= 0)
+            {
+                continue;
+            }
+
+            var candidate = Math.Sqrt(resX * resY);
+            if (candidate <= outputResolution && candidate > bestResolution)
+            {
+                bestResolution = candidate;
+                bestIndex = i;
+            }
+        }
+
+        return bestIndex;
+    }
 }
