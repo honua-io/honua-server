@@ -86,3 +86,4 @@ collapse dimensions or fall back to a different provider.
 - [Cloud-native formats](../reference/protocols/cloud-native-formats.md)
 - [Terrain and elevation](publish/publish-terrain-and-elevation.md)
 - [ImageServer admin operation mapping](../reference/compatibility/imageserver-admin-mapping.md)
+- [GeoZarr conventions profile (proposed)](../reference/protocols/geozarr-conventions-profile.md)
