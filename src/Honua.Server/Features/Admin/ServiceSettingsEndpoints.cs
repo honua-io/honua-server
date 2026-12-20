@@ -70,6 +70,7 @@ internal static partial class ServiceSettingsEndpoints
         group.MapMethods(timeInfo.RoutePattern, timeInfo.Methods, HandleUpdateTimeInfo)
             .WithAdminOperation(timeInfo.Definition).WithDisplayName("Update Time Info");
 
+        MapServiceSettingsCapsEndpoints(group);
         MapServiceLayerMetadataEndpoints(group);
     }
 
