@@ -94,7 +94,8 @@ internal sealed partial class CityGmlScenePublishExecutor
                 ContentKind = SceneContentKind.Buildings,
                 TilesetJsonBytes = tileset.TilesetJsonBytes,
                 Tiles = tileset.Tiles,
-                BoundsDegrees = tileset.BoundsDegrees,
+                Extent = ScenePublishHelper.ToExtent(
+                    tileset.BoundsDegrees, tileset.MinHeightMeters, tileset.MaxHeightMeters),
                 CacheMaxAgeSeconds = cacheMaxAge,
                 EditionGate = request.EditionGate,
                 RequiresAuth = request.RequiresAuth,

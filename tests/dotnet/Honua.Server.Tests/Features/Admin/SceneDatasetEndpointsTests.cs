@@ -137,6 +137,45 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes")]
+    [Endpoint("PUT /api/v1/admin/scenes/{id}")]
+    [Endpoint("GET /api/v1/admin/scenes/{id}")]
+    public async Task VerticalExtent_RegisterThenUpdate_RoundTripsHeights()
+    {
+        var request = BuildValidRequest(NewSceneId("heights"));
+        request.Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMin = -4.5, ZMax = 120.25 };
+        var created = await CreateAsync(request);
+
+        using var update = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/scenes/{created.DatasetId}",
+            new UpdateSceneDatasetRequest
+            {
+                Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMin = 0, ZMax = 60 }
+            },
+            _jsonOptions);
+        var stored = await _client.GetFromJsonAsync<SceneDatasetDetail>(
+            $"/api/v1/admin/scenes/{created.DatasetId}", _jsonOptions);
+
+        Assert.Equal(-4.5, created.Extent!.ZMin);
+        Assert.Equal(120.25, created.Extent.ZMax);
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        Assert.Equal(0, stored!.Extent!.ZMin);
+        Assert.Equal(60, stored.Extent.ZMax);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes")]
+    public async Task Register_InvertedVerticalExtent_Returns400Problem()
+    {
+        var request = BuildValidRequest(NewSceneId("inverted"));
+        request.Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMin = 2, ZMax = 1 };
+
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes")]
     public async Task Register_DuplicateId_Returns409Problem()
     {
         var id = NewSceneId("dup");

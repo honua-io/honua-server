@@ -70,13 +70,7 @@ internal sealed partial class ModelScenePublishExecutor
         var (boundsDegrees, minHeight, maxHeight) = GltfModelNormalizer.ComputeGeographicBounds(
             normalized.LocalBounds,
             tileTransform);
-        var extent = new SceneExtent(
-            boundsDegrees[0],
-            boundsDegrees[1],
-            boundsDegrees[2],
-            boundsDegrees[3],
-            minHeight,
-            maxHeight);
+        var extent = ScenePublishHelper.ToExtent(boundsDegrees, minHeight, maxHeight);
 
         var seedName = Path.GetFileNameWithoutExtension(request.FileName);
         var sceneId = ScenePublishHelper.ResolveSceneId(
