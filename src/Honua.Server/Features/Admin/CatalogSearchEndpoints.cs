@@ -33,13 +33,16 @@ internal static class CatalogSearchEndpoints
         [FromServices] IMetadataV2GraphProvider graphProvider,
         HttpContext context)
     {
-        if (!CatalogSearchQueryParser.TryParse(context.Request.Query, out var parsedQuery, out var error))
+        var parsed = CatalogSearchQueryParser.Parse(context.Request.Query);
+        if (!parsed.IsSuccess)
         {
             return Results.Json(
-                ApiResponse<object>.Failure(error),
+                ApiResponse<object>.Failure(parsed.Error!),
                 CatalogSearchJsonContext.Default.ApiResponseObject,
                 statusCode: StatusCodes.Status400BadRequest);
         }
+
+        var parsedQuery = parsed.Query!;
 
         var gate = context.RequestServices.GetRequiredService<OperatorApprovalGate>();
         var denial = await gate.EvaluateAuthorizationAsync(

@@ -8,42 +8,57 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Server.Features.Admin;
 
+internal sealed record CatalogSearchParseResult
+{
+    public CatalogSearchQuery? Query { get; init; }
+
+    public string? Error { get; init; }
+
+    public bool IsSuccess => Query is not null && Error is null;
+
+    public static CatalogSearchParseResult Ok(CatalogSearchQuery query) => new() { Query = query };
+
+    public static CatalogSearchParseResult Fail(string error) => new() { Error = error };
+}
+
 internal static class CatalogSearchQueryParser
 {
     private const string CursorPrefix = "v1:";
 
-    internal static bool TryParse(
-        IQueryCollection query,
-        out CatalogSearchQuery parsed,
-        out string error)
+    private readonly record struct ValueParseResult<T>(T Value, string? Error)
     {
-        parsed = new CatalogSearchQuery();
+        public bool IsValid => Error is null;
+    }
+
+    internal static CatalogSearchParseResult Parse(IQueryCollection query)
+    {
         var text = NormalizeText(QueryFilterParsers.GetString(query, "q"));
         if (text is { Length: > CatalogListLimits.MaxNameQueryLength })
         {
-            error = $"'q' must be at most {CatalogListLimits.MaxNameQueryLength} characters.";
-            return false;
+            return CatalogSearchParseResult.Fail($"'q' must be at most {CatalogListLimits.MaxNameQueryLength} characters.");
         }
 
-        if (!TryParseLimit(query, out var limit, out error)
-            || !TryParseOffset(query, out var offset, out error)
-            || !TryParseGroups(query, out var groups, out error)
-            || !TryParseEnvironment(query, out var environment, out error))
-        {
-            return false;
-        }
+        var limit = ParseLimit(query);
+        if (!limit.IsValid) return CatalogSearchParseResult.Fail(limit.Error!);
 
-        parsed = new CatalogSearchQuery
+        var offset = ParseOffset(query);
+        if (!offset.IsValid) return CatalogSearchParseResult.Fail(offset.Error!);
+
+        var groups = ParseGroups(query);
+        if (!groups.IsValid) return CatalogSearchParseResult.Fail(groups.Error!);
+
+        var environment = ParseEnvironment(query);
+        if (!environment.IsValid) return CatalogSearchParseResult.Fail(environment.Error!);
+
+        return CatalogSearchParseResult.Ok(new CatalogSearchQuery
         {
             Text = text,
             FolderId = QueryFilterParsers.GetString(query, "folderId")?.Trim() ?? string.Empty,
-            Environment = environment,
-            Groups = groups,
-            Limit = limit,
-            Offset = offset,
-        };
-        error = string.Empty;
-        return true;
+            Environment = environment.Value,
+            Groups = groups.Value,
+            Limit = limit.Value,
+            Offset = offset.Value,
+        });
     }
 
     internal static string EncodeCursor(int offset)
@@ -52,12 +67,11 @@ internal static class CatalogSearchQueryParser
         return Convert.ToBase64String(raw).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
-    internal static bool TryDecodeCursor(string? token, out int offset)
+    internal static int? DecodeCursor(string? token)
     {
-        offset = 0;
         if (string.IsNullOrWhiteSpace(token))
         {
-            return true;
+            return 0;
         }
 
         var padded = token.Replace('-', '+').Replace('_', '/');
@@ -72,16 +86,21 @@ internal static class CatalogSearchQueryParser
             var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
             if (!decoded.StartsWith(CursorPrefix, StringComparison.Ordinal))
             {
-                return false;
+                return null;
             }
 
             var valueSpan = decoded.AsSpan(CursorPrefix.Length);
-            return int.TryParse(valueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out offset)
-                && offset <= CatalogSearchLimits.MaxOffset;
+            if (int.TryParse(valueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+                && parsed <= CatalogSearchLimits.MaxOffset)
+            {
+                return parsed;
+            }
+
+            return null;
         }
         catch (FormatException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -91,46 +110,34 @@ internal static class CatalogSearchQueryParser
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
-    private static bool TryParseLimit(IQueryCollection query, out int limit, out string error)
+    private static ValueParseResult<int> ParseLimit(IQueryCollection query)
     {
-        limit = CatalogSearchLimits.DefaultLimit;
-        if (!QueryFilterParsers.TryParseInt(query, "limit", out var parsed, out error))
+        if (!QueryFilterParsers.TryParseInt(query, "limit", out var parsed, out var parseError))
         {
-            return false;
+            return new(0, parseError);
         }
 
-        limit = parsed ?? CatalogSearchLimits.DefaultLimit;
-        if (limit < 1 || limit > CatalogSearchLimits.MaxLimit)
-        {
-            error = $"'limit' must be from 1 to {CatalogSearchLimits.MaxLimit}.";
-            return false;
-        }
-
-        return true;
+        var limit = parsed ?? CatalogSearchLimits.DefaultLimit;
+        return limit is < 1 or > CatalogSearchLimits.MaxLimit
+            ? new(0, $"'limit' must be from 1 to {CatalogSearchLimits.MaxLimit}.")
+            : new(limit, null);
     }
 
-    private static bool TryParseOffset(IQueryCollection query, out int offset, out string error)
+    private static ValueParseResult<int> ParseOffset(IQueryCollection query)
     {
-        offset = 0;
-        error = string.Empty;
         var cursor = QueryFilterParsers.GetString(query, "cursor");
-        if (TryDecodeCursor(cursor, out offset))
-        {
-            return true;
-        }
-
-        error = "Invalid 'cursor' continuation token.";
-        return false;
+        var decoded = DecodeCursor(cursor);
+        return decoded is { } offset
+            ? new(offset, null)
+            : new(0, "Invalid 'cursor' continuation token.");
     }
 
-    private static bool TryParseGroups(IQueryCollection query, out CatalogSearchGroups groups, out string error)
+    private static ValueParseResult<CatalogSearchGroups> ParseGroups(IQueryCollection query)
     {
-        groups = CatalogSearchGroups.All;
-        error = string.Empty;
         var raw = QueryFilterParsers.GetString(query, "types");
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return true;
+            return new(CatalogSearchGroups.All, null);
         }
 
         var resolved = CatalogSearchGroups.None;
@@ -139,15 +146,13 @@ internal static class CatalogSearchQueryParser
             var flag = ParseGroupToken(token);
             if (flag == CatalogSearchGroups.None)
             {
-                error = "'types' must contain only folders, services, layers, or styles.";
-                return false;
+                return new(CatalogSearchGroups.None, "'types' must contain only folders, services, layers, or styles.");
             }
 
             resolved |= flag;
         }
 
-        groups = resolved == CatalogSearchGroups.None ? CatalogSearchGroups.All : resolved;
-        return true;
+        return new(resolved == CatalogSearchGroups.None ? CatalogSearchGroups.All : resolved, null);
     }
 
     private static CatalogSearchGroups ParseGroupToken(string token) => token.ToLowerInvariant() switch
@@ -159,16 +164,11 @@ internal static class CatalogSearchQueryParser
         _ => CatalogSearchGroups.None,
     };
 
-    private static bool TryParseEnvironment(IQueryCollection query, out string? environment, out string error)
+    private static ValueParseResult<string?> ParseEnvironment(IQueryCollection query)
     {
-        environment = NormalizeText(QueryFilterParsers.GetString(query, "environment"));
-        error = string.Empty;
-        if (environment is null || LayerPublicationNamespace.IsValid(environment))
-        {
-            return true;
-        }
-
-        error = "Invalid 'environment'. Use 1-128 ASCII letters, digits, '.', '_' or '-'.";
-        return false;
+        var environment = NormalizeText(QueryFilterParsers.GetString(query, "environment"));
+        return environment is null || LayerPublicationNamespace.IsValid(environment)
+            ? new(environment, null)
+            : new(null, "Invalid 'environment'. Use 1-128 ASCII letters, digits, '.', '_' or '-'.");
     }
 }

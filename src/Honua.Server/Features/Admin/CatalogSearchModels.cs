@@ -77,6 +77,8 @@ internal sealed record CatalogSearchGroup<TItem>
 
     public required bool HasMore { get; init; }
 
+    public bool Truncated { get; init; }
+
     public string? NextCursor { get; init; }
 }
 

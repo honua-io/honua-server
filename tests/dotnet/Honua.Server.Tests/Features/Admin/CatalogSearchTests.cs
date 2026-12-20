@@ -33,8 +33,8 @@ public sealed class CatalogSearchTests
         result.Layers.Items.Should().ContainSingle(item =>
             item.Name == "parks_layer" && item.Target == "/admin/services/parks_svc/layers/0");
         result.Styles.Items.Should().ContainSingle(item =>
-            item.Id == "style-parks" && item.Target == "/api/styles/style-parks.json"
-            && item.Encodings.Contains("mapbox-gl"));
+            item.Id == "style-parks" && item.Target == "/ogc/styles/style-parks"
+            && item.Encodings.Contains("gl-style"));
     }
 
     [UnitTest]
@@ -133,19 +133,48 @@ public sealed class CatalogSearchTests
     [InlineData("limit=101")]
     [InlineData("cursor=not-a-valid-cursor")]
     [InlineData("environment=bad%20namespace")]
-    public void TryParse_InvalidQuery_ReturnsFalse(string queryString)
+    public void Parse_InvalidQuery_ReturnsFailure(string queryString)
     {
-        var query = BuildQuery(queryString);
+        var result = CatalogSearchQueryParser.Parse(BuildQuery(queryString));
 
-        CatalogSearchQueryParser.TryParse(query, out _, out var error).Should().BeFalse();
-        error.Should().NotBeNullOrWhiteSpace();
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [UnitTest]
+    [Endpoint("GET /api/v1/admin/catalog/search")]
+    public void Execute_BeyondMaxOffset_MarksTruncatedWithoutUnusableCursor()
+    {
+        var folders = Enumerable.Range(0, CatalogSearchLimits.MaxOffset + 5)
+            .Select(index => new MetadataV2Folder
+            {
+                Metadata = Meta(new()
+                {
+                    Id = $"folder-{index:D5}",
+                    Name = $"folder-{index:D5}",
+                    Tenant = "tenant-a",
+                    Namespace = "staging",
+                }),
+            })
+            .ToArray();
+        var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph { Folders = folders }, "etag-max", DateTimeOffset.UtcNow);
+        var cursor = CatalogSearchQueryParser.EncodeCursor(CatalogSearchLimits.MaxOffset);
+        var query = Parse($"types=folders&limit=1&cursor={cursor}");
+
+        var result = CatalogSearchService.Execute(snapshot, query, new CatalogSearchScope { TenantId = "tenant-a" });
+
+        result.Folders.Items.Should().HaveCount(1);
+        result.Folders.HasMore.Should().BeFalse();
+        result.Folders.Truncated.Should().BeTrue();
+        result.Folders.NextCursor.Should().BeNull();
+        result.NextCursor.Should().BeNull();
     }
 
     private static CatalogSearchQuery Parse(string queryString)
     {
-        CatalogSearchQueryParser.TryParse(BuildQuery(queryString), out var parsed, out var error)
-            .Should().BeTrue(error);
-        return parsed;
+        var parsed = CatalogSearchQueryParser.Parse(BuildQuery(queryString));
+        parsed.IsSuccess.Should().BeTrue(parsed.Error);
+        return parsed.Query!;
     }
 
     private static QueryCollection BuildQuery(string queryString)
@@ -179,49 +208,49 @@ public sealed class CatalogSearchTests
 
     private static MetadataV2Folder[] CreateFolders() =>
     [
-        new() { Metadata = Meta(new("folder-parks", "parks", "tenant-a", "staging", "Parks Folder")) },
-        new() { Metadata = Meta(new("folder-deleted", "old", "tenant-a", "staging")), Deleted = true },
-        new() { Metadata = Meta(new("folder-other", "secret", "tenant-b", "staging")) },
+        new() { Metadata = Meta(new() { Id = "folder-parks", Name = "parks", Tenant = "tenant-a", Namespace = "staging", Title = "Parks Folder" }) },
+        new() { Metadata = Meta(new() { Id = "folder-deleted", Name = "old", Tenant = "tenant-a", Namespace = "staging" }), Deleted = true },
+        new() { Metadata = Meta(new() { Id = "folder-other", Name = "secret", Tenant = "tenant-b", Namespace = "staging" }) },
     ];
 
     private static MetadataV2Object[] CreateResources() =>
     [
         new()
         {
-            Metadata = Meta(new("res-parks", "parks_src", "tenant-a", "staging")),
+            Metadata = Meta(new() { Id = "res-parks", Name = "parks_src", Tenant = "tenant-a", Namespace = "staging" }),
             StyleResourceIds = ["style-parks"],
         },
         new()
         {
-            Metadata = Meta(new("res-root", "root_src", "tenant-a", "prod")),
+            Metadata = Meta(new() { Id = "res-root", Name = "root_src", Tenant = "tenant-a", Namespace = "prod" }),
             StyleResourceIds = ["style-root"],
         },
         new()
         {
-            Metadata = Meta(new("res-other", "secret_src", "tenant-b", "staging")),
+            Metadata = Meta(new() { Id = "res-other", Name = "secret_src", Tenant = "tenant-b", Namespace = "staging" }),
             StyleResourceIds = ["style-other"],
         },
-        StyleResource(Meta(new("style-parks", "parks_style", "tenant-a", "staging", "parks_style"))),
-        StyleResource(Meta(new("style-root", "root_style", "tenant-a", "prod", "root_style"))),
-        StyleResource(Meta(new("style-other", "secret_style", "tenant-b", "staging", "secret_style"))),
+        StyleResource(Meta(new() { Id = "style-parks", Name = "parks_style", Tenant = "tenant-a", Namespace = "staging", Title = "parks_style" })),
+        StyleResource(Meta(new() { Id = "style-root", Name = "root_style", Tenant = "tenant-a", Namespace = "prod", Title = "root_style" })),
+        StyleResource(Meta(new() { Id = "style-other", Name = "secret_style", Tenant = "tenant-b", Namespace = "staging", Title = "secret_style" })),
     ];
 
     private static MetadataV2Service[] CreateServices() =>
     [
         new()
         {
-            Metadata = Meta(new("svc-parks", "parks_svc", "tenant-a", "staging", "Parks Service")),
+            Metadata = Meta(new() { Id = "svc-parks", Name = "parks_svc", Tenant = "tenant-a", Namespace = "staging", Title = "Parks Service" }),
             FolderId = "folder-parks",
             Protocols = ["ogc-api-features"],
         },
         new()
         {
-            Metadata = Meta(new("svc-root", "root_svc", "tenant-a", "prod", "Root Service")),
+            Metadata = Meta(new() { Id = "svc-root", Name = "root_svc", Tenant = "tenant-a", Namespace = "prod", Title = "Root Service" }),
             Protocols = ["featureserver"],
         },
         new()
         {
-            Metadata = Meta(new("svc-other", "secret_svc", "tenant-b", "staging")),
+            Metadata = Meta(new() { Id = "svc-other", Name = "secret_svc", Tenant = "tenant-b", Namespace = "staging" }),
             FolderId = "folder-other",
             Protocols = ["ogc-api-features"],
         },
@@ -231,21 +260,21 @@ public sealed class CatalogSearchTests
     [
         new()
         {
-            Metadata = Meta(new("pub-parks", "parks_layer", "tenant-a", "staging", "Parks Layer")),
+            Metadata = Meta(new() { Id = "pub-parks", Name = "parks_layer", Tenant = "tenant-a", Namespace = "staging", Title = "Parks Layer" }),
             ServiceId = "svc-parks",
             ResourceId = "res-parks",
             LayerIndex = 0,
         },
         new()
         {
-            Metadata = Meta(new("pub-root", "root_layer", "tenant-a", "prod", "Root Layer")),
+            Metadata = Meta(new() { Id = "pub-root", Name = "root_layer", Tenant = "tenant-a", Namespace = "prod", Title = "Root Layer" }),
             ServiceId = "svc-root",
             ResourceId = "res-root",
             LayerIndex = 0,
         },
         new()
         {
-            Metadata = Meta(new("pub-other", "secret_layer", "tenant-b", "staging")),
+            Metadata = Meta(new() { Id = "pub-other", Name = "secret_layer", Tenant = "tenant-b", Namespace = "staging" }),
             ServiceId = "svc-other",
             ResourceId = "res-other",
             LayerIndex = 0,
@@ -259,11 +288,22 @@ public sealed class CatalogSearchTests
         Style = new MetadataV2ObjectStyle
         {
             Title = metadata.Title,
-            Encodings = [new MetadataV2StyleEncoding { Encoding = "mapbox-gl" }],
+            Encodings = [new MetadataV2StyleEncoding { Encoding = "gl-style" }],
         },
     };
 
-    private sealed record TestMeta(string Id, string Name, string Tenant, string Namespace, string? Title = null);
+    private sealed record TestMeta
+    {
+        public required string Id { get; init; }
+
+        public required string Name { get; init; }
+
+        public required string Tenant { get; init; }
+
+        public required string Namespace { get; init; }
+
+        public string? Title { get; init; }
+    }
 
     private static MetadataV2ObjectMetadata Meta(TestMeta spec) => new()
     {

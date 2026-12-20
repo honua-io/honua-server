@@ -112,7 +112,13 @@ internal static class CatalogSearchService
     {
         var allowedServices = VisibleServices(snapshot, query, tenantId)
             .ToDictionary(service => service.Metadata.Id, StringComparer.Ordinal);
-        var context = new LayerSearchContext(snapshot, allowedServices, query, tenantId);
+        var context = new LayerSearchContext
+        {
+            Snapshot = snapshot,
+            AllowedServices = allowedServices,
+            Query = query,
+            TenantId = tenantId,
+        };
         var items = snapshot.Graph.Publications
             .Select(publication => BuildLayerItem(publication, context))
             .Where(item => item is not null)
@@ -124,11 +130,16 @@ internal static class CatalogSearchService
         return Page(items, query);
     }
 
-    private sealed record LayerSearchContext(
-        MetadataV2GraphSnapshot Snapshot,
-        IReadOnlyDictionary<string, MetadataV2Service> AllowedServices,
-        CatalogSearchQuery Query,
-        string? TenantId);
+    private sealed record LayerSearchContext
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public required Dictionary<string, MetadataV2Service> AllowedServices { get; init; }
+
+        public required CatalogSearchQuery Query { get; init; }
+
+        public string? TenantId { get; init; }
+    }
 
     private static CatalogLayerSearchItem? BuildLayerItem(
         MetadataV2Layer publication,
@@ -192,7 +203,7 @@ internal static class CatalogSearchService
                     .Where(encoding => !string.IsNullOrWhiteSpace(encoding))
                     .Distinct(StringComparer.Ordinal)
                     .ToArray() ?? [],
-                Target = $"/api/styles/{Uri.EscapeDataString(resource.Metadata.Id)}.json",
+                Target = $"/ogc/styles/{Uri.EscapeDataString(resource.Metadata.Id)}",
             })
             .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.Id, StringComparer.Ordinal)
@@ -258,13 +269,15 @@ internal static class CatalogSearchService
             ? []
             : items.Skip(query.Offset).Take(query.Limit).ToArray();
         var nextOffset = query.Offset + query.Limit;
-        var hasMore = nextOffset < items.Count;
+        var hasRemaining = nextOffset < items.Count;
+        var canContinue = hasRemaining && nextOffset <= CatalogSearchLimits.MaxOffset;
         return new CatalogSearchGroup<TItem>
         {
             Items = sliced,
             Total = items.Count,
-            HasMore = hasMore,
-            NextCursor = hasMore ? CatalogSearchQueryParser.EncodeCursor(nextOffset) : null,
+            HasMore = canContinue,
+            Truncated = hasRemaining && !canContinue,
+            NextCursor = canContinue ? CatalogSearchQueryParser.EncodeCursor(nextOffset) : null,
         };
     }
 
