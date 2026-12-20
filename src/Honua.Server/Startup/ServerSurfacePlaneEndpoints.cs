@@ -158,6 +158,7 @@ internal static class ServerSurfacePlaneEndpoints
         app.MapImportedTableDeletionEndpoints();
         app.MapServiceSettingsEndpoints();
         app.MapFolderEndpoints();
+        app.MapCatalogSearchEndpoints();
         app.MapMetadataReleaseEndpoints();
         app.MapMetadataReleaseOperationEndpoints();
         app.MapMetadataReleaseControlEndpoints();

@@ -11,6 +11,11 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Alerts;
 
+internal enum AlertPipelinePassBoundary
+{
+    AfterChangeRead
+}
+
 internal sealed partial class AlertPipeline : IAlertPipeline
 {
     private readonly IAlertChangeReader _changeReader;
@@ -22,6 +27,8 @@ internal sealed partial class AlertPipeline : IAlertPipeline
     private readonly IAlertEditionPolicy _editionPolicy;
     private readonly AlertDispatchWriter _dispatchWriter;
     private readonly ILogger<AlertPipeline> _logger;
+
+    internal Action<AlertPipelinePassBoundary>? FaultInjector { get; init; }
 
     public AlertPipeline(
         IAlertChangeReader changeReader,
@@ -59,6 +66,8 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         {
             return lastProcessedGeneration;
         }
+
+        FaultInjector?.Invoke(AlertPipelinePassBoundary.AfterChangeRead);
 
         var serviceLookup = await BuildLayerServiceLookupAsync(cancellationToken).ConfigureAwait(false);
         var rulesByLookup = await LoadRulesForChangesAsync(changes, serviceLookup, cancellationToken).ConfigureAwait(false);

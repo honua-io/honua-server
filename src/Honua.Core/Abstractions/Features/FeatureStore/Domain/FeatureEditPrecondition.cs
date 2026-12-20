@@ -54,7 +54,7 @@ public static class FeatureStateToken
         return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
     }
 
-    private static void WriteCanonicalValue(Utf8JsonWriter writer, object? value)
+    internal static void WriteCanonicalValue(Utf8JsonWriter writer, object? value)
     {
         switch (value)
         {
@@ -158,7 +158,7 @@ public static class FeatureStateToken
         }
     }
 
-    private static void WriteCanonicalObject(Utf8JsonWriter writer, IEnumerable<KeyValuePair<string, object?>> entries)
+    internal static void WriteCanonicalObject(Utf8JsonWriter writer, IEnumerable<KeyValuePair<string, object?>> entries)
     {
         writer.WriteStartObject();
         foreach (var (key, entryValue) in entries.OrderBy(static entry => entry.Key, StringComparer.Ordinal))

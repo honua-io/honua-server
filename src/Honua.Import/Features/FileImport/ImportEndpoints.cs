@@ -1523,7 +1523,7 @@ internal static partial class ImportEndpoints
         var cloudStorage = context.RequestServices.GetService<ICloudFileStorage>();
         if (cloudStorage == null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "File storage service not available", StatusCodes.Status503ServiceUnavailable);
+            await WriteMissingCloudStorageProgressErrorAsync(context, progressStore);
             return;
         }
 

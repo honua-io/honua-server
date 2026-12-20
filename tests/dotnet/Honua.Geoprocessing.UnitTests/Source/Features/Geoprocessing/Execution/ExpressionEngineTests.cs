@@ -169,7 +169,7 @@ public sealed class ExpressionEngineTests
         tree.Evaluate(new MapContext { ["a"] = 10d }).Should().Be(20d);
     }
 
-    private sealed class MapContext : IExpressionContext
+    internal sealed class MapContext : IExpressionContext
     {
         private readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);
 

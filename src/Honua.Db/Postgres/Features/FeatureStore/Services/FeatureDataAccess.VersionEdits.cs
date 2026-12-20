@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Npgsql;
@@ -45,6 +46,8 @@ internal sealed partial class FeatureDataAccess
 
         try
         {
+            await AcquireVersionEditGuardAsync((connection, transaction, versionId), editBatch.CallerOwner, cancellationToken)
+                .ConfigureAwait(false);
             await SetVersionGucAsync(connection, transaction, versionId, cancellationToken).ConfigureAwait(false);
             var session = new VersionedBatchSession
             {
@@ -59,6 +62,11 @@ internal sealed partial class FeatureDataAccess
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            throw;
+        }
+        catch (VersionLockedException)
+        {
+            await RollbackIfNeededAsync(transaction).ConfigureAwait(false);
             throw;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -113,6 +121,27 @@ internal sealed partial class FeatureDataAccess
             await transaction.ReleaseAsync(VersionedRowSavepoint, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static async Task AcquireVersionEditGuardAsync(
+        (NpgsqlConnection Connection, NpgsqlTransaction Transaction, Guid VersionId) target,
+        string? callerOwner,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT 1 FROM honua.gdb_versions WHERE version_id = $1 AND state <> 3 FOR SHARE",
+            target.Connection,
+            target.Transaction);
+        command.Parameters.AddWithValue(target.VersionId);
+        _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+
+        await PostgresVersionManager.EnsureNoBlockingEditSessionAsync(new PostgresVersionManager.SessionGuard
+        {
+            Connection = target.Connection,
+            Transaction = target.Transaction,
+            VersionId = target.VersionId,
+            CallerOwner = callerOwner,
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task SetVersionGucAsync(

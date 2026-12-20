@@ -191,9 +191,10 @@ internal static class ExpressionLexer
         }
 
         var text = source[start..i];
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            || !double.IsFinite(value))
         {
-            throw new ExpressionParseException($"invalid numeric literal '{text}'");
+            throw new ExpressionParseException($"numeric literal '{text}' must be a valid finite number");
         }
 
         tokens.Add(new(ExpressionTokenKind.Number, text, value));

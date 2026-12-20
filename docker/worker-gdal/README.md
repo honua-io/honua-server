@@ -1,7 +1,7 @@
 # honua-worker-etl — heavyweight GP/ETL worker image
 
 This is the **optional, native-profile** worker image described by
-[ADR-0038](../../docs/internal/contributor/adr/0038-geoetl-pipeline-architecture-and-runtime-boundary.md).
+internal ADR-0038 (not included in this public repository).
 It is the GDAL-equipped counterpart to the canonical native-AOT serving image
 (`docker/Dockerfile.aot`). The root `Dockerfile` is an auxiliary JIT image for
 development and compatibility testing; it is not a production distribution.
