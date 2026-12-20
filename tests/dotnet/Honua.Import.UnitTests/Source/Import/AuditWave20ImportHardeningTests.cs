@@ -95,7 +95,7 @@ public sealed class AuditWave20ImportHardeningTests
         var endpoint = FindEndpoint(app, "DiscoverGeoservicesService");
         var body = JsonSerializer.Serialize(new
         {
-            serviceUrl = "https://services.example.test/arcgis/rest/services/Demo/FeatureServer",
+            serviceUrl = "https://services.example.test/gis/rest/services/Demo/FeatureServer",
             timeoutSeconds
         });
         var context = CreateJsonContext(app.Services, body, CancellationToken.None);

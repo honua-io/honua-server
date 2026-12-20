@@ -1,18 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Reflection;
 using FluentAssertions;
+using Honua.Core.Features.FileImport.Services;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NetTopologySuite.IO.Esri;
-using NetTopologySuite.IO.Esri.Shapefiles.Readers;
 using Feature = Honua.Core.Features.FeatureStore.Domain.Feature;
 using WkbWriter = NetTopologySuite.IO.WKBWriter;
 
@@ -20,6 +21,9 @@ namespace Honua.Server.Tests.Features.Export.Writers;
 
 public sealed class AuditWave20ExportHardeningTests
 {
+    private const int PolyLineZMShapeType = 13;
+    private const int PolyLineMShapeType = 23;
+
     [UnitTest]
     public async Task ShapefileExportWriter_LineStringWithZOnlyOnLaterVertex_WritesPolyLineZMAndPreservesZ()
     {
@@ -36,7 +40,7 @@ public sealed class AuditWave20ExportHardeningTests
 
         var (shapeType, exported) = await WriteAndReadSingleLineAsync(wkb);
 
-        shapeType.Should().Be(ShapeType.PolyLineZM);
+        shapeType.Should().Be(PolyLineZMShapeType);
         exported.Coordinates[1].Z.Should().BeApproximately(12.5, 1e-9);
     }
 
@@ -56,7 +60,7 @@ public sealed class AuditWave20ExportHardeningTests
 
         var (shapeType, exported) = await WriteAndReadSingleLineAsync(wkb);
 
-        shapeType.Should().Be(ShapeType.PolyLineM);
+        shapeType.Should().Be(PolyLineMShapeType);
         exported.Coordinates[1].M.Should().BeApproximately(7.25, 1e-9);
     }
 
@@ -77,7 +81,7 @@ public sealed class AuditWave20ExportHardeningTests
         parsed.Should().Be(expected);
     }
 
-    private static async Task<(ShapeType ShapeType, Geometry Geometry)> WriteAndReadSingleLineAsync(byte[] wkb)
+    private static async Task<(int ShapeType, Geometry Geometry)> WriteAndReadSingleLineAsync(byte[] wkb)
     {
         var feature = Feature.Create(1, wkb, ImmutableDictionary<string, object?>.Empty.Add("name", "later-ordinate"));
         await using var output = new MemoryStream();
@@ -101,9 +105,15 @@ public sealed class AuditWave20ExportHardeningTests
             }
 
             var shpPath = Directory.GetFiles(extractedDir, "*.shp").Single();
-            using var reader = Shapefile.OpenRead(shpPath, new ShapefileReaderOptions());
-            reader.Read(out _, out var exported).Should().BeTrue();
-            return (reader.ShapeType, exported!.Geometry);
+            var header = await File.ReadAllBytesAsync(shpPath);
+            var shapeType = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(32, 4));
+            var encoding = await ShapefileTextEncoding.ResolveAsync(shpPath, CancellationToken.None);
+            await foreach (var exported in ShapefileFeatureReader.ReadAsync(shpPath, encoding.Encoding, CancellationToken.None))
+            {
+                return (shapeType, exported.Geometry!);
+            }
+
+            throw new InvalidOperationException("Expected one exported shapefile feature.");
         }
         finally
         {

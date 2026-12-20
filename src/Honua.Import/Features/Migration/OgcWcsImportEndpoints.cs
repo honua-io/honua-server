@@ -37,29 +37,12 @@ internal static partial class OgcWcsImportEndpoints
     {
         var cancellationToken = context.RequestAborted;
 
-        OgcWcsImportApiRequest? request;
-        try
-        {
-            request = await context.Request.ReadFromJsonAsync(
-                OgcWcsImportJsonContext.Default.OgcWcsImportApiRequest,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
-        {
-            throw;
-        }
-        // Intentionally generic: ReadFromJsonAsync can throw JsonException, NotSupportedException,
-        // or IOException for malformed/unreadable request bodies; map all of them to a 400 response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.RequestDeserializationFailed(GetLogger(context), ex);
-            await AdminResponseWriter.WriteErrorAsync(context, "Invalid request body", StatusCodes.Status400BadRequest);
-            return;
-        }
-
+        var request = await MigrationRequestReader.ReadRequiredJsonAsync(
+            context,
+            OgcWcsImportJsonContext.Default.OgcWcsImportApiRequest,
+            ex => Log.RequestDeserializationFailed(GetLogger(context), ex)).ConfigureAwait(false);
         if (request == null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
             return;
         }
 
