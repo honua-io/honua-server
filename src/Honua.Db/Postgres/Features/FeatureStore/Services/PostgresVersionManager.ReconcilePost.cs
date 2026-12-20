@@ -319,6 +319,8 @@ internal sealed partial class PostgresVersionManager
         var transaction = (NpgsqlTransaction)dbTransaction;
         await using var __ = transaction;
 
+        await BlockBranchEditsAsync(transaction, versionId, cancellationToken).ConfigureAwait(false);
+
         // Optimistic-concurrency guard: an update/delete overlay row may only be replayed when the
         // LIVE DEFAULT row still matches the base image the branch captured on first touch. If DEFAULT was
         // edited since (committed by a concurrent DEFAULT writer the version lock cannot block), the
@@ -455,6 +457,21 @@ internal sealed partial class PostgresVersionManager
         var serverGeneration = await FeatureChangePrefix.SettleAndReadHorizonAsync(
             connection, postedThrough, cancellationToken).ConfigureAwait(false);
         return new OverlayReplayResult(applied, serverGeneration, Conflicted: false, ConflictingKeys: conflictingKeys);
+    }
+
+    // Each replay statement and the final overlay clear read their own snapshot, so an edit committed
+    // between them would be cleared without being replayed. Branch edits hold FOR KEY SHARE on this row.
+    private static async Task BlockBranchEditsAsync(
+        NpgsqlTransaction transaction,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT 1 FROM honua.gdb_versions WHERE version_id = @version FOR UPDATE",
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("version", versionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // The newest generation this transaction sees, including its own uncommitted rows.
