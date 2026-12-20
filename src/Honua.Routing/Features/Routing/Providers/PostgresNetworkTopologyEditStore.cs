@@ -14,10 +14,6 @@ namespace Honua.Routing.Features.Routing.Providers;
 
 internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditStore
 {
-    private const string GenerationColumns =
-        "dataset_id, generation, source_revision, state, row_version, srid, " +
-        "created_at, updated_at, activated_at, failure_code, edge_table, vertex_table";
-
     private readonly IDatabaseSessionFactory _sessionFactory;
 
     public PostgresNetworkTopologyEditStore(IDatabaseSessionFactory sessionFactory)
@@ -51,7 +47,7 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
 
         var current = await transaction.QuerySingleOrDefaultAsync(
                 $"""
-                SELECT {GenerationColumns}
+                SELECT {PostgresNetworkTopologyGenerationStore.GenerationColumns}
                 FROM honua.network_topology_generations
                 WHERE dataset_id = @dataset_id AND generation = @generation
                 FOR UPDATE;
@@ -111,7 +107,7 @@ internal sealed class PostgresNetworkTopologyEditStore : INetworkTopologyEditSto
                     row_version = @row_version,
                     updated_at = @updated_at
                 WHERE dataset_id = @dataset_id AND generation = @generation AND row_version = @expected_row_version
-                RETURNING {GenerationColumns};
+                RETURNING {PostgresNetworkTopologyGenerationStore.GenerationColumns};
                 """,
                 PostgresNetworkTopologyGenerationStore.MapGeneration,
                 new Dictionary<string, object?>

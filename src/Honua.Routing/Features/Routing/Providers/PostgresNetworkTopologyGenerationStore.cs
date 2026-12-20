@@ -10,9 +10,9 @@ namespace Honua.Routing.Features.Routing.Providers;
 
 internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyGenerationStore
 {
-    private const string SelectColumns =
+    internal const string GenerationColumns =
         "dataset_id, generation, source_revision, state, row_version, srid, " +
-        "created_at, updated_at, activated_at, failure_code, edge_table, vertex_table";
+        "created_at, updated_at, activated_at, failure_code, edge_table, vertex_table, base_generation";
 
     private readonly IDatabaseSessionFactory _sessionFactory;
 
@@ -26,7 +26,7 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
         ArgumentException.ThrowIfNullOrWhiteSpace(datasetId);
 
         var sql = $"""
-            SELECT {SelectColumns}
+            SELECT {GenerationColumns}
             FROM honua.network_topology_generations
             WHERE dataset_id = @dataset_id
             ORDER BY generation DESC;
@@ -55,7 +55,7 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
         ArgumentException.ThrowIfNullOrWhiteSpace(datasetId);
 
         var sql = $"""
-            SELECT {SelectColumns}
+            SELECT {GenerationColumns}
             FROM honua.network_topology_generations
             WHERE dataset_id = @dataset_id AND generation = @generation
             LIMIT 1;
@@ -127,11 +127,11 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
                 $"""
                 INSERT INTO honua.network_topology_generations
                     (dataset_id, generation, source_revision, state, row_version,
-                     edge_table, vertex_table, srid, created_at, updated_at)
+                     edge_table, vertex_table, srid, base_generation, created_at, updated_at)
                 VALUES
                     (@dataset_id, @generation, @source_revision, 'draft', 1,
-                     @edge_table, @vertex_table, @srid, now(), now())
-                RETURNING {SelectColumns};
+                     @edge_table, @vertex_table, @srid, @base_generation, now(), now())
+                RETURNING {GenerationColumns};
                 """,
                 MapGeneration,
                 new Dictionary<string, object?>
@@ -142,6 +142,7 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
                     ["edge_table"] = active.EdgeTable,
                     ["vertex_table"] = active.VertexTable,
                     ["srid"] = active.Srid,
+                    ["base_generation"] = active.Generation,
                 },
                 cancellationToken)
             .ConfigureAwait(false)
@@ -194,6 +195,7 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
     {
         EdgeTable = row.IsNull(10) ? null : row.GetFieldValue<string>(10),
         VertexTable = row.IsNull(11) ? null : row.GetFieldValue<string>(11),
+        BaseGeneration = row.IsNull(12) ? null : row.GetFieldValue<long>(12),
     };
 }
 

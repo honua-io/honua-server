@@ -12096,7 +12096,7 @@
           "Network Datasets"
         ],
         "summary": "Allocate Draft Topology Generation",
-        "description": "Allocates a new `draft` topology generation, seeded from the dataset's current active generation, to receive batched content edits. The draft contains every active edge under its existing edge id; edges from the registered source tables use their `gid` as the edge id and `source`/`target` as vertex ids. Does not change the active-generation pointer. Takes no request body.",
+        "description": "Allocates a new `draft` topology generation, seeded from the dataset's current active generation, to receive batched content edits. The draft contains every active edge under its existing edge id; edges from the registered source tables use their `gid` as the edge id and `source`/`target` as vertex ids. The draft can be promoted only while that active generation is still active. Does not change the active-generation pointer. Takes no request body.",
         "operationId": "allocateNetworkTopologyDraftGeneration",
         "parameters": [
           {
@@ -12385,7 +12385,7 @@
           "Network Datasets"
         ],
         "summary": "Promote Topology Generation",
-        "description": "Atomically promotes a `ready` generation to active. Requires an `Idempotency-Key` header, and the body must carry `targetGeneration`, `expectedActiveGeneration` and `expectedActiveRowVersion` (all positive) so a concurrent promotion is fenced off. Returns 404 when the active generation or the candidate cannot be found, and 409 for every other precondition/state rejection.",
+        "description": "Atomically promotes a `ready` generation to active. Requires an `Idempotency-Key` header, and the body must carry `targetGeneration`, `expectedActiveGeneration` and `expectedActiveRowVersion` (all positive) so a concurrent promotion is fenced off. A candidate can be promoted only while the generation it was allocated from is still active: once another generation has been promoted or rolled back to, the candidate is refused with 409 and its edits must be applied to a new draft allocated from the current active generation. Returns 404 when the active generation or the candidate cannot be found, and 409 for every other precondition/state rejection.",
         "operationId": "promoteNetworkTopologyGeneration",
         "parameters": [
           {

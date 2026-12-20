@@ -1,7 +1,7 @@
 -- Copyright (c) Honua Geo Inc. All rights reserved.
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
--- honua:compatibility-review reason=Adds one table and only relaxes two foreign keys; every writer already checks restriction edge references inside its own transaction, so no running version depends on them.
+-- honua:compatibility-review reason=Adds one table and one nullable column and only relaxes two foreign keys; every writer already checks restriction edge references inside its own transaction, so no running version depends on them.
 
 -- A draft topology generation holds every edge of the network it was allocated from, but stores only the
 -- edges its edits add, change or delete.
@@ -22,3 +22,7 @@ CREATE TABLE IF NOT EXISTS honua.network_topology_edge_deletions (
 ALTER TABLE honua.network_topology_restriction_edits
     DROP CONSTRAINT IF EXISTS network_topology_restriction_edits_from_edge_fk,
     DROP CONSTRAINT IF EXISTS network_topology_restriction_edits_to_edge_fk;
+
+-- The active generation a draft was allocated from. Promotion accepts a candidate only while its base is still active.
+ALTER TABLE honua.network_topology_generations
+    ADD COLUMN IF NOT EXISTS base_generation BIGINT;

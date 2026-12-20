@@ -313,6 +313,12 @@ public class NetworkTopologyPromotionAdminEndpointsTests
 
     private async Task PromoteActiveToAsync(string datasetId, long candidate)
     {
+        using var response = await RequestPromotionOverActiveAsync(datasetId, candidate);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> RequestPromotionOverActiveAsync(string datasetId, long candidate)
+    {
         var (activeGeneration, activeRowVersion) = await GetActiveGenerationAsync(datasetId);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/network-datasets/{datasetId}/promote")
         {
@@ -321,8 +327,14 @@ public class NetworkTopologyPromotionAdminEndpointsTests
                 options: _jsonOptions),
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        var response = await _client.SendAsync(request);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await _client.SendAsync(request);
+    }
+
+    private static async Task AssertRefusedForSupersededBaseAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Contains("Allocate a new draft from the active generation", problem.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 
     private async Task<(string EdgeTable, string VertexTable)> GetActiveTablesAsync(string datasetId)
@@ -382,6 +394,44 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         }
 
         return values;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/promote")]
+    public async Task Promote_DraftAllocatedBeforeAnotherPromotion_Returns409AndKeepsTheOtherDraftsEdges()
+    {
+        var datasetId = await RegisterDatasetAsync("superseded", edgeCount: 2);
+        var draftB = await BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto("from-b", "1", "3", cost: "5") } });
+        var draftC = await BuildReadyGenerationAsync(datasetId, new { AddEdges = new[] { EdgeDto("from-c", "3", "1", cost: "6") } });
+        await PromoteActiveToAsync(datasetId, draftC);
+
+        using var response = await RequestPromotionOverActiveAsync(datasetId, draftB);
+
+        await AssertRefusedForSupersededBaseAsync(response);
+        Assert.Equal(draftC, (await GetActiveGenerationAsync(datasetId)).ActiveGeneration);
+        var activeEdges = await ReadActiveEdgesAsync(datasetId);
+        Assert.Contains(activeEdges, edge => edge.StartsWith("from-c:", StringComparison.Ordinal));
+        Assert.DoesNotContain(activeEdges, edge => edge.StartsWith("from-b:", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/promote")]
+    public async Task Promote_CandidateWithoutRecordedBase_Returns409()
+    {
+        var datasetId = await RegisterDatasetAsync("nobase", edgeCount: 1);
+        var candidate = await BuildReadyGenerationAsync(datasetId);
+        Assert.Single(await ReadStringsAsync(
+            $"""
+            UPDATE honua.network_topology_generations SET base_generation = NULL
+            WHERE dataset_id = '{datasetId}' AND generation = {candidate}
+            RETURNING dataset_id;
+            """));
+
+        using var response = await RequestPromotionOverActiveAsync(datasetId, candidate);
+
+        await AssertRefusedForSupersededBaseAsync(response);
     }
 
     [IntegrationTest]
