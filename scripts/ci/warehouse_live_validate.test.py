@@ -98,6 +98,10 @@ class ValidateTests(unittest.TestCase):
         contaminated["counts"]["total"] += 1
         contaminated["executedLiveCases"] += 1
         self.assertTrue(any("stand-in case" in e for e in MODULE.validate_artifact(contaminated, {"now": NOW})))
+        relabelled_live = build_valid("snowflake")
+        relabelled_live["cases"].append({"name": "Honua.Db.Snowflake.Tests.SnowflakeFeatureStoreIntegrationTests.Count_OnLiveSnowflakeTable_ReturnsRows", "outcome": "Failed", "classification": "stand-in"})
+        relabelled_live["counts"]["standInFailed"] += 1
+        self.assertTrue(any("live case" in e and "stand-in" in e for e in MODULE.validate_artifact(relabelled_live, {"now": NOW})))
 
     def test_rejects_incomplete_or_placeholder_metadata(self):
         for field in ("engineVersion", "regionOrSku", "fixtureRevision", "authMode"):

@@ -180,8 +180,13 @@ def _partition_cases(cases: Any, spec: ProviderSpec | None, errors: list[str]) -
         if classification not in ALLOWED_CLASSIFICATIONS:
             errors.append(f"cases[{idx}].classification {classification!r} is invalid")
             continue
-        if spec is not None and classification == "live" and classify_case(name, spec) == "stand-in":
-            errors.append(f"stand-in case {name!r} cannot be classified as live evidence for provider {spec.provider!r}")
+        if spec is not None:
+            canonical = classify_case(name, spec)
+            if classification != canonical:
+                errors.append(
+                    f"{canonical} case {name!r} cannot be classified as {classification!r} "
+                    f"evidence for provider {spec.provider!r}"
+                )
         (live_entries if classification == "live" else stand_in_entries).append(entry)
     return live_entries, stand_in_entries
 
