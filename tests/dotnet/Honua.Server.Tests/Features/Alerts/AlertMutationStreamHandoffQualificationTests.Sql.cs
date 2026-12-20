@@ -151,9 +151,15 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
         await using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
-            rows.Add(new DispatchRow(reader.GetInt64(0), reader.GetInt64(1), (AlertDispatchStatus)reader.GetInt16(2),
-                reader.GetInt32(3), reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5)));
+            rows.Add(new DispatchRow
+            {
+                DispatchId = reader.GetInt64(0),
+                EventId = reader.GetInt64(1),
+                Status = (AlertDispatchStatus)reader.GetInt16(2),
+                Attempts = reader.GetInt32(3),
+                LastError = reader.IsDBNull(4) ? null : reader.GetString(4),
+                DeliveredAt = reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
+            });
         }
 
         return rows;

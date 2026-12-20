@@ -48,8 +48,8 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
         {
             ClaimBatchSize = 20,
             IdleDelay = TimeSpan.FromMilliseconds(25),
-            InitialBackoff = TimeSpan.FromMilliseconds(50),
-            MaxBackoff = TimeSpan.FromMilliseconds(100),
+            InitialBackoff = TimeSpan.FromSeconds(2),
+            MaxBackoff = TimeSpan.FromSeconds(2),
             CircuitBreakerThreshold = 20,
             CircuitBreakerCooldown = TimeSpan.FromSeconds(5),
             MaxNotificationsPerMinutePerChannel = 0,
@@ -168,8 +168,13 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
             objectId.Should().NotBe(target.ForbiddenObjectId, "non-matching mutation must not be delivered on the filtered SSE stream");
             if (objectId == target.ExpectedObjectId)
             {
-                return new ParsedFeatureFrame(frame.Id, doc.RootElement.GetProperty("cursor").GetInt64(),
-                    objectId, doc.RootElement.GetProperty("operation").GetString() ?? string.Empty);
+                return new ParsedFeatureFrame
+                {
+                    Id = frame.Id,
+                    Cursor = doc.RootElement.GetProperty("cursor").GetInt64(),
+                    ObjectId = objectId,
+                    Operation = doc.RootElement.GetProperty("operation").GetString() ?? string.Empty,
+                };
             }
         }
     }
@@ -224,14 +229,14 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
         }
     }
 
-    private sealed class RecoverableWebhookSink(bool online) : IAlertDeliverySink
+    private sealed class RecoverableWebhookSink : IAlertDeliverySink
     {
-        private volatile bool _online = online;
+        private volatile bool _online;
         private int _failedAttempts;
         public AlertChannelType ChannelType => AlertChannelType.Webhook;
         public int FailedAttempts => Volatile.Read(ref _failedAttempts);
         public ConcurrentQueue<long> DeliveredEventIds { get; } = new();
-        public void SetOnline(bool online) => _online = online;
+        public void GoOnline() => _online = true;
 
         public Task<AlertDeliveryResult> DeliverAsync(AlertDispatchItem item, AlertEventEnvelope alertEvent, CancellationToken ct = default)
         {
@@ -247,22 +252,58 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
     }
 
     private sealed class InjectedQualificationFaultException(string message) : Exception(message);
-    private sealed record FaultCaseSpec(int LayerId, long RuleId, long ObjectId, string WorkerName);
+    private sealed record FaultCaseSpec
+    {
+        public required int LayerId { get; init; }
+        public required long RuleId { get; init; }
+        public required long ObjectId { get; init; }
+        public required string WorkerName { get; init; }
+    }
     private sealed record RuleTarget(string ServiceId, int LayerId);
     private sealed record GeofenceTarget(string ServiceId, int LayerId, long ZoneId);
     private sealed record FeaturePoint(long ObjectId, long Value);
     private sealed record StateKey(long RuleId, int LayerId, long ObjectId);
-    private sealed record SpatialEdit(string Name, string Category, double X, double Y);
+    private sealed record SpatialEdit
+    {
+        public required string Name { get; init; }
+        public required string Category { get; init; }
+        public required double X { get; init; }
+        public required double Y { get; init; }
+    }
     private sealed record FrameTarget(long ExpectedObjectId, long ForbiddenObjectId);
     private sealed record RawSseFrame(string EventName, string? Id, string Data);
-    private sealed record ParsedFeatureFrame(string? Id, long Cursor, long ObjectId, string Operation);
+    private sealed record ParsedFeatureFrame
+    {
+        public string? Id { get; init; }
+        public required long Cursor { get; init; }
+        public required long ObjectId { get; init; }
+        public required string Operation { get; init; }
+    }
     private sealed record AlertEventRow(long EventId, long Generation, long ObjectId);
-    private sealed record DispatchRow(long DispatchId, long EventId, AlertDispatchStatus Status, int Attempts, string? LastError, DateTimeOffset? DeliveredAt);
-    private sealed record PublishedMutations(long NonMatchObjectId, long NonMatchGeneration, long MatchObjectId, long MatchGeneration);
+    private sealed record DispatchRow
+    {
+        public required long DispatchId { get; init; }
+        public required long EventId { get; init; }
+        public required AlertDispatchStatus Status { get; init; }
+        public required int Attempts { get; init; }
+        public string? LastError { get; init; }
+        public DateTimeOffset? DeliveredAt { get; init; }
+    }
+    private sealed record PublishedMutations
+    {
+        public required long NonMatchObjectId { get; init; }
+        public required long NonMatchGeneration { get; init; }
+        public required long MatchObjectId { get; init; }
+        public required long MatchGeneration { get; init; }
+    }
     private sealed record RecoveryContext(NpgsqlDataSource DataSource, PostgresAlertDispatchStore DispatchStore, RecoverableWebhookSink Sink);
 
-    private sealed record EvaluatorConfig(NpgsqlDataSource DataSource, IAdoNetDatabaseConnectionProvider Provider, IMetadataV2GraphProvider GraphProvider, AlertOptions Options)
+    private sealed record EvaluatorConfig
     {
+        public required NpgsqlDataSource DataSource { get; init; }
+        public required IAdoNetDatabaseConnectionProvider Provider { get; init; }
+        public required IMetadataV2GraphProvider GraphProvider { get; init; }
+        public required AlertOptions Options { get; init; }
         public Action<AlertEvaluationPassBoundary>? PassFaultInjector { get; init; }
         public Action<AlertPipelinePassBoundary>? PipelineFaultInjector { get; init; }
     }
@@ -286,7 +327,7 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
 
     private sealed record StreamSession(WebAppFixture Host, NpgsqlDataSource DataSource, HttpClient Client)
     {
-        public required TestConnectionProvider Provider { get; init; }
+        public required IAdoNetDatabaseConnectionProvider Provider { get; init; }
         public required PostgresAlertCheckpointStore Checkpoints { get; init; }
         public required PostgresAlertDispatchStore DispatchStore { get; init; }
         public required IMetadataV2GraphProvider GraphProvider { get; init; }
@@ -314,19 +355,5 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
             await Service.StopAsync(CancellationToken.None);
             await Provider.DisposeAsync();
         }
-    }
-
-    private sealed class TestConnectionProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider
-    {
-        public string GetConnectionString() => dataSource.ConnectionString;
-        public async Task<DbConnection> OpenConnectionAsync(CancellationToken ct = default) => await dataSource.OpenConnectionAsync(ct);
-        public async Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(IsolationLevel level = IsolationLevel.RepeatableRead, CancellationToken ct = default)
-        {
-            var conn = await dataSource.OpenConnectionAsync(ct);
-            return (conn, await conn.BeginTransactionAsync(level, ct));
-        }
-
-        public Task<T> ExecuteWithDeadlockRetryAsync<T>(Func<Task<T>> operation, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); return operation(); }
-        public Task ExecuteWithDeadlockRetryAsync(Func<Task> operation, CancellationToken ct = default) { ct.ThrowIfCancellationRequested(); return operation(); }
     }
 }

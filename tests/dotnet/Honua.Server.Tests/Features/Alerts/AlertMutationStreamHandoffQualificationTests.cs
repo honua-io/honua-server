@@ -36,14 +36,14 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
     [IntegrationTest(Timeout = 180000)]
     public async Task AlertEvaluationBackgroundService_FaultBeforeCheckpointPersist_RestartProducesSingleAlert()
     {
-        var spec = new FaultCaseSpec(388101, 38810101, 38810111, $"evaluator-cp-{Guid.NewGuid():N}");
+        var spec = new FaultCaseSpec { LayerId = 388101, RuleId = 38810101, ObjectId = 38810111, WorkerName = $"evaluator-cp-{Guid.NewGuid():N}" };
         await RunFaultRecoveryCaseAsync(spec, new FaultInjection(AlertEvaluationPassBoundary.BeforeCheckpointPersist, null, FaultExpectation.OutboxPersisted));
     }
 
     [IntegrationTest(Timeout = 180000)]
     public async Task AlertPipeline_FaultAfterChangeRead_RestartEvaluatesWithoutDropOrDuplicate()
     {
-        var spec = new FaultCaseSpec(388102, 38810201, 38810211, $"evaluator-read-{Guid.NewGuid():N}");
+        var spec = new FaultCaseSpec { LayerId = 388102, RuleId = 38810201, ObjectId = 38810211, WorkerName = $"evaluator-read-{Guid.NewGuid():N}" };
         await RunFaultRecoveryCaseAsync(spec, new FaultInjection(null, AlertPipelinePassBoundary.AfterChangeRead, FaultExpectation.OutboxAbsent));
     }
 
@@ -61,8 +61,8 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         using var sseReader = session.SseReader;
 
         var options = CreateAlertOptions(session.WorkerName);
-        var sink = new RecoverableWebhookSink(online: false);
-        await using var evaluator = CreateEvaluator(new EvaluatorConfig(dataSource, session.Provider, session.GraphProvider, options));
+        var sink = new RecoverableWebhookSink();
+        await using var evaluator = CreateEvaluator(new EvaluatorConfig { DataSource = dataSource, Provider = session.Provider, GraphProvider = session.GraphProvider, Options = options });
         await using var dispatcher = CreateDispatcher(session.Provider, options, sink);
         await evaluator.Service.StartAsync(CancellationToken.None);
         await dispatcher.Service.StartAsync(CancellationToken.None);
@@ -77,7 +77,7 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
 
     private async Task RunFaultRecoveryCaseAsync(FaultCaseSpec spec, FaultInjection injection)
     {
-        var provider = new TestConnectionProvider(database.DataSource);
+        var provider = new TestDatabaseConnectionProvider(database.DataSource);
         var checkpoints = new PostgresAlertCheckpointStore(provider);
         await CleanupLayerAsync(spec.LayerId, spec.RuleId, spec.WorkerName);
         try
@@ -120,10 +120,14 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
     private async Task<long> RunCrashedEvaluatorAsync(CrashRun run)
     {
         var faultHit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var config = new EvaluatorConfig(database.DataSource, run.Provider, run.Graph, run.Options)
+        var config = new EvaluatorConfig
         {
-            PassFaultInjector = run.Injection.PassBoundary is { } pb ? b => Trip(b == pb, pb.ToString(), faultHit) : null,
-            PipelineFaultInjector = run.Injection.PipelineBoundary is { } pl ? b => Trip(b == pl, pl.ToString(), faultHit) : null,
+            DataSource = database.DataSource,
+            Provider = run.Provider,
+            GraphProvider = run.Graph,
+            Options = run.Options,
+            PassFaultInjector = run.Injection.PassBoundary is { } pb ? b => { if (b == pb) TripBoundary(pb.ToString(), faultHit); } : null,
+            PipelineFaultInjector = run.Injection.PipelineBoundary is { } pl ? b => { if (b == pl) TripBoundary(pl.ToString(), faultHit); } : null,
         };
         var generation = await InsertFeatureAndReadGenerationAsync(database.DataSource, run.Spec.LayerId, new FeaturePoint(run.Spec.ObjectId, 75));
         await using (var crashed = CreateEvaluator(config))
@@ -143,7 +147,7 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
 
     private async Task VerifyRestartedEvaluatorAsync(RestartRun run)
     {
-        var config = new EvaluatorConfig(database.DataSource, run.Provider, run.Graph, run.Options);
+        var config = new EvaluatorConfig { DataSource = database.DataSource, Provider = run.Provider, GraphProvider = run.Graph, Options = run.Options };
         await using var restarted = CreateEvaluator(config);
         await restarted.Service.StartAsync(CancellationToken.None);
         await WaitForCheckpointAsync(run.Checkpoints, run.Spec.WorkerName, run.Generation);
@@ -162,33 +166,20 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         TwoHostFeatureHarness.EnableEditing(host);
 
         var client = host.CreateAdminClient();
-        var warmupObjectId = await AddFeatureAsync(client, new SpatialEdit($"{marker}-warmup", "routine", 20, 20), ct);
+        var warmupObjectId = await AddFeatureAsync(client, new SpatialEdit { Name = $"{marker}-warmup", Category = "routine", X = 20, Y = 20 }, ct);
         await TwoHostFeatureHarness.WaitForRelayAsync(host, ct);
 
         var dataSource = NpgsqlDataSource.Create(host.DatabaseConnectionProvider.GetConnectionString());
-        var provider = new TestConnectionProvider(dataSource);
+        var provider = new TestDatabaseConnectionProvider(dataSource);
         var checkpoints = new PostgresAlertCheckpointStore(provider);
-        var dispatchStore = new PostgresAlertDispatchStore(provider, NullLogger<PostgresAlertDispatchStore>.Instance);
-        var layerId = await ReadLatestLayerIdForObjectAsync(dataSource, warmupObjectId);
-        var graphProvider = host.GetService<IMetadataV2GraphProvider>();
-        var serviceName = await ResolveServiceNameAsync(graphProvider, layerId, ct);
-
-        var zoneId = await InsertZoneAsync(dataSource, serviceName);
-        await InsertGeofenceEnterRuleAsync(dataSource, ruleId, new GeofenceTarget(serviceName, layerId, zoneId));
-        await checkpoints.SetAsync(new AlertWorkerCheckpoint
-        {
-            WorkerName = workerName,
-            LastGeneration = await MaxFeatureChangeGenerationAsync(dataSource),
-            LastDwellSweepAt = DateTimeOffset.UtcNow,
-        }, ct);
-
+        var layerId = await SeedStreamSessionAsync(dataSource, checkpoints, host.GetService<IMetadataV2GraphProvider>(), warmupObjectId, ruleId, workerName, ct);
         var (sseResponse, sseReader) = await OpenSseAsync(client, ct);
         return new StreamSession(host, dataSource, client)
         {
             Provider = provider,
             Checkpoints = checkpoints,
-            DispatchStore = dispatchStore,
-            GraphProvider = graphProvider,
+            DispatchStore = new PostgresAlertDispatchStore(provider, NullLogger<PostgresAlertDispatchStore>.Instance),
+            GraphProvider = host.GetService<IMetadataV2GraphProvider>(),
             LayerId = layerId,
             RuleId = ruleId,
             WorkerName = workerName,
@@ -198,14 +189,31 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         };
     }
 
+    private static async Task<int> SeedStreamSessionAsync(
+        NpgsqlDataSource dataSource, PostgresAlertCheckpointStore checkpoints, IMetadataV2GraphProvider graphProvider,
+        long warmupObjectId, long ruleId, string workerName, CancellationToken ct)
+    {
+        var layerId = await ReadLatestLayerIdForObjectAsync(dataSource, warmupObjectId);
+        var serviceName = await ResolveServiceNameAsync(graphProvider, layerId, ct);
+        var zoneId = await InsertZoneAsync(dataSource, serviceName);
+        await InsertGeofenceEnterRuleAsync(dataSource, ruleId, new GeofenceTarget(serviceName, layerId, zoneId));
+        await checkpoints.SetAsync(new AlertWorkerCheckpoint
+        {
+            WorkerName = workerName,
+            LastGeneration = await MaxFeatureChangeGenerationAsync(dataSource),
+            LastDwellSweepAt = DateTimeOffset.UtcNow,
+        }, ct);
+        return layerId;
+    }
+
     private static async Task<PublishedMutations> PublishStreamMutationsAsync(StreamSession session, CancellationToken ct)
     {
-        var nonMatchId = await AddFeatureAsync(session.Client, new SpatialEdit($"{session.Marker}-nonmatch", "routine", 20, 20), ct);
+        var nonMatchId = await AddFeatureAsync(session.Client, new SpatialEdit { Name = $"{session.Marker}-nonmatch", Category = "routine", X = 20, Y = 20 }, ct);
         var nonMatchGen = await ReadLatestGenerationForObjectAsync(session.DataSource, session.LayerId, nonMatchId);
-        var matchId = await AddFeatureAsync(session.Client, new SpatialEdit($"{session.Marker}-match", "alert", 0, 0), ct);
+        var matchId = await AddFeatureAsync(session.Client, new SpatialEdit { Name = $"{session.Marker}-match", Category = "alert", X = 0, Y = 0 }, ct);
         var matchGen = await ReadLatestGenerationForObjectAsync(session.DataSource, session.LayerId, matchId);
         matchGen.Should().BeGreaterThan(nonMatchGen);
-        return new PublishedMutations(nonMatchId, nonMatchGen, matchId, matchGen);
+        return new PublishedMutations { NonMatchObjectId = nonMatchId, NonMatchGeneration = nonMatchGen, MatchObjectId = matchId, MatchGeneration = matchGen };
     }
 
     private static async Task AssertStreamCorrelatedAsync(StreamReader reader, PublishedMutations m, CancellationToken ct)
@@ -231,7 +239,11 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
 
     private static async Task AssertOutageThenRecoveryAsync(RecoveryContext ctx, long ruleId, long eventId)
     {
-        await WaitUntilAsync(() => ctx.Sink.FailedAttempts >= 1);
+        await WaitUntilAsync(async () =>
+        {
+            var rows = await ReadDispatchesForRuleAsync(ctx.DataSource, ruleId);
+            return rows.Count == 1 && rows[0].Attempts >= 1 && rows[0].LastError == "Channel offline.";
+        });
         var offline = (await ReadDispatchesForRuleAsync(ctx.DataSource, ruleId)).Should().ContainSingle().Subject;
         offline.EventId.Should().Be(eventId);
         offline.Status.Should().NotBe(AlertDispatchStatus.Delivered);
@@ -243,7 +255,7 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         offlineBacklog.PendingCount.Should().Be(1);
         offlineBacklog.DeadLetteredCount.Should().Be(0);
 
-        ctx.Sink.SetOnline(true);
+        ctx.Sink.GoOnline();
         await WaitUntilAsync(async () =>
         {
             var rows = await ReadDispatchesForRuleAsync(ctx.DataSource, ruleId);
@@ -256,13 +268,8 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         recovered.DeadLetteredCount.Should().Be(0);
     }
 
-    private static void Trip(bool matches, string boundaryName, TaskCompletionSource faultHit)
+    private static void TripBoundary(string boundaryName, TaskCompletionSource faultHit)
     {
-        if (!matches)
-        {
-            return;
-        }
-
         faultHit.TrySetResult();
         throw new InjectedQualificationFaultException($"Injected fault at {boundaryName}.");
     }
