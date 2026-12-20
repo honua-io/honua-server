@@ -60,10 +60,20 @@ public static class ObjToGlbConverter
             else if (trimmed.StartsWith("vt ", StringComparison.Ordinal) || trimmed.StartsWith("vt\t", StringComparison.Ordinal))
             {
                 ParseVec2(trimmed[2..], sourceTexCoords);
+                if (sourceTexCoords.Count > MaxVertices)
+                {
+                    throw new ValidationException(
+                        $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxVertices}-texcoord limit.");
+                }
             }
             else if (trimmed.StartsWith("vn ", StringComparison.Ordinal) || trimmed.StartsWith("vn\t", StringComparison.Ordinal))
             {
                 ParseVec3(trimmed[2..], sourceNormals, "vertex normal");
+                if (sourceNormals.Count > MaxVertices)
+                {
+                    throw new ValidationException(
+                        $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxVertices}-normal limit.");
+                }
             }
             else if (trimmed.StartsWith("f ", StringComparison.Ordinal) || trimmed.StartsWith("f\t", StringComparison.Ordinal))
             {
@@ -148,6 +158,12 @@ public static class ObjToGlbConverter
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ face must reference at least 3 vertices.");
+        }
+
+        if (tokens.Length > MaxFaces + 2)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: OBJ exceeds the {MaxFaces}-triangle limit.");
         }
 
         var corners = new (int Pos, int Tex, int Norm)[tokens.Length];

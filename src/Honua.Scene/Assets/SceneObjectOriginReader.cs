@@ -183,7 +183,16 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (metadata is not null && TryResolveRangeReader(out var reader, out var bucket))
         {
-            var effectiveLength = (int)Math.Min(range.Length, metadata.ContentLength - range.Start);
+            var effectiveLengthLong = Math.Min(range.Length, metadata.ContentLength - range.Start);
+            if (effectiveLengthLong > int.MaxValue)
+            {
+                return SceneObjectAssetReadResult.ByteBudgetExceeded(
+                    metadata,
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"Requested byte range ({effectiveLengthLong} bytes) exceeds the {int.MaxValue}-byte reader limit."));
+            }
+
+            var effectiveLength = (int)effectiveLengthLong;
             var stream = await reader!
                 .ReadRangeStreamAsync(bucket!, objectKey, range.Start, effectiveLength, cancellationToken)
                 .ConfigureAwait(false);
@@ -232,7 +241,8 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
                 "Non-seekable object-origin stream offset exceeds the bounded skip budget.");
         }
 
-        var totalLength = resolvedMeta?.ContentLength ?? (range.Start + range.Length);
+        var fallbackTotalLength = range.Length > long.MaxValue - range.Start ? long.MaxValue : range.Start + range.Length;
+        var totalLength = resolvedMeta?.ContentLength ?? fallbackTotalLength;
         var effectiveLength = Math.Min(range.Length, totalLength - range.Start);
         var finalMeta = resolvedMeta ?? new SceneObjectAssetMetadata
         {
