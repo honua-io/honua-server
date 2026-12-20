@@ -573,6 +573,12 @@
       "path": "/compliance/report"
     },
     {
+      "operationId": "exportConsoleJobDiagnosticBundle",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/jobs/{jobId}/diagnostics/bundle"
+    },
+    {
       "operationId": "exportFormXlsForm",
       "catalogOperationId": null,
       "method": "GET",
@@ -583,6 +589,12 @@
       "catalogOperationId": "admin.layer.style.export-sld",
       "method": "GET",
       "path": "/metadata/layers/{storageLayerId}/style/export-sld"
+    },
+    {
+      "operationId": "exportLayerUsageLog",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/usage/layers/export"
     },
     {
       "operationId": "exportObservabilityAudit",
@@ -1161,6 +1173,12 @@
       "path": "/services/{serviceName}/layers/{serviceLayerIndex}/share/traffic"
     },
     {
+      "operationId": "getLayerUsageRollup",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/usage/layers"
+    },
+    {
       "operationId": "getLicenseEntitlements",
       "catalogOperationId": null,
       "method": "GET",
@@ -1477,6 +1495,12 @@
       "catalogOperationId": "admin.services.settings.get",
       "method": "GET",
       "path": "/services/{serviceName}/settings"
+    },
+    {
+      "operationId": "getServiceSettingsCaps",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/services/{serviceName}/settings-caps"
     },
     {
       "operationId": "getShareExport",
@@ -2397,6 +2421,12 @@
       "path": "/import/scan"
     },
     {
+      "operationId": "searchCatalog",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/catalog/search"
+    },
+    {
       "operationId": "setAdminLayerDisplay",
       "catalogOperationId": "admin.layer.display.set",
       "method": "PUT",
@@ -2785,6 +2815,12 @@
       "catalogOperationId": "admin.services.protocols.set",
       "method": "PUT",
       "path": "/services/{serviceName}/protocols"
+    },
+    {
+      "operationId": "updateServiceSettingsCaps",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/services/{serviceName}/settings-caps"
     },
     {
       "operationId": "updateServiceTimeInfo",

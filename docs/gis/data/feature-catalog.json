@@ -5847,6 +5847,8 @@
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_AsyncSubmission_CapturesResolvedTenantAndProjection",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_CsvFormat_ReturnsValidCsvWithWktGeometry",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_DeclaredWriterGap_RejectsBeforeLayerLookup",
+        "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_GeoJsonFormatWithOutSr_ReportsRequestedContentCrs",
+        "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_GeoJsonFormat_ReturnsValidRfc7946FeatureCollection",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_GeoPackageFormat_ReturnsValidGpkg",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_InvalidFormat_Returns400",
         "Honua.Server.Tests.Features.Export.ExportEndpointTests.Export_MissingFormat_Returns400WithValidFormats",
@@ -5949,6 +5951,24 @@
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.GetServiceSettings_WithoutAuth_Returns401"
       ],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-services-servicename-settings-caps",
+      "route": "/api/v1/admin/services/{serviceName}/settings-caps",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.GetSettingsCaps_ExistingService_ReturnsOkWithCapsShape",
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.GetSettingsCaps_UnknownService_ReturnsNotFound",
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.SettingsCaps_UnauthenticatedOrReadOnlyKey_IsDenied",
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateSettingsCaps_ValidPatch_PersistsPreservesOmittedAndClearsBlankText"
+      ],
+      "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"
@@ -6155,6 +6175,39 @@
         "Honua.Server.Tests.Features.Admin.PMTilesPublishEndpointTests.GetJobStatus_PublishJob_ReturnsPublishedArtifactDescriptor",
         "Honua.Server.Tests.Features.Admin.TileOperationsEndpointsTests.GetJobStatus_NonexistentId_Returns404",
         "Honua.Server.Tests.Features.Admin.TileOperationsEndpointsTests.GetJobStatus_WhenExists_ReturnsProgress"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-usage-layers",
+      "route": "/api/v1/admin/usage/layers",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.LayerUsageEndpointsTests.GetRollup_AsPlatformAdmin_ReturnsServiceScopedCounts",
+        "Honua.Server.Tests.Features.Admin.LayerUsageEndpointsTests.GetRollup_WithInvalidSince_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.LayerUsageEndpointsTests.Get_WithoutAdministratorCredentials_IsRefused"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-usage-layers-export",
+      "route": "/api/v1/admin/usage/layers/export",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.LayerUsageEndpointsTests.GetExport_AsPlatformAdmin_StreamsNdjsonWithNoSniff",
+        "Honua.Server.Tests.Features.Admin.LayerUsageEndpointsTests.Get_WithoutAdministratorCredentials_IsRefused"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -7403,6 +7456,27 @@
       "security_tests": [
         "Honua.Server.Tests.Features.Mobile.FieldCollection.FieldCollectionSyncAuthorizationTests.Generation_WithoutAuth_Returns401"
       ],
+      "proof_ledger_surface": "fieldcollection-mobile-sync",
+      "maturity": "preview",
+      "capability": "fieldops.offline-sync"
+    },
+    {
+      "id": "get-api-v1-fieldcollection-layers-layerid-change-feed",
+      "route": "/api/v1/fieldcollection/layers/{layerId}/change-feed",
+      "method": "GET",
+      "family": "Mobile",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.AccessEvaluator_LayerWithJsonFieldAndSrid_PopulatesSecuredQuery",
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.GetChangeFeed_MalformedBbox_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.GetChangeFeed_MalformedCursor_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.GetChangeFeed_RlsDeniedLayer_ReturnsForbidden",
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.GetChangeFeed_ValidRequest_ReturnsOkWithNoStore",
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.GetChangeFeed_WithoutProEntitlement_ReturnsPaymentRequired",
+        "Honua.Server.Tests.Features.Mobile.FieldCollection.ScopedChangeFeedEndpointsTests.MapEntry_SridLessWkbWithLayerSrid_PreservesGeometry"
+      ],
+      "security_tests": [],
       "proof_ledger_surface": "fieldcollection-mobile-sync",
       "maturity": "preview",
       "capability": "fieldops.offline-sync"
@@ -9000,6 +9074,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.OData_Features_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.OData_Features_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.OData_Features_ReturnsAllSeededFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreateFeature_OnEveryProtocol_IsAddressableByItsPublicId",
@@ -9649,6 +9724,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.OgcFeatures_Items_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.OgcFeatures_ItemsWithCql2Filter_ReturnsFilteredFeatures",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.OgcFeatures_Items_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.OgcFeatures_Items_ReturnsAllSeededFeatures",
@@ -11032,6 +11108,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.Tiles_RasterTile_ReturnsNonEmptyPng",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.Tiles_RasterTile_ReturnsNonEmptyPng",
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.Tiles_RasterTile_ReturnsNonEmptyPng",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.RefreshMaterializedFeatures_AfterSourceUpdate_RebuildsSnapshotMvtReads",
@@ -18863,6 +18940,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.Tiles_TileJson_ReturnsMetadata",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.Tiles_TileJson_ReturnsMetadata",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ApplyEdits_FarAwayFeature_EveryProtocolServesTheWidenedExtent",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ApplyEdits_UpdatingOutermostFeatureInward_ShrinksTheServedExtent",
@@ -22575,6 +22653,30 @@
         "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ListAndGetJob_ScopedAdminReadKeys_HonourReadGrantWithoutWideningExecute",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.CancelBackingJob_ReconcilesShareRunToCancelled",
         "Honua.Server.Tests.Features.Admin.Share.ShareAdminEndpointsTests.RetryCancelledShareExportJob_IsRejectedAsNotRetryable"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "post-api-v1-admin-jobs-jobid-diagnostics-bundle",
+      "route": "/api/v1/admin/jobs/{jobId}/diagnostics/bundle",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_AuthorizedBufferInputs_MatchesReproduceContract",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_AuthorizedCredentialInput_MarksRedactionApplied",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_AuthorizedCustomCodeJsonSecret_RedactsAndMarksRedactionApplied",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_IncludeInputDataWithEmptyIds_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_InputIdsWithoutIncludeInputData_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_MalformedBundleEnvelope_ReturnsBadRequestWithoutLeakingParserDetails",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_MetadataOnly_RedactsSecretsAndOmitsInputBytes",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_MissingIncludeInputData_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_ScopedReadOnlyKeyRequestingInputData_ReturnsForbidden",
+        "Honua.Server.Tests.Features.Admin.Jobs.ConsoleJobEndpointsTests.ExportDiagnosticBundle_UnknownJob_ReturnsNotFound"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -32149,6 +32251,24 @@
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PutServiceProtocols_WithoutAuth_Returns401"
       ],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "put-api-v1-admin-services-servicename-settings-caps",
+      "route": "/api/v1/admin/services/{serviceName}/settings-caps",
+      "method": "PUT",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.SettingsCaps_UnauthenticatedOrReadOnlyKey_IsDenied",
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateSettingsCaps_DefaultAboveExistingMax_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateSettingsCaps_InvalidValues_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.ServiceSettingsEndpointsTests.UpdateSettingsCaps_ValidPatch_PersistsPreservesOmittedAndClearsBlankText"
+      ],
+      "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"
