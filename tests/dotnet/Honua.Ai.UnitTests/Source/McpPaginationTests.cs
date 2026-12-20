@@ -265,6 +265,42 @@ public sealed class McpPaginationTests
     }
 
     [UnitTest]
+    public async Task ResourcesRead_PagedDataItemsConcatenated_RebuildTheDocument()
+    {
+        var text = string.Concat(Enumerable.Range(0, 50).Select(static i => (char)('a' + (i % 26))));
+        var surface = new McpDataAccessSurface(
+            tools: [],
+            resources: [new StubResource("honua://big/doc", text)],
+            logger: NullLogger<McpDataAccessSurface>.Instance,
+            limits: new McpSurfaceLimits(ListPageSize: 50, MaxResourceReadChars: 20));
+        var context = McpTestFactory.AuthenticatedHttpContext();
+        var rebuilt = new StringBuilder();
+        var parameters = """{"uri":"honua://big/doc","maxChars":20}""";
+        for (var page = 0; page < 10; page++)
+        {
+            var result = (await DispatchAsync(
+                surface,
+                $$"""{"jsonrpc":"2.0","id":"r{{page}}","method":"resources/read","params":{{parameters}}}""",
+                context))!.Result!.Value;
+            foreach (var item in result.GetProperty("contents").EnumerateArray()
+                .Where(static item => item.GetProperty("uri").GetString() == "honua://big/doc"
+                    && item.GetProperty("_meta").GetProperty("dataTrust").GetString() == "untrusted_external_data"))
+            {
+                rebuilt.Append(item.GetProperty("text").GetString());
+            }
+
+            if (!result.TryGetProperty("nextCursor", out var cursor) || cursor.ValueKind != JsonValueKind.String)
+            {
+                break;
+            }
+
+            parameters = $$"""{"uri":"honua://big/doc","cursor":"{{cursor.GetString()}}"}""";
+        }
+
+        rebuilt.ToString().Should().Be(text);
+    }
+
+    [UnitTest]
     public async Task ResourcesRead_WithoutCursor_ReturnsWholeDocumentWithoutNextCursor()
     {
         // MCP resources/read has no cursor; a spec-only client (MCP Inspector) must receive the

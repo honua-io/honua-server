@@ -45,8 +45,9 @@ Have the client call `tools/list` and read `honua://catalog/processes` with
 allowed values, and output kinds before constructing inputs.
 
 Large catalog reads can span several text chunks. Follow `nextCursor` as
-`params.cursor`, concatenate the text for each resource URI, and parse the
-complete document only after the last chunk.
+`params.cursor`, concatenate the text of the items marked
+`"dataTrust": "untrusted_external_data"` in `_meta` (the notices around them
+carry the same URI), and parse the complete document only after the last chunk.
 
 The shipped execution tools are `honua_validate_plan`, `honua_dry_run_plan`,
 `honua_execute_plan`, `honua_list_jobs`, and `honua_cancel_job`. Use the live
