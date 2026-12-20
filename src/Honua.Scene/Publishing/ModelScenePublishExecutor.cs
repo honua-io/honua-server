@@ -30,16 +30,16 @@ internal sealed partial class ModelScenePublishExecutor
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<ModelScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null,
-        SceneJobBudget? budget = null)
+        ICloudFileStorage? storage = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
-        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
     public Task<ModelSceneIngestOutcome> IngestAsync(

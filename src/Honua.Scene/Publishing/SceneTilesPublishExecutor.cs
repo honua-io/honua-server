@@ -49,9 +49,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesPublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null,
-        SceneJobBudget? budget = null)
+        ICloudFileStorage? storage = null)
     {
         _featureSource = featureSource ?? throw new ArgumentNullException(nameof(featureSource));
         _metadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
@@ -60,7 +60,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
-        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
     public async Task<PublishedServiceRecord> ExecuteAsync(

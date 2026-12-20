@@ -10,6 +10,7 @@ namespace Honua.Core.Features.Scene.PointCloud;
 public static partial class LasPointCloudReader
 {
     private const int PublicHeaderMinLength = 227; // LAS 1.2 public header size.
+    private const ulong PointsPerCancellationCheck = 65_536;
 
     public static LasHeader ReadHeader(ReadOnlySpan<byte> source)
     {
@@ -164,7 +165,10 @@ public static partial class LasPointCloudReader
         return ReadPoints(source, header);
     }
 
-    public static IEnumerable<LasPoint> ReadPoints(byte[] source, LasHeader header)
+    public static IEnumerable<LasPoint> ReadPoints(
+        byte[] source,
+        LasHeader header,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(header);
@@ -237,6 +241,11 @@ public static partial class LasPointCloudReader
         var start = (int)startOffset;
         for (ulong i = 0; i < header.PointCount; i++)
         {
+            if (i % PointsPerCancellationCheck == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             // The aggregate window was validated above, so each record's offset
             // fits in int and lies fully within the source buffer.
             var recordStart = start + (int)(i * (ulong)recordLength);

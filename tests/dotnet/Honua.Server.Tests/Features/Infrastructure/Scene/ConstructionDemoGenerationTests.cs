@@ -45,6 +45,7 @@ public sealed class ConstructionDemoGenerationTests : IDisposable
             environment,
             options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
     }
 

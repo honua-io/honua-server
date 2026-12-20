@@ -4,8 +4,11 @@
 using System.IO.Compression;
 using System.Text;
 using FluentAssertions;
+using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Features.Scene.PointCloud;
 using Honua.Infrastructure.Scene;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -48,7 +51,7 @@ public sealed class SceneExecutorLimitTests : IDisposable
         var options = OptionsFor(new SceneBudgetOptions { MaxPointCount = 3 });
         var executor = new PointCloudScenePublishExecutor(
             new TestHostEnvironment(), options, NullLogger<PointCloudScenePublishExecutor>.Instance,
-            _registration, _storage, BudgetFor(options));
+            BudgetFor(options), _registration, _storage);
 
         var act = () => executor.IngestAsync(
             new PointCloudSceneIngestRequest(PointCloudSceneFixtures.ColoredGridGeographic()), CancellationToken.None);
@@ -59,12 +62,100 @@ public sealed class SceneExecutorLimitTests : IDisposable
         _registration.Records.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public async Task IngestAsync_CopcHeaderOverPointLimit_PublishesNothing()
+    {
+        var options = OptionsFor(new SceneBudgetOptions { MaxPointCount = 2 });
+        var executor = new CopcScenePublishExecutor(
+            new TestHostEnvironment(), options, NullLogger<CopcScenePublishExecutor>.Instance,
+            BudgetFor(options), _registration, _storage);
+        var source = await File.ReadAllBytesAsync(RepositoryPaths.Resolve(
+            "tests", "dotnet", "Honua.Worker.Gdal.Tests", "Fixtures", "PointCloudProof", "genuine-7.copc.laz"));
+
+        var act = () => executor.IngestAsync(new CopcSceneIngestRequest(source), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.PointCount);
+        refusal.Requested.Should().Be(3);
+        _storage.Keys.Should().BeEmpty();
+        _registration.Records.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task IngestAsync_PointCloudTilesOverBudget_StopsAtTheFirstTileOverIt()
+    {
+        var options = OptionsFor(new SceneBudgetOptions { MaxOutputObjects = 2 });
+        options.Value.MaxFeaturesPerTile = 32;
+        options.Value.InteriorSampleCount = 16;
+        var executor = new PointCloudScenePublishExecutor(
+            new TestHostEnvironment(), options, NullLogger<PointCloudScenePublishExecutor>.Instance,
+            BudgetFor(options), _registration, _storage);
+
+        var act = () => executor.IngestAsync(
+            new PointCloudSceneIngestRequest(PointCloudSceneFixtures.ColoredGridGeographic()), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputObjects);
+        refusal.Requested.Should().Be(3);
+        FilesUnderOutputRoot().Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void Build_CancelledAfterTheFirstTile_BuildsNoMoreTiles()
+    {
+        var source = PointCloudSceneFixtures.ColoredGridGeographic();
+        var header = LasPointCloudReader.ReadHeader(source);
+        var points = LasPointCloudReader.ReadPoints(source, header).ToList();
+        using var cancellation = new CancellationTokenSource();
+        var tilesBuilt = 0;
+        var options = new PointCloudTilingOptions
+        {
+            MaxPointsPerTile = 32,
+            OnTileBuilt = (tileCount, _) =>
+            {
+                tilesBuilt = tileCount;
+                cancellation.Cancel();
+            }
+        };
+
+        var act = () => PointCloudTilesetBuilder.Build(
+            points, (x, y, z) => (x, y, z), options, cancellationToken: cancellation.Token);
+
+        act.Should().Throw<OperationCanceledException>();
+        tilesBuilt.Should().Be(1);
+    }
+
+    [UnitTest]
+    public void ReadPoints_Cancelled_StopsReading()
+    {
+        var source = PointCloudSceneFixtures.ColoredGridGeographic();
+        var header = LasPointCloudReader.ReadHeader(source);
+
+        var act = () => LasPointCloudReader.ReadPoints(source, header, new CancellationToken(canceled: true)).ToList();
+
+        act.Should().Throw<OperationCanceledException>();
+    }
+
+    [UnitTest]
+    public void CityGmlConversion_Cancelled_StopsParsingAndBuilding()
+    {
+        var document = CityGmlSceneFixtures.SingleBuildingGeographic();
+        var cancelled = new CancellationToken(canceled: true);
+
+        var parse = () => CityGmlReader.Read(document, cancelled);
+        var build = () => BuildingSceneLayerBuilder.Build(
+            CityGmlReader.Read(document), (x, y, z) => (x, y, z), cancellationToken: cancelled);
+
+        parse.Should().Throw<OperationCanceledException>();
+        build.Should().Throw<OperationCanceledException>();
+    }
+
     private SceneTilesetArchiveImporter CreateImporter(SceneBudgetOptions budgets)
     {
         var options = OptionsFor(budgets);
         return new SceneTilesetArchiveImporter(
             new TestHostEnvironment(), options, NullLogger<SceneTilesetArchiveImporter>.Instance,
-            _registration, _storage, BudgetFor(options));
+            BudgetFor(options), _registration, _storage);
     }
 
     private IOptions<SceneGenerationServerOptions> OptionsFor(SceneBudgetOptions budgets)

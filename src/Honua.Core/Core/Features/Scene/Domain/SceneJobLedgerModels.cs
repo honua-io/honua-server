@@ -16,6 +16,9 @@ public sealed record SceneJobClosure(Guid JobId, SceneJobOutcome Outcome, TimeSp
 {
     // True when none of the reserved output is left in storage.
     public bool OutputReclaimed { get; init; }
+
+    // Set when only part of the reserved output is left in storage.
+    public SceneUsageTotal? OutputRemaining { get; init; }
 }
 
 public sealed record SceneLedgerLimits

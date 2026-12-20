@@ -21,8 +21,6 @@ namespace Honua.Infrastructure.Scene;
 
 internal sealed partial class SceneTilesetArchiveImporter
 {
-    internal const int DefaultMaxEntryCount = 10_000;
-    internal const long DefaultMaxUncompressedBytes = 512L * 1024 * 1024;
     internal const long DefaultMaxSingleEntryBytes = 128L * 1024 * 1024;
     internal const int DefaultMaxPathDepth = 32;
     internal const int DefaultMaxRelativePathLength = 512;
@@ -68,16 +66,16 @@ internal sealed partial class SceneTilesetArchiveImporter
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesetArchiveImporter> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null,
-        SceneJobBudget? budget = null)
+        ICloudFileStorage? storage = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
-        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
     public Task<SceneTilesetArchiveImportOutcome> ImportAsync(
@@ -246,8 +244,8 @@ internal sealed partial class SceneTilesetArchiveImporter
 
         using (archive)
         {
-            var candidates = CollectAndValidateEntries(archive, limits);
-            EnsureDeclaredSizeFits(candidates, limits, job);
+            var candidates = CollectAndValidateEntries(archive, limits, job);
+            EnsureDeclaredSizeFits(candidates, job);
             var wrapperPrefix = ResolveCommonRootWrapper(candidates, tilesetFileName);
 
             var canonicalStagingRoot = Path.GetFullPath(stagingDirectory);
@@ -301,8 +299,10 @@ internal sealed partial class SceneTilesetArchiveImporter
                         RelativePath = relativePath,
                         CompressedLength = candidate.Entry.CompressedLength,
                         DestinationPath = destinationPath,
+                        FileCount = extractedPaths.Count,
                         TotalBytes = totalBytes,
                         Limits = limits,
+                        Job = job,
                         Buffer = buffer
                     },
                     cancellationToken).ConfigureAwait(false);
@@ -319,11 +319,8 @@ internal sealed partial class SceneTilesetArchiveImporter
     }
 
     // Refuses an archive by the sizes its directory declares, before any entry is written. The copier
-    // still enforces the limits on the bytes each entry really expands to.
-    private static void EnsureDeclaredSizeFits(
-        List<ValidatedZipEntry> entries,
-        SceneTilesetArchiveImportOptions limits,
-        SceneJobLease job)
+    // still enforces the output budget on the bytes each entry really expands to.
+    private static void EnsureDeclaredSizeFits(List<ValidatedZipEntry> entries, SceneJobLease job)
     {
         long declaredBytes = 0;
         foreach (var (entry, _) in entries)
@@ -334,22 +331,15 @@ internal sealed partial class SceneTilesetArchiveImporter
         }
 
         job.EnsureOutputFits(new SceneOutputSize(declaredBytes, entries.Count));
-        if (declaredBytes > limits.MaxUncompressedBytes)
-        {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {limits.MaxUncompressedBytes}-byte uncompressed budget.");
-        }
     }
 
     private static List<ValidatedZipEntry> CollectAndValidateEntries(
         ZipArchive archive,
-        SceneTilesetArchiveImportOptions limits)
+        SceneTilesetArchiveImportOptions limits,
+        SceneJobLease job)
     {
-        if (archive.Entries.Count > limits.MaxEntryCount)
-        {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {limits.MaxEntryCount}-entry cap.");
-        }
+        // Folder entries store nothing but still cost work, so every entry counts as one file here.
+        job.EnsureOutputFits(new SceneOutputSize(Bytes: 0, archive.Entries.Count));
 
         var entries = new List<ValidatedZipEntry>();
         foreach (var entry in archive.Entries)
@@ -859,8 +849,6 @@ internal sealed partial class SceneTilesetArchiveImporter
 }
 
 internal sealed record SceneTilesetArchiveImportOptions(
-    int MaxEntryCount = SceneTilesetArchiveImporter.DefaultMaxEntryCount,
-    long MaxUncompressedBytes = SceneTilesetArchiveImporter.DefaultMaxUncompressedBytes,
     long MaxSingleEntryBytes = SceneTilesetArchiveImporter.DefaultMaxSingleEntryBytes,
     int MaxPathDepth = SceneTilesetArchiveImporter.DefaultMaxPathDepth,
     int MaxRelativePathLength = SceneTilesetArchiveImporter.DefaultMaxRelativePathLength)

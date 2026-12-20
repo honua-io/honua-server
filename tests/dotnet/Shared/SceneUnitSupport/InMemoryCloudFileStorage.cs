@@ -37,6 +37,9 @@ internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
 
     public bool RefuseDeletes { get; set; }
 
+    // Runs before each delete, so a test can make one slow or fail it.
+    public Func<string, Task>? BeforeDelete { get; set; }
+
     public async Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -85,8 +88,15 @@ internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
     public Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
         => Task.FromResult(_objects.ContainsKey(fileId));
 
-    public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
-        => Task.FromResult(!RefuseDeletes && _objects.TryRemove(fileId, out _));
+    public async Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
+    {
+        if (BeforeDelete is { } beforeDelete)
+        {
+            await beforeDelete(fileId).ConfigureAwait(false);
+        }
+
+        return !RefuseDeletes && _objects.TryRemove(fileId, out _);
+    }
 
     // Unused by the scene asset path.
     public Task<UploadResult> UploadAsync(ByteArrayUploadRequest request, CancellationToken cancellationToken = default)

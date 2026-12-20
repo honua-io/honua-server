@@ -164,6 +164,7 @@ internal static partial class ScenePointCloudIngestEndpoints
         // geographic (EPSG:4979) LAS, then tile that inline. When no decompressor
         // is registered the compressed/projected input falls through to the
         // managed reader, which rejects it with the documented 400 as before.
+        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
         var isCompressed = PointCloudCompressionDetector.IsCompressed(document);
         var needsWorker = isCompressed || sourceEpsg is not null;
         if (needsWorker)
@@ -175,9 +176,9 @@ internal static partial class ScenePointCloudIngestEndpoints
                 {
                     var decompressor = factory.Create(context.User);
                     ScenePointCloudIngestLog.DecompressionDispatched(logger, isCompressed, sourceEpsg ?? "<none>");
-                    document = await decompressor
-                        .DecompressAsync(document, sourceEpsg, cancellationToken)
-                        .ConfigureAwait(false);
+                    var source = document;
+                    document = await budget.PrepareAsync(
+                        token => decompressor.DecompressAsync(source, sourceEpsg, token), cancellationToken).ConfigureAwait(false);
 
                     // The worker returns geographic lon/lat/ellipsoidal-height LAS
                     // (EPSG:4979), so the managed tiler uses the longitude-first
@@ -194,7 +195,7 @@ internal static partial class ScenePointCloudIngestEndpoints
         }
 
         // Decompression can grow the source far past the size the request declared.
-        await context.RequestServices.GetRequiredService<SceneJobBudget>().RenewAdmittedAsync(
+        await budget.RenewAdmittedAsync(
             new SceneJobSource(SceneSourceKind.PointCloud, document.LongLength), cancellationToken).ConfigureAwait(false);
 
         var request = new PointCloudSceneIngestRequest(

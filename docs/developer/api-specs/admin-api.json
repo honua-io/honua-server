@@ -27662,6 +27662,7 @@
               "output_bytes",
               "output_objects",
               "point_count",
+              "preparation_duration_seconds",
               "job_duration_seconds",
               "admitted_jobs",
               "admitted_bytes",
@@ -27771,6 +27772,7 @@
           "maxOutputBytes",
           "maxOutputObjects",
           "maxPointCount",
+          "maxPreparationDurationSeconds",
           "maxJobDurationSeconds",
           "maxRunningJobs",
           "maxAdmittedJobs",
@@ -27788,6 +27790,10 @@
             "format": "int32"
           },
           "maxPointCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxPreparationDurationSeconds": {
             "type": "integer",
             "format": "int64"
           },

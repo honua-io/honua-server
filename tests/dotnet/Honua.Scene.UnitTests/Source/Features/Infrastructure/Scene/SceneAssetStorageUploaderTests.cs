@@ -105,6 +105,84 @@ public sealed class SceneAssetStorageUploaderTests : IDisposable
     }
 
     [UnitTest]
+    public async Task UploadTreeAsync_RollbackOfManyObjects_DeletesSeveralAtOnce()
+    {
+        AddTiles(count: 40);
+        var running = 0;
+        var mostRunning = 0;
+        var gate = new object();
+        var storage = new InMemoryCloudFileStorage
+        {
+            BeforeUpload = FailOnManifest,
+            BeforeDelete = async _ =>
+            {
+                lock (gate)
+                {
+                    mostRunning = Math.Max(mostRunning, ++running);
+                }
+
+                await Task.Delay(20);
+                lock (gate)
+                {
+                    running--;
+                }
+            }
+        };
+        var ledger = new RecordingSceneJobLedger();
+
+        await FailUploadAndCloseAsync(storage, ledger);
+
+        storage.Keys.Should().BeEmpty();
+        mostRunning.Should().BeInRange(2, 16);
+        ledger.Closures.Should().ContainSingle().Which.OutputReclaimed.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task UploadTreeAsync_OneDeleteFails_CountsOnlyThatObjectAsRemaining()
+    {
+        AddTiles(count: 5);
+        var storage = new InMemoryCloudFileStorage
+        {
+            BeforeUpload = FailOnManifest,
+            BeforeDelete = key => key.EndsWith("tile_3.glb", StringComparison.Ordinal)
+                ? throw new IOException("delete failed")
+                : Task.CompletedTask
+        };
+        var ledger = new RecordingSceneJobLedger();
+
+        await FailUploadAndCloseAsync(storage, ledger);
+
+        storage.Keys.Should().ContainSingle();
+        var closure = ledger.Closures.Should().ContainSingle().Subject;
+        closure.OutputReclaimed.Should().BeFalse();
+        closure.OutputRemaining.Should().Be(new SceneUsageTotal(Count: 1, Bytes: 4));
+    }
+
+    private void AddTiles(int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            File.WriteAllText(Path.Join(_stagingDir, $"tile_{i}.glb"), new string('x', i + 1));
+        }
+    }
+
+    private static void FailOnManifest(FileUploadRequest request)
+    {
+        if (request.FileName == "tileset.json")
+        {
+            throw new IOException("upload failed");
+        }
+    }
+
+    private async Task FailUploadAndCloseAsync(InMemoryCloudFileStorage storage, RecordingSceneJobLedger ledger)
+    {
+        var job = await SceneJobTestSupport.AdmitAsync(ledger: ledger);
+        await FluentActions.Awaiting(() => UploadAsync(storage, "rollback", Task.FromResult(job)))
+            .Should().ThrowAsync<IOException>();
+        await job.CloseAsync(SceneJobOutcome.Failed);
+    }
+
+    [UnitTest]
     public void LocalOutputFailure_KeepsItsOwnCode()
     {
         new SceneOutputUnwritableException(new IOException("disk full")).Code

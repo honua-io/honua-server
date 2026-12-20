@@ -29,16 +29,16 @@ internal sealed partial class CityGmlScenePublishExecutor
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<CityGmlScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null,
-        SceneJobBudget? budget = null)
+        ICloudFileStorage? storage = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
-        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
     public Task<CityGmlSceneIngestOutcome> IngestAsync(
@@ -73,13 +73,13 @@ internal sealed partial class CityGmlScenePublishExecutor
 
         // 1. Parse + tile before any I/O so a malformed document or unsupported
         //    CRS fails fast without creating a staging directory.
-        var model = CityGmlReader.Read(request.Document);
+        var model = CityGmlReader.Read(request.Document, cancellationToken);
         var transform = BuildGeoTransform(model);
 
         BuildingSceneLayerResult tileset;
         try
         {
-            tileset = BuildingSceneLayerBuilder.Build(model, transform, serverOptions.GeneratorTag);
+            tileset = BuildingSceneLayerBuilder.Build(model, transform, serverOptions.GeneratorTag, cancellationToken);
         }
         catch (ArgumentException ex)
         {

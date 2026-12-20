@@ -232,6 +232,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             registration);
 
         var intent = PublishIntent.CreateDraft(
@@ -401,6 +402,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             new StubRegistrationService());
 
         var intent = PublishIntent.CreateDraft(
@@ -438,6 +440,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesetArchiveImporter>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             new StubRegistrationService());
 
         var request = new SceneTilesetArchiveImportRequest(

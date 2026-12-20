@@ -9,10 +9,12 @@ namespace Honua.Infrastructure.Scene;
 // The capacity one admitted scene job holds, from admission until its outcome is recorded.
 internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSource source)
 {
+    private readonly long _admittedAt = Stopwatch.GetTimestamp();
     private SceneJobSource _source = source;
     private SceneOutputSize? _reservedOutput;
     private long? _startedAt;
     private bool _outputMayRemain;
+    private SceneUsageTotal? _outputRemaining;
     private int _closed;
 
     public Guid JobId { get; } = Guid.NewGuid();
@@ -22,6 +24,15 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
     public long? OutputBytes => _reservedOutput?.Bytes;
 
     public TimeSpan MaxDuration => control.Budgets.MaxJobDuration;
+
+    public TimeSpan PreparationTimeLeft
+    {
+        get
+        {
+            var left = control.Budgets.MaxPreparationDuration - Stopwatch.GetElapsedTime(_admittedAt);
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
+    }
 
     public long MaxPointCount => control.Budgets.MaxPointCount;
 
@@ -81,7 +92,14 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         _outputMayRemain = destination.StoragePrefix is not null;
     }
 
-    public void MarkUploadRolledBack() => _outputMayRemain = false;
+    public void RecordUploadRollback(SceneUsageTotal remaining)
+    {
+        _outputMayRemain = remaining.Count > 0;
+        _outputRemaining = _outputMayRemain ? remaining : null;
+    }
+
+    public SceneLimitExceededException RefusePreparation()
+        => Refuse(SceneLimit.PreparationDuration, (long)control.Budgets.MaxPreparationDuration.TotalSeconds, requested: null);
 
     public SceneLimitExceededException RefuseDuration()
         => Refuse(SceneLimit.JobDuration, (long)MaxDuration.TotalSeconds, requested: null);
@@ -104,6 +122,7 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         await control.CloseInLedgerAsync(new SceneJobClosure(JobId, outcome, runTime)
         {
             OutputReclaimed = outcome != SceneJobOutcome.Published && !_outputMayRemain,
+            OutputRemaining = _outputRemaining,
         }).ConfigureAwait(false);
     }
 

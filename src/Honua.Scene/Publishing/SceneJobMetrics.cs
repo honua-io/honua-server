@@ -14,6 +14,9 @@ internal static class SceneJobMetrics
     private const string SourceKindLabel = "source_kind";
     private const string OutcomeLabel = "outcome";
     private const string LimitLabel = "limit";
+    private const string StateLabel = "state";
+
+    private static SceneUsage? _latestUsage;
 
     // A declared unit would be appended to the exported series name, so units live in the names.
     private static readonly Counter<long> LimitRejections = HonuaTelemetry.Meter.CreateCounter<long>(
@@ -51,6 +54,21 @@ internal static class SceneJobMetrics
         unit: null,
         "Output files of published scenes.");
 
+    private static readonly ObservableGauge<long> StoredBytes = HonuaTelemetry.Meter.CreateObservableGauge(
+        "honua_scene_stored_bytes",
+        () => ObserveUsage(total => total.Bytes),
+        unit: null,
+        "Stored scene bytes that count towards the deployment limit, by state.");
+
+    private static readonly ObservableGauge<long> StoredScenes = HonuaTelemetry.Meter.CreateObservableGauge(
+        "honua_scene_stored_scenes",
+        () => ObserveUsage(total => total.Count),
+        unit: null,
+        "Scene revisions that count towards the deployment limit, by state.");
+
+    // Null removes the stored-scene series, so a failed read shows as a gap and not as an old value.
+    public static void ReportUsage(SceneUsage? usage) => Volatile.Write(ref _latestUsage, usage);
+
     public static void RecordRejection(SceneSourceKind sourceKind, SceneLimit limit)
         => LimitRejections.Add(1, new TagList
         {
@@ -82,6 +100,22 @@ internal static class SceneJobMetrics
         {
             JobDurationMs.Record(elapsed.TotalMilliseconds, tags);
         }
+    }
+
+    private static Measurement<long>[] ObserveUsage(Func<SceneUsageTotal, long> select)
+    {
+        return Volatile.Read(ref _latestUsage) is { } usage
+            ?
+            [
+                Measure("active", usage.Active),
+                Measure("superseded", usage.Superseded),
+                Measure("abandoned", usage.Abandoned),
+                Measure("in_flight", new SceneUsageTotal(usage.InFlightSources.Count, usage.InFlightOutputBytes)),
+            ]
+            : [];
+
+        Measurement<long> Measure(string state, SceneUsageTotal total)
+            => new(select(total), new KeyValuePair<string, object?>(StateLabel, state));
     }
 
     private static KeyValuePair<string, object?> SourceKindTag(SceneSourceKind sourceKind)

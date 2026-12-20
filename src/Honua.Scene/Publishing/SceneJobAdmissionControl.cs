@@ -15,7 +15,7 @@ internal readonly record struct SceneOutputSize(long Bytes, int Objects);
 internal sealed partial class SceneJobAdmissionControl(
     IOptions<SceneGenerationServerOptions> options,
     ILogger<SceneJobAdmissionControl> logger,
-    ISceneJobLedger? ledger = null)
+    ISceneJobLedger ledger)
 {
     private static readonly TimeSpan ClosureTimeout = TimeSpan.FromSeconds(10);
 
@@ -56,11 +56,6 @@ internal sealed partial class SceneJobAdmissionControl(
         SceneJobSource source,
         CancellationToken cancellationToken)
     {
-        if (ledger is null)
-        {
-            return;
-        }
-
         var refusal = await ledger.ReserveCapacityAsync(
             new SceneJobReservation(lease.JobId, lease.DatasetId, source.Kind, source.Bytes),
             Budgets.ToLedgerLimits(),
@@ -73,11 +68,6 @@ internal sealed partial class SceneJobAdmissionControl(
         SceneOutputReservation reservation,
         CancellationToken cancellationToken)
     {
-        if (ledger is null)
-        {
-            return;
-        }
-
         var refusal = await ledger.ReserveOutputAsync(reservation, Budgets.ToLedgerLimits(), cancellationToken)
             .ConfigureAwait(false);
         ThrowIfRefused(sourceKind, refusal);
@@ -87,11 +77,6 @@ internal sealed partial class SceneJobAdmissionControl(
     // and the scene registry still keep the totals right, so a failure here is logged, not thrown.
     public async Task CloseInLedgerAsync(SceneJobClosure closure)
     {
-        if (ledger is null)
-        {
-            return;
-        }
-
         try
         {
             using var timeout = new CancellationTokenSource(ClosureTimeout);
@@ -133,12 +118,12 @@ internal sealed partial class SceneJobAdmissionControl(
     {
         lock (_capacityLock)
         {
+            EnsureInstanceBytes(source, _admittedBytes);
             if (_admittedJobs >= Budgets.MaxAdmittedJobs)
             {
                 throw Refuse(source.Kind, new SceneLimitDiagnostic(SceneLimit.AdmittedJobs, Budgets.MaxAdmittedJobs, Requested: null));
             }
 
-            EnsureInstanceBytes(source, _admittedBytes);
             _admittedJobs++;
             _admittedBytes += source.Bytes;
         }

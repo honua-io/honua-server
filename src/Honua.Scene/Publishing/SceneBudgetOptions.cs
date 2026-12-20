@@ -11,9 +11,9 @@ internal sealed class SceneBudgetOptions
 
     private const long Mebibyte = 1024L * 1024;
 
-    private static readonly TimeSpan ShortestJobDuration = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ShortestDuration = TimeSpan.FromSeconds(1);
 
-    private static readonly TimeSpan LongestJobDuration = TimeSpan.FromDays(1);
+    private static readonly TimeSpan LongestDuration = TimeSpan.FromDays(1);
 
     // Covers a tile build that only notices its deadline at the next cancellation check.
     private static readonly TimeSpan LeaseGrace = TimeSpan.FromMinutes(5);
@@ -23,6 +23,8 @@ internal sealed class SceneBudgetOptions
     public int MaxOutputObjects { get; set; } = 10_000;
 
     public long MaxPointCount { get; set; } = 250_000_000;
+
+    public TimeSpan MaxPreparationDuration { get; set; } = TimeSpan.FromMinutes(15);
 
     public TimeSpan MaxJobDuration { get; set; } = TimeSpan.FromMinutes(30);
 
@@ -38,11 +40,14 @@ internal sealed class SceneBudgetOptions
 
     public long? MaxStoredBytes { get; set; }
 
+    public long MaxSourceBytes => Math.Min(MaxAdmittedBytes, MaxDeploymentInFlightBytes);
+
     public bool IsValid()
         => MaxOutputBytes > 0
             && MaxOutputObjects > 0
             && MaxPointCount > 0
-            && MaxJobDuration >= ShortestJobDuration && MaxJobDuration <= LongestJobDuration
+            && IsValidDuration(MaxPreparationDuration)
+            && IsValidDuration(MaxJobDuration)
             && MaxRunningJobs > 0
             && MaxAdmittedJobs >= MaxRunningJobs
             && MaxAdmittedBytes > 0
@@ -56,6 +61,9 @@ internal sealed class SceneBudgetOptions
         MaxInFlightBytes = MaxDeploymentInFlightBytes,
         MaxStoredBytes = MaxStoredBytes,
         MaxJobDuration = MaxJobDuration,
-        JobLease = MaxJobDuration + LeaseGrace,
+        JobLease = (MaxPreparationDuration > MaxJobDuration ? MaxPreparationDuration : MaxJobDuration) + LeaseGrace,
     };
+
+    private static bool IsValidDuration(TimeSpan duration)
+        => duration >= ShortestDuration && duration <= LongestDuration;
 }

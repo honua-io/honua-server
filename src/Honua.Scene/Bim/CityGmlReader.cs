@@ -33,10 +33,10 @@ public static class CityGmlReader
         IgnoreProcessingInstructions = true
     };
 
-    public static CityGmlModel Read(byte[] source)
+    public static CityGmlModel Read(byte[] source, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadFromBuffer(source, source.Length);
+        return ReadFromBuffer(source, source.Length, cancellationToken);
     }
 
     public static CityGmlModel Read(Stream source)
@@ -49,7 +49,7 @@ public static class CityGmlReader
         // being fully materialized before the parser-level character cap applies,
         // so a multi-gigabyte body cannot exhaust process memory here.
         using var buffer = CopyWithLimit(source, MaxDocumentBytes);
-        return ReadFromBuffer(buffer.GetBuffer(), (int)buffer.Length);
+        return ReadFromBuffer(buffer.GetBuffer(), (int)buffer.Length, CancellationToken.None);
     }
 
     private static MemoryStream CopyWithLimit(Stream source, long maxBytes)
@@ -82,17 +82,17 @@ public static class CityGmlReader
         return buffer;
     }
 
-    private static CityGmlModel ReadFromBuffer(byte[] source, int length)
+    private static CityGmlModel ReadFromBuffer(byte[] source, int length, CancellationToken cancellationToken)
     {
         // Pre-scan depth with a streaming reader (no tree materialization) so a
         // pathologically deep document is rejected as a CityGmlFormatException
         // instead of StackOverflowing XDocument.Load below.
-        EnsureDepthWithinLimit(source, length);
+        EnsureDepthWithinLimit(source, length, cancellationToken);
 
         XDocument document;
         try
         {
-            using var stream = new MemoryStream(source, 0, length, writable: false);
+            using var stream = new CancellableReadStream(source, length, cancellationToken);
             using var reader = System.Xml.XmlReader.Create(stream, CreateReaderSettings());
             document = XDocument.Load(reader);
         }
@@ -123,6 +123,7 @@ public static class CityGmlReader
         var buildingOrdinal = 0;
         foreach (var element in root.Descendants())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (element.Name.LocalName is not ("Building" or "BuildingPart"))
             {
                 continue;
@@ -151,11 +152,11 @@ public static class CityGmlReader
         };
     }
 
-    private static void EnsureDepthWithinLimit(byte[] source, int length)
+    private static void EnsureDepthWithinLimit(byte[] source, int length, CancellationToken cancellationToken)
     {
         try
         {
-            using var stream = new MemoryStream(source, 0, length, writable: false);
+            using var stream = new CancellableReadStream(source, length, cancellationToken);
             using var reader = System.Xml.XmlReader.Create(stream, CreateReaderSettings());
             while (reader.Read())
             {
@@ -473,6 +474,17 @@ public static class CityGmlReader
         return srsName.Contains("EPSG::4326", StringComparison.OrdinalIgnoreCase)
             || srsName.Contains("EPSG::4979", StringComparison.OrdinalIgnoreCase)
             || srsName.Contains("EPSG:4979", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The XML parser has no synchronous cancellation, but it pulls its input in small reads.
+    private sealed class CancellableReadStream(byte[] source, int length, CancellationToken cancellationToken)
+        : MemoryStream(source, 0, length, writable: false)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return base.Read(buffer, offset, count);
+        }
     }
 
     private static string Trim(string value) => value.Trim();

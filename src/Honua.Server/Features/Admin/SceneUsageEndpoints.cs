@@ -59,6 +59,7 @@ internal static class SceneUsageEndpoints
             MaxOutputBytes = budgets.MaxOutputBytes,
             MaxOutputObjects = budgets.MaxOutputObjects,
             MaxPointCount = budgets.MaxPointCount,
+            MaxPreparationDurationSeconds = (long)budgets.MaxPreparationDuration.TotalSeconds,
             MaxJobDurationSeconds = (long)budgets.MaxJobDuration.TotalSeconds,
             MaxRunningJobs = budgets.MaxRunningJobs,
             MaxAdmittedJobs = budgets.MaxAdmittedJobs,

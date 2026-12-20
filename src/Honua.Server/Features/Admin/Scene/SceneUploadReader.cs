@@ -14,8 +14,11 @@ internal readonly record struct SceneUploadLimit(SceneSourceKind SourceKind, lon
 
 internal static class SceneUploadReader
 {
+    private const string MultipartBodyLimitMessage = "Multipart body length limit";
+
     // Admits the job on the size the request declares, so an upload the budget cannot hold is refused
-    // before its body is read. A body without a declared length reserves the route's whole ceiling.
+    // before its body is read. A body without a declared length reserves, and may not exceed, the most
+    // that both the route and the budget allow.
     // Request-size enforcement has already refused a declared length above that ceiling.
     public static async Task<(IFormCollection? Form, IResult? Error)> AdmitAndReadFormAsync(
         HttpContext context,
@@ -23,8 +26,10 @@ internal static class SceneUploadReader
         CancellationToken cancellationToken)
     {
         var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
-        var (sourceKind, maxFileBytes) = limit;
-        var reservedBytes = Math.Min(context.Request.ContentLength ?? maxFileBytes, maxFileBytes);
+        var sourceKind = limit.SourceKind;
+        var declaredBytes = context.Request.ContentLength;
+        var maxFileBytes = declaredBytes is null ? Math.Min(limit.MaxFileBytes, budget.MaxSourceBytes) : limit.MaxFileBytes;
+        var reservedBytes = Math.Min(declaredBytes ?? maxFileBytes, maxFileBytes);
         await budget.AdmitAsync(
             new SceneJobSource(sourceKind, reservedBytes), cancellationToken).ConfigureAwait(false);
 
@@ -36,7 +41,7 @@ internal static class SceneUploadReader
         IFormCollection form;
         try
         {
-            form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
+            form = await budget.PrepareAsync(token => context.Request.ReadFormAsync(token), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsBodyTooLarge(ex))
         {
@@ -57,10 +62,12 @@ internal static class SceneUploadReader
             : (form, null);
     }
 
+    // The form readers report every limit as the same exception type, so only the message tells an
+    // over-long file from malformed framing.
     private static bool IsBodyTooLarge(Exception exception) => exception switch
     {
         BadHttpRequestException request => request.StatusCode == StatusCodes.Status413PayloadTooLarge,
-        InvalidDataException invalid => invalid.Message.Contains("length limit", StringComparison.OrdinalIgnoreCase),
+        InvalidDataException invalid => invalid.Message.StartsWith(MultipartBodyLimitMessage, StringComparison.Ordinal),
         _ => false,
     };
 }

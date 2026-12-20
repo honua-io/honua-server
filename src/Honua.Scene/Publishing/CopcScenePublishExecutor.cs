@@ -29,16 +29,16 @@ internal sealed partial class CopcScenePublishExecutor
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<CopcScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null,
-        SceneJobBudget? budget = null)
+        ICloudFileStorage? storage = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
-        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
     public Task<CopcSceneIngestOutcome> IngestAsync(
@@ -64,6 +64,8 @@ internal sealed partial class CopcScenePublishExecutor
         {
             throw new ValidationException($"{SceneGenerationErrorCodes.ModelAssetInvalid}: {lengthError}");
         }
+
+        job.EnsurePointCount(copcInfo.PointCount);
 
         var intentId = Guid.NewGuid().ToString("N");
         var sceneId = ResolveSceneId(request.SceneId, intentId);

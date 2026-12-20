@@ -43,6 +43,7 @@ public sealed class PointCloudScenePublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             options,
             NullLogger<PointCloudScenePublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
     }
 

@@ -22,6 +22,8 @@ public sealed record SceneBudgetLimits
 
     public long MaxPointCount { get; init; }
 
+    public long MaxPreparationDurationSeconds { get; init; }
+
     public long MaxJobDurationSeconds { get; init; }
 
     public int MaxRunningJobs { get; init; }

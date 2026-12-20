@@ -52,6 +52,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             environment,
             options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
     }
 
@@ -1222,6 +1223,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             Options.Create(serverOptions),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
 
     private SceneTilesPublishExecutor BuildExecutor(ICloudFileStorage storage)
@@ -1236,8 +1238,39 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
                 GeneratorTag = "honua-test-generator/1.0"
             }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration,
             storage);
+
+    [UnitTest]
+    public async Task Execute_MultiTileOutputOverBudget_StopsAfterTheFirstTileOverIt()
+    {
+        BuildLayer();
+        _featureSource.Features = PointGrid(40, 40);
+        var budgets = new SceneBudgetOptions { MaxOutputObjects = 2 };
+        var executor = new SceneTilesPublishExecutor(
+            _featureSource,
+            _metadataProvider,
+            new TestHostEnvironment(),
+            Options.Create(new SceneGenerationServerOptions
+            {
+                OutputRoot = _outputRoot,
+                LodFeatureThreshold = 100,
+                MaxFeaturesPerTile = 50,
+                InteriorSampleCount = 10,
+                Budgets = budgets
+            }),
+            NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(budgets),
+            _registration);
+
+        var act = () => executor.RunDirectAsync(BuildIntent(sceneId: "over-budget"), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputObjects);
+        refusal.Requested.Should().Be(3);
+        _registration.Records.Should().BeEmpty();
+    }
 
     private static List<SceneFeature> PointGrid(int cols, int rows)
     {

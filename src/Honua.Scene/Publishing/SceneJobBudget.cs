@@ -2,8 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Scene.Domain;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Scene;
 
@@ -13,15 +11,30 @@ internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
 {
     private SceneJobLease? _admitted;
 
-    // Applies the per-job and instance limits without a deployment ledger.
-    public static SceneJobBudget WithoutLedger(IOptions<SceneGenerationServerOptions> options)
-        => new(new SceneJobAdmissionControl(options, NullLogger<SceneJobAdmissionControl>.Instance));
+    public long MaxSourceBytes => control.Budgets.MaxSourceBytes;
 
     public async Task AdmitAsync(SceneJobSource source, CancellationToken cancellationToken)
         => Attach(await control.AdmitAsync(source, cancellationToken).ConfigureAwait(false));
 
     public Task RenewAdmittedAsync(SceneJobSource source, CancellationToken cancellationToken)
         => _admitted?.RenewAsync(source, cancellationToken) ?? Task.CompletedTask;
+
+    // Bounds the work between admission and start, such as reading an upload, because the job holds
+    // capacity during it. Every call for one job draws on the same allowance.
+    public async Task<T> PrepareAsync<T>(Func<CancellationToken, Task<T>> prepare, CancellationToken cancellationToken)
+    {
+        var lease = _admitted ?? throw new InvalidOperationException("The scene job must be admitted before its source is prepared.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(lease.PreparationTimeLeft);
+        try
+        {
+            return await prepare(deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw lease.RefusePreparation();
+        }
+    }
 
     public void Attach(SceneJobLease lease)
     {

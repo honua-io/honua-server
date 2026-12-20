@@ -6,13 +6,16 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Scene;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Features.Infrastructure.Scene;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -36,6 +39,7 @@ public sealed class SceneUsageEndpointsTests : IAsyncLifetime
     public SceneUsageEndpointsTests()
         => _fixture = new WebAppFixture()
             .UseSeed("tests/seed/server.yaml")
+            .WithTestLicense(HonuaEdition.Enterprise)
             .UsePrivateDatabase()
             .ConfigureWebHost(builder =>
             {
@@ -77,6 +81,7 @@ public sealed class SceneUsageEndpointsTests : IAsyncLifetime
         published.Storage.StoredBytes.Should().Be(published.Storage.Active.Bytes);
         published.InFlight.Jobs.Should().Be(0);
         published.Limits.MaxAdmittedJobs.Should().Be(8);
+        published.Limits.MaxPreparationDurationSeconds.Should().Be(15 * 60);
 
         (await PostModelAsync("usage-scene")).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await GetUsageAsync()).Storage.StoredBytes.Should().Be(published.Storage.StoredBytes);
@@ -230,6 +235,23 @@ public sealed class SceneUsageEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Ledger_QueuedJobLeaseLapsedAndSlotTaken_RefusesTheRenewal()
+    {
+        var limits = Limits(maxJobs: 1);
+        var queued = Reservation(sourceBytes: 1);
+        await Ledger.ReserveCapacityAsync(queued, limits with { JobLease = TimeSpan.FromMilliseconds(1) }, CancellationToken.None);
+        await Task.Delay(50);
+        (await Ledger.ReserveCapacityAsync(Reservation(sourceBytes: 1), limits, CancellationToken.None)).Should().BeNull();
+
+        var renewal = await Ledger.ReserveCapacityAsync(queued, limits, CancellationToken.None);
+
+        renewal!.Limit.Should().Be(SceneLimit.DeploymentJobs);
+        renewal.Code.Should().Be(SceneGenerationErrorCodes.CapacityExhausted);
+        (await GetUsageAsync()).InFlight.Jobs.Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
     public async Task GetUsage_JobCrashedAfterRegistration_CountsTheSceneAsActiveOnce()
     {
         var reservation = Reservation(sourceBytes: 3);
@@ -246,6 +268,103 @@ public sealed class SceneUsageEndpointsTests : IAsyncLifetime
         usage.Storage.Active.Should().Be(new SceneStorageTotal(Jobs: 1, Bytes: 70));
         usage.Storage.StoredBytes.Should().Be(70);
         usage.UnmeteredScenes.Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Ledger_InFlightBytes_AreRetryableOnlyWhenTheSourceCanEverFit()
+    {
+        var limits = Limits(maxJobs: 10) with { MaxInFlightBytes = 100 };
+        (await Ledger.ReserveCapacityAsync(Reservation(sourceBytes: 60), limits, CancellationToken.None)).Should().BeNull();
+
+        var busy = await Ledger.ReserveCapacityAsync(Reservation(sourceBytes: 41), limits, CancellationToken.None);
+        busy!.Limit.Should().Be(SceneLimit.DeploymentInFlightBytes);
+        busy.Code.Should().Be(SceneGenerationErrorCodes.CapacityExhausted);
+
+        var neverFits = await Ledger.ReserveCapacityAsync(Reservation(sourceBytes: 101), limits, CancellationToken.None);
+        neverFits!.Limit.Should().Be(SceneLimit.DeploymentInFlightBytes);
+        neverFits.Code.Should().Be(SceneGenerationErrorCodes.SourceTooLarge);
+        (await GetUsageAsync()).InFlight.SourceBytes.Should().Be(60);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Ledger_PartialRollback_CountsOnlyTheRemainingOutput()
+    {
+        var limits = Limits(maxJobs: 1);
+        var reservation = Reservation(sourceBytes: 1);
+        await Ledger.ReserveCapacityAsync(reservation, limits, CancellationToken.None);
+        await Ledger.ReserveOutputAsync(Output(reservation.JobId, bytes: 90), limits, CancellationToken.None);
+
+        await Ledger.CloseAsync(
+            new SceneJobClosure(reservation.JobId, SceneJobOutcome.Failed, RunTime: null)
+            {
+                OutputRemaining = new SceneUsageTotal(Count: 1, Bytes: 12)
+            },
+            CancellationToken.None);
+
+        (await GetUsageAsync()).Storage.Abandoned.Should().Be(new SceneStorageTotal(Jobs: 1, Bytes: 12));
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/model")]
+    public async Task IngestModel_SourceNoInstanceCanHold_Returns413NotARetry()
+    {
+        Budgets.MaxAdmittedBytes = 16;
+        await AssertLimitAsync(
+            await PostModelAsync("never-fits"), HttpStatusCode.RequestEntityTooLarge,
+            SceneGenerationErrorCodes.SourceTooLarge, "admitted_bytes");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/citygml")]
+    public async Task IngestCityGml_OutputOverLimit_Returns413WithTheLimit()
+    {
+        Budgets.MaxOutputBytes = 16;
+        await AssertLimitAsync(
+            await PostFileAsync("ingest/citygml", CityGmlSceneFixtures.SingleBuildingGeographic(), "building.gml"),
+            HttpStatusCode.RequestEntityTooLarge, SceneGenerationErrorCodes.OutputLimitExceeded, "output_bytes");
+    }
+
+    [IntegrationTheory]
+    [InlineData("3d-tiles")]
+    [InlineData("copc")]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
+    public async Task IngestPointCloud_OverPointLimit_Returns413WithTheLimit(string servingFormat)
+    {
+        Budgets.MaxPointCount = 2;
+        var isCopc = servingFormat == "copc";
+        var source = isCopc
+            ? await File.ReadAllBytesAsync(RepositoryPaths.Resolve(
+                "tests", "dotnet", "Honua.Worker.Gdal.Tests", "Fixtures", "PointCloudProof", "genuine-7.copc.laz"))
+            : PointCloudSceneFixtures.ColoredGridGeographic();
+
+        await AssertLimitAsync(
+            await PostFileAsync("ingest/pointcloud", source, "points.las", ("servingFormat", servingFormat)),
+            HttpStatusCode.RequestEntityTooLarge, SceneGenerationErrorCodes.PointLimitExceeded, "point_count");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/generate")]
+    public async Task Generate_OutputOverLimit_Returns413WithTheLimit()
+    {
+        Budgets.MaxOutputBytes = 16;
+        await AssertLimitAsync(
+            await _client.PostAsJsonAsync(
+                "/api/v1/admin/scenes/generate", new GenerateSceneRequest { LayerId = 1, SceneId = "generated-too-large" }),
+            HttpStatusCode.RequestEntityTooLarge, SceneGenerationErrorCodes.OutputLimitExceeded, "output_bytes");
+    }
+
+    private async Task<HttpResponseMessage> PostFileAsync(
+        string route, byte[] source, string fileName, params (string Key, string Value)[] fields)
+    {
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(source), "file", fileName } };
+        foreach (var (key, value) in fields)
+        {
+            form.Add(new StringContent(value), key);
+        }
+
+        return await _client.PostAsync($"/api/v1/admin/scenes/{route}", form);
     }
 
     private static SceneJobReservation Reservation(long sourceBytes)

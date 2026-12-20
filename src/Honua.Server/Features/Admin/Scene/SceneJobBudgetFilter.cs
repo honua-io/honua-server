@@ -18,12 +18,14 @@ internal sealed class SceneJobBudgetFilter : IEndpointFilter
     {
         var http = context.HttpContext;
         var budget = http.RequestServices.GetRequiredService<SceneJobBudget>();
+        var unstartedOutcome = SceneJobOutcome.Failed;
         try
         {
             return await next(context).ConfigureAwait(false);
         }
         catch (SceneLimitExceededException ex)
         {
+            unstartedOutcome = SceneJobOutcome.LimitExceeded;
             return CreateLimitProblem(http, ex.Diagnostic);
         }
         catch (ServiceUnavailableException)
@@ -34,7 +36,7 @@ internal sealed class SceneJobBudgetFilter : IEndpointFilter
         finally
         {
             await budget.ReleaseUnstartedAsync(
-                http.RequestAborted.IsCancellationRequested ? SceneJobOutcome.Cancelled : SceneJobOutcome.Failed)
+                http.RequestAborted.IsCancellationRequested ? SceneJobOutcome.Cancelled : unstartedOutcome)
                 .ConfigureAwait(false);
         }
     }

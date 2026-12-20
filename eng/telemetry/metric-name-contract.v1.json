@@ -97,6 +97,24 @@
       "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
     },
     {
+      "instrument": "honua_scene_stored_bytes",
+      "kind": "ObservableGauge",
+      "unit": null,
+      "series": [
+        "honua_scene_stored_bytes"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_stored_scenes",
+      "kind": "ObservableGauge",
+      "unit": null,
+      "series": [
+        "honua_scene_stored_scenes"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
       "instrument": "honua_authentication_failed_attempts_total",
       "kind": "Counter",
       "unit": null,

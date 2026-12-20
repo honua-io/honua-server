@@ -29,16 +29,16 @@ internal sealed partial class PointCloudScenePublishExecutor
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<PointCloudScenePublishExecutor> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null,
-        SceneJobBudget? budget = null)
+        ICloudFileStorage? storage = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
-        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
     public Task<PointCloudSceneIngestOutcome> IngestAsync(
@@ -79,7 +79,7 @@ internal sealed partial class PointCloudScenePublishExecutor
         var header = LasPointCloudReader.ReadHeader(request.Source);
         job.EnsurePointCount(header.PointCount);
         var transform = BuildGeoTransform(request.SourceCrs);
-        var points = LasPointCloudReader.ReadPoints(request.Source, header).ToList();
+        var points = LasPointCloudReader.ReadPoints(request.Source, header, cancellationToken).ToList();
         if (points.Count == 0)
         {
             throw new ValidationException(
@@ -92,8 +92,9 @@ internal sealed partial class PointCloudScenePublishExecutor
             tileset = PointCloudTilesetBuilder.Build(
                 points,
                 transform,
-                BuildTilingOptions(serverOptions, job.MaxPointCount),
-                serverOptions.GeneratorTag);
+                BuildTilingOptions(serverOptions, job),
+                serverOptions.GeneratorTag,
+                cancellationToken);
         }
         catch (LasFormatException)
         {
@@ -158,13 +159,14 @@ internal sealed partial class PointCloudScenePublishExecutor
             header.HasColor);
     }
 
-    private static PointCloudTilingOptions BuildTilingOptions(SceneGenerationServerOptions serverOptions, long maxPointCount)
+    private static PointCloudTilingOptions BuildTilingOptions(SceneGenerationServerOptions serverOptions, SceneJobLease job)
         => new()
         {
             MaxPointsPerTile = serverOptions.MaxFeaturesPerTile,
             MaxDepth = serverOptions.MaxLodDepth,
             InteriorSampleCount = serverOptions.InteriorSampleCount,
-            MaxPointCount = maxPointCount
+            MaxPointCount = job.MaxPointCount,
+            OnTileBuilt = (tileCount, totalBytes) => job.EnsureOutputFits(new SceneOutputSize(totalBytes, tileCount))
         };
 
     private static PointCloudGeoTransform BuildGeoTransform(PointCloudSourceCrs sourceCrs)

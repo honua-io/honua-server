@@ -7,13 +7,16 @@ using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Scene;
 
 // A job outlives the request that admitted it, so every operation opens its own scope for the
 // request-scoped connection provider.
-internal sealed class PostgresSceneJobLedger(IServiceScopeFactory scopeFactory) : ISceneJobLedger
+internal sealed partial class PostgresSceneJobLedger(
+    IServiceScopeFactory scopeFactory,
+    ILogger<PostgresSceneJobLedger> logger) : ISceneJobLedger
 {
     private const string LockCapacitySql = """
         SET LOCAL lock_timeout = '5s';
@@ -93,6 +96,8 @@ internal sealed class PostgresSceneJobLedger(IServiceScopeFactory scopeFactory) 
         SET closed_at = clock_timestamp(),
             outcome = @outcome,
             run_ms = @run_ms,
+            output_bytes = COALESCE(@remaining_bytes, output_bytes),
+            output_objects = COALESCE(@remaining_objects, output_objects),
             reclaimed_at = CASE WHEN @reclaimed THEN clock_timestamp() END
         WHERE job_id = @job_id AND closed_at IS NULL
         """;
@@ -133,6 +138,8 @@ internal sealed class PostgresSceneJobLedger(IServiceScopeFactory scopeFactory) 
                     new NpgsqlParameter("job_id", closure.JobId),
                     new NpgsqlParameter("outcome", closure.Outcome.ToWireValue()),
                     Nullable("run_ms", (long?)closure.RunTime?.TotalMilliseconds),
+                    Nullable("remaining_bytes", closure.OutputRemaining?.Bytes),
+                    Nullable("remaining_objects", closure.OutputRemaining?.Count),
                     new NpgsqlParameter("reclaimed", closure.OutputReclaimed));
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             },
@@ -183,14 +190,14 @@ internal sealed class PostgresSceneJobLedger(IServiceScopeFactory scopeFactory) 
         CancellationToken cancellationToken)
     {
         var (jobs, bytes) = await ReadOtherInFlightAsync(transaction, reservation.JobId, cancellationToken).ConfigureAwait(false);
-        if (jobs >= limits.MaxJobs)
-        {
-            return new SceneLimitDiagnostic(SceneLimit.DeploymentJobs, limits.MaxJobs, Requested: null);
-        }
-
         if (reservation.SourceBytes > limits.MaxInFlightBytes - bytes)
         {
             return new SceneLimitDiagnostic(SceneLimit.DeploymentInFlightBytes, limits.MaxInFlightBytes, reservation.SourceBytes);
+        }
+
+        if (jobs >= limits.MaxJobs)
+        {
+            return new SceneLimitDiagnostic(SceneLimit.DeploymentJobs, limits.MaxJobs, Requested: null);
         }
 
         await using var command = CreateCommand(
@@ -297,6 +304,7 @@ internal sealed class PostgresSceneJobLedger(IServiceScopeFactory scopeFactory) 
         }
         catch (Exception ex) when (ex is DbException or TimeoutException)
         {
+            Log.LedgerUnavailable(logger, ex);
             throw new ServiceUnavailableException("The scene job ledger is unavailable.", ex);
         }
     }
@@ -314,4 +322,11 @@ internal sealed class PostgresSceneJobLedger(IServiceScopeFactory scopeFactory) 
 
     private static NpgsqlParameter Nullable(string name, string? value)
         => new(name, NpgsqlTypes.NpgsqlDbType.Text) { Value = value is null ? DBNull.Value : value };
+
+    private static partial class Log
+    {
+        [LoggerMessage(EventId = 8532, Level = LogLevel.Error,
+            Message = "The scene job ledger could not be reached; scene requests that need it are refused.")]
+        public static partial void LedgerUnavailable(ILogger logger, Exception exception);
+    }
 }

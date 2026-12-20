@@ -14,16 +14,18 @@ public sealed record SceneLimitDiagnostic(SceneLimit Limit, long Maximum, long? 
     public string Code => Limit switch
     {
         SceneLimit.SourceBytes => SceneGenerationErrorCodes.SourceTooLarge,
+        SceneLimit.AdmittedBytes or SceneLimit.DeploymentInFlightBytes when Requested > Maximum
+            => SceneGenerationErrorCodes.SourceTooLarge,
         SceneLimit.OutputBytes or SceneLimit.OutputObjects => SceneGenerationErrorCodes.OutputLimitExceeded,
         SceneLimit.PointCount => SceneGenerationErrorCodes.PointLimitExceeded,
-        SceneLimit.JobDuration => SceneGenerationErrorCodes.DurationLimitExceeded,
+        SceneLimit.PreparationDuration or SceneLimit.JobDuration => SceneGenerationErrorCodes.DurationLimitExceeded,
         SceneLimit.StoredBytes => SceneGenerationErrorCodes.StorageExhausted,
         _ => SceneGenerationErrorCodes.CapacityExhausted,
     };
 
     public string Scope => Limit switch
     {
-        SceneLimit.SourceBytes => "request",
+        SceneLimit.SourceBytes or SceneLimit.PreparationDuration => "request",
         SceneLimit.OutputBytes or SceneLimit.OutputObjects or SceneLimit.PointCount or SceneLimit.JobDuration => "job",
         SceneLimit.AdmittedJobs or SceneLimit.AdmittedBytes => "instance",
         _ => "deployment",

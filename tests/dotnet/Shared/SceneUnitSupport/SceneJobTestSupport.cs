@@ -15,7 +15,10 @@ internal static class SceneJobTestSupport
         => new(
             Options.Create(new SceneGenerationServerOptions { Budgets = budgets ?? new SceneBudgetOptions() }),
             NullLogger<SceneJobAdmissionControl>.Instance,
-            ledger);
+            ledger ?? new RecordingSceneJobLedger());
+
+    public static SceneJobBudget CreateBudget(SceneBudgetOptions? budgets = null, ISceneJobLedger? ledger = null)
+        => new(CreateControl(budgets, ledger));
 
     public static Task<SceneJobLease> AdmitAsync(SceneBudgetOptions? budgets = null, ISceneJobLedger? ledger = null)
         => CreateControl(budgets, ledger).AdmitAsync(
@@ -58,5 +61,8 @@ internal sealed class RecordingSceneJobLedger : ISceneJobLedger
         return Task.CompletedTask;
     }
 
-    public Task<SceneUsage> ReadUsageAsync(CancellationToken cancellationToken) => Task.FromResult(new SceneUsage());
+    public SceneUsage Usage { get; set; } = new();
+
+    public Task<SceneUsage> ReadUsageAsync(CancellationToken cancellationToken)
+        => Failure is null ? Task.FromResult(Usage) : Task.FromException<SceneUsage>(Failure);
 }

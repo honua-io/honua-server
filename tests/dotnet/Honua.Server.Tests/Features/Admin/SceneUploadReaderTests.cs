@@ -16,28 +16,25 @@ public sealed class SceneUploadReaderTests
 {
     private static readonly SceneUploadLimit Limit = new(SceneSourceKind.CityGml, MaxFileBytes: 1000);
 
-    [UnitTheory]
-    [InlineData(600L)]
-    [InlineData(null)]
-    public async Task AdmitAndReadFormAsync_BudgetCannotHoldTheUpload_RefusesWithoutReadingTheBody(long? contentLength)
+    [UnitTest]
+    public async Task AdmitAndReadFormAsync_BudgetCannotHoldTheUpload_RefusesWithoutReadingTheBody()
     {
         var body = new UnreadableStream();
-        var context = CreateContext(new SceneBudgetOptions { MaxAdmittedBytes = 500 }, body, contentLength);
+        var context = CreateContext(new SceneBudgetOptions { MaxAdmittedBytes = 500 }, body, contentLength: 600);
 
         var act = () => SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None);
 
         var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
         refusal.Limit.Should().Be(SceneLimit.AdmittedBytes);
-        refusal.Requested.Should().Be(contentLength ?? Limit.MaxFileBytes);
+        refusal.Code.Should().Be(SceneGenerationErrorCodes.SourceTooLarge);
+        refusal.Requested.Should().Be(600);
         body.WasRead.Should().BeFalse();
     }
 
     [UnitTest]
     public async Task AdmitAndReadFormAsync_FileOverTheRouteLimit_IsATypedSourceLimit()
     {
-        const string boundary = "scene";
-        using var body = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(
-            $"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.gml\"\r\n\r\n{new string('x', 1001)}\r\n--{boundary}--\r\n"));
+        using var body = CreateUploadBody(fileBytes: 1001);
         var context = CreateContext(new SceneBudgetOptions(), body, contentLength: null);
 
         var act = () => SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None);
@@ -48,12 +45,82 @@ public sealed class SceneUploadReaderTests
         refusal.Requested.Should().Be(1001);
     }
 
-    private static DefaultHttpContext CreateContext(SceneBudgetOptions budgets, Stream body, long? contentLength)
+    [UnitTest]
+    public async Task AdmitAndReadFormAsync_NoDeclaredLength_AcceptsWhatTheBudgetCanHold()
+    {
+        using var body = CreateUploadBody(fileBytes: 500);
+        var context = CreateContext(new SceneBudgetOptions { MaxAdmittedBytes = 500 }, body, contentLength: null);
+
+        var (form, error) = await SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None);
+
+        error.Should().BeNull();
+        form!.Files.Should().ContainSingle().Which.Length.Should().Be(500);
+    }
+
+    [UnitTest]
+    public async Task AdmitAndReadFormAsync_NoDeclaredLengthAndFileOverTheBudget_IsATypedSourceLimit()
+    {
+        using var body = CreateUploadBody(fileBytes: 501);
+        var context = CreateContext(new SceneBudgetOptions { MaxAdmittedBytes = 500 }, body, contentLength: null);
+
+        var act = () => SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Code.Should().Be(SceneGenerationErrorCodes.SourceTooLarge);
+        refusal.Maximum.Should().Be(500);
+    }
+
+    [UnitTest]
+    public async Task AdmitAndReadFormAsync_BoundaryTooLong_IsABadRequestNotASourceLimit()
+    {
+        using var body = CreateUploadBody(fileBytes: 1);
+        var context = CreateContext(new SceneBudgetOptions(), body, contentLength: null);
+        context.Request.ContentType = $"multipart/form-data; boundary={new string('b', 200)}";
+
+        var (form, error) = await SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None);
+
+        form.Should().BeNull();
+        error.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task AdmitAndReadFormAsync_StalledBody_IsAPreparationLimit()
+    {
+        using var body = new StalledStream();
+        var budgets = new SceneBudgetOptions { MaxPreparationDuration = TimeSpan.FromMilliseconds(50) };
+        var context = CreateContext(budgets, body, contentLength: 600);
+
+        var act = () => SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SceneLimitExceededException>())
+            .Which.Diagnostic.Limit.Should().Be(SceneLimit.PreparationDuration);
+    }
+
+    [UnitTest]
+    public async Task BudgetFilter_FileOverTheRouteLimit_ClosesTheJobAsLimitExceeded()
+    {
+        using var body = CreateUploadBody(fileBytes: 1001);
+        var ledger = new RecordingSceneJobLedger();
+        var context = CreateContext(new SceneBudgetOptions(), body, contentLength: null, ledger);
+
+        await new SceneJobBudgetFilter().InvokeAsync(
+            new DefaultEndpointFilterInvocationContext(context),
+            async _ => await SceneUploadReader.AdmitAndReadFormAsync(context, Limit, CancellationToken.None));
+
+        ledger.Closures.Should().ContainSingle().Which.Outcome.Should().Be(SceneJobOutcome.LimitExceeded);
+    }
+
+    private static MemoryStream CreateUploadBody(int fileBytes)
+        => new(System.Text.Encoding.ASCII.GetBytes(
+            $"--scene\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.gml\"\r\n\r\n{new string('x', fileBytes)}\r\n--scene--\r\n"));
+
+    private static DefaultHttpContext CreateContext(
+        SceneBudgetOptions budgets, Stream body, long? contentLength, RecordingSceneJobLedger? ledger = null)
     {
         var context = new DefaultHttpContext
         {
             RequestServices = new ServiceCollection()
-                .AddSingleton(new SceneJobBudget(SceneJobTestSupport.CreateControl(budgets)))
+                .AddSingleton(SceneJobTestSupport.CreateBudget(budgets, ledger))
                 .BuildServiceProvider(),
         };
         context.Request.Method = HttpMethods.Post;
@@ -61,6 +128,15 @@ public sealed class SceneUploadReaderTests
         context.Request.ContentLength = contentLength;
         context.Request.Body = body;
         return context;
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
     }
 
     private sealed class UnreadableStream : MemoryStream

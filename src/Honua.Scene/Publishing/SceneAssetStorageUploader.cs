@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Text;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -19,7 +20,11 @@ internal static class SceneAssetStorageUploader
 {
     private const string AssetContentType = "application/octet-stream";
 
-    private static readonly TimeSpan RollbackTimeout = TimeSpan.FromSeconds(30);
+    private const int RollbackParallelism = 16;
+
+    private static readonly TimeSpan RollbackBaseTimeout = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan RollbackTimePerObject = TimeSpan.FromMilliseconds(20);
 
     // Reserves the staged tree against the job's budget before the first object is sent. Returns the
     // object-store prefix, or null when the scene stays on local disk.
@@ -54,11 +59,7 @@ internal static class SceneAssetStorageUploader
         catch
         {
             // Nothing has registered this prefix yet, so no reader can depend on the objects.
-            if (await writer.TryDeleteSentAsync().ConfigureAwait(false))
-            {
-                job.MarkUploadRolledBack();
-            }
-
+            job.RecordUploadRollback(await writer.DeleteSentAsync().ConfigureAwait(false));
             throw;
         }
     }
@@ -88,9 +89,11 @@ internal static class SceneAssetStorageUploader
 
     private readonly record struct StagedFile(string RelativePath, long Bytes);
 
+    private readonly record struct SentObject(string FileId, long Bytes);
+
     private sealed class SceneObjectWriter(ICloudFileStorage storage, string prefix)
     {
-        private readonly List<string> _sent = [];
+        private readonly List<SentObject> _sent = [];
 
         public async Task SendTreeAsync(string stagingDirectory, List<StagedFile> files, CancellationToken cancellationToken)
         {
@@ -113,21 +116,31 @@ internal static class SceneAssetStorageUploader
                 .ConfigureAwait(false);
         }
 
-        public async Task<bool> TryDeleteSentAsync()
+        // Returns the objects that could not be confirmed as deleted.
+        public async Task<SceneUsageTotal> DeleteSentAsync()
         {
-            using var timeout = new CancellationTokenSource(RollbackTimeout);
+            using var timeout = new CancellationTokenSource(RollbackBaseTimeout + (RollbackTimePerObject * _sent.Count));
+            var remainingBytes = new ConcurrentBag<long>();
+            await Parallel.ForEachAsync(
+                _sent,
+                new ParallelOptions { MaxDegreeOfParallelism = RollbackParallelism },
+                async (sent, _) =>
+                {
+                    if (!await TryDeleteAsync(sent.FileId, timeout.Token).ConfigureAwait(false))
+                    {
+                        remainingBytes.Add(sent.Bytes);
+                    }
+                }).ConfigureAwait(false);
+            return new SceneUsageTotal(remainingBytes.Count, remainingBytes.Sum());
+        }
+
+        private async Task<bool> TryDeleteAsync(string fileId, CancellationToken cancellationToken)
+        {
             try
             {
-                foreach (var fileId in _sent)
-                {
-                    if (!await storage.DeleteAsync(fileId, timeout.Token).ConfigureAwait(false)
-                        && await storage.ExistsAsync(fileId, timeout.Token).ConfigureAwait(false))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
+                cancellationToken.ThrowIfCancellationRequested();
+                return await storage.DeleteAsync(fileId, cancellationToken).ConfigureAwait(false)
+                    || !await storage.ExistsAsync(fileId, cancellationToken).ConfigureAwait(false);
             }
             // The upload failure is the error to report; objects left behind are counted as abandoned.
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -142,7 +155,8 @@ internal static class SceneAssetStorageUploader
             var objectKey = SceneAssetHydration.BuildObjectKey(prefix, relativePath);
 
             // Recorded before the attempt, because a failed or cancelled write may still have stored the object.
-            _sent.Add(objectKey);
+            var sent = new SentObject(objectKey, content.Length);
+            _sent.Add(sent);
             var result = await storage.UploadAsync(
                 new FileUploadRequest
                 {
@@ -158,7 +172,7 @@ internal static class SceneAssetStorageUploader
                 throw UploadFailure(result, $"Failed to upload scene asset '{relativePath}' to the object store.");
             }
 
-            _sent[^1] = result.File?.FileId ?? objectKey;
+            _sent[^1] = sent with { FileId = result.File?.FileId ?? objectKey };
         }
     }
 }
