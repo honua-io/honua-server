@@ -53,6 +53,8 @@ internal static class FeatureEventsAndStreamingRegistration
             .Bind(configuration.GetSection(FeatureStreamOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<FeatureStreamOptions>, FeatureStreamOptionsValidator>();
+        services.AddSingleton<IValidateOptions<FeatureStreamOptions>>(
+            _ => new FeatureStreamRealtimeProviderValidator(configuration));
         services.AddSingleton<FeatureStreamMetrics>();
         services.AddSingleton<FeatureStreamRoutabilityGuard>();
         services.AddSingleton<FeatureStreamSessionManager>(sp =>

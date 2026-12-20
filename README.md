@@ -64,36 +64,37 @@ Every published layer is reachable through every protocol its service enables. T
 | GeoServices MapServer | `/rest/services/{id}/MapServer` | Clients proven in the compatibility matrix |
 | GeoServices ImageServer | `/rest/services/{id}/ImageServer` | Clients proven in the compatibility matrix |
 | GeoServices Geometry Service | `/rest/services/Utilities/Geometry/GeometryServer` | Served; no independent client proven yet (buffer, project, intersect, …) |
-| GeoServices GPServer | `/rest/services/{id}/GPServer` | Served; no independent client proven yet |
+| GeoServices GPServer **(Preview)** | `/rest/services/{id}/GPServer` | Served; no independent client proven yet |
 | GeoServices GeocodeServer | `/rest/services/{locator}/GeocodeServer` | Served; no independent client proven yet (`findAddressCandidates`) |
 | GeoServices VectorTileServer | `/rest/services/{id}/VectorTileServer` | Clients proven in the compatibility matrix |
 | GeoServices NAServer **(Pro)** | `/rest/services/{id}/NAServer` | Served; no independent client proven yet |
-| GeoServices VersionManagementServer **(Pro, experimental)** | `/rest/services/{id}/VersionManagementServer` | Served; no independent client proven yet |
+| GeoServices VersionManagementServer **(Pro, experimental opt-in)** | `/rest/services/{id}/VersionManagementServer` | Served; no independent client proven yet |
 | Portal token issuance | `/sharing/rest/generateToken` | Served; no independent client proven yet |
 | OGC API Features | `/ogc/features` | QGIS, GDAL, OpenLayers, any OGC client |
 | OGC API Maps | `/ogc/maps` | OGC map clients |
 | OGC API Tiles | `/ogc/tiles` | QGIS, MapLibre |
 | OGC API Coverages **(Preview)** | `/ogc/coverages` | Science and raster tooling |
-| OGC API Processes | `/ogc/processes` | OGC processing clients |
+| OGC API Processes **(Preview)** | `/ogc/processes` | OGC processing clients |
 | OGC API Records | `/ogc/records` | Catalog / metadata search clients |
 | OGC API Environmental Data Retrieval (EDR) **(Preview; experimental opt-in)** | `/edr` | Environmental and scientific data clients |
 | OGC API Styles | `/ogc/styles` | Style-aware map clients |
-| OGC SensorThings API, CITE-tested against the 1.0 suite (`ets-sta10`; see [CITE status](docs/cite-status.md)) **(Preview; experimental opt-in)** | `/sta/v1.1` | IoT / observations clients |
+| OGC SensorThings API, CITE-tested against the 1.0 suite (`ets-sta10`; see [CITE status](docs/cite-status.md)) | `/sta/v1.1` | IoT / observations clients |
 | WMS 1.3 / 1.1.1 | `/ogc/services/{id}/wms`, `/rest/services/{id}/MapServer/WMS` | QGIS, legacy OGC clients |
 | WFS 2.0 / 1.1.0 / 1.0.0 | `/wfs` | QGIS, GDAL/OGR, legacy stacks |
 | WCS 2.0.1 | `/ogc/services/{id}/wcs`, `/ogc/wcs/{id}` ([client-specific alias](docs/reference/compatibility/clients.md)), `/rest/services/{id}/ImageServer/WCS` | Science, elevation, coverage clients |
 | WMTS 1.0 **(Preview)** | `/ogc/services/{id}/wmts`, `/rest/services/{id}/MapServer/WMTS` | QGIS, legacy tile clients |
-| WPS 2.0 | `/wps` | Classic OGC processing clients |
+| WPS 2.0 **(Preview)** | `/wps` | Classic OGC processing clients |
 | OData v4 | `/odata` | Excel, Power BI, Tableau, SAP |
 | STAC API | `/stac` | STAC browsers, catalog/search tooling |
 | Vector tiles (MVT) + TileJSON | `/tiles/{layerId}/{z}/{x}/{y}.mvt`, `/tiles/{layerId}/tile.json` | MapLibre, OpenLayers, Leaflet |
-| Terrain-RGB + elevation API | `/terrain/{datasetId}/…`, `/elevation/{datasetId}/…` | MapLibre `raster-dem`, field apps |
+| Terrain-RGB, quantized-mesh + elevation API | `/terrain/{datasetId}/…`, `/elevation/{datasetId}/…` | MapLibre `raster-dem`, CesiumJS, field apps |
 | 3D Tiles scenes **(experimental opt-in)** | `/scenes/{sceneId}/tileset.json` | CesiumJS, 3D Tiles clients |
 | PMTiles | `/api/v1/tiles/pmtiles/{artifactId}` | MapLibre, serverless/CDN tile hosting |
+| Zarr datacube tiles | `/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` | PNG slice rendering from registered Zarr stores |
 | MCP (JSON-RPC) | `/mcp` | AI agents, operator automation, MCP clients |
 | gRPC (`geospatial.v1`) | port `8081` (h2c), gRPC-Web on `8080` | Honua SDKs, mobile, services |
 
-Surfaces marked **experimental opt-in** are off by default and answer 404 until you set `Capabilities:Experimental:{capability}:Enabled=true` (`serve.ogc-api-edr`, `serve.sensorthings`, `serve.3d-tiles-scene`); check `available` and `reasonCode` in `/api/v1/capabilities/manifest` to see what a deployment serves.
+Surfaces marked **experimental opt-in** are off by default until you set `Capabilities:Experimental:{capability}:Enabled=true` (check `available` and `reasonCode` in `/api/v1/capabilities/manifest`). The keys gated by `IsExperimentalEnabled` in `CapabilityManifestService.cs` are: `serve.3d-tiles-scene`, `serve.i3s-scene`, `serve.ogc-api-edr` (Preview), `scene.catalog`, `scene.bim-ingest`, `scene.pointcloud-ingest`, `sync.offline` (Preview), `admin.multi-tenancy` (Internal, also requires tenant schema routing), `realtime.feature-streams` (entitlement `streaming.feature-subscriptions`), `alerts.geofence` (Preview, also requires alerts enabled), `security.mtls` (also requires mTLS mode != `Disabled`), and `versioning.branch`.
 
 Path shapes differ on purpose: each protocol carries exactly the scope its own specification makes the addressable unit. WMS, WMTS and WCS render a composition, so a service is in the path; WFS returns features that `TYPENAMES` already identifies, so it is served unscoped at `/wfs` with no service-scoped form and no GeoServices alias.
 
@@ -122,13 +123,14 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 - **Geocoding** — forward and reverse geocoding against a [local PostGIS-backed geocoder](docs/reference/geocoding/local-postgis-geocoder.md) (Community), batch geocoding **(Enterprise)**, and provider failover **(Pro)**, served to GeoServices REST clients through GeocodeServer ([provider parity](docs/reference/geocoding/geocode-server-parity.md)).
 - **Routing and network analysis** — routes, service areas, closest facility, origin-destination cost matrices, and location-allocation through NAServer **(Pro)**.
 - **Time** — temporal extent discovery and time filtering (Community), temporal histograms, time-series tiles, and an SDK-side animation API **(Pro)**, so time-aware layers answer "when" as well as "where". See [Work with time](docs/guides/query-analyze/work-with-time.md).
-- **Real-time, geofencing and alerting** — feature subscriptions for change streams **(Pro)**; an alert-rule evaluation engine **(Pro, Preview)** whose trigger types are enter/exit geofences **(Pro, Preview)** and dwell and threshold triggers **(Enterprise, Preview)**; delivery to a webhook **(Pro, Preview)** or to Slack, Teams, email, AWS SNS, Azure EventGrid, or a digest **(Enterprise, Preview)**. See [React to changes](docs/guides/edit/react-to-changes.md).
+- **Real-time, geofencing and alerting** — feature subscriptions for change streams **(Pro, experimental opt-in)**; an alert-rule evaluation engine **(Pro, Preview)** whose trigger types are enter/exit geofences **(Pro, Preview)** and dwell and threshold triggers **(Enterprise, Preview)**; delivery to a webhook **(Pro, Preview)** or to Slack, Teams, email, AWS SNS, Azure EventGrid, or a digest **(Enterprise, Preview)**. See [React to changes](docs/guides/edit/react-to-changes.md).
 - **Field operations** — author [form packages in XLSForm](docs/reference/admin-api/forms.md) for data collection (Community) and offline sync for disconnected field work **(Pro, Preview)**; the mobile SDK and collection app live in [honua-mobile](https://github.com/honua-io/honua-mobile) and [honua-collect](https://github.com/honua-io/honua-collect).
-- **Collaboration** — multi-user saved-map sessions with an [operation log](docs/reference/saved-map-collaboration-op-log.md) (Community), and [feature locks](docs/reference/collaboration/feature-locks.md) for concurrent editing (Community) — note that the shipped lock authorizer **denies every claim** until you register your own `IFeatureLockAuthorizer`, so the manifest reports `available: false` out of the box. Leases are also single-node.
+- **Collaboration** — [feature locks](docs/reference/collaboration/feature-locks.md) for concurrent editing (Community) — note that the shipped lock authorizer **denies every claim** until you register your own `IFeatureLockAuthorizer`, so the manifest reports `available: false` out of the box. PostgreSQL-backed hosts share leases across nodes; the in-memory fallback is node-local. The former saved-map collaboration operation log was removed with Studio/app-building MCP ([ADR-0081](docs/adr/0081-supersede-studio-skills-primary-agent-sdk.md)).
 - **Data enrichment** — enrich your features with attributes from a registered reference dataset by spatial join ([data enrichment](docs/guides/operate/data-enrichment.md), Community).
 - **Static maps** — server-rendered map images (Community) for reports, tiles-free embeds and notifications; high-DPI output, large dimensions and rich overlays are **(Pro)**.
 - **Raster configuration** — temporal mosaics **(Pro)** on top of the COG serving above. Cloud-storage provider selection (S3 / Azure Blob) is startup configuration (`HONUA_STORAGE_PROVIDER`), not a licensed gate — paid enforcement for cloud-served rasters happens at request time through COG serving.
 - **Print and export** — server-rendered PDF output **(Pro)** from configurable layout templates **(Pro)**.
+- **Additional shipped surfaces** — GeoZarr / multidimensional coverage registration (`/api/v1/admin/zarr-stores`, `/api/v1/admin/multidim-coverages`; [imagery and raster status](docs/guides/imagery-and-raster.md)), travel-time area solving (`/api/v1/routing/travel-time-areas`), imported tile cache packages (`/api/v1/admin/import/tile-package`, `/tiles/imported/{tileCacheId}`), [migration endpoints](docs/reference/migration-endpoints.md) (toolbox translation validation, OGC coverage import, OGC tile cache export), [embed governance](docs/reference/embed-governance.md) (`/api/v1/admin/embed/*`, `/api/v1/embed/*`), [enrichment catalog](docs/reference/enrichment-catalog.md) (`/api/enrich/datasets`), workflow packages (`/api/v1/console/workflow-packages`), package reviews (`/api/v1/admin/reviews`), agent workspaces (`/api/v1/agent`), Console open-data catalog and content publications (`/api/v1/open-data`, `/api/v1/console/publications`, `/api/v1/published/{*routeSlug}`), layer attribute rules, plugin SDK (`Honua.Plugins`; [plugin.sdk](docs/okf/capabilities/plugin.sdk.md)), GPU packs ([gp.gpu-packs](docs/okf/capabilities/gp.gpu-packs.md)) and the optional [GDAL worker](docker/worker-gdal/README.md), multi-tenancy (`/api/v1/admin/tenants`, internal/opt-in), federation sources (`/api/v1/admin/federation/sources`), and disaster-recovery automation (`dr.backup-automation`, `dr.cache-backup`, `dr.failover`, `dr.rto-rpo-reporting`).
 - **3D (not on the 2026.1 path)** — owner decision D0.2 moved 3D wholesale to 2027.1. The scene catalog is **deferred**, OGC 3D Tiles serving to CesiumJS is **experimental**, I3S scene serving is **(Enterprise)** and **experimental**, and BIM and point-cloud ingest are **(Enterprise)** and **experimental**. Treat all of it as preview. See [Publish 3D scenes](docs/guides/publish/publish-3d-scenes.md).
 
 The admin API (`/api/v1/admin`) manages connections, services, layers, styles, and import jobs; the web admin UI lives in [honua-console](https://github.com/honua-io/honua-console). The admin API is also the substrate for self-managed control-plane workflows: change management and instance lifecycle automation build on it rather than on a third-party GitOps controller.

@@ -38,25 +38,12 @@ internal static partial class OgcTileCacheExportEndpoints
     {
         var cancellationToken = context.RequestAborted;
 
-        OgcTileCacheExportApiRequest? request;
-        try
-        {
-            request = await context.Request.ReadFromJsonAsync(
-                OgcTileCacheExportJsonContext.Default.OgcTileCacheExportApiRequest,
-                cancellationToken).ConfigureAwait(false);
-        }
-        // Intentionally generic: ReadFromJsonAsync can throw JsonException, NotSupportedException,
-        // or IOException for malformed/unreadable request bodies; map all of them to a 400 response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.RequestDeserializationFailed(GetLogger(context), ex);
-            await AdminResponseWriter.WriteErrorAsync(context, "Invalid request body", StatusCodes.Status400BadRequest);
-            return;
-        }
-
+        var request = await MigrationRequestReader.ReadRequiredJsonAsync(
+            context,
+            OgcTileCacheExportJsonContext.Default.OgcTileCacheExportApiRequest,
+            ex => Log.RequestDeserializationFailed(GetLogger(context), ex)).ConfigureAwait(false);
         if (request == null)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "Request body is required", StatusCodes.Status400BadRequest);
             return;
         }
 
@@ -88,12 +75,13 @@ internal static partial class OgcTileCacheExportEndpoints
             return;
         }
 
-        var timeoutSeconds = request.RequestTimeoutSeconds ?? 30;
-        if (timeoutSeconds <= 0)
+        if (MigrationTimeoutValidation.Validate(request.RequestTimeoutSeconds, "requestTimeoutSeconds") is { } timeoutError)
         {
-            await AdminResponseWriter.WriteErrorAsync(context, "requestTimeoutSeconds must be greater than zero.", StatusCodes.Status400BadRequest);
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
             return;
         }
+
+        var timeoutSeconds = request.RequestTimeoutSeconds ?? 30;
 
         var allowUnsafeLocalUrls = GeoServerImportExecutionSettings.ShouldAllowUnsafeLocalUrls(context.RequestServices);
         var allowedHostSuffixes = context.RequestServices.GetAllowedMigrationServiceHostSuffixes();

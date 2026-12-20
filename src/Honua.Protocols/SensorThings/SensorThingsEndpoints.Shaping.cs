@@ -195,10 +195,11 @@ internal static partial class SensorThingsEndpoints
                 parents.Results[i][slice.Expansion.Navigation] = nested;
                 var relatedPage = children.ParentPages[i];
                 if (slice.Expansion.Count) parents.Results[i][$"{slice.Expansion.Navigation}@iot.count"] = relatedPage.Count;
-                if (relatedPage.Entities.Count > slice.Expansion.Top && slice.Expansion.Top > 0)
+                var nextSkip = (long)slice.Expansion.Skip + slice.Expansion.Top;
+                if (relatedPage.Entities.Count > slice.Expansion.Top && slice.Expansion.Top > 0 && nextSkip <= int.MaxValue)
                 {
                     var query = ExpansionQuery(slice.Expansion);
-                    query["$skip"] = ((long)slice.Expansion.Skip + slice.Expansion.Top).ToString(CultureInfo.InvariantCulture);
+                    query["$skip"] = nextSkip.ToString(CultureInfo.InvariantCulture);
                     parents.Results[i][$"{slice.Expansion.Navigation}@iot.nextLink"] = QueryHelpers.AddQueryString($"{parents.SelfLinks[i]}/{slice.Expansion.Navigation}", query);
                 }
             }

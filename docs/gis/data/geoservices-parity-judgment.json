@@ -2747,6 +2747,30 @@
             "/VersionManagementServer/versions/{versionGuid}/stopReading"
           ],
           "notes": "Stateless acknowledgements: Honua holds no Esri edit/read session and issues no session token, because edits land per-request via gdbVersion rather than inside a server-held session. startEditing does resolve the version, return its durable branch generation as moment, and return 409 mid-reconcile/post. Read sessions follow the read rule (service read access plus version visibility, the same rule as a gdbVersion read), so any reader can open one on DEFAULT or a public or protected version, while another owner's private version answers 404; edit sessions keep the owner-or-admin rule. stopEditing has no saveEdits semantics (there is nothing to commit or discard). A client that depends on session tokens will not get Esri's behaviour."
+        },
+        {
+          "name": "Differences",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/VersionManagementServer/versions/{versionGuid}/differences"
+          ],
+          "notes": "Lists inserts, updates, and deletes in a branch version over PostgresVersionManager with differenceType, layer, fromMoment, and pagination filters. Enforces version visibility and field withholding on returned attributes."
+        },
+        {
+          "name": "Purge lock",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/VersionManagementServer/versions/{versionGuid}/purgeLock"
+          ],
+          "notes": "Force-releases active read/edit session locks for a branch version (owner-or-admin gated) and records an audit event."
+        },
+        {
+          "name": "Restore rows",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/VersionManagementServer/versions/{versionGuid}/restoreRows"
+          ],
+          "notes": "Restores modified, deleted, or inserted rows in a branch version (owner-or-admin gated)."
         }
       ],
       "knownLimitations": [

@@ -18,34 +18,35 @@ Honua serves every published layer through multiple protocols at once — the sa
 | GeoServices MapServer | `/rest/services/{serviceId}/MapServer` | Desktop GIS clients, GeoServices REST map clients | GeoServices REST clients need rendered map images, identify, legends |
 | GeoServices ImageServer | `/rest/services/{serviceId}/ImageServer` | GeoServices REST raster workflows | GeoServices REST clients need raster export, identify, tiles, statistics |
 | GeoServices Geometry Service | `/rest/services/Utilities/Geometry/GeometryServer` | Served; no independent client proven yet | Clients need server-side buffer, project, intersect, etc. |
-| GeoServices GPServer | `/rest/services/{serviceId}/GPServer` | Served; no independent client proven yet | GeoServices REST clients run async geoprocessing jobs |
+| GeoServices GPServer **(Preview)** | `/rest/services/{serviceId}/GPServer` | Served; no independent client proven yet | GeoServices REST clients run async geoprocessing jobs |
 | GeoServices GeocodeServer | `/rest/services/{locatorName}/GeocodeServer` | Served; no independent client proven yet | GeoServices REST clients call `findAddressCandidates`-style geocoding against registered locators |
 | GeoServices VectorTileServer | `/rest/services/{serviceId}/VectorTileServer` | GeoServices REST vector-tile clients, GeoServices REST SDKs | GeoServices REST clients render vector tiles (`/tile/{z}/{y}/{x}.pbf`) |
 | GeoServices NAServer **(Pro)** | `/rest/services/{serviceId}/NAServer` | Served; no independent client proven yet | GeoServices REST clients solve routes, service areas, closest facility, OD cost matrices |
-| GeoServices VersionManagementServer **(Pro, Preview; experimental opt-in)** | `/rest/services/{serviceId}/VersionManagementServer` | Served; no independent client proven yet | Named gdb versions with isolated edits and reconcile/post |
+| GeoServices VersionManagementServer **(Pro, experimental opt-in)** | `/rest/services/{serviceId}/VersionManagementServer` | Served; no independent client proven yet | Named gdb versions with isolated edits and reconcile/post; enable `Capabilities:Experimental:versioning.branch:Enabled=true` |
 | Portal token issuance | `/sharing/rest/generateToken` | Desktop GIS clients, GIS client SDKs | GeoServices REST clients authenticate with username/password tokens |
 | OGC API Features | `/ogc/features` | QGIS, GDAL, any OGC client | Standards-based feature access and CRUD with CQL2 filtering |
 | OGC API Maps | `/ogc/maps` | OGC map clients | Standards-based server-rendered map images |
 | OGC API Tiles | `/ogc/tiles` | MapLibre, OGC tile clients; QGIS as an XYZ layer from `/ogc/tiles/collections/{collectionId}/tiles/WebMercatorQuad/{z}/{y}/{x}?f=mvt` (vector) or `?f=png` (raster) | Standards-based vector/raster tile access with tile matrix sets; QGIS does not read the OGC Tiles landing document, so add the per-collection template |
-| OGC API Coverages | `/ogc/coverages` | Science/raster tooling | REST/JSON raster coverage discovery and GeoTIFF export |
-| OGC API Processes | `/ogc/processes` | OGC processing clients | Standards-based async geoprocessing |
+| OGC API Coverages **(Preview)** | `/ogc/coverages` | Science/raster tooling | REST/JSON raster coverage discovery and GeoTIFF export |
+| OGC API Processes **(Preview)** | `/ogc/processes` | OGC processing clients | Standards-based async geoprocessing |
 | OGC API Records | `/ogc/records` | Catalog/metadata search clients | Standards-based catalog discovery and record search |
 | OGC API Environmental Data Retrieval (EDR) **(Preview; experimental opt-in)** | `/edr` | Environmental/scientific tooling | Query environmental data resources by position or cube. Disabled by default (returns HTTP 404 `honua:capability-experimental-disabled`); enable `Capabilities:Experimental:serve.ogc-api-edr:Enabled=true`. Preview: CRS, temporal-selection, output-format and coordinate-query corrections target 2027.1 |
 | OGC API Styles | `/ogc/styles` | Style-aware map clients | Discover and fetch published layer styles and metadata |
-| OGC SensorThings v1.1 (Preview) | `/sta/v1.1` | IoT/observation clients | Service discovery and linked REST access to Things, Datastreams, Sensors, ObservedProperties, and Observations; FeaturesOfInterest and Locations are not exposed; enable `Capabilities:Experimental:serve.sensorthings:Enabled=true` |
+| OGC SensorThings v1.1 | `/sta/v1.1` | IoT/observation clients | Service discovery and linked REST access to Things, Datastreams, Sensors, ObservedProperties, and Observations; FeaturesOfInterest and Locations are not exposed |
 | WMS 1.3 / 1.1.1 | `/rest/services/{serviceId}/MapServer/WMS` or `/ogc/services/{serviceId}/wms` | QGIS, legacy OGC clients | Clients expect classic GetMap/GetFeatureInfo |
 | WFS 2.0 / 1.1.0 / 1.0.0 | `/wfs` | QGIS, GDAL/OGR, legacy stacks | Clients expect classic GetFeature with GML output |
 | WCS 2.0.1 / 1.0.0 | `/rest/services/{serviceId}/ImageServer/WCS`, `/ogc/services/{serviceId}/wcs`, or `/ogc/wcs/{serviceId}` for desktop GIS clients | Science/elevation tooling | Clients need raw subsetted coverage values |
-| WMTS 1.0 | `/rest/services/{serviceId}/MapServer/WMTS` or `/ogc/services/{serviceId}/wmts` | QGIS, legacy tile clients | Clients expect classic GetTile |
-| WPS 2.0 | `/wps` | Classic OGC processing clients | Clients expect classic WPS Execute/GetStatus/GetResult over the same job runtime |
+| WMTS 1.0 **(Preview)** | `/rest/services/{serviceId}/MapServer/WMTS` or `/ogc/services/{serviceId}/wmts` | QGIS, legacy tile clients | Clients expect classic GetTile |
+| WPS 2.0 **(Preview)** | `/wps` | Classic OGC processing clients | Clients expect classic WPS Execute/GetStatus/GetResult over the same job runtime |
 | OData v4 | `/odata` | Excel, Power BI, Tableau | BI tools consume spatial tables as entity sets |
 | STAC | `/stac` | STAC browsers, catalog tooling | Catalog discovery and item search with extension metadata |
 | Vector tiles (MVT) + TileJSON | `/tiles/{layerId}/{z}/{x}/{y}.mvt`, `/tiles/{layerId}/tile.json` | MapLibre, OpenLayers, Leaflet | Web maps render features client-side |
-| Terrain-RGB + elevation | `/terrain/{datasetId}/…`, `/elevation/{datasetId}/…` | MapLibre `raster-dem`, field apps | Web terrain rendering or numeric elevation lookups |
+| Terrain-RGB, quantized-mesh + elevation | `/terrain/{datasetId}/…`, `/elevation/{datasetId}/…` | MapLibre `raster-dem`, CesiumJS, field apps | Web terrain rendering or numeric elevation lookups |
 | 3D Tiles scenes **(experimental opt-in)** | `/scenes/{sceneId}/tileset.json` | CesiumJS, 3D Tiles clients | Serving hosted or generated OGC 3D Tiles tilesets; enable `Capabilities:Experimental:serve.3d-tiles-scene:Enabled=true` ([all scene switches](../reference/protocols/3d-tiles-and-scenes.md#enable-the-3d-surfaces)) |
 | gRPC (`geospatial.v1`) | port `8081` (h2c), gRPC-Web on `8080` | Honua SDKs, mobile, services | High-throughput programmatic access from SDK clients |
 | MCP | `/mcp` | AI agents | Agents validate, plan, and run geoprocessing via JSON-RPC |
 | PMTiles | `/api/v1/tiles/pmtiles/{artifactId}` | MapLibre, serverless tile hosting | Single-file tile archives served with HTTP range requests |
+| Zarr datacube tiles | `/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` | MapLibre, web tile clients | Read-only PNG slice rendering from registered Zarr coverage stores (`/api/v1/admin/zarr-stores`) |
 | Cloud rasters (COG) | registered via admin API, served via ImageServer / WCS / OGC Coverages | Raster pipelines | Cloud-optimized GeoTIFFs in S3/Azure served without copying |
 
 Protocols are enabled per service; a layer is reachable through every protocol its service lists. Read-only providers expose the same surfaces minus write operations. See [Data model](data-model.md).
@@ -59,7 +60,7 @@ Beyond the protocol endpoints, Honua works directly with the cloud-native geospa
 - **COG (Cloud-Optimized GeoTIFF)** — file import, plus in-place registration of rasters living in S3/Azure; served through ImageServer, WCS 2.0.1, and OGC API Coverages.
 - **PMTiles** — tile archives produced by tile-operations jobs and served with HTTP range requests for serverless/CDN hosting.
 - **GeoParquet / GeoArrow / FlatGeobuf** — import formats and FeatureServer query output formats (`f=parquet|arrow|fgb`) for analytics and notebook workflows.
-- **Zarr** — store registration and catalog metadata (`/api/v1/admin/zarr-stores`); protocol serving is not yet exposed.
+- **Zarr** — store registration and catalog metadata (`/api/v1/admin/zarr-stores`) and read-only PNG slice tile serving at `/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}` (does not advertise an OGC conformance class).
 - **Cloud-optimized HDF5 / NetCDF4** — multidimensional coverage registration and catalog metadata (`/api/v1/admin/multidim-coverages`); the reader is build-optional and protocol serving is not yet exposed.
 - **STAC** — the catalog surface (`/stac`) for discovering these assets.
 

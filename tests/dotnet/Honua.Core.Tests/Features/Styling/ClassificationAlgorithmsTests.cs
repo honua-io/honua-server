@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Styling.Services;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Styling;
 
@@ -299,5 +300,61 @@ public sealed class ClassificationAlgorithmsTests
         overshot[max - 1].Should().Be(overshot[max]);
         overshot[max].Should().Be(overshot[max + 1]);
         overshot[max + 1].Should().Be(overshot[max + 2]);
+    }
+
+    [UnitTest]
+    public void EqualInterval_ExtremeFiniteRange_ProducesFiniteAscendingBreaks()
+    {
+        var breaks = ClassificationAlgorithms.EqualInterval(-1e308, 1e308, 4);
+
+        breaks.Should().HaveCount(3);
+        breaks.Should().OnlyContain(b => double.IsFinite(b));
+        breaks.Should().BeInAscendingOrder();
+    }
+
+    [UnitTest]
+    public void Quantile_ExtremeFiniteRange_ProducesFiniteAscendingBreaks()
+    {
+        double[] sorted = [-1e308, 1e308];
+
+        var breaks = ClassificationAlgorithms.Quantile(sorted, 4);
+
+        breaks.Should().HaveCount(3);
+        breaks.Should().OnlyContain(b => double.IsFinite(b));
+        breaks.Should().BeInAscendingOrder();
+    }
+
+    [UnitTest]
+    public void NaturalBreaks_LargeValuesExceedingSqrtDoubleMax_ProducesFiniteClusterBreak()
+    {
+        double[] values = [1e200, 1.1e200, 1.2e200, 5e200, 5.1e200, 5.2e200];
+
+        var breaks = ClassificationAlgorithms.NaturalBreaks(values, 2);
+
+        breaks.Should().HaveCount(1);
+        double.IsFinite(breaks[0]).Should().BeTrue();
+        breaks[0].Should().BeInRange(1.2e200, 5e200);
+    }
+
+    [UnitTest]
+    public void NaturalBreaks_ContainsNaN_IgnoresNonFiniteValues()
+    {
+        double[] values = [double.NaN, 1, 2, 3, 100, 101, 102, double.PositiveInfinity];
+
+        var breaks = ClassificationAlgorithms.NaturalBreaks(values, 2);
+
+        breaks.Should().HaveCount(1);
+        breaks[0].Should().BeInRange(3d, 100d);
+    }
+
+    [UnitTest]
+    public void NaturalBreaks_TightClustersWithLargeOffset_SeparatesClustersAccurately()
+    {
+        double[] values = [100000000, 100000000.1, 100000000.2, 100000001, 100000001.1, 100000001.2];
+
+        var breaks = ClassificationAlgorithms.NaturalBreaks(values, 2);
+
+        breaks.Should().HaveCount(1);
+        breaks[0].Should().BeInRange(100000000.2, 100000001d);
     }
 }

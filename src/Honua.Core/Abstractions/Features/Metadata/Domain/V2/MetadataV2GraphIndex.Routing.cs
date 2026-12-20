@@ -34,7 +34,7 @@ public sealed partial class MetadataV2GraphIndex
 
         foreach (var (storageLayerId, binding) in matchedBindings)
         {
-            if (binding.StorageType != MetadataV2StorageType.RelationalTable)
+            if (binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
             {
                 continue;
             }
