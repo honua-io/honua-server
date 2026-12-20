@@ -278,12 +278,34 @@ public sealed record RasterRenderSpec
 
                 writer.WriteEndArray();
                 break;
-            case JsonValueKind.Number when element.TryGetDouble(out var number):
-                RasterLiteralNode.WriteCanonicalNumber(writer, number);
+            case JsonValueKind.Number:
+                WriteCanonicalJsonNumber(writer, element);
                 break;
             default:
                 element.WriteTo(writer);
                 break;
         }
+    }
+
+    private static void WriteCanonicalJsonNumber(Utf8JsonWriter writer, JsonElement element)
+    {
+        if (element.TryGetInt64(out var integer))
+        {
+            writer.WriteNumberValue(integer);
+            return;
+        }
+
+        if (element.TryGetDouble(out var number) && double.IsFinite(number))
+        {
+            if (BitConverter.DoubleToInt64Bits(number) == unchecked((long)0x8000_0000_0000_0000))
+            {
+                number = 0;
+            }
+
+            writer.WriteNumberValue(number);
+            return;
+        }
+
+        element.WriteTo(writer);
     }
 }

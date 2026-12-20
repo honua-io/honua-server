@@ -88,6 +88,23 @@ public sealed class RasterRenderSpecTests
         conflicting.Error!.Code.Should().Be("conflicting_parameter");
     }
 
+    [UnitTest]
+    public void TryBind_AlgorithmParamsNumberVsString_PreservesJsonTypeInCanonicalHashAndAliasCheck()
+    {
+        var numeric = Bind(new() { ["algorithmParams"] = ["""{"value":1}"""] });
+        var text = Bind(new() { ["algorithmParams"] = ["""{"value":"1"}"""] });
+        var aliasConflict = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["algorithmParams"] = ["""{"value":1}"""],
+            ["algorithm_params"] = ["""{"value":"1"}"""],
+        });
+
+        numeric.ToCanonicalJson().Should().NotBe(text.ToCanonicalJson());
+        numeric.CanonicalHash.Should().NotBe(text.CanonicalHash);
+        aliasConflict.IsSuccess.Should().BeFalse();
+        aliasConflict.Error!.Code.Should().Be("conflicting_parameter");
+    }
+
     [UnitTheory]
     [InlineData("color_formula")]
     [InlineData("unscale")]

@@ -28,6 +28,17 @@ internal static class CogTileDecoder
         var predictor = context.Overview.Predictor > 0 ? context.Overview.Predictor : metadata.Predictor;
         var layout = new TilePixelLayout(metadata.TileWidth, metadata.BandCount, metadata.BitsPerSample, predictor, metadata.IsLittleEndian);
         var (decompressedData, contentType) = TileDecompressor.Decompress(assembled, metadata.Compression, layout);
+        if (context.RenderSpec is { IsDefault: false } && contentType != "application/octet-stream")
+        {
+            if (TryDecodeJpegForRender(decompressedData, contentType, metadata) is not { } decoded)
+            {
+                return null;
+            }
+
+            (decompressedData, metadata) = decoded;
+            contentType = "application/octet-stream";
+        }
+
         if (context.Quadrant is { } quadrant)
         {
             decompressedData = CogTileOverzoom.Upsample(decompressedData, metadata, quadrant);
@@ -73,6 +84,64 @@ internal static class CogTileDecoder
         RasterFormat.Raw => CogTileOutputFormat.Raw,
         _ => CogTileOutputFormat.Png
     };
+
+    private static (byte[] Samples, CogMetadata Metadata)? TryDecodeJpegForRender(
+        byte[] encodedData,
+        string contentType,
+        CogMetadata metadata)
+    {
+        if (contentType != "image/jpeg")
+        {
+            return null;
+        }
+
+        using var source = SKBitmap.Decode(encodedData);
+        if (source is null || source.Width <= 0 || source.Height <= 0)
+        {
+            return null;
+        }
+
+        using var bitmap = source.Copy(SKColorType.Rgba8888);
+        if (bitmap is null)
+        {
+            return null;
+        }
+
+        var isGrayscale = metadata.BandCount == 1;
+        var outBands = isGrayscale ? 1 : 3;
+        var samples = ExtractSamplesFromRgba(bitmap.GetPixelSpan(), bitmap.Width * bitmap.Height, outBands);
+        var decodedMetadata = metadata with
+        {
+            TileWidth = bitmap.Width,
+            TileHeight = bitmap.Height,
+            BandCount = outBands,
+            BitsPerSample = 8,
+            PixelType = "uint8",
+            Predictor = 1,
+            PlanarConfiguration = 1,
+            PhotometricInterpretation = isGrayscale ? 1 : 2,
+            NoData = null,
+        };
+        return (samples, decodedMetadata);
+    }
+
+    private static byte[] ExtractSamplesFromRgba(ReadOnlySpan<byte> rgba, int pixelCount, int outBands)
+    {
+        var samples = new byte[checked(pixelCount * outBands)];
+        for (var i = 0; i < pixelCount; i++)
+        {
+            var srcOffset = i * 4;
+            var dstOffset = i * outBands;
+            samples[dstOffset] = rgba[srcOffset];
+            if (outBands == 3)
+            {
+                samples[dstOffset + 1] = rgba[srcOffset + 1];
+                samples[dstOffset + 2] = rgba[srcOffset + 2];
+            }
+        }
+
+        return samples;
+    }
 
     private static byte[]? AssembleJpegIfNeeded(CogTileDecodeContext context, byte[] tileData, ILogger logger)
     {
