@@ -141,9 +141,7 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
             };
         }
 
-        var radiusMeters = request.DistanceMeters is > 0
-            ? request.DistanceMeters.Value
-            : _configuration.DefaultReverseRadiusMeters;
+        var radiusMeters = ValidateReverseRequest(request, _configuration.DefaultReverseRadiusMeters);
 
         var sql = $"""
             SELECT id, display_name, address_number, street_name, city, region, postal_code,
@@ -420,6 +418,40 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         }
 
         return SqlIdentifier.QuoteIdentifier(identifier);
+    }
+
+    private static double ValidateReverseRequest(ReverseGeocodeRequest request, double defaultRadius)
+    {
+        if (!double.IsFinite(request.X) || request.X is < -180 or > 180)
+        {
+            throw new GeocodeRequestException("Longitude must be a finite value between -180 and 180.")
+            {
+                ParameterName = nameof(request.X)
+            };
+        }
+
+        if (!double.IsFinite(request.Y) || request.Y is < -90 or > 90)
+        {
+            throw new GeocodeRequestException("Latitude must be a finite value between -90 and 90.")
+            {
+                ParameterName = nameof(request.Y)
+            };
+        }
+
+        if (request.DistanceMeters is not { } distance)
+        {
+            return defaultRadius;
+        }
+
+        if (!double.IsFinite(distance))
+        {
+            throw new GeocodeRequestException("Distance must be a finite number.")
+            {
+                ParameterName = nameof(request.DistanceMeters)
+            };
+        }
+
+        return distance > 0 ? distance : defaultRadius;
     }
 
     private readonly record struct RankedCandidate(GeocodeCandidate Candidate, int SearchTextLength);

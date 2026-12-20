@@ -114,7 +114,13 @@ internal sealed partial class McpSessionManager
         string value;
         if (id.ValueKind == JsonValueKind.String)
         {
-            value = "s:" + id.GetString();
+            if (McpModernProtocol.TryGetString(id) is not { } rawId)
+            {
+                key = string.Empty;
+                return false;
+            }
+
+            value = "s:" + rawId;
         }
         else if (id.ValueKind == JsonValueKind.Number && McpEndpointExtensions.IsIntegerNumberToken(id))
         {

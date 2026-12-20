@@ -769,15 +769,9 @@ internal sealed partial class JobExecutionService : BackgroundService
                     .ConfigureAwait(false);
                 if (!finalized)
                 {
-                    activity?.SetStatus(ActivityStatusCode.Error, "Exclusive partition lease lost before finalization.");
-                    await AbandonJobAsync(
-                            running,
-                            workerId,
-                            "Exclusive partition lease was lost before finalization.",
-                            CancellationToken.None,
-                            forceRequeue: true,
-                            requeueDelayOverride: _partitionLeaseContentionDelay)
+                    var error = await HandleUnfinalizedSuccessAsync(new(running, workerId, partitionLeaseId))
                         .ConfigureAwait(false);
+                    activity?.SetStatus(ActivityStatusCode.Error, error);
                 }
             }
             else

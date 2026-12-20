@@ -640,6 +640,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorDetailContainsAsync(response, 400, "sqlType");
     }
 
     // The layer-level validateSQL must accept the same canonical GSR
@@ -884,6 +885,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorDetailContainsAsync(response, 400, "sqlType");
     }
 
     [IntegrationTest]
@@ -896,6 +898,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorDetailContainsAsync(response, 400, "sql");
     }
 
     [IntegrationTest]

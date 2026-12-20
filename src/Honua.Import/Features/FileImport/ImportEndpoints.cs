@@ -737,7 +737,7 @@ internal static partial class ImportEndpoints
                 CoordinateEpoch = request.CoordinateEpoch,
                 TargetSrid = request.TargetSrid,
                 LoadMode = request.LoadMode,
-                KeyColumns = request.KeyField is { } keyField ? [keyField] : [],
+                KeyColumns = SplitKeyColumns(request.KeyField),
                 ReportId = uploadId,
             });
 
@@ -1420,6 +1420,11 @@ internal static partial class ImportEndpoints
 
     internal static string? NormalizeKeyField(string? keyField)
         => string.IsNullOrWhiteSpace(keyField) ? null : keyField.Trim();
+
+    internal static IReadOnlyList<string> SplitKeyColumns(string? keyField)
+        => string.IsNullOrWhiteSpace(keyField)
+            ? []
+            : keyField.Split(',', StringSplitOptions.TrimEntries);
 
     private static CsvImportOptions? CsvOptionsFor(ImportExecutionRequest request)
         => request is { CsvEncoding: null, LongitudeColumn: null, LatitudeColumn: null }

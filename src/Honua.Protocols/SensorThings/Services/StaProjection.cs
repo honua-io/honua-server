@@ -32,26 +32,47 @@ internal static class StaProjection
 
         foreach (var member in members.Where(member => member.Contains('/', StringComparison.Ordinal)))
         {
-            var parts = member.Split('/');
-            JsonNode? source = entity;
-            var target = projected;
-            for (var index = 0; index < parts.Length; index++)
-            {
-                if (source is not JsonObject complex || !complex.TryGetPropertyValue(parts[index], out source)) break;
-                if (index == parts.Length - 1 || source is null)
-                {
-                    target[parts[index]] = source?.DeepClone();
-                    break;
-                }
-                if (target[parts[index]] is not JsonObject nested)
-                {
-                    nested = new JsonObject();
-                    target[parts[index]] = nested;
-                }
-                target = nested;
-            }
+            CopyNestedMember(entity, projected, member);
         }
 
         return projected;
+    }
+
+    private static void CopyNestedMember(JsonObject entity, JsonObject projected, string member)
+    {
+        var parts = member.Split('/');
+        JsonNode? source = entity;
+        for (var index = 0; index < parts.Length; index++)
+        {
+            if (source is not JsonObject complex || !complex.TryGetPropertyValue(parts[index], out source))
+            {
+                return;
+            }
+
+            if (source is null)
+            {
+                WriteNestedValue(projected, parts.AsSpan(0, index + 1), null);
+                return;
+            }
+        }
+
+        WriteNestedValue(projected, parts, source?.DeepClone());
+    }
+
+    private static void WriteNestedValue(JsonObject projected, ReadOnlySpan<string> parts, JsonNode? value)
+    {
+        var target = projected;
+        for (var index = 0; index < parts.Length - 1; index++)
+        {
+            if (target[parts[index]] is not JsonObject nested)
+            {
+                nested = new JsonObject();
+                target[parts[index]] = nested;
+            }
+
+            target = nested;
+        }
+
+        target[parts[^1]] = value;
     }
 }

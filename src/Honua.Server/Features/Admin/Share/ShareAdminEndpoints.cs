@@ -13,6 +13,7 @@ using Honua.ControlPlane;
 using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Admin.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -986,7 +987,7 @@ internal static class ShareAdminEndpoints
                 ? $"SFTP host {host}"
                 : "SFTP destination",
             ShareExportDestinationType.Webhook => TryGetConfig(definition, "url", out var url)
-                ? $"Webhook {url}"
+                ? $"Webhook {ConfigurationSecretRedactor.RedactUrl(url)}"
                 : "Webhook destination",
             ShareExportDestinationType.AuditSnapshot => "Audit snapshot export",
             _ => definition.DestinationType.ToString()
@@ -1197,7 +1198,7 @@ internal static class ShareAdminEndpoints
                 return false;
             }
 
-            if (IsSecretMaterialKey(key) && !IsSecretReferenceKey(key))
+            if (IsRawSecretEntry(key, value))
             {
                 error = $"destinationConfig.{key} appears to contain raw secret material; use a secretRef or credentialRef instead.";
                 return false;
@@ -1214,13 +1215,15 @@ internal static class ShareAdminEndpoints
         var sanitized = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in config)
         {
-            sanitized[pair.Key] = IsSecretMaterialKey(pair.Key) && !IsSecretReferenceKey(pair.Key)
-                ? "redacted"
-                : pair.Value;
+            sanitized[pair.Key] = IsRawSecretEntry(pair.Key, pair.Value) ? "redacted" : pair.Value;
         }
 
         return sanitized;
     }
+
+    private static bool IsRawSecretEntry(string key, string value) =>
+        !IsSecretReferenceKey(key)
+        && (IsSecretMaterialKey(key) || ConfigurationSecretRedactor.LooksCredentialBearing(value));
 
     private static bool IsSecretReferenceKey(string key)
     {
@@ -1237,7 +1240,12 @@ internal static class ShareAdminEndpoints
             || normalized.Contains("token", StringComparison.Ordinal)
             || normalized.Contains("privatekey", StringComparison.Ordinal)
             || normalized.Contains("accesskey", StringComparison.Ordinal)
-            || normalized.Contains("apikey", StringComparison.Ordinal);
+            || normalized.Contains("apikey", StringComparison.Ordinal)
+            || normalized.Contains("connectionstring", StringComparison.Ordinal)
+            || normalized.Contains("dsn", StringComparison.Ordinal)
+            || normalized.Contains("credential", StringComparison.Ordinal)
+            || normalized.Contains("authorization", StringComparison.Ordinal)
+            || normalized.Contains("sharedaccess", StringComparison.Ordinal);
     }
 
     private static string NormalizeConfigKey(string key)

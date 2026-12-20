@@ -207,34 +207,45 @@ public static partial class SceneDatasetValidator
         return true;
     }
 
-    public static bool TryValidateExtent(SceneExtent? extent, [NotNullWhen(false)] out string? error)
-    {
-        if (extent is null)
-        {
-            error = null;
-            return true;
-        }
+    public static string? ValidateExtent(SceneExtent? extent)
+        => extent is null
+            ? null
+            : ValidateHorizontalBounds(extent) ?? ValidateVerticalBounds(extent);
 
+    private static string? ValidateHorizontalBounds(SceneExtent extent)
+    {
         if (!IsFiniteLongitude(extent.XMin) || !IsFiniteLongitude(extent.XMax))
         {
-            error = "Extent longitude bounds must be between -180 and 180.";
-            return false;
+            return "Extent longitude bounds must be between -180 and 180.";
         }
 
         if (!IsFiniteLatitude(extent.YMin) || !IsFiniteLatitude(extent.YMax))
         {
-            error = "Extent latitude bounds must be between -90 and 90.";
-            return false;
+            return "Extent latitude bounds must be between -90 and 90.";
         }
 
         if (extent.XMin > extent.XMax || extent.YMin > extent.YMax)
         {
-            error = "Extent min bounds must be less than or equal to max bounds.";
-            return false;
+            return "Extent min bounds must be less than or equal to max bounds.";
         }
 
-        error = null;
-        return true;
+        return null;
+    }
+
+    private static string? ValidateVerticalBounds(SceneExtent extent)
+    {
+        if ((extent.ZMin is { } zMin && !double.IsFinite(zMin))
+            || (extent.ZMax is { } zMax && !double.IsFinite(zMax)))
+        {
+            return "Extent vertical bounds must be finite.";
+        }
+
+        if (extent.ZMin is { } minHeight && extent.ZMax is { } maxHeight && minHeight > maxHeight)
+        {
+            return "Extent min height must be less than or equal to max height.";
+        }
+
+        return null;
     }
 
     public static bool TryValidateAccessFlags(bool isPublic, bool requiresAuth, [NotNullWhen(false)] out string? error)

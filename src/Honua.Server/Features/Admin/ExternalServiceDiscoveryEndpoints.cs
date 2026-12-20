@@ -19,7 +19,8 @@ internal static class ExternalServiceDiscoveryEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "External Services")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         _ = group.MapMethods("/discover", [HttpMethods.Post], HandleDiscover)
             .WithDisplayName("Discover External Service")

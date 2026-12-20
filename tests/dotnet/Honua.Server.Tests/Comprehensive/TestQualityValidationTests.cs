@@ -7,6 +7,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Contract;
+using Honua.TestKit.Extensions;
 using Honua.TestKit.Fuzzing;
 using Honua.TestKit.Infrastructure;
 using Honua.TestKit.Performance;
@@ -230,18 +231,33 @@ public class TestQualityValidationTests : IAsyncLifetime
         xssResult.AllSafe.Should().BeTrue("All XSS attempts should be sanitized");
         _output.WriteLine($"XSS Safety: {xssResult.SafetyScore:P1}");
 
-        // Authorization tests
-        var protectedEndpoints = Array.Empty<string>();
+        // Authorization tests require dev auth bypass disabled so admin endpoints enforce credentials
+        await AssertAuthorizationEnforcedAsync();
+    }
 
-        if (protectedEndpoints.Length > 0)
+    private async Task AssertAuthorizationEnforcedAsync()
+    {
+        var authFixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).WithTestAuthorization();
+        await authFixture.InitializeAsync();
+        try
         {
+            using var authClient = authFixture.CreateClient();
+            var protectedEndpoints = new[]
+            {
+                "/api/v1/admin/connections",
+                "/api/v1/admin/api-keys",
+            };
+            var authHeaders = new Dictionary<string, string> { ["X-API-Key"] = "invalid" };
             var authResult = await SecurityTestScenarios.TestAuthorizationBypass(
-                client, protectedEndpoints);
+                authClient, protectedEndpoints, authHeaders);
 
             authResult.AllSafe.Should().BeTrue("Authorization should be properly enforced");
             _output.WriteLine($"Authorization Safety: {authResult.SafetyScore:P1}");
         }
-
+        finally
+        {
+            await authFixture.DisposeAsync();
+        }
     }
 
     [IntegrationTest]

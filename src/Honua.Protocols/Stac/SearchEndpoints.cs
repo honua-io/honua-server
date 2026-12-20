@@ -46,7 +46,9 @@ internal static partial class SearchEndpoints
             .WithDescription("Searches STAC items across collections with spatial, temporal, and property filters")
             .WithTags("STAC")
             .Produces<StacItemCollection>(200, MediaTypes.GeoJson)
-            .Produces(400);
+            .Produces(400)
+            .Produces(403)
+            .Produces(409);
 
         // Read-only OGC/STAC search surface; anonymous by design. The POST form
         // mirrors the GET search semantics — the body just carries the same
@@ -62,7 +64,9 @@ internal static partial class SearchEndpoints
             .Accepts<StacSearchRequest>(MediaTypes.Json)
             .AllowAnonymous()
             .Produces<StacItemCollection>(200, MediaTypes.GeoJson)
-            .Produces(400);
+            .Produces(400)
+            .Produces(403)
+            .Produces(409);
 
         return endpoints;
     }

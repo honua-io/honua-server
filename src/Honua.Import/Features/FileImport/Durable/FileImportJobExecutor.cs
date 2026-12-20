@@ -10,6 +10,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.ObjectStorage;
+using Honua.Core.Features.Security;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Import.FileImport.Durable;
@@ -514,10 +515,10 @@ internal sealed partial class FileImportJobExecutor(
                 return (active, materializedStream, materializedTemp, validation.IsValid ? null : (validation.ErrorMessage ?? "File content validation failed."));
             }
 
-            var spoolTemp = Path.Join(Path.GetTempPath(), $"honua-import-spool-{Guid.NewGuid():N}");
+            var spoolTemp = PrivateTempFile.NewPath("honua-import-spool-", ".tmp");
             try
             {
-                await using (var dest = new FileStream(spoolTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                await using (var dest = PrivateTempFile.Create(spoolTemp, FileOptions.Asynchronous | FileOptions.SequentialScan, bufferSize: 81920))
                 {
                     await stream.CopyToAsync(dest, cancellationToken).ConfigureAwait(false);
                 }

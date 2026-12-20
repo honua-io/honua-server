@@ -13,11 +13,13 @@ using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Console;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
@@ -257,10 +259,18 @@ internal static partial class ProposalEndpoints
                 },
                 context.RequestAborted)
                 .ConfigureAwait(false);
-            return resolved == null
-                ? Results.NotFound()
-                : Results.Json(await NamedDetailAsync(resolved, context).ConfigureAwait(false),
-                    ProposalJsonContext.Default.ProposalDetailResponse);
+            if (resolved == null)
+            {
+                return Results.NotFound();
+            }
+
+            if (TryGetRestoreRefusalProblem(resolved) is { } refusalProblem)
+            {
+                return refusalProblem;
+            }
+
+            return Results.Json(await NamedDetailAsync(resolved, context).ConfigureAwait(false),
+                ProposalJsonContext.Default.ProposalDetailResponse);
         }
         catch (HumanApprovalRequiredException exception)
         {
@@ -270,6 +280,28 @@ internal static partial class ProposalEndpoints
         {
             return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
+    }
+
+    private static IResult? TryGetRestoreRefusalProblem(OperationProposal resolved)
+    {
+        if (resolved.Status != OperationProposalStatus.Failed
+            || resolved.Kind != OperationClass.Deploy
+            || PreMigrationRestoreCodes.ReadRefusalCode(resolved.ResolutionReason) is not { } code)
+        {
+            return null;
+        }
+
+        return Results.Problem(
+            title: "Rollback blocked by restore readiness",
+            detail: resolved.ResolutionReason,
+            statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?>
+            {
+                ["code"] = code,
+                ["proposalId"] = resolved.ProposalId,
+                ["proposalStatus"] = resolved.Status.ToString(),
+                ["blockingReasons"] = resolved.Plan.BlockingReasons,
+            });
     }
 
     private static async Task<IResult?> DenyNonHumanApprovalAsync(
@@ -626,40 +658,62 @@ internal static partial class ProposalEndpoints
         }
     }
 
+    private enum ScalarRedaction
+    {
+        Preserve,
+        Redact,
+    }
+
     private static void WriteSanitizedElement(Utf8JsonWriter writer, JsonElement element)
+        => WriteSanitizedElement(writer, element, ScalarRedaction.Preserve);
+
+    private static void WriteSanitizedElement(Utf8JsonWriter writer, JsonElement element, ScalarRedaction redaction)
     {
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
-                writer.WriteStartObject();
-                foreach (var property in element.EnumerateObject())
-                {
-                    writer.WritePropertyName(property.Name);
-                    if (AdminConfigOperationExecutor.IsSensitiveParameterName(property.Name) &&
-                        property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number)
-                    {
-                        writer.WriteStringValue("[REDACTED]");
-                    }
-                    else
-                    {
-                        WriteSanitizedElement(writer, property.Value);
-                    }
-                }
-
-                writer.WriteEndObject();
+                WriteSanitizedObject(writer, element);
                 break;
             case JsonValueKind.Array:
                 writer.WriteStartArray();
                 foreach (var item in element.EnumerateArray())
                 {
-                    WriteSanitizedElement(writer, item);
+                    WriteSanitizedElement(writer, item, redaction);
                 }
 
                 writer.WriteEndArray();
+                break;
+            case JsonValueKind.String when redaction == ScalarRedaction.Redact
+                || ConfigurationSecretRedactor.LooksCredentialBearing(element.GetString()):
+            case JsonValueKind.Number when redaction == ScalarRedaction.Redact:
+                writer.WriteStringValue("[REDACTED]");
                 break;
             default:
                 element.WriteTo(writer);
                 break;
         }
     }
+
+    private static void WriteSanitizedObject(Utf8JsonWriter writer, JsonElement element)
+    {
+        writer.WriteStartObject();
+        foreach (var property in element.EnumerateObject())
+        {
+            writer.WritePropertyName(property.Name);
+            var next = IsSensitiveProposalProperty(property.Name)
+                ? ScalarRedaction.Redact
+                : ScalarRedaction.Preserve;
+            WriteSanitizedElement(writer, property.Value, next);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static bool IsSensitiveProposalProperty(string name)
+        => AdminConfigOperationExecutor.IsSensitiveParameterName(name)
+            || name.Contains("connectionstring", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("connection_string", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("dsn", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("sas", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("sharedaccesskey", StringComparison.OrdinalIgnoreCase);
 }

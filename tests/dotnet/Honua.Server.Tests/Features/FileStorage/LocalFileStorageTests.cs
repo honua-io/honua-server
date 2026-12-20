@@ -804,12 +804,11 @@ public class LocalFileStorageTests : IAsyncLifetime, IDisposable
                 TimeToLive = TimeSpan.FromMilliseconds(1),
             });
 
-            var legacyMetadata = upload.File! with { ETag = null };
+            var legacyMetadata = upload.File! with { ETag = null, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1) };
             var metadataPath = Path.Join(basePath, ".metadata", $"{legacyMetadata.FileId}.json");
             await File.WriteAllTextAsync(
                 metadataPath,
                 JsonSerializer.Serialize(legacyMetadata, FileStorageJsonContext.Default.CloudFile));
-            await Task.Delay(50);
 
             var upgradedStorage = CreateStorage(basePath);
             (await upgradedStorage.GetMetadataAsync(legacyMetadata.FileId))!.ETag.Should().StartWith("legacy-");

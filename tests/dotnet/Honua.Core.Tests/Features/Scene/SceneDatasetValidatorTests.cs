@@ -185,30 +185,61 @@ public class SceneDatasetValidatorTests
     }
 
     [UnitTest]
-    public void TryValidateExtent_AcceptsNull()
+    public void ValidateExtent_AcceptsNull()
     {
-        Assert.True(SceneDatasetValidator.TryValidateExtent(null, out _));
+        Assert.Null(SceneDatasetValidator.ValidateExtent(null));
     }
 
     [UnitTest]
-    public void TryValidateExtent_AcceptsValid()
+    public void ValidateExtent_AcceptsValid()
     {
         var extent = new SceneExtent(-180, -90, 180, 90);
 
-        Assert.True(SceneDatasetValidator.TryValidateExtent(extent, out _));
+        Assert.Null(SceneDatasetValidator.ValidateExtent(extent));
+    }
+
+    public static TheoryData<SceneExtent> InvalidHorizontalExtents =>
+    [
+        new(-181d, 0d, 1d, 1d),
+        new(0d, -91d, 1d, 1d),
+        new(2d, 0d, 1d, 1d),
+        new(0d, 2d, 1d, 1d),
+    ];
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [MemberData(nameof(InvalidHorizontalExtents))]
+    public void ValidateExtent_RejectsInvalid(SceneExtent extent)
+    {
+        var error = SceneDatasetValidator.ValidateExtent(extent);
+
+        Assert.False(string.IsNullOrEmpty(error));
     }
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData(-181d, 0d, 1d, 1d)]
-    [InlineData(0d, -91d, 1d, 1d)]
-    [InlineData(2d, 0d, 1d, 1d)]
-    [InlineData(0d, 2d, 1d, 1d)]
-    public void TryValidateExtent_RejectsInvalid(double xmin, double ymin, double xmax, double ymax)
+    [InlineData(-50d, 250d)]
+    [InlineData(10d, 10d)]
+    [InlineData(0d, null)]
+    [InlineData(null, 100d)]
+    public void ValidateExtent_AcceptsValidVerticalBounds(double? zmin, double? zmax)
     {
-        var ok = SceneDatasetValidator.TryValidateExtent(new SceneExtent(xmin, ymin, xmax, ymax), out var error);
+        var error = SceneDatasetValidator.ValidateExtent(new SceneExtent(-10, -10, 10, 10, zmin, zmax));
 
-        Assert.False(ok);
+        Assert.Null(error);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(double.NaN, 10d)]
+    [InlineData(0d, double.NaN)]
+    [InlineData(double.NegativeInfinity, 10d)]
+    [InlineData(0d, double.PositiveInfinity)]
+    [InlineData(50d, 10d)]
+    public void ValidateExtent_RejectsInvalidVerticalBounds(double? zmin, double? zmax)
+    {
+        var error = SceneDatasetValidator.ValidateExtent(new SceneExtent(-10, -10, 10, 10, zmin, zmax));
+
         Assert.False(string.IsNullOrEmpty(error));
     }
 
