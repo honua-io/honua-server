@@ -2,201 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using System.Text.Json.Serialization;
 
 namespace Honua.Core.Features.Geoprocessing.Raster;
-
-public enum RasterExecutionPlacement
-{
-    [JsonStringEnumMemberName("local")]
-    Local,
-
-    [JsonStringEnumMemberName("batch")]
-    Batch,
-}
-
-public enum RasterInputResidency
-{
-    [JsonStringEnumMemberName("object-store")]
-    ObjectStore,
-
-    [JsonStringEnumMemberName("staged-artifact")]
-    StagedArtifact,
-
-    [JsonStringEnumMemberName("inline")]
-    Inline,
-
-    [JsonStringEnumMemberName("external")]
-    External,
-
-    [JsonStringEnumMemberName("unknown")]
-    Unknown,
-}
-
-public enum RasterTelemetryAdmissionClass
-{
-    [JsonStringEnumMemberName("accepted")]
-    Accepted,
-
-    [JsonStringEnumMemberName("capability")]
-    Capability,
-
-    [JsonStringEnumMemberName("policy")]
-    Policy,
-
-    [JsonStringEnumMemberName("health")]
-    Health,
-
-    [JsonStringEnumMemberName("capacity")]
-    Capacity,
-
-    [JsonStringEnumMemberName("resource")]
-    Resource,
-
-    [JsonStringEnumMemberName("security")]
-    Security,
-
-    [JsonStringEnumMemberName("semantic")]
-    Semantic,
-
-    [JsonStringEnumMemberName("input")]
-    Input,
-
-    [JsonStringEnumMemberName("backend")]
-    Backend,
-
-    [JsonStringEnumMemberName("unknown")]
-    Unknown,
-}
-
-public enum RasterTelemetryOutcome
-{
-    [JsonStringEnumMemberName("succeeded")]
-    Succeeded,
-
-    [JsonStringEnumMemberName("failed")]
-    Failed,
-
-    [JsonStringEnumMemberName("cancelled")]
-    Cancelled,
-
-    [JsonStringEnumMemberName("timed-out")]
-    TimedOut,
-
-    [JsonStringEnumMemberName("promoted")]
-    Promoted,
-
-    [JsonStringEnumMemberName("refused")]
-    Refused,
-}
-
-public enum RasterTelemetryPhase
-{
-    [JsonStringEnumMemberName("queue")]
-    Queue,
-
-    [JsonStringEnumMemberName("start")]
-    Start,
-
-    [JsonStringEnumMemberName("run")]
-    Run,
-
-    [JsonStringEnumMemberName("publish")]
-    Publish,
-
-    [JsonStringEnumMemberName("register")]
-    Register,
-
-    [JsonStringEnumMemberName("cleanup")]
-    Cleanup,
-
-    [JsonStringEnumMemberName("cancel")]
-    Cancel,
-}
-
-public enum RasterTelemetryBackendFamily
-{
-    [JsonStringEnumMemberName("local-native")]
-    LocalNative,
-
-    [JsonStringEnumMemberName("aws-batch")]
-    AwsBatch,
-
-    [JsonStringEnumMemberName("other-remote")]
-    OtherRemote,
-}
-
-public enum RasterTelemetryIoOperation
-{
-    [JsonStringEnumMemberName("read")]
-    Read,
-
-    [JsonStringEnumMemberName("range-read")]
-    RangeRead,
-
-    [JsonStringEnumMemberName("write")]
-    Write,
-}
-
-public enum RasterTelemetryCacheResult
-{
-    [JsonStringEnumMemberName("hit")]
-    Hit,
-
-    [JsonStringEnumMemberName("miss")]
-    Miss,
-
-    [JsonStringEnumMemberName("bypass")]
-    Bypass,
-
-    [JsonStringEnumMemberName("error")]
-    Error,
-}
-
-public enum RasterBatchPricingModel
-{
-    [JsonStringEnumMemberName("on-demand")]
-    OnDemand,
-
-    [JsonStringEnumMemberName("spot")]
-    Spot,
-
-    [JsonStringEnumMemberName("blended")]
-    Blended,
-
-    [JsonStringEnumMemberName("unknown")]
-    Unknown,
-}
-
-public enum RasterBatchJobStatus
-{
-    [JsonStringEnumMemberName("submitted")]
-    Submitted,
-
-    [JsonStringEnumMemberName("pending")]
-    Pending,
-
-    [JsonStringEnumMemberName("runnable")]
-    Runnable,
-
-    [JsonStringEnumMemberName("starting")]
-    Starting,
-
-    [JsonStringEnumMemberName("running")]
-    Running,
-
-    [JsonStringEnumMemberName("succeeded")]
-    Succeeded,
-
-    [JsonStringEnumMemberName("failed")]
-    Failed,
-
-    [JsonStringEnumMemberName("cancelled")]
-    Cancelled,
-
-    [JsonStringEnumMemberName("unknown")]
-    Unknown,
-}
 
 public static class RasterExecutionTelemetry
 {
@@ -207,114 +14,67 @@ public static class RasterExecutionTelemetry
     public static class Activities
     {
         public const string Submit = "raster.execution.submit";
-
         public const string Queue = "raster.execution.queue";
-
         public const string Start = "raster.execution.start";
-
         public const string ResolveSource = "raster.source.resolve";
-
         public const string Run = "raster.execution.run";
-
         public const string Publish = "raster.execution.publish";
-
         public const string Register = "raster.execution.register";
-
         public const string Cleanup = "raster.execution.cleanup";
-
         public const string Cancel = "raster.execution.cancel";
-
         public const string ArtifactIo = "raster.artifact.io";
     }
 
     public static class Metrics
     {
         public const string AdmissionRejections = "raster.execution.admission.rejections";
-
         public const string SyncToAsyncPromotions = "raster.execution.promotions";
-
         public const string PhaseDuration = "raster.execution.phase.duration";
-
         public const string QueueAge = "raster.execution.queue.age";
-
         public const string EstimatedCells = "raster.execution.estimated.cells";
-
         public const string ActualCells = "raster.execution.actual.cells";
-
         public const string EstimatedBytes = "raster.execution.estimated.bytes";
-
         public const string ActualBytes = "raster.execution.actual.bytes";
-
         public const string ArtifactIoBytes = "raster.artifact.io.bytes";
-
         public const string ArtifactIoRequests = "raster.artifact.io.requests";
-
         public const string ArtifactIoDuration = "raster.artifact.io.duration";
-
         public const string ArtifactSizeBytes = "raster.artifact.size.bytes";
-
         public const string SourceResolutionDuration = "raster.source.resolve.duration";
-
         public const string CacheOperations = "raster.artifact.cache.operations";
-
         public const string WorkerPeakRss = "raster.worker.peak.rss";
-
         public const string WorkerPeakScratch = "raster.worker.peak.scratch";
-
         public const string BatchRequestedVcpus = "raster.batch.requested.vcpus";
-
         public const string BatchRequestedMemory = "raster.batch.requested.memory";
-
         public const string BatchRequestedGpus = "raster.batch.requested.gpus";
-
         public const string BatchAttempts = "raster.batch.attempts";
-
         public const string BatchStatusTransitions = "raster.batch.status.transitions";
-
         public const string BatchEstimatedCost = "raster.batch.estimated.cost";
     }
 
     public static class Dimensions
     {
         public const string Placement = "placement";
-
         public const string Admission = "admission";
-
         public const string Outcome = "outcome";
-
         public const string Phase = "phase";
-
         public const string BackendFamily = "backend_family";
-
         public const string IoOperation = "io_operation";
-
         public const string CacheResult = "cache_result";
-
         public const string PricingModel = "pricing_model";
-
         public const string BatchStatus = "batch_status";
     }
 
     public static class TraceAttributes
     {
         public const string ProcessId = "honua.raster.process_id";
-
         public const string Placement = "honua.raster.placement";
-
         public const string Backend = "honua.raster.backend";
-
         public const string WorkerVersion = "honua.raster.worker_version";
-
         public const string Admission = "honua.raster.admission";
-
         public const string Outcome = "honua.raster.outcome";
-
         public const string ReasonCode = "honua.raster.reason_code";
-
         public const string PolicyRef = "honua.raster.policy_ref";
-
         public const string ConfigurationVersion = "honua.raster.configuration_version";
-
         public const string BatchStatus = "honua.raster.batch_status";
     }
 
@@ -409,19 +169,18 @@ public static class RasterExecutionTelemetry
             { Dimensions.Outcome, OutcomeValue(outcome) },
         };
 
-    public static TagList CreateBatchMetricTags(
-        RasterExecutionPlacement placement,
-        RasterTelemetryBackendFamily backendFamily,
-        RasterBatchPricingModel pricingModel,
-        RasterBatchJobStatus batchStatus,
-        RasterTelemetryOutcome outcome) => new()
+    public static TagList CreateBatchMetricTags(RasterBatchMetricDimensions dimensions)
+    {
+        ArgumentNullException.ThrowIfNull(dimensions);
+        return new TagList
         {
-            { Dimensions.Placement, PlacementValue(placement) },
-            { Dimensions.BackendFamily, BackendFamilyValue(backendFamily) },
-            { Dimensions.PricingModel, PricingModelValue(pricingModel) },
-            { Dimensions.BatchStatus, BatchStatusValue(batchStatus) },
-            { Dimensions.Outcome, OutcomeValue(outcome) },
+            { Dimensions.Placement, PlacementValue(dimensions.Placement) },
+            { Dimensions.BackendFamily, BackendFamilyValue(dimensions.BackendFamily) },
+            { Dimensions.PricingModel, PricingModelValue(dimensions.PricingModel) },
+            { Dimensions.BatchStatus, BatchStatusValue(dimensions.BatchStatus) },
+            { Dimensions.Outcome, OutcomeValue(dimensions.Outcome) },
         };
+    }
 
     public static RasterTelemetryAdmissionClass ClassifyAdmissionRefusal(
         string? reasonCode,
@@ -543,118 +302,4 @@ public static class RasterExecutionTelemetry
         RasterBatchJobStatus.Unknown => "unknown",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown raster Batch status."),
     };
-}
-
-public sealed record RasterExecutionEstimateSummary
-{
-    public required long SourceCount { get; init; }
-
-    public required long BandCount { get; init; }
-
-    public required long ZoneCount { get; init; }
-
-    public required long InputCells { get; init; }
-
-    public required long OutputCells { get; init; }
-
-    public required long DecodedBytes { get; init; }
-
-    public required long ExpectedScratchBytes { get; init; }
-
-    public required bool UsesConservativeValues { get; init; }
-}
-
-// Null indicates the executor could not observe a measurement; it never means zero.
-public sealed record RasterExecutionActualSummary
-{
-    public long? InputCells { get; init; }
-
-    public long? OutputCells { get; init; }
-
-    public long? DecodedBytes { get; init; }
-
-    public long? OutputBytes { get; init; }
-
-    public long? ArtifactReadBytes { get; init; }
-
-    public long? ArtifactWriteBytes { get; init; }
-
-    public long? ArtifactRequestCount { get; init; }
-
-    public long? ArtifactRangeRequestCount { get; init; }
-
-    public long? CacheHitCount { get; init; }
-
-    public long? CacheMissCount { get; init; }
-
-    public long? PeakRssBytes { get; init; }
-
-    public long? PeakScratchBytes { get; init; }
-
-    public double? QueueSeconds { get; init; }
-
-    public double? StartSeconds { get; init; }
-
-    public double? RunSeconds { get; init; }
-
-    public double? PublicationSeconds { get; init; }
-
-    public double? RegistrationSeconds { get; init; }
-
-    public double? CancellationSeconds { get; init; }
-}
-
-// EstimatedCost is an approximate allocation estimate, not a cloud invoice.
-public sealed record RasterBatchCostMetadata
-{
-    public double? RequestedVcpus { get; init; }
-
-    public long? RequestedMemoryBytes { get; init; }
-
-    public int? RequestedGpuCount { get; init; }
-
-    public long? RequestedScratchBytes { get; init; }
-
-    public int? AttemptCount { get; init; }
-
-    public RasterBatchJobStatus Status { get; init; } = RasterBatchJobStatus.Unknown;
-
-    public double? ObservedRunSeconds { get; init; }
-
-    public decimal? EstimatedCost { get; init; }
-
-    public string? CurrencyCode { get; init; }
-
-    public RasterBatchPricingModel PricingModel { get; init; } = RasterBatchPricingModel.Unknown;
-
-    public string? PricingVersion { get; init; }
-
-    public DateTimeOffset? PricedAt { get; init; }
-}
-
-// Versioned execution summary for authenticated job and audit projections.
-// Contains no job, attempt, tenant, object-locator, credential, token, SQL, or command-line fields.
-public sealed record RasterExecutionTelemetrySummary
-{
-    public int Version { get; init; } = RasterExecutionTelemetry.CurrentVersion;
-
-    public required RasterExecutionPlacement Placement { get; init; }
-
-    public required RasterTelemetryBackendFamily BackendFamily { get; init; }
-
-    public required string WorkerVersion { get; init; }
-
-    public required IReadOnlyList<RasterInputResidency> InputResidencies { get; init; }
-
-    public required RasterTelemetryAdmissionClass Admission { get; init; }
-
-    public required RasterTelemetryOutcome Outcome { get; init; }
-
-    public required string ReasonCode { get; init; }
-
-    public required RasterExecutionEstimateSummary Estimate { get; init; }
-
-    public required RasterExecutionActualSummary Actual { get; init; }
-
-    public RasterBatchCostMetadata? Batch { get; init; }
 }

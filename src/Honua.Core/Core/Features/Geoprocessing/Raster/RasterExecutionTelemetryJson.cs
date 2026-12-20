@@ -33,10 +33,17 @@ public static class RasterExecutionTelemetryJson
     public static RasterExecutionTelemetrySummary Deserialize(string json)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
-        return JsonSerializer.Deserialize(
+        var parsed = JsonSerializer.Deserialize(
             json,
             RasterExecutionTelemetryJsonContext.Default.RasterExecutionTelemetrySummary)
             ?? throw new JsonException("Raster execution telemetry summary cannot be null.");
+
+        if (!IsSupportedVersion(parsed.Version))
+        {
+            throw new JsonException($"Unsupported raster execution telemetry summary version: {parsed.Version}.");
+        }
+
+        return parsed;
     }
 
     public static bool TryDeserialize(
@@ -54,9 +61,7 @@ public static class RasterExecutionTelemetryJson
             var parsed = JsonSerializer.Deserialize(
                 json,
                 RasterExecutionTelemetryJsonContext.Default.RasterExecutionTelemetrySummary);
-            if (parsed is null ||
-                parsed.Version < RasterExecutionTelemetry.MinimumSupportedVersion ||
-                parsed.Version > RasterExecutionTelemetry.CurrentVersion)
+            if (parsed is null || !IsSupportedVersion(parsed.Version))
             {
                 return false;
             }
@@ -69,4 +74,8 @@ public static class RasterExecutionTelemetryJson
             return false;
         }
     }
+
+    private static bool IsSupportedVersion(int version) =>
+        version >= RasterExecutionTelemetry.MinimumSupportedVersion
+        && version <= RasterExecutionTelemetry.CurrentVersion;
 }

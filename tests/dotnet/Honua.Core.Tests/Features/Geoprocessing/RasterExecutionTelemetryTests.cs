@@ -115,52 +115,54 @@ public sealed class RasterExecutionTelemetryTests
     [Fact]
     public void EveryMetricTagFactory_UsesOnlyTheDimensionAllowlist()
     {
-        var tagSets = new[]
-        {
-            RasterExecutionTelemetry.CreateAdmissionMetricTags(
-                RasterExecutionPlacement.Local,
-                RasterTelemetryAdmissionClass.Accepted,
-                RasterTelemetryOutcome.Succeeded),
-            RasterExecutionTelemetry.CreatePromotionMetricTags(
-                RasterExecutionPlacement.Batch,
-                RasterTelemetryOutcome.Promoted),
-            RasterExecutionTelemetry.CreateLifecycleMetricTags(
-                RasterExecutionPlacement.Local,
-                RasterTelemetryPhase.Run,
-                RasterTelemetryOutcome.Succeeded),
-            RasterExecutionTelemetry.CreateQueueAgeMetricTags(
-                RasterExecutionPlacement.Batch,
-                RasterTelemetryBackendFamily.AwsBatch),
-            RasterExecutionTelemetry.CreateEstimateMetricTags(
-                RasterExecutionPlacement.Local,
-                RasterTelemetryBackendFamily.LocalNative),
-            RasterExecutionTelemetry.CreateArtifactIoMetricTags(
-                RasterExecutionPlacement.Batch,
-                RasterTelemetryIoOperation.RangeRead,
-                RasterTelemetryOutcome.Succeeded),
-            RasterExecutionTelemetry.CreateCacheMetricTags(
-                RasterExecutionPlacement.Local,
-                RasterTelemetryCacheResult.Hit,
-                RasterTelemetryOutcome.Succeeded),
-            RasterExecutionTelemetry.CreateWorkerResourceMetricTags(
-                RasterExecutionPlacement.Batch,
-                RasterTelemetryBackendFamily.AwsBatch,
-                RasterTelemetryOutcome.Succeeded),
-            RasterExecutionTelemetry.CreateBatchMetricTags(
-                RasterExecutionPlacement.Batch,
-                RasterTelemetryBackendFamily.AwsBatch,
-                RasterBatchPricingModel.OnDemand,
-                RasterBatchJobStatus.Running,
-                RasterTelemetryOutcome.Succeeded),
-        };
-
-        foreach (var tagSet in tagSets)
+        foreach (var tagSet in CreateAllTagSets())
         {
             tagSet.Should().NotBeEmpty();
             tagSet.Should().AllSatisfy(tag =>
                 RasterExecutionTelemetry.IsAllowedMetricDimension(tag.Key).Should().BeTrue());
         }
     }
+
+    private static IReadOnlyList<System.Diagnostics.TagList> CreateAllTagSets() =>
+    [
+        RasterExecutionTelemetry.CreateAdmissionMetricTags(
+            RasterExecutionPlacement.Local,
+            RasterTelemetryAdmissionClass.Accepted,
+            RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreatePromotionMetricTags(
+            RasterExecutionPlacement.Batch,
+            RasterTelemetryOutcome.Promoted),
+        RasterExecutionTelemetry.CreateLifecycleMetricTags(
+            RasterExecutionPlacement.Local,
+            RasterTelemetryPhase.Run,
+            RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreateQueueAgeMetricTags(
+            RasterExecutionPlacement.Batch,
+            RasterTelemetryBackendFamily.AwsBatch),
+        RasterExecutionTelemetry.CreateEstimateMetricTags(
+            RasterExecutionPlacement.Local,
+            RasterTelemetryBackendFamily.LocalNative),
+        RasterExecutionTelemetry.CreateArtifactIoMetricTags(
+            RasterExecutionPlacement.Batch,
+            RasterTelemetryIoOperation.RangeRead,
+            RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreateCacheMetricTags(
+            RasterExecutionPlacement.Local,
+            RasterTelemetryCacheResult.Hit,
+            RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreateWorkerResourceMetricTags(
+            RasterExecutionPlacement.Batch,
+            RasterTelemetryBackendFamily.AwsBatch,
+            RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreateBatchMetricTags(new RasterBatchMetricDimensions
+        {
+            Placement = RasterExecutionPlacement.Batch,
+            BackendFamily = RasterTelemetryBackendFamily.AwsBatch,
+            PricingModel = RasterBatchPricingModel.OnDemand,
+            BatchStatus = RasterBatchJobStatus.Running,
+            Outcome = RasterTelemetryOutcome.Succeeded,
+        }),
+    ];
 
     [Trait("Tier", "Fast")]
     [Fact]
@@ -192,50 +194,54 @@ public sealed class RasterExecutionTelemetryTests
     [Fact]
     public void InstrumentNames_AreUniqueAndStayInRasterNamespace()
     {
-        string[] activities =
-        [
-            RasterExecutionTelemetry.Activities.Submit,
-            RasterExecutionTelemetry.Activities.Queue,
-            RasterExecutionTelemetry.Activities.Start,
-            RasterExecutionTelemetry.Activities.ResolveSource,
-            RasterExecutionTelemetry.Activities.Run,
-            RasterExecutionTelemetry.Activities.Publish,
-            RasterExecutionTelemetry.Activities.Register,
-            RasterExecutionTelemetry.Activities.Cleanup,
-            RasterExecutionTelemetry.Activities.Cancel,
-            RasterExecutionTelemetry.Activities.ArtifactIo,
-        ];
-        string[] metrics =
-        [
-            RasterExecutionTelemetry.Metrics.AdmissionRejections,
-            RasterExecutionTelemetry.Metrics.SyncToAsyncPromotions,
-            RasterExecutionTelemetry.Metrics.PhaseDuration,
-            RasterExecutionTelemetry.Metrics.QueueAge,
-            RasterExecutionTelemetry.Metrics.EstimatedCells,
-            RasterExecutionTelemetry.Metrics.ActualCells,
-            RasterExecutionTelemetry.Metrics.EstimatedBytes,
-            RasterExecutionTelemetry.Metrics.ActualBytes,
-            RasterExecutionTelemetry.Metrics.ArtifactIoBytes,
-            RasterExecutionTelemetry.Metrics.ArtifactIoRequests,
-            RasterExecutionTelemetry.Metrics.ArtifactIoDuration,
-            RasterExecutionTelemetry.Metrics.ArtifactSizeBytes,
-            RasterExecutionTelemetry.Metrics.SourceResolutionDuration,
-            RasterExecutionTelemetry.Metrics.CacheOperations,
-            RasterExecutionTelemetry.Metrics.WorkerPeakRss,
-            RasterExecutionTelemetry.Metrics.WorkerPeakScratch,
-            RasterExecutionTelemetry.Metrics.BatchRequestedVcpus,
-            RasterExecutionTelemetry.Metrics.BatchRequestedMemory,
-            RasterExecutionTelemetry.Metrics.BatchRequestedGpus,
-            RasterExecutionTelemetry.Metrics.BatchAttempts,
-            RasterExecutionTelemetry.Metrics.BatchStatusTransitions,
-            RasterExecutionTelemetry.Metrics.BatchEstimatedCost,
-        ];
+        var activities = AllActivityNames();
+        var metrics = AllMetricNames();
 
         activities.Should().OnlyHaveUniqueItems();
         metrics.Should().OnlyHaveUniqueItems();
         activities.Should().AllSatisfy(name => name.Should().StartWith("raster."));
         metrics.Should().AllSatisfy(name => name.Should().StartWith("raster."));
     }
+
+    private static string[] AllActivityNames() =>
+    [
+        RasterExecutionTelemetry.Activities.Submit,
+        RasterExecutionTelemetry.Activities.Queue,
+        RasterExecutionTelemetry.Activities.Start,
+        RasterExecutionTelemetry.Activities.ResolveSource,
+        RasterExecutionTelemetry.Activities.Run,
+        RasterExecutionTelemetry.Activities.Publish,
+        RasterExecutionTelemetry.Activities.Register,
+        RasterExecutionTelemetry.Activities.Cleanup,
+        RasterExecutionTelemetry.Activities.Cancel,
+        RasterExecutionTelemetry.Activities.ArtifactIo,
+    ];
+
+    private static string[] AllMetricNames() =>
+    [
+        RasterExecutionTelemetry.Metrics.AdmissionRejections,
+        RasterExecutionTelemetry.Metrics.SyncToAsyncPromotions,
+        RasterExecutionTelemetry.Metrics.PhaseDuration,
+        RasterExecutionTelemetry.Metrics.QueueAge,
+        RasterExecutionTelemetry.Metrics.EstimatedCells,
+        RasterExecutionTelemetry.Metrics.ActualCells,
+        RasterExecutionTelemetry.Metrics.EstimatedBytes,
+        RasterExecutionTelemetry.Metrics.ActualBytes,
+        RasterExecutionTelemetry.Metrics.ArtifactIoBytes,
+        RasterExecutionTelemetry.Metrics.ArtifactIoRequests,
+        RasterExecutionTelemetry.Metrics.ArtifactIoDuration,
+        RasterExecutionTelemetry.Metrics.ArtifactSizeBytes,
+        RasterExecutionTelemetry.Metrics.SourceResolutionDuration,
+        RasterExecutionTelemetry.Metrics.CacheOperations,
+        RasterExecutionTelemetry.Metrics.WorkerPeakRss,
+        RasterExecutionTelemetry.Metrics.WorkerPeakScratch,
+        RasterExecutionTelemetry.Metrics.BatchRequestedVcpus,
+        RasterExecutionTelemetry.Metrics.BatchRequestedMemory,
+        RasterExecutionTelemetry.Metrics.BatchRequestedGpus,
+        RasterExecutionTelemetry.Metrics.BatchAttempts,
+        RasterExecutionTelemetry.Metrics.BatchStatusTransitions,
+        RasterExecutionTelemetry.Metrics.BatchEstimatedCost,
+    ];
 
     [Trait("Tier", "Fast")]
     [Fact]
@@ -314,6 +320,16 @@ public sealed class RasterExecutionTelemetryTests
         RasterExecutionTelemetry.BatchStatusValue(metadata.Status).Should().Be("succeeded");
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Deserialize_UnsupportedVersion_ThrowsJsonException()
+    {
+        var unsupported = CreateBatchSummary() with { Version = 99 };
+        var json = RasterExecutionTelemetryJson.Serialize(unsupported);
+
+        Assert.Throws<System.Text.Json.JsonException>(() => RasterExecutionTelemetryJson.Deserialize(json));
+    }
+
     private static RasterExecutionTelemetrySummary CreateBatchSummary() => new()
     {
         Placement = RasterExecutionPlacement.Batch,
@@ -323,51 +339,57 @@ public sealed class RasterExecutionTelemetryTests
         Admission = RasterTelemetryAdmissionClass.Accepted,
         Outcome = RasterTelemetryOutcome.Succeeded,
         ReasonCode = "accepted",
-        Estimate = new RasterExecutionEstimateSummary
-        {
-            SourceCount = 2,
-            BandCount = 4,
-            ZoneCount = 0,
-            InputCells = 1_000_000,
-            OutputCells = 1_000_000,
-            DecodedBytes = 16_000_000,
-            ExpectedScratchBytes = 64_000_000,
-            UsesConservativeValues = false,
-        },
-        Actual = new RasterExecutionActualSummary
-        {
-            InputCells = 1_000_000,
-            OutputCells = 1_000_000,
-            DecodedBytes = 15_500_000,
-            OutputBytes = 4_200_000,
-            ArtifactReadBytes = 12_000_000,
-            ArtifactWriteBytes = 4_200_000,
-            ArtifactRequestCount = 18,
-            ArtifactRangeRequestCount = 12,
-            CacheHitCount = 3,
-            CacheMissCount = 1,
-            PeakRssBytes = 512_000_000,
-            PeakScratchBytes = 48_000_000,
-            QueueSeconds = 4.2,
-            StartSeconds = 11.5,
-            RunSeconds = 22.8,
-            PublicationSeconds = 1.4,
-            RegistrationSeconds = 0.6,
-        },
-        Batch = new RasterBatchCostMetadata
-        {
-            RequestedVcpus = 4,
-            RequestedMemoryBytes = 16L * 1024 * 1024 * 1024,
-            RequestedGpuCount = 0,
-            RequestedScratchBytes = 50L * 1024 * 1024 * 1024,
-            AttemptCount = 1,
-            Status = RasterBatchJobStatus.Succeeded,
-            ObservedRunSeconds = 35.1,
-            EstimatedCost = 0.08m,
-            CurrencyCode = "USD",
-            PricingModel = RasterBatchPricingModel.Spot,
-            PricingVersion = "aws-price-list-2026-08-01",
-            PricedAt = DateTimeOffset.Parse("2026-08-03T00:00:00Z", CultureInfo.InvariantCulture),
-        },
+        Estimate = CreateSampleEstimate(),
+        Actual = CreateSampleActual(),
+        Batch = CreateSampleBatchCost(),
+    };
+
+    private static RasterExecutionEstimateSummary CreateSampleEstimate() => new()
+    {
+        SourceCount = 2,
+        BandCount = 4,
+        ZoneCount = 0,
+        InputCells = 1_000_000,
+        OutputCells = 1_000_000,
+        DecodedBytes = 16_000_000,
+        ExpectedScratchBytes = 64_000_000,
+        UsesConservativeValues = false,
+    };
+
+    private static RasterExecutionActualSummary CreateSampleActual() => new()
+    {
+        InputCells = 1_000_000,
+        OutputCells = 1_000_000,
+        DecodedBytes = 15_500_000,
+        OutputBytes = 4_200_000,
+        ArtifactReadBytes = 12_000_000,
+        ArtifactWriteBytes = 4_200_000,
+        ArtifactRequestCount = 18,
+        ArtifactRangeRequestCount = 12,
+        CacheHitCount = 3,
+        CacheMissCount = 1,
+        PeakRssBytes = 512_000_000,
+        PeakScratchBytes = 48_000_000,
+        QueueSeconds = 4.2,
+        StartSeconds = 11.5,
+        RunSeconds = 22.8,
+        PublicationSeconds = 1.4,
+        RegistrationSeconds = 0.6,
+    };
+
+    private static RasterBatchCostMetadata CreateSampleBatchCost() => new()
+    {
+        RequestedVcpus = 4,
+        RequestedMemoryBytes = 16L * 1024 * 1024 * 1024,
+        RequestedGpuCount = 0,
+        RequestedScratchBytes = 50L * 1024 * 1024 * 1024,
+        AttemptCount = 1,
+        Status = RasterBatchJobStatus.Succeeded,
+        ObservedRunSeconds = 35.1,
+        EstimatedCost = 0.08m,
+        CurrencyCode = "USD",
+        PricingModel = RasterBatchPricingModel.Spot,
+        PricingVersion = "aws-price-list-2026-08-01",
+        PricedAt = DateTimeOffset.Parse("2026-08-03T00:00:00Z", CultureInfo.InvariantCulture),
     };
 }
