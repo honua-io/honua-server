@@ -102,7 +102,7 @@ public sealed partial class McpStyleToolTests
 
         var result = response!.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
-        var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
+        var text = result.GetProperty("content")[1].GetProperty("text").GetString()!;
         text.Should().Contain("Unknown style preset").And.Contain(OgcListedStyleId);
         text.Should().Contain($"Valid presets: {OgcListedStyleId}, {LayerStyleId}.");
         await projection.DidNotReceiveWithAnyArgs().GetPublishedStylesheetAsync(default!, default, default);

@@ -54,7 +54,7 @@ public sealed class McpTemporaryFileResourceTests
             var response = await Read(surface, owner, uri);
             response.Error.Should().BeNull();
             var result = response.Result ?? throw new InvalidOperationException("Temporary-file read returned no result.");
-            var content = result.GetProperty("contents")[0];
+            var content = result.GetProperty("contents")[1];
             content.GetProperty("uri").GetString().Should().Be(uri);
             content.GetProperty("mimeType").GetString().Should().Be("image/png");
             Convert.FromBase64String(content.GetProperty("blob").GetString()!).Should().Equal(Png);
@@ -65,7 +65,7 @@ public sealed class McpTemporaryFileResourceTests
             var aliasRead = await Read(surface, owner, alias);
             aliasRead.Error.Should().BeNull();
             var aliasResult = aliasRead.Result ?? throw new InvalidOperationException("Canonical alias read returned no result.");
-            aliasResult.GetProperty("contents")[0].GetProperty("blob").GetString()
+            aliasResult.GetProperty("contents")[1].GetProperty("blob").GetString()
                 .Should().Be(content.GetProperty("blob").GetString());
             var aliasDenied = await Read(surface, Context(services, "other-owner"), alias);
             aliasDenied.Error.Should().NotBeNull();
@@ -154,7 +154,7 @@ public sealed class McpTemporaryFileResourceTests
         if (accepted)
         {
             response.Error.Should().BeNull();
-            response.Result!.Value.GetProperty("contents")[0].GetProperty("blob").GetString()!.Length.Should().Be(1_000_000);
+            response.Result!.Value.GetProperty("contents")[1].GetProperty("blob").GetString()!.Length.Should().Be(1_000_000);
         }
         else
         {

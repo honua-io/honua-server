@@ -80,7 +80,7 @@ internal sealed class GetStyleTool : IMcpTool
             var styles = await StyledLayerAccess.ReadableAsync(
                 httpContext, await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false), cancellationToken)
                 .ConfigureAwait(false);
-            return McpToolHelpers.SuccessUntrustedResult(
+            return McpToolHelpers.SuccessResult(
                 BuildListOutput(styles),
                 MapToolJsonContext.Default.McpGetStyleOutput,
                 SummarizeStyleOutput);
@@ -102,7 +102,7 @@ internal sealed class GetStyleTool : IMcpTool
         var inlineBody = argument.IncludeStylesheet ?? false
             ? await ResolveVisibleStylesheetAsync(httpContext, style.StyleId, encoding).ConfigureAwait(false)
             : null;
-        return McpToolHelpers.SuccessUntrustedResult(
+        return McpToolHelpers.SuccessResult(
             BuildStyleOutput(style, encoding, inlineBody),
             MapToolJsonContext.Default.McpGetStyleOutput,
             SummarizeStyleOutput);

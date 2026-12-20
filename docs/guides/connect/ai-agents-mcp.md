@@ -207,7 +207,9 @@ The script prints the `honua_*` tools in the server's default workflow view (12 
 
 Each tool descriptor also carries MCP behavior `annotations` (`title`, `readOnlyHint` and `destructiveHint`; tools that change state add `idempotentHint`, and the geocoding and routing tools add `openWorldHint`) and an `outputSchema` describing the tool's `structuredContent` result, so schema-driven clients can reason about safety and validate responses.
 
-Every successful tool result returns its data twice: as `structuredContent` and as the same serialized JSON in a `text` content block, so clients that pass only `content` to the model still see the full result. For large results, tools that provide a summary send it as a one-line text block before the JSON.
+Every successful tool result returns its data twice: as `structuredContent` and as the same serialized JSON in a `text` content block, so clients that pass only `content` to the model still see the full result. For large results, tools that provide a summary send it as one line after the opening notice and before the JSON.
+
+Tool results, including failed ones, carry stored and external data, so the server marks them as untrusted. The first `text` block is a notice with an opening marker, the last is a closing marker, and the data sits in the blocks between them. Both markers carry a random boundary that is new for every result, and `_meta` repeats it with `"dataTrust": "untrusted_external_data"`. Resource reads use the same layout in `contents`, so the data starts at the second item. Errors and job progress messages carry `dataTrust` in their `data`. Read `structuredContent` when your client parses results.
 
 ### Review what an agent read
 
