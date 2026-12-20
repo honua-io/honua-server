@@ -168,8 +168,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Create Feature")
             .WithName("ODataCreateFeature")
             .WithSummary("Create a new feature")
-            .WithTags("OData");
-        AddCreateResponses(createFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddCreateResponses(createFeature);
 
         var createLayerFeature = endpoints.MapPost("/odata/Layers({layerId:int})/Features",
             (HttpContext context, int layerId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -177,8 +179,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Create Feature")
             .WithName("ODataCreateLayerFeature")
             .WithSummary("Create a new feature in the specified layer")
-            .WithTags("OData");
-        AddCreateResponses(createLayerFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddCreateResponses(createLayerFeature);
     }
 
     private static void MapSingleFeatureReadEndpoints(IEndpointRouteBuilder endpoints)
@@ -247,8 +251,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Update Feature")
             .WithName("ODataUpdateFeature")
             .WithSummary("Update an existing feature")
-            .WithTags("OData");
-        AddUpdateResponses(updateFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(updateFeature);
 
         var updateLayerFeature = endpoints.MapPatch("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -256,8 +262,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Update Feature (Layer)")
             .WithName("ODataUpdateLayerFeature")
             .WithSummary("Update an existing feature in a layer")
-            .WithTags("OData");
-        AddUpdateResponses(updateLayerFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(updateLayerFeature);
 
         var legacyUpdateFeature = endpoints.MapPatch("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -265,8 +273,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Update Feature (Legacy)")
             .WithName("ODataUpdateFeatureLegacy")
             .WithSummary("Legacy feature key format")
-            .WithTags("OData");
-        AddUpdateResponses(legacyUpdateFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(legacyUpdateFeature);
     }
 
     private static void MapReplaceFeatureEndpoints(IEndpointRouteBuilder endpoints)
@@ -277,8 +287,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Replace Feature")
             .WithName("ODataReplaceFeature")
             .WithSummary("Replace an existing feature")
-            .WithTags("OData");
-        AddUpdateResponses(replaceFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(replaceFeature);
 
         var replaceLayerFeature = endpoints.MapPut("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -286,8 +298,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Replace Feature (Layer)")
             .WithName("ODataReplaceLayerFeature")
             .WithSummary("Replace an existing feature in a layer")
-            .WithTags("OData");
-        AddUpdateResponses(replaceLayerFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(replaceLayerFeature);
 
         var legacyReplaceFeature = endpoints.MapPut("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -295,8 +309,10 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Replace Feature (Legacy)")
             .WithName("ODataReplaceFeatureLegacy")
             .WithSummary("Legacy feature key format")
-            .WithTags("OData");
-        AddUpdateResponses(legacyReplaceFeature).AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .WithTags("OData")
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(legacyReplaceFeature);
     }
 
     private static void MapDeleteFeatureEndpoints(IEndpointRouteBuilder endpoints)
@@ -307,8 +323,9 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Delete Feature")
             .WithName("ODataDeleteFeature")
             .WithSummary("Delete a feature")
-            .WithTags("OData");
-        AddDeleteResponses(deleteFeature).AllowAnonymous();
+            .WithTags("OData")
+            .AllowAnonymous();
+        AddDeleteResponses(deleteFeature);
 
         var deleteLayerFeature = endpoints.MapDelete("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -316,8 +333,9 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Delete Feature (Layer)")
             .WithName("ODataDeleteLayerFeature")
             .WithSummary("Delete a feature in a layer")
-            .WithTags("OData");
-        AddDeleteResponses(deleteLayerFeature).AllowAnonymous();
+            .WithTags("OData")
+            .AllowAnonymous();
+        AddDeleteResponses(deleteLayerFeature);
 
         var legacyDeleteFeature = endpoints.MapDelete("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -325,8 +343,9 @@ internal static partial class ODataEndpoints
             .WithDisplayName("OData Delete Feature (Legacy)")
             .WithName("ODataDeleteFeatureLegacy")
             .WithSummary("Legacy feature key format")
-            .WithTags("OData");
-        AddDeleteResponses(legacyDeleteFeature).AllowAnonymous();
+            .WithTags("OData")
+            .AllowAnonymous();
+        AddDeleteResponses(legacyDeleteFeature);
     }
 
     private static void MapBatchAndAdvancedEndpoints(IEndpointRouteBuilder endpoints)
