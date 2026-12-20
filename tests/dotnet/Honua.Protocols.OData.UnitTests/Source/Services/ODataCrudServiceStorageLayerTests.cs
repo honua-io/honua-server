@@ -162,6 +162,47 @@ public sealed class ODataCrudServiceStorageLayerTests
         return await service.CreateFeatureAsync(new ODataCreateRequest(RouteLayerId, new ParsedFeaturePayload { Attributes = new Dictionary<string, object?> { ["name"] = "Canonical City" } }, "https://example.test", StorageLayerId, CreateNamedResource(), reader), CancellationToken.None);
     }
 
+    [UnitTest]
+    public async Task GetFeatureAsync_ReturnsCoreFeatureVersionTokenExcludingHiddenFields()
+    {
+        var resource = CreateNamedResource() with
+        {
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Editable = true },
+                new MetadataV2Field { Name = "secret", Type = MetadataV2FieldType.String, Hidden = true }
+            ]
+        };
+        var hiddenFields = resource.HiddenSchemaFieldNames();
+        var original = Feature.Create(
+            ObjectId,
+            geometry: null,
+            ImmutableDictionary<string, object?>.Empty.Add("name", "shared-token").Add("secret", "v1"));
+        var hiddenChanged = original with
+        {
+            Attributes = original.Attributes.SetItem("secret", "v2")
+        };
+        var reader = Substitute.For<IFeatureReader>();
+        var service = CreateService(reader);
+        reader.GetAsync(StorageLayerId, ObjectId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(original));
+
+        var firstResult = await service.GetFeatureAsync(
+            RouteLayerId, ObjectId, "https://example.test", reader, StorageLayerId, resource,
+            CancellationToken.None);
+
+        reader.GetAsync(StorageLayerId, ObjectId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(hiddenChanged));
+        var secondResult = await service.GetFeatureAsync(
+            RouteLayerId, ObjectId, "https://example.test", reader, StorageLayerId, resource,
+            CancellationToken.None);
+
+        firstResult.IsSuccess.Should().BeTrue();
+        secondResult.IsSuccess.Should().BeTrue();
+        firstResult.ETag.Should().Be(FeatureVersionToken.Compute(original, hiddenFields));
+        secondResult.ETag.Should().Be(firstResult.ETag);
+    }
+
     private static ODataCrudService CreateService(IFeatureReader reader)
     {
         var resourceValidator = Substitute.For<IResourceValidator>();
