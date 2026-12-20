@@ -3,6 +3,8 @@
 
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.ZarrParser;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Server.Features.Protocols.Zarr;
 
@@ -14,7 +16,16 @@ internal static class ZarrServiceCollectionExtensions
 
         services.AddSingleton<ZarrMetadataExtractor>();
         services.AddSingleton<ZarrSubsetReader>();
-        services.AddSingleton<IZarrStore, InMemoryZarrStore>();
+        services.TryAddSingleton<IZarrStore>(provider =>
+        {
+            var logger = provider.GetService<ILoggerFactory>()?.CreateLogger<InMemoryZarrStore>();
+            if (logger is not null)
+            {
+                ZarrLog.ZarrStoreSelected(logger, nameof(InMemoryZarrStore));
+            }
+
+            return new InMemoryZarrStore();
+        });
         // Tile authorization and publication lookup use the current request scope.
         services.AddScoped<IZarrTileService, ZarrTileService>();
         services.AddSingleton<IZarrPointSliceReader, ZarrPointSliceReader>();

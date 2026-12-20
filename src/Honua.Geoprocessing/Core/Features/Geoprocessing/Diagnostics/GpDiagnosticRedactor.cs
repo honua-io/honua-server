@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Domain;
 
@@ -110,6 +111,11 @@ internal static partial class GpDiagnosticRedactor
             text = Encoding.Latin1.GetString(content);
         }
 
+        if (utf8 && RedactJsonIfChanged(content) is { } jsonBytes)
+        {
+            return (jsonBytes, true);
+        }
+
         string redacted;
         try
         {
@@ -125,10 +131,120 @@ internal static partial class GpDiagnosticRedactor
             return (content, false);
         }
 
-        // Invalid UTF-8 that contained a credential is replaced by the redacted scan.
-        // Valid UTF-8 is re-encoded so the included bytes match what a reader decodes.
-        _ = utf8;
         return (Encoding.UTF8.GetBytes(redacted), true);
+    }
+
+    private static byte[]? RedactJsonIfChanged(byte[] content)
+    {
+        var span = content.AsSpan().TrimStart(" \t\r\n"u8);
+        if (span.IsEmpty || (span[0] != (byte)'{' && span[0] != (byte)'['))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = 64 });
+            using var buffer = new MemoryStream(content.Length);
+            bool changed;
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                changed = WriteRedactedJson(document.RootElement, writer);
+            }
+
+            return changed ? buffer.ToArray() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool WriteRedactedJson(JsonElement element, Utf8JsonWriter writer)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            return WriteRedactedObject(element, writer);
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            return WriteRedactedArray(element, writer);
+        }
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            var raw = element.GetString() ?? string.Empty;
+            var clean = ApplySecrets(raw);
+            writer.WriteStringValue(clean);
+            return !string.Equals(clean, raw, StringComparison.Ordinal);
+        }
+
+        element.WriteTo(writer);
+        return false;
+    }
+
+    private static bool WriteRedactedObject(JsonElement element, Utf8JsonWriter writer)
+    {
+        var changed = false;
+        writer.WriteStartObject();
+        foreach (var property in element.EnumerateObject())
+        {
+            writer.WritePropertyName(property.Name);
+            if (SensitiveJsonKey().IsMatch(property.Name))
+            {
+                writer.WriteStringValue(Redacted);
+                changed = true;
+                continue;
+            }
+
+            if (WriteRedactedJson(property.Value, writer))
+            {
+                changed = true;
+            }
+        }
+
+        writer.WriteEndObject();
+        return changed;
+    }
+
+    private static bool WriteRedactedArray(JsonElement element, Utf8JsonWriter writer)
+    {
+        var changed = false;
+        writer.WriteStartArray();
+        foreach (var item in element.EnumerateArray())
+        {
+            if (WriteRedactedJson(item, writer))
+            {
+                changed = true;
+            }
+        }
+
+        writer.WriteEndArray();
+        return changed;
+    }
+
+    internal static bool ContainsSecret(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(value);
+        if (RedactJsonIfChanged(bytes) is not null)
+        {
+            return true;
+        }
+
+        try
+        {
+            return !string.Equals(ApplySecrets(value), value, StringComparison.Ordinal);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true;
+        }
     }
 
     private static string ApplySecrets(string value)
@@ -141,6 +257,12 @@ internal static partial class GpDiagnosticRedactor
         value = AwsAccessKey().Replace(value, Redacted);
         return NamedSecret().Replace(value, "$1=[REDACTED]");
     }
+
+    [GeneratedRegex(
+        "password|passwd|secret|token|authorization|credential|connection|api[-_]?key|access[-_]?key",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        100)]
+    private static partial Regex SensitiveJsonKey();
 
     [GeneratedRegex("^(?:(?<prefix>sha256:))?(?<hex>[0-9a-fA-F]{64})$", RegexOptions.CultureInvariant, 100)]
     private static partial Regex Digest();
