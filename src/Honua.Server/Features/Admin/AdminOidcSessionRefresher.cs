@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Models;
 using Microsoft.Extensions.Options;
+using Polly.CircuitBreaker;
 
 namespace Honua.Server.Features.Admin;
 
@@ -88,12 +90,20 @@ internal sealed class AdminOidcSessionRefresher(
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (Exception ex) when (IsProviderFault(ex))
         {
             AdminAuthLog.RequestTokenFailed(ResolveLogger(request.Context), provider.Key, ex);
-            return null;
+            throw new AdminSessionVerificationUnavailableException(
+                "The identity provider could not verify the admin session.", ex);
         }
     }
+
+    private static bool IsProviderFault(Exception exception)
+        => exception is HttpRequestException or IOException or OperationCanceledException or JsonException
+            or InvalidOperationException or BrokenCircuitException;
+
+    private static bool IsTemporaryRefusal(HttpStatusCode status)
+        => (int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
     private async Task<AdminAuthAuthenticatedSession?> ExchangeAndPersistAsync(
         RefreshExecutionContext execution,
@@ -207,6 +217,11 @@ internal sealed class AdminOidcSessionRefresher(
         if (!response.IsSuccessStatusCode)
         {
             AdminAuthLog.TokenRequestFailed(ResolveLogger(execution.Request.Context), provider.Key, (int)response.StatusCode);
+            if (IsTemporaryRefusal(response.StatusCode))
+            {
+                response.EnsureSuccessStatusCode();
+            }
+
             return null;
         }
 

@@ -30,6 +30,11 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(authorizeResult);
 
+        if (authorizeResult.Challenged)
+        {
+            AdminSessionVerificationOutage.ThrowIfMarked(context);
+        }
+
         if (authorizeResult.Challenged || authorizeResult.Forbidden)
         {
             await RecordAuthorizationOutcomeAsync(context, authorizeResult).ConfigureAwait(false);

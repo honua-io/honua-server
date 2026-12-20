@@ -15,6 +15,8 @@ internal sealed record AdminOidcSessionRefreshRequest(
 
 internal interface IAdminOidcSessionRefresher
 {
+    // Returns null only when the session has ended; an identity provider that cannot answer throws
+    // AdminSessionVerificationUnavailableException.
     Task<AdminAuthAuthenticatedSession?> TryRefreshAsync(
         AdminOidcSessionRefreshRequest request,
         CancellationToken cancellationToken);
@@ -42,7 +44,18 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return AuthenticateResult.Fail("Cross-site admin session requests are not allowed.");
         }
 
-        var session = await ResolveActiveSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+        AdminAuthAuthenticatedSession? session;
+        try
+        {
+            session = await ResolveActiveSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (AdminSessionVerificationUnavailableException outage)
+        {
+            AdminAuthSessionLog.SessionVerificationUnavailable(Logger, outage);
+            AdminSessionVerificationOutage.Mark(Context);
+            return AuthenticateResult.Fail("The admin session could not be verified.");
+        }
+
         if (session is null)
         {
             await _sessionStore.RemoveAuthenticatedSessionAsync(sessionId, Context.RequestAborted).ConfigureAwait(false);
