@@ -195,7 +195,7 @@ def _verify_case_protocols(case: dict, reasons: dict[str, str]) -> list[str]:
     return problems
 
 
-def _verify_case(case: dict, seen_ids: set[str], ctx: dict) -> list[str]:
+def _verify_case(case: dict, seen_ids: frozenset[str], ctx: dict) -> list[str]:
     case_id = case.get("id", "")
     problems: list[str] = []
     if not CASE_ID_RE.fullmatch(case_id):
@@ -204,7 +204,6 @@ def _verify_case(case: dict, seen_ids: set[str], ctx: dict) -> list[str]:
         problems.append(f"cases: duplicate case id {case_id}")
     if case_id in ctx["v1_case_ids"]:
         problems.append(f"cases: {case_id} collides with frozen v1 case id")
-    seen_ids.add(case_id)
     family = case.get("family", "")
     if family not in ctx["families"]:
         problems.append(f"cases[{case_id}]: unknown family {family!r}")
@@ -228,7 +227,8 @@ def _verify_cases(cases: list[dict], ctx: dict) -> list[str]:
     seen_ids: set[str] = set()
     counts = {fam: 0 for fam in ctx["families"]}
     for case in cases:
-        problems.extend(_verify_case(case, seen_ids, ctx))
+        problems.extend(_verify_case(case, frozenset(seen_ids), ctx))
+        seen_ids.add(case.get("id", ""))
         fam = case.get("family", "")
         if fam in counts:
             counts[fam] += 1

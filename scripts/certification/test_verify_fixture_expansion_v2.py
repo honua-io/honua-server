@@ -24,8 +24,10 @@ def _load_manifest() -> dict:
 
 
 def _restamp(manifest: dict) -> dict:
-    manifest["specRevision"] = verifier.canonical_json_digest(manifest["spec"])
-    return manifest
+    return {
+        **manifest,
+        "specRevision": verifier.canonical_json_digest(manifest["spec"]),
+    }
 
 
 class VerifyFixtureExpansionV2Tests(unittest.TestCase):
@@ -75,8 +77,7 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
         manifest["spec"]["cases"] = [
             c for c in manifest["spec"]["cases"] if c["family"] != "recovery"
         ]
-        _restamp(manifest)
-        problems = verifier.verify(manifest, REPO_ROOT)
+        problems = verifier.verify(_restamp(manifest), REPO_ROOT)
         self.assertTrue(
             any("missing required scenario families" in p for p in problems), problems
         )
@@ -87,8 +88,7 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
         manifest = _load_manifest()
         manifest["spec"]["cases"][0]["id"] = v1_id
         manifest["spec"]["cases"].append(copy.deepcopy(manifest["spec"]["cases"][1]))
-        _restamp(manifest)
-        problems = verifier.verify(manifest, REPO_ROOT)
+        problems = verifier.verify(_restamp(manifest), REPO_ROOT)
         self.assertTrue(any("collides with frozen v1" in p for p in problems), problems)
         self.assertTrue(any("duplicate case id" in p for p in problems), problems)
 
@@ -97,8 +97,7 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
         manifest["spec"]["cases"][0]["owningCapabilityKey"] = "serve.nonexistent"
         manifest["spec"]["cases"][1]["owningCapabilityMaturity"] = {"supported": 99}
         manifest["spec"]["cases"][2]["promotesMaturity"] = True
-        _restamp(manifest)
-        problems = verifier.verify(manifest, REPO_ROOT)
+        problems = verifier.verify(_restamp(manifest), REPO_ROOT)
         self.assertTrue(any("unknown capability key" in p for p in problems), problems)
         self.assertTrue(
             any("owningCapabilityMaturity drift" in p for p in problems), problems
@@ -113,8 +112,7 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
         proto = case["applicableProtocols"][0]
         case["notApplicableProtocols"][proto] = "made-up-reason"
         manifest["spec"]["cases"][1]["applicableProtocols"] = []
-        _restamp(manifest)
-        problems = verifier.verify(manifest, REPO_ROOT)
+        problems = verifier.verify(_restamp(manifest), REPO_ROOT)
         self.assertTrue(any("ungoverned N/A reason" in p for p in problems), problems)
         self.assertTrue(any("both applicable and N/A" in p for p in problems), problems)
         self.assertTrue(
@@ -129,8 +127,7 @@ class VerifyFixtureExpansionV2Tests(unittest.TestCase):
         manifest["spec"]["promotionGuard"]["deferredCapabilities"]["copc"][
             "promotionPermittedByFixture"
         ] = True
-        _restamp(manifest)
-        problems = verifier.verify(manifest, REPO_ROOT)
+        problems = verifier.verify(_restamp(manifest), REPO_ROOT)
         self.assertTrue(any("finite and non-negative" in p for p in problems), problems)
         self.assertTrue(
             any("mayPromoteDeferredCapabilities must be false" in p for p in problems),
