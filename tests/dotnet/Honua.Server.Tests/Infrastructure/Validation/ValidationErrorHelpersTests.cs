@@ -13,48 +13,72 @@ namespace Honua.Server.Tests.Infrastructure.Validation;
 public class ValidationErrorHelpersTests
 {
     [Fact]
-    public void CreateGeoServicesValidationError_WithMessage_CreatesCorrectResponse()
+    public async Task CreateGeoServicesValidationError_WithMessage_CreatesCorrectResponse()
     {
         // Arrange
         const string message = "Test validation error";
         var details = new[] { "Detail 1", "Detail 2" };
+        var context = CreateContext("/rest/services/0/FeatureServer/0/query");
 
         // Act
         var result = ValidationErrorHelpers.CreateGeoServicesValidationError(message, details);
+        await result.ExecuteAsync(context);
 
         // Assert
-        result.Should().NotBeNull();
-        // Note: Testing the actual response content would require more complex setup
-        // to inspect the IResult implementation details
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400);
+        error.GetProperty("message").GetString().Should().Be(message);
+        error.GetProperty("details").EnumerateArray().Select(d => d.GetString()).Should().Equal(details);
     }
 
     [Fact]
-    public void CreateOgcValidationError_WithTitleAndDetail_CreatesCorrectResponse()
+    public async Task CreateOgcValidationError_WithTitleAndDetail_CreatesCorrectResponse()
     {
         // Arrange
         const string title = "Invalid Parameter";
         const string detail = "The parameter 'test' is not valid";
         const string instance = "/test/endpoint";
+        var context = CreateContext(instance);
 
         // Act
         var result = ValidationErrorHelpers.CreateOgcValidationError(title, detail, instance);
+        await result.ExecuteAsync(context);
 
         // Assert
-        result.Should().NotBeNull();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.ContentType.Should().StartWith("application/problem+json");
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        var root = document.RootElement;
+        root.GetProperty("status").GetInt32().Should().Be(400);
+        root.GetProperty("title").GetString().Should().Be(title);
+        root.GetProperty("detail").GetString().Should().Be(detail);
+        root.GetProperty("instance").GetString().Should().Be(instance);
     }
 
     [Fact]
-    public void CreateODataValidationError_WithCodeAndMessage_CreatesCorrectResponse()
+    public async Task CreateODataValidationError_WithCodeAndMessage_CreatesCorrectResponse()
     {
         // Arrange
         const string code = "InvalidQuery";
         const string message = "The query is not valid";
+        var context = CreateContext("/odata/Features(0)");
 
         // Act
         var result = ValidationErrorHelpers.CreateODataValidationError(code, message);
+        await result.ExecuteAsync(context);
 
         // Assert
-        result.Should().NotBeNull();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetString().Should().Be(code);
+        error.GetProperty("message").GetString().Should().Be(message);
+        error.GetProperty("details").EnumerateArray().Should().BeEmpty();
     }
 
     [Fact]
@@ -71,17 +95,27 @@ public class ValidationErrorHelpersTests
     }
 
     [Fact]
-    public void CreateUnsupportedMediaType_WithTypesAndMessage_CreatesCorrectResponse()
+    public async Task CreateUnsupportedMediaType_WithTypesAndMessage_CreatesCorrectResponse()
     {
         // Arrange
         const string receivedType = "text/xml";
         var allowedTypes = new HashSet<string> { "application/json", "application/xml" };
+        var context = CreateContext("/test");
 
         // Act
         var result = ValidationErrorHelpers.CreateUnsupportedMediaType(receivedType, allowedTypes);
+        await result.ExecuteAsync(context);
 
         // Assert
-        result.Should().NotBeNull();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status415UnsupportedMediaType);
+        context.Response.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(context.Response.Body);
+        var root = document.RootElement;
+        root.GetProperty("title").GetString().Should().Be("Unsupported Media Type");
+        root.GetProperty("detail").GetString().Should()
+            .Contain(receivedType)
+            .And.Contain("application/json")
+            .And.Contain("application/xml");
     }
 
     [Fact]
@@ -99,17 +133,22 @@ public class ValidationErrorHelpersTests
     }
 
     [Fact]
-    public void CreateErrorIfInvalid_WithInvalidResult_ReturnsError()
+    public async Task CreateErrorIfInvalid_WithInvalidResult_ReturnsError()
     {
         // Arrange
         var invalidResult = ValidationResult.Failure("Test error");
         var errorFactory = (string message) => Results.BadRequest(message);
+        var context = CreateContext("/test");
 
         // Act
         var result = ValidationErrorHelpers.CreateErrorIfInvalid(invalidResult, errorFactory);
 
         // Assert
         result.Should().NotBeNull();
+        await result!.ExecuteAsync(context);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        (await new StreamReader(context.Response.Body).ReadToEndAsync()).Should().Contain("Test error");
     }
 
     [Fact]
@@ -127,17 +166,22 @@ public class ValidationErrorHelpersTests
     }
 
     [Fact]
-    public void CreateErrorIfInvalid_WithTypedInvalidResult_ReturnsError()
+    public async Task CreateErrorIfInvalid_WithTypedInvalidResult_ReturnsError()
     {
         // Arrange
         var invalidResult = ValidationResult<string>.Failure("Test error");
         var errorFactory = (string message) => Results.BadRequest(message);
+        var context = CreateContext("/test");
 
         // Act
         var result = ValidationErrorHelpers.CreateErrorIfInvalid(invalidResult, errorFactory);
 
         // Assert
         result.Should().NotBeNull();
+        await result!.ExecuteAsync(context);
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        (await new StreamReader(context.Response.Body).ReadToEndAsync()).Should().Contain("Test error");
     }
 
     [Fact]

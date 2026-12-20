@@ -19,6 +19,7 @@
     "operation-human-approval": "v1",
     "coordinated-release-human-approval": "v1",
     "normalization-envelope": "v3",
-    "export-collection": "1.0.0"
+    "export-collection": "1.0.0",
+    "zarr-support": "v1"
   }
 }

@@ -1198,6 +1198,11 @@ internal static partial class FeatureStreamEndpoints
         }
 
         var layerIds = ResolveControlLayerIds(control);
+        if (layerIds is { Length: 0 })
+        {
+            return (null, "Invalid layer filter: layers/layerIds must specify at least one layer ID.");
+        }
+
         bool hasExplicitLayerScope = layerIds is { Length: > 0 };
         if (serviceId is null && layerIds is null && !IsAdmin(context.User))
         {
@@ -1425,24 +1430,7 @@ internal static partial class FeatureStreamEndpoints
     }
 
     private static int[]? ResolveControlLayerIds(FeatureStreamControlMessage control)
-    {
-        if (control.LayerId.HasValue)
-        {
-            return [control.LayerId.Value];
-        }
-
-        if (control.Layers is { Length: > 0 })
-        {
-            return control.Layers;
-        }
-
-        if (control.LayerIds is { Length: > 0 })
-        {
-            return control.LayerIds;
-        }
-
-        return null;
-    }
+        => control.LayerId.HasValue ? [control.LayerId.Value] : control.Layers ?? control.LayerIds;
 
     private static async Task<(bool CloseRequested, string? Text, bool SizeExceeded)> ReceiveWebSocketTextAsync(
         WebSocket webSocket,

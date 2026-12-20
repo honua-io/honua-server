@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.SensorThings.Domain;
 using Honua.Core.Queries.Filters;
 using Microsoft.AspNetCore.Http;
@@ -209,6 +210,8 @@ internal sealed partial class StaQueryPlan
         string? nestedExpand = null;
         var nestedCount = false;
 
+        var seenOptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var option in SplitTopLevel(nested ?? string.Empty, ';'))
         {
             var separator = option.IndexOf('=', StringComparison.Ordinal);
@@ -220,10 +223,16 @@ internal sealed partial class StaQueryPlan
 
             var key = option[..separator].Trim();
             var value = option[(separator + 1)..].Trim();
+            if (!seenOptions.Add(key))
+            {
+                failure = StaQueryPlanResult.BadRequest($"Duplicate nested option '{key}' inside $expand.");
+                return null;
+            }
+
             switch (key.ToLowerInvariant())
             {
                 case "$top":
-                    if (!int.TryParse(value, out top) || top < 0)
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out top) || top < 0)
                     {
                         failure = StaQueryPlanResult.BadRequest($"Nested $top '{value}' must be a non-negative integer.");
                         return null;
@@ -232,7 +241,7 @@ internal sealed partial class StaQueryPlan
                     top = Math.Min(top, StaQueryOptions.NestedMaxTop);
                     break;
                 case "$skip":
-                    if (!int.TryParse(value, out skip) || skip < 0)
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out skip) || skip < 0)
                     {
                         failure = StaQueryPlanResult.BadRequest($"Nested $skip '{value}' must be a non-negative integer.");
                         return null;
@@ -260,7 +269,7 @@ internal sealed partial class StaQueryPlan
                     break;
                 default:
                     failure = StaQueryPlanResult.NotImplemented(
-                        $"Nested option '{key}' is not supported inside $expand. Supported: $top, $skip, $filter, $orderby.");
+                        $"Nested option '{key}' is not supported inside $expand. Supported: $top, $skip, $filter, $orderby, $select, $expand, $count.");
                     return null;
             }
         }

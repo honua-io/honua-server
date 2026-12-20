@@ -73,7 +73,10 @@ public sealed class VectorTileServerGenerationAddressedTileTests : IAsyncLifetim
         {
             using var tile = await _fixture.Client.GetAsync(template.Replace("{z}", "0", StringComparison.Ordinal)
                 .Replace("{x}", "0", StringComparison.Ordinal).Replace("{y}", "0", StringComparison.Ordinal));
-            tile.StatusCode.Should().BeOneOf([HttpStatusCode.OK, HttpStatusCode.NoContent], template);
+            var bytes = await tile.Content.ReadAsByteArrayAsync();
+            tile.StatusCode.Should().Be(HttpStatusCode.OK, template);
+            tile.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile", template);
+            bytes.Should().NotBeEmpty(template);
         }
     }
 

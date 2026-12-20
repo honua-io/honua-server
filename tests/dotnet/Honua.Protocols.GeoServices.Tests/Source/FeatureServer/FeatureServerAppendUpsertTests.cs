@@ -40,10 +40,18 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
             WithPoint(key),
             WithPoint(key));
 
+        using (var errorDoc = JsonDocument.Parse(body))
+        {
+            errorDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        }
         body.Should().Contain(key, "the refusal names the repeated key");
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, key)).Should().Be(0);
 
-        await PostUpsertAsync(WithPoint(key));
+        var okBody = await PostUpsertAsync(WithPoint(key));
+        using (var okDoc = JsonDocument.Parse(okBody))
+        {
+            okDoc.RootElement.TryGetProperty("error", out _).Should().BeFalse(okBody);
+        }
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, key))
             .Should().Be(1, "a later upsert of the key adds exactly one feature");
     }
@@ -59,6 +67,10 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
 
         var body = await PostUpsertAsync(WithPoint(key));
 
+        using (var errorDoc = JsonDocument.Parse(body))
+        {
+            errorDoc.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(400);
+        }
         body.Should().Contain("more than one feature").And.Contain(key);
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, key)).Should().Be(2);
     }
@@ -78,7 +90,7 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         });
         using var response = await _fixture.Client.PostAsync(AppendPath, form);
         var body = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().BeOneOf([HttpStatusCode.OK, HttpStatusCode.BadRequest], body);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return body;
     }
 }

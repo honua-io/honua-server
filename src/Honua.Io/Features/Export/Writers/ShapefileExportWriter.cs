@@ -230,7 +230,7 @@ internal static class ShapefileExportWriter
         {
             WriteDbfRow(run, dbfWriter, feature);
             var geometry = ReadLocatedGeometry(feature.Geometry);
-            var (hasZ, hasM) = DetectZM(geometry);
+            var (hasZ, hasM) = geometry is null ? (false, false) : GeometryService.DetectZMFromGeometry(geometry);
             spool.HasZ |= hasZ;
             spool.HasM |= hasM;
             var wkb = geometry is null ? Array.Empty<byte>() : feature.Geometry!;
@@ -478,21 +478,6 @@ internal static class ShapefileExportWriter
                 throw new InvalidOperationException("Shapefile export cannot write MultiPoint geometry from a layer declared as Point without corrupting geometry type."),
             _ => geometry
         };
-    }
-
-    // Probes the representative geometry for Z/M ordinates so the shapefile header
-    // can be stamped with the matching Z/M shape-type variant. Z/M presence is not
-    // carried on the layer schema, so it is inferred from the first exported
-    // geometry's coordinate: a plain 2D Coordinate reports NaN for both Z and M.
-    private static (bool HasZ, bool HasM) DetectZM(Geometry? geometry)
-    {
-        var coordinate = geometry?.Coordinate;
-        if (coordinate is null)
-        {
-            return (false, false);
-        }
-
-        return (!double.IsNaN(coordinate.Z), !double.IsNaN(coordinate.M));
     }
 
     private static ShapeType MapShapeType(ExportGeometryType geometryType, bool hasZ, bool hasM)
