@@ -1192,6 +1192,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deletion_EndsTheSamlSession",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.DeleteUser_RevokesAccess"
       ],
       "security_tests": [],
@@ -19753,6 +19754,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.PatchUser_SetActiveFalse_DeprovisionsUser"
       ],
       "security_tests": [],
@@ -29622,6 +29624,9 @@
         "Honua.Server.Tests.Features.Identity.SamlBridgeEndpointsTests.Acs_UnsupportedSigningProfile_IsRejected",
         "Honua.Server.Tests.Features.Identity.SamlBridgeEndpointsTests.Acs_ValidSignedAssertion_EstablishesSession",
         "Honua.Server.Tests.Features.Identity.SamlIdpInitiatedLogoutTests.Slo_WithoutTheSessionCookie_EndsTheSessionNamedBySessionIndex",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deletion_EndsTheSamlSession",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.SignIn_TakesManagedRolesOnlyFromTheUserWithTheSameIssuerAndSubject",
         "Honua.Server.Tests.Features.Identity.SamlSessionStoreOutageTests.Acs_WhenTheSessionIndexCannotBeRecorded_IssuesNoSession",
         "Honua.Server.Tests.Features.Identity.SamlSolicitedSignInTests.Acs_InResponseToForAnotherRequest_IsRejected",
         "Honua.Server.Tests.Features.Identity.SamlSolicitedSignInTests.Acs_MatchingInResponseToWithoutCookie_IsRejected",
