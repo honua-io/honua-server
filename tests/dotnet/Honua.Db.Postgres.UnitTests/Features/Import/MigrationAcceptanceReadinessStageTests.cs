@@ -149,7 +149,17 @@ public sealed class MigrationAcceptanceReadinessStageTests
         var entry = readinessReport.Sources.Single();
         entry.FixtureId.Should().Be(scanReport.Sources.Single().FixtureId);
         entry.SourceKind.Should().Be(parityReport.Sources.Single().SourceKind);
-        entry.Status.Should().BeOneOf("ready", "conditional", "not-ready");
+        var parityEntry = parityReport.Sources.Single();
+        var applyEntry = applyReport.Sources.Single();
+        var expectedStatus = parityEntry.Classification == "fail" || applyEntry.Outcome.UnsupportedItemCount > 0
+            ? "not-ready"
+            : parityEntry.Classification == "pass"
+                && applyEntry.Outcome.ManualReviewItemCount == 0
+                && parityEntry.Outcome.ManualReviewResourceCount == 0
+                ? "ready"
+                : "conditional";
+        entry.Status.Should().Be(expectedStatus);
+        entry.Attestation.Status.Should().Be(expectedStatus);
         entry.Attestation.EvidenceCitations.Should().HaveCount(3);
 
         var replayed = MigrationAcceptanceReadinessStageRunner.BuildReport(
