@@ -48,11 +48,12 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         string? expectedETag,
         CancellationToken cancellationToken)
     {
+        var byteRange = ValidateByteRange(offset, length);
         var request = new GetObjectRequest
         {
             BucketName = bucket,
             Key = key,
-            ByteRange = new ByteRange(offset, offset + length - 1),
+            ByteRange = byteRange,
             EtagToMatch = expectedETag,
         };
 
@@ -72,22 +73,19 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         using (response)
         {
-            var initialCapacity = response.ContentLength is > 0 and <= int.MaxValue
-                ? (int)Math.Min(response.ContentLength, length)
-                : Math.Min(length, 65536);
-            using var ms = new MemoryStream(initialCapacity);
-            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            using var ms = await ReadBoundedAsync(response, length, cancellationToken).ConfigureAwait(false);
             return ms.ToArray();
         }
     }
 
     public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
     {
+        var byteRange = ValidateByteRange(offset, length);
         var request = new GetObjectRequest
         {
             BucketName = bucket,
             Key = key,
-            ByteRange = new ByteRange(offset, offset + length - 1)
+            ByteRange = byteRange
         };
 
         GetObjectResponse response;
@@ -102,10 +100,60 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         using (response)
         {
-            var ms = new MemoryStream(length);
-            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            var ms = await ReadBoundedAsync(response, length, cancellationToken).ConfigureAwait(false);
             ms.Position = 0;
             return ms;
+        }
+    }
+
+    private static ByteRange ValidateByteRange(long offset, int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(length);
+        if (offset > long.MaxValue - (length - 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(length), "Range offset and length overflow Int64.");
+        }
+
+        return new ByteRange(offset, offset + length - 1);
+    }
+
+    private static async Task<MemoryStream> ReadBoundedAsync(
+        GetObjectResponse response,
+        int maxLength,
+        CancellationToken cancellationToken)
+    {
+        var initialCapacity = response.ContentLength is > 0 and <= int.MaxValue
+            ? (int)Math.Min(response.ContentLength, maxLength)
+            : Math.Min(maxLength, 65536);
+        var ms = new MemoryStream(initialCapacity);
+        try
+        {
+            var buffer = new byte[Math.Min(8192, maxLength)];
+            var total = 0;
+            while (true)
+            {
+                var read = await response.ResponseStream
+                    .ReadAsync(buffer, cancellationToken)
+                    .ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return ms;
+                }
+
+                if (read > maxLength - total)
+                {
+                    throw new InvalidDataException("S3 range response exceeded the requested length.");
+                }
+
+                ms.Write(buffer, 0, read);
+                total += read;
+            }
+        }
+        catch
+        {
+            ms.Dispose();
+            throw;
         }
     }
 
@@ -158,7 +206,7 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         var trimmed = sha256.Trim();
         Span<byte> decoded = stackalloc byte[64];
-        if (Convert.TryFromBase64String(trimmed, decoded, out var bytesWritten))
+        if (Convert.TryFromBase64String(trimmed, decoded, out var bytesWritten) && bytesWritten == 32)
         {
             return Convert.ToHexString(decoded[..bytesWritten]);
         }
