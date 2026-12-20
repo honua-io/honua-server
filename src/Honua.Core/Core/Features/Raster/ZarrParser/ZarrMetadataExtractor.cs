@@ -79,7 +79,7 @@ public sealed class ZarrMetadataExtractor
         }
 
         var hasHonuaGeoreferencing = DeclaresHonuaGeoreferencing(attrsElement);
-        ValidateV2Codecs(arrays, hasHonuaGeoreferencing);
+        ValidateV2Contract(hasHonuaGeoreferencing ? arrays : DataArraysRequiringValidation(arrays));
 
         var (srid, extent, primary, xDim, yDim, tDim, temporal, axes) =
             ResolveStoreGeoreferencing(attrsElement, arrays);
@@ -668,18 +668,17 @@ public sealed class ZarrMetadataExtractor
         return element.GetString() ?? throw new InvalidDataException($"Zarr array '{arrayName}' has empty '{property}'.");
     }
 
-    private static void ValidateV2Codecs(List<ZarrArrayMetadata> arrays, bool hasHonuaGeoreferencing)
+    private static IEnumerable<ZarrArrayMetadata> DataArraysRequiringValidation(List<ZarrArrayMetadata> arrays)
+        => arrays.Where(array =>
+            arrays.Count == 1
+            || !ZarrCfGeoreferencing.IsCoordinate(array)
+            || !arrays.Any(other => other.Shape.Length >= 2 && other.DimensionNames.Contains(array.Name, StringComparer.Ordinal)));
+
+    private static void ValidateV2Contract(IEnumerable<ZarrArrayMetadata> arrays)
     {
         foreach (var array in arrays)
         {
-            if (!hasHonuaGeoreferencing
-                && arrays.Count > 1
-                && ZarrCfGeoreferencing.IsCoordinate(array)
-                && arrays.Any(other => other.Shape.Length >= 2 && other.DimensionNames.Contains(array.Name, StringComparer.Ordinal)))
-            {
-                continue;
-            }
-
+            _ = ZarrSupportMatrix.ResolveElementSize(array.DataType);
             ZarrSupportMatrix.ValidateCodec(array.Compressor, (int)array.ZarrFormat);
         }
     }

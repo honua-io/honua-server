@@ -204,12 +204,11 @@ internal static class ZarrConsolidatedMetadataReader
         ValidateV2ShapeAndChunks(shape, chunks, target.Name);
 
         var dtype = ZarrMetadataExtractor.ReadDataType(root, "dtype", target.Name);
-        _ = ZarrSupportMatrix.ResolveElementSize(dtype);
         var order = ReadValidatedV2Order(root, target.Name);
         ZarrMetadataExtractor.RejectUnsupportedFilters(root, target.Name);
 
         var compressor = ZarrMetadataExtractor.ResolveCompressorId(root, target.Name);
-        var fillValue = ZarrFillValueCodec.Parse(root.GetProperty("fill_value"), dtype, target.Name, v3: false);
+        var fillValue = ParseV2FillValue(root.GetProperty("fill_value"), dtype, target.Name);
         var dimensionSeparator = ResolveV2DimensionSeparator(root, target.Name);
         var dimNames = ResolveV2DimensionNames(root, arrayAttrs, shape.Length);
 
@@ -225,6 +224,19 @@ internal static class ZarrConsolidatedMetadataReader
             FillValue: fillValue,
             DimensionNames: dimNames,
             ChunkKeyEncoding: new ZarrChunkKeyEncoding(dimensionSeparator, string.Empty, "0"));
+    }
+
+    private static object? ParseV2FillValue(JsonElement fillElement, string dtype, string name)
+    {
+        try
+        {
+            return ZarrFillValueCodec.Parse(fillElement, dtype, name, v3: false);
+        }
+        catch (InvalidDataException ex) when (!ex.Data.Contains(ZarrSupportMatrix.ReasonCodeKey))
+        {
+            _ = ZarrSupportMatrix.ResolveElementSize(dtype);
+            throw;
+        }
     }
 
     private static void ValidateV2ArrayRoot(JsonElement root, string name)
