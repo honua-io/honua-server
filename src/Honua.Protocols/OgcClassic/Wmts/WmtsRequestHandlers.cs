@@ -755,12 +755,24 @@ internal static partial class WmtsRequestHandlers
         var verticalSelection = ResolveWmtsLayerVerticalSelection(layer, query);
         var planInput = new WmtsTileCachePlanInput
         {
-            Service = service, ServiceId = serviceId, Publication = layer.Publication, Resource = layer.Resource,
-            StorageLayerId = layer.StorageLayerId, SnapshotEtag = layer.Snapshot?.Etag ?? string.Empty,
-            ServiceSrid = serviceSrid, MaxFeatures = MaxFeaturesPerLayer, Style = styleValue!, Format = formatValue!,
-            TileMatrixSet = tileMatrixSet!, TileMatrix = tileMatrix, TileCol = tileCol, TileRow = tileRow,
-            TemporalFilter = tileTemporalFilter, VerticalSelection = verticalSelection,
-            CustomGridGeometry = customGridGeometry, BypassCache = ShouldDisableWmtsCaching(context)
+            Service = service,
+            ServiceId = serviceId,
+            Publication = layer.Publication,
+            Resource = layer.Resource,
+            StorageLayerId = layer.StorageLayerId,
+            SnapshotEtag = layer.Snapshot?.Etag ?? string.Empty,
+            ServiceSrid = serviceSrid,
+            MaxFeatures = MaxFeaturesPerLayer,
+            Style = styleValue!,
+            Format = formatValue!,
+            TileMatrixSet = tileMatrixSet!,
+            TileMatrix = tileMatrix,
+            TileCol = tileCol,
+            TileRow = tileRow,
+            TemporalFilter = tileTemporalFilter,
+            VerticalSelection = verticalSelection,
+            CustomGridGeometry = customGridGeometry,
+            BypassCache = ShouldDisableWmtsCaching(context)
         };
         return await WmtsTileCache.GetOrRenderAsync(
             new WmtsTileCache.WmtsTileGetOrRenderRequest
@@ -771,9 +783,16 @@ internal static partial class WmtsRequestHandlers
                     context,
                     new WmtsVectorTileRenderInput
                     {
-                        Service = service, Layer = layer, ServiceSrid = serviceSrid, VerticalSelection = verticalSelection,
-                        MaskedFields = maskedFields, TileMatrix = tileMatrix, TileRow = tileRow, TileCol = tileCol,
-                        BuiltInGrid = isBuiltInGrid ? tileGrid : null, CustomGrid = customGridGeometry,
+                        Service = service,
+                        Layer = layer,
+                        ServiceSrid = serviceSrid,
+                        VerticalSelection = verticalSelection,
+                        MaskedFields = maskedFields,
+                        TileMatrix = tileMatrix,
+                        TileRow = tileRow,
+                        TileCol = tileCol,
+                        BuiltInGrid = isBuiltInGrid ? tileGrid : null,
+                        CustomGrid = customGridGeometry,
                         TemporalFilter = tileTemporalFilter
                     },
                     tileTemporalCancellationToken)
