@@ -138,10 +138,7 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         return $"""
             SELECT edge_id AS edge_ref, source_vertex_id AS source_ref, target_vertex_id AS target_ref,
                    COALESCE((attributes ->> 'cost')::double precision, {UnspecifiedCost}) AS cost,
-                   COALESCE(
-                       (attributes ->> 'reverse_cost')::double precision,
-                       (attributes ->> 'cost')::double precision,
-                       {UnspecifiedCost}) AS reverse_cost,
+                   {NetworkEdgeCost.ClosedWhenNull("(attributes ->> 'reverse_cost')::double precision")} AS reverse_cost,
                    geometry AS the_geom
             FROM honua.network_topology_edge_edits
             WHERE dataset_id = @dataset_id AND generation = @generation

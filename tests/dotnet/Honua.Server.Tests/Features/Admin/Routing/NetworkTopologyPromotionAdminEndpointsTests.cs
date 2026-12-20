@@ -199,7 +199,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         await PromoteActiveToAsync(datasetId, expandedCandidate);
 
         Assert.Equal(
-            ["1: 1->2 cost 1/-1", "2: 2->3 cost 2/-1", "3: 3->4 cost 3/-1", "4: 4->5 cost 4/-1", "bypass: 1->4 cost 9/9"],
+            ["1: 1->2 cost 1/-1", "2: 2->3 cost 2/-1", "3: 3->4 cost 3/-1", "4: 4->5 cost 4/-1", "bypass: 1->4 cost 9/-1"],
             await ReadActiveEdgesAsync(datasetId));
 
         var revisedCandidate = await BuildReadyGenerationAsync(datasetId, new
@@ -210,7 +210,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         await PromoteActiveToAsync(datasetId, revisedCandidate);
 
         Assert.Equal(
-            ["1: 1->2 cost 1/-1", "2: 2->3 cost 20/20", "3: 3->4 cost 3/-1", "bypass: 1->4 cost 9/9"],
+            ["1: 1->2 cost 1/-1", "2: 2->3 cost 20/-1", "3: 3->4 cost 3/-1", "bypass: 1->4 cost 9/-1"],
             await ReadActiveEdgesAsync(datasetId));
     }
 
@@ -252,7 +252,7 @@ public class NetworkTopologyPromotionAdminEndpointsTests
             new { AddEdges = new[] { EdgeDto("1", "2", "1", cost: "7") } });
         await PromoteActiveToAsync(datasetId, candidate);
 
-        Assert.Equal(["1: 2->1 cost 7/7", "2: 2->3 cost 2/-1"], await ReadActiveEdgesAsync(datasetId));
+        Assert.Equal(["1: 2->1 cost 7/-1", "2: 2->3 cost 2/-1"], await ReadActiveEdgesAsync(datasetId));
     }
 
     [IntegrationTest]
@@ -270,7 +270,32 @@ public class NetworkTopologyPromotionAdminEndpointsTests
         await PromoteActiveToAsync(datasetId, candidate);
 
         Assert.Equal(
-            ["1: 1->2 cost 1/-1", "2: 2->3 cost -1/-1", "bypass: 1->3 cost 9/9"],
+            ["1: 1->2 cost 1/-1", "2: 2->3 cost -1/-1", "bypass: 1->3 cost 9/-1"],
+            await ReadActiveEdgesAsync(datasetId));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/promote")]
+    public async Task Promote_StagedEdgeWithoutReverseCost_KeepsTheReverseDirectionClosed()
+    {
+        var datasetId = await RegisterDatasetAsync("reverse", edgeCount: 1);
+
+        var candidate = await BuildReadyGenerationAsync(datasetId, new
+        {
+            AddEdges = new[]
+            {
+                EdgeDto("no-reverse", "2", "1", cost: "4"),
+                EdgeDto("two-way", "2", "1", cost: "4") with
+                {
+                    Attributes = new Dictionary<string, string?> { ["cost"] = "4", ["reverse_cost"] = "5" },
+                },
+            },
+        });
+        await PromoteActiveToAsync(datasetId, candidate);
+
+        Assert.Equal(
+            ["1: 1->2 cost 1/-1", "no-reverse: 2->1 cost 4/-1", "two-way: 2->1 cost 4/5"],
             await ReadActiveEdgesAsync(datasetId));
     }
 

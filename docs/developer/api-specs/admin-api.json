@@ -12141,7 +12141,7 @@
           "Network Datasets"
         ],
         "summary": "Apply Topology Edit Batch",
-        "description": "Applies an all-or-nothing edge and turn-restriction content edit to one non-active topology generation, atomically transitioning it to `dirty`. Requires an `Idempotency-Key` header and an `If-Match` header carrying the generation's current `rowVersion`; replaying the same key with an identical payload returns the original result with `wasIdempotentReplay` set. Edge attribute keys are restricted to the dataset's declared travel-profile forward/reverse cost columns, and edge geometry SRID must match the generation SRID. The response carries the new row version in an `ETag` header.",
+        "description": "Applies an all-or-nothing edge and turn-restriction content edit to one non-active topology generation, atomically transitioning it to `dirty`. Requires an `Idempotency-Key` header and an `If-Match` header carrying the generation's current `rowVersion`; replaying the same key with an identical payload returns the original result with `wasIdempotentReplay` set. Edge attribute keys are restricted to the dataset's declared travel-profile forward/reverse cost columns, and edge geometry SRID must match the generation SRID. An edge without a `cost` costs 1 in its forward direction; an edge without a `reverse_cost` is closed in its reverse direction. The response carries the new row version in an `ETag` header.",
         "operationId": "applyNetworkTopologyEditBatch",
         "parameters": [
           {
