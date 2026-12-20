@@ -31,7 +31,10 @@ internal static partial class MapServerEndpoints
     internal sealed record TileLayerDescriptor(
         int PublicLayerId,
         int StorageLayerId,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        public MetadataV2ServiceLayerTriple? Source { get; init; }
+    }
 
     private static async Task<IResult> HandleTile(HttpContext context)
     {
@@ -274,7 +277,14 @@ internal static partial class MapServerEndpoints
             var storageLayerId = snapshot.ResolveStorageLayerId(publication)
                 ?? snapshot.ResolveStorageLayerId(resource)
                 ?? publicLayerId;
-            descriptors.Add(new TileLayerDescriptor(publicLayerId, storageLayerId, resource));
+            descriptors.Add(new TileLayerDescriptor(publicLayerId, storageLayerId, resource)
+            {
+                Source = new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = storageLayerId,
+                    Snapshot = snapshot
+                }
+            });
         }
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];
@@ -292,7 +302,7 @@ internal static partial class MapServerEndpoints
             geometryType,
             stableOrderField: primaryIdField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource),
             stableOrderFieldType: primaryIdField?.Type) with
-        { Resource = layer.Resource };
+        { Resource = layer.Resource, Source = layer.Source };
     }
 
     private static int ResolveTileServiceSrid(
