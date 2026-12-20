@@ -126,6 +126,17 @@ internal static partial class ODataComputeService
                 NumberStyles.Float,
                 CultureInfo.InvariantCulture,
                 out rightLiteral);
+            if (rightIsLiteral && !double.IsFinite(rightLiteral))
+            {
+                errorMessage = $"Non-finite numeric literal '{right}' is not supported in $compute.";
+                return false;
+            }
+        }
+
+        if (!IsFiniteLiteralOrField(left))
+        {
+            errorMessage = $"Non-finite numeric literal '{left}' is not supported in $compute.";
+            return false;
         }
 
         expression = new ODataComputeExpression(
@@ -206,14 +217,19 @@ internal static partial class ODataComputeService
             }
         }
 
-        return expression.Function switch
+        var evaluated = expression.Function switch
         {
             ODataComputeFunction.Floor => Math.Floor(result),
             ODataComputeFunction.Ceiling => Math.Ceiling(result),
             ODataComputeFunction.Round => Math.Round(result, MidpointRounding.ToEven),
             _ => result
         };
+        return double.IsFinite(evaluated) ? evaluated : null;
     }
+
+    private static bool IsFiniteLiteralOrField(string operand)
+        => !double.TryParse(operand, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+           || double.IsFinite(parsed);
 
     private static bool TryResolveOperand(
         IReadOnlyDictionary<string, object?> values,
@@ -224,6 +240,11 @@ internal static partial class ODataComputeService
 
         if (double.TryParse(operand, NumberStyles.Float, CultureInfo.InvariantCulture, out var literal))
         {
+            if (!double.IsFinite(literal))
+            {
+                return false;
+            }
+
             numericValue = literal;
             return true;
         }
@@ -233,50 +254,54 @@ internal static partial class ODataComputeService
             return false;
         }
 
+        if (ConvertRawOperand(raw) is not { } converted || !double.IsFinite(converted))
+        {
+            return false;
+        }
+
+        numericValue = converted;
+        return true;
+    }
+
+    private static double? ConvertRawOperand(object raw)
+    {
         // byte/short/int always round-trip through double exactly (double's 53-bit mantissa
-        // covers the full int32 range), so those arms can assign unconditionally. long and
+        // covers the full int32 range), so those arms can return unconditionally. long and
         // decimal can lose precision converting to double; round-trip back to the source type
         // and compare there (not on the double itself) to detect that loss.
         switch (raw)
         {
             case byte b:
-                numericValue = b;
-                return true;
+                return b;
             case short s:
-                numericValue = s;
-                return true;
+                return s;
             case int i:
-                numericValue = i;
-                return true;
+                return i;
             case long l:
-                numericValue = l;
-                return (long)numericValue == l;
+                var fromLong = (double)l;
+                return (long)fromLong == l ? fromLong : null;
             case float f:
-                numericValue = f;
-                return true;
+                return f;
             case double d:
-                numericValue = d;
-                return true;
+                return d;
             case decimal dec:
-                numericValue = (double)dec;
+                var fromDecimal = (double)dec;
                 try
                 {
                     // A double that round-trips outside decimal's representable range is just
                     // another way the conversion lost precision, not an exceptional condition.
-                    return (decimal)numericValue == dec;
+                    return (decimal)fromDecimal == dec ? fromDecimal : null;
                 }
                 catch (OverflowException)
                 {
-                    return false;
+                    return null;
                 }
             case string text when double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
-                numericValue = parsed;
-                return true;
+                return parsed;
             case System.Text.Json.JsonElement json when json.ValueKind == System.Text.Json.JsonValueKind.Number && json.TryGetDouble(out var parsed):
-                numericValue = parsed;
-                return true;
+                return parsed;
             default:
-                return false;
+                return null;
         }
     }
 
