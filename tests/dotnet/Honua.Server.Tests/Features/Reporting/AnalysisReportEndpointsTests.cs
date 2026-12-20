@@ -58,14 +58,12 @@ public sealed class AnalysisReportEndpointsTests : IAsyncLifetime
     {
         // The route is registered and auth'd; the underlying geoprocessing
         // store is intentionally absent in this fixture, so the handler
-        // surfaces a ProblemDetails envelope (404 for "missing job", 503 when
-        // the store itself is unavailable). Either response confirms the
-        // route is reachable and the auth pipeline did not short-circuit.
+        // surfaces a ProblemDetails 503 confirming the route is reachable
+        // and the auth pipeline did not short-circuit.
         var response = await _client.GetAsync("/api/v1/analysis/reports/missing-job");
 
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable);
-        response.Content.Headers.ContentType?.MediaType
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.Content.Headers.ContentType!.MediaType
             .Should().Be("application/problem+json");
     }
 
@@ -76,9 +74,8 @@ public sealed class AnalysisReportEndpointsTests : IAsyncLifetime
     {
         var response = await _client.GetAsync("/api/v1/analysis/reports/missing-job/render?format=md");
 
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable);
-        response.Content.Headers.ContentType?.MediaType
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        response.Content.Headers.ContentType!.MediaType
             .Should().Be("application/problem+json");
     }
 

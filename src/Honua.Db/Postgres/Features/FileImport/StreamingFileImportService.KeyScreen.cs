@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.FileImport.Domain;
@@ -37,24 +38,24 @@ internal sealed partial class StreamingFileImportService
             new(transaction, new(_schemaConfiguration.MetadataSchema, target.Schema, target.Table)), key, CancellationToken.None);
         if (stored)
         {
-            await EnsureUpsertKeyAsync(connection, target.Schema, target.Table, [key.Name], CancellationToken.None, transaction);
+            await EnsureUpsertKeyAsync(connection, target.Schema, target.Table, [.. key.Names], CancellationToken.None, transaction);
         }
         await transaction.CommitAsync(CancellationToken.None);
         return stored ? [] : [$"The key field '{key.Name}' could not be recorded on the Dataset; name it again on the next import."];
     }
 
-    // Key values compare exactly. An integer key matches a whole number; '1.0' counts as 1 only in a format
-    // with no integer type, and text such as '01' never matches an integer key. A text key compares byte for
-    // byte. A row with no key value, a value of the other type, or a value an earlier row already has is
-    // rejected and reported. Accepted values are stored in their canonical form.
+    // Key values compare exactly per part. An integer part matches a whole number; '1.0' counts as 1 only in a
+    // format with no integer type, and text such as '01' never matches an integer part. A text part compares byte
+    // for byte. A row missing any part, with a mistyped part, or repeating an earlier tuple is rejected and reported.
     private sealed partial class KeyScreen(KeyScreenSource source)
     {
         private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
         private readonly bool _formatHasIntegers = source.Format is not
             (SupportedFileFormat.Csv or SupportedFileFormat.Kml or SupportedFileFormat.Gpx or SupportedFileFormat.Wkt);
-        private bool _columnTypeRead;
+        private readonly bool[] _columnTypeRead = new bool[source.Key.Parts.Count];
+        private readonly ImportKeyPart[] _parts = [.. source.Key.Parts];
 
-        public ImportKeyField Key { get; private set; } = source.Key;
+        public ImportKeyField Key => source.Key with { Parts = _parts };
 
         public int Rejected { get; private set; }
 
@@ -68,7 +69,7 @@ internal sealed partial class StreamingFileImportService
             Rejected++;
             if (source.Request.RowRecorder is { } recorder)
             {
-                var issue = new SourceRow(feature, row).Describe(rejection.Issue, recorder) with { Field = Key.Name };
+                var issue = new SourceRow(feature, row).Describe(rejection.Issue, recorder) with { Field = rejection.Field };
                 await recorder.RecordAsync(issue, cancellationToken).ConfigureAwait(false);
             }
 
@@ -77,51 +78,80 @@ internal sealed partial class StreamingFileImportService
                 : throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Row {row}: {rejection.Issue.Reason}"));
         }
 
-        private RowRejection? Check(IFeature feature)
+        private (GateIssue Issue, string Field)? Check(IFeature feature)
         {
-            var value = Unwrap(feature.Attributes is { } attributes && attributes.Exists(Key.Name) ? attributes[Key.Name] : null);
-            if (value is null or "")
+            var canonicalValues = new object[_parts.Length];
+            var displayParts = new string[_parts.Length];
+            var seenKey = new StringBuilder();
+            for (var i = 0; i < _parts.Length; i++)
             {
-                return Refuse(ImportRowCategories.MissingRequired, $"The row has no value in key field '{Key.Name}'.");
+                var (canonical, rejection) = CheckPart(feature, i);
+                if (rejection is not null)
+                {
+                    return rejection;
+                }
+
+                canonicalValues[i] = canonical!;
+                var text = Convert.ToString(canonical, CultureInfo.InvariantCulture)!;
+                displayParts[i] = text;
+                seenKey.Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text).Append('|');
             }
 
-            var type = Key.Type ?? DecideType(value);
-            object? canonical = type == ImportKeyType.Integer ? AsInteger(value) : value as string;
-            if (canonical is null)
+            if (!_seen.Add(seenKey.ToString()))
             {
-                return Refuse(ImportRowCategories.TypeMismatch, type == ImportKeyType.Integer
-                    ? $"Key field '{Key.Name}' holds whole numbers; {Describe(value)} is not one, so it never matches a key."
-                    : $"Key field '{Key.Name}' holds text; {Describe(value)} is not text, so it never matches a key.");
+                var label = string.Join(',', displayParts);
+                return (GateIssue.Rejected(ImportRowCategories.DuplicateKey, $"Key value '{label}' repeats an earlier row of this file."), Key.Name);
             }
 
-            var text = Convert.ToString(canonical, CultureInfo.InvariantCulture)!;
-            if (!_seen.Add(text))
+            for (var i = 0; i < _parts.Length; i++)
             {
-                return Refuse(ImportRowCategories.DuplicateKey, $"Key value '{text}' repeats an earlier row of this file.");
+                feature.Attributes![_parts[i].Name] = canonicalValues[i];
             }
 
-            feature.Attributes![Key.Name] = canonical;
             return null;
         }
 
-        // A key set by this import takes the type the sampled first rows gave its column, or else the type of its first value.
-        private ImportKeyType DecideType(object value)
+        private (object? Canonical, (GateIssue Issue, string Field)? Rejection) CheckPart(IFeature feature, int index)
         {
-            if (!_columnTypeRead)
+            var part = _parts[index];
+            var value = Unwrap(feature.Attributes is { } attributes && attributes.Exists(part.Name) ? attributes[part.Name] : null);
+            if (value is null or "")
             {
-                _columnTypeRead = true;
-                Key = Key with { Type = ImportKeyField.FromColumnType(source.Inference.SampledPostgresType(Key.Name), Key.Name) };
+                return (null, (GateIssue.Rejected(ImportRowCategories.MissingRequired, $"The row has no value in key field '{part.Name}'."), part.Name));
             }
 
-            Key = Key with { Type = Key.Type ?? TypeOfFirstValue(value) };
-            return Key.Type!.Value;
+            var type = part.Type ?? DecideType(index, value);
+            object? canonical = type == ImportKeyType.Integer ? AsInteger(value) : value as string;
+            if (canonical is null)
+            {
+                var message = type == ImportKeyType.Integer
+                    ? $"Key field '{part.Name}' holds whole numbers; {Describe(value)} is not one, so it never matches a key."
+                    : $"Key field '{part.Name}' holds text; {Describe(value)} is not text, so it never matches a key.";
+                return (null, (GateIssue.Rejected(ImportRowCategories.TypeMismatch, message), part.Name));
+            }
+
+            return (canonical, null);
         }
 
-        private ImportKeyType TypeOfFirstValue(object value) => value switch
+        private ImportKeyType DecideType(int index, object value)
+        {
+            var part = _parts[index];
+            if (!_columnTypeRead[index])
+            {
+                _columnTypeRead[index] = true;
+                part = part with { Type = ImportKeyField.FromColumnType(source.Inference.SampledPostgresType(part.Name), part.Name) };
+            }
+
+            part = part with { Type = part.Type ?? TypeOfFirstValue(part.Name, value) };
+            _parts[index] = part;
+            return part.Type!.Value;
+        }
+
+        private ImportKeyType TypeOfFirstValue(string name, object value) => value switch
         {
             string text => IsIntegerText(text) ? ImportKeyType.Integer : ImportKeyType.Text,
             _ when AsInteger(value) is not null => ImportKeyType.Integer,
-            _ => throw new InvalidDataException($"Field '{Key.Name}' holds {Describe(value)}; a key field holds whole numbers or text."),
+            _ => throw new InvalidDataException($"Field '{name}' holds {Describe(value)}; a key field holds whole numbers or text."),
         };
 
         private bool IsIntegerText(string text) => !_formatHasIntegers && IntegerText().IsMatch(text);
@@ -157,8 +187,6 @@ internal sealed partial class StreamingFileImportService
             JsonElement element => $"the value {element.GetRawText()}",
             _ => string.Create(CultureInfo.InvariantCulture, $"the value {value}"),
         };
-
-        private static RowRejection Refuse(string category, string reason) => new(GateIssue.Rejected(category, reason), null);
 
         [GeneratedRegex(@"^(?<whole>-?(?:0|[1-9][0-9]*))(?:\.0+)?$", RegexOptions.CultureInvariant)]
         private static partial Regex IntegerText();

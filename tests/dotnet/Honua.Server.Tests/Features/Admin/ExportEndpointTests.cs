@@ -551,7 +551,7 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
         using var response = await anonymous.PostAsJsonAsync(ExportsRoute, PublishBody(IdentityField));
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     private void HideField(string name)

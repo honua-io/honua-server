@@ -414,7 +414,7 @@ internal static class OutputCachingRegistration
                 policy.AddPolicy<TileOutcomeOutputCachePolicy>();
                 policy.Expire(ttl.OgcTilesDatasetTile);
                 policy.SetVaryByRouteValue("tileMatrixSetId", "tileMatrix", "tileRow", "tileCol");
-                policy.SetVaryByQuery("f", "datetime", "subset", "crs", "subset-crs", "collections");
+                policy.SetVaryByQuery("f", "style", "datetime", "subset", "crs", "subset-crs", "collections");
                 policy.SetVaryByHeader("Accept");
                 policy.Tag("ogc-tiles", "tiles");
             });
@@ -426,7 +426,7 @@ internal static class OutputCachingRegistration
                 policy.AddPolicy<TileOutcomeOutputCachePolicy>();
                 policy.Expire(ttl.OgcTilesTile);
                 policy.SetVaryByRouteValue("collectionId", "tileMatrixSetId", "tileMatrix", "tileRow", "tileCol");
-                policy.SetVaryByQuery("f", "datetime", "subset", "crs", "subset-crs");
+                policy.SetVaryByQuery("f", "style", "datetime", "subset", "crs", "subset-crs");
                 policy.SetVaryByHeader("Accept");
                 policy.Tag("ogc-tiles", "tiles");
             });
@@ -442,7 +442,7 @@ internal static class OutputCachingRegistration
                 // contract so /tiles/...mvt?time=A,B does not collide with the
                 // unfiltered or other-range cache entries; the tile generation so a
                 // newly advertised generation is rendered rather than replayed.
-                policy.SetVaryByQuery("where", "time", TileGeneration.QueryParameter);
+                policy.SetVaryByQuery("where", "time", "style", TileGeneration.QueryParameter);
                 policy.Tag("mvt-tiles", "tiles");
             });
 

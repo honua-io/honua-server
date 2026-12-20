@@ -230,7 +230,9 @@ public sealed class ApplyEditsIdempotencyStoreTests
         token.Should().NotBeNull();
         await store.ReleaseAsync(scope, token!);
 
-        (await store.TryReserveAsync(scope)).Should().NotBeNull();
+        var nextToken = await store.TryReserveAsync(scope);
+        nextToken.Should().NotBeNullOrWhiteSpace();
+        (await store.TryReserveAsync(scope)).Should().BeNull("a new reservation must hold the scope against duplicates");
     }
 
     [UnitTest]
@@ -264,7 +266,9 @@ public sealed class ApplyEditsIdempotencyStoreTests
 
         await store.ReleaseAsync(scope, "a-token-that-never-reserved-anything");
 
-        (await store.TryReserveAsync(scope)).Should().NotBeNull();
+        var token = await store.TryReserveAsync(scope);
+        token.Should().NotBeNullOrWhiteSpace();
+        (await store.TryReserveAsync(scope)).Should().BeNull("a new reservation must hold the scope against duplicates");
     }
 
     [UnitTest]

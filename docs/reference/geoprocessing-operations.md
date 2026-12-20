@@ -299,3 +299,4 @@ Full stock-client routing compatibility remains tracked by issue #5192.
 - [Run geoprocessing guide](../guides/query-analyze/run-geoprocessing.md)
 - [OGC APIs reference](protocols/ogc-apis.md)
 - [gRPC ProcessService](protocols/grpc.md)
+- [Per-layer and per-operation agent notes contract v1](../internal/ci/agent-notes-contract.md)

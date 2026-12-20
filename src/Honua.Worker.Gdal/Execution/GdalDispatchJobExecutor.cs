@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -80,27 +81,94 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             context = new GdalStagedOutputContext(context, job, _outputStore, staging);
         }
 
+        return await RunWithTelemetryAsync(new DispatchTarget(job, handler), context, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<JobExecutionResult> RunWithTelemetryAsync(
+        DispatchTarget target,
+        IJobExecutionContext context,
+        CancellationToken cancellationToken)
+    {
         var hydratedWorkspace = default(string);
+        var startTimestamp = Stopwatch.GetTimestamp();
+        var hydratedSourceCount = 0;
+        DispatchTelemetryObservation? observation = null;
         try
         {
-            var hydration = await TryHydrateStagedRasterSourcesAsync(job, cancellationToken).ConfigureAwait(false);
+            var hydration = await TryHydrateStagedRasterSourcesAsync(target.Job, cancellationToken).ConfigureAwait(false);
             hydratedWorkspace = hydration.Workspace;
+            hydratedSourceCount = hydration.HydratedSourceCount;
             if (hydration.Failure is not null)
             {
+                observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Input, RasterTelemetryOutcome.Refused, "staged-input-invalid"));
                 return JobExecutionResult.Failed(hydration.Failure);
             }
 
-            job = hydration.Job;
-            return await handler.ExecuteAsync(job, context, cancellationToken).ConfigureAwait(false);
+            var result = await target.Handler.ExecuteAsync(hydration.Job, context, cancellationToken).ConfigureAwait(false);
+            var (outcome, reasonCode) = GdalRasterExecutionTelemetry.ClassifyResult(result);
+            observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Accepted, outcome, reasonCode));
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Cancelled, "cancelled"));
+            throw;
+        }
+        catch
+        {
+            observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Failed, "unhandled-exception"));
+            throw;
         }
         finally
         {
-            if (hydratedWorkspace is not null)
-            {
-                GdalScratch.TryCleanup(hydratedWorkspace, _logger);
-            }
+            await FinalizeDispatchAsync(hydratedWorkspace, context, observation).ConfigureAwait(false);
         }
     }
+
+    private async Task FinalizeDispatchAsync(
+        string? hydratedWorkspace,
+        IJobExecutionContext context,
+        DispatchTelemetryObservation? observation)
+    {
+        if (hydratedWorkspace is not null)
+        {
+            GdalScratch.TryCleanup(hydratedWorkspace, _logger);
+        }
+
+        if (observation is not null)
+        {
+            await TryEmitTelemetryAsync(context, observation).ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryEmitTelemetryAsync(IJobExecutionContext context, DispatchTelemetryObservation observation)
+    {
+        try
+        {
+            await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.TelemetryEmitFailed(_logger, context.OperationId, ex);
+        }
+    }
+
+    private sealed record DispatchTarget(ExecutionJobRecord Job, IProcessExecutor Handler);
+
+    private static DispatchTelemetryObservation NewObservation(
+        long startTimestamp,
+        int hydratedSourceCount,
+        (RasterTelemetryAdmissionClass Admission, RasterTelemetryOutcome Outcome, string ReasonCode) state)
+        => new()
+        {
+            StartTimestamp = startTimestamp,
+            HydratedSourceCount = hydratedSourceCount,
+            Admission = state.Admission,
+            Outcome = state.Outcome,
+            ReasonCode = state.ReasonCode,
+        };
 
     private async Task<StagedRasterHydration> TryHydrateStagedRasterSourcesAsync(
         ExecutionJobRecord job,
@@ -265,7 +333,10 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             return new StagedRasterHydration(
                 job with { Spec = job.Spec with { Parameters = parameters } },
                 workspace,
-                null);
+                null)
+            {
+                HydratedSourceCount = stagedSources.Count,
+            };
         }
         catch
         {
@@ -277,12 +348,19 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
     private sealed record StagedRasterHydration(
         ExecutionJobRecord Job,
         string? Workspace,
-        string? Failure);
+        string? Failure)
+    {
+        public int HydratedSourceCount { get; init; }
+    }
 
     private static partial class Log
     {
         [LoggerMessage(9230, LogLevel.Warning,
             "GDAL dispatch executor refused job {OperationId}: unsupported process id '{ProcessId}'")]
         public static partial void UnsupportedProcessId(ILogger logger, string operationId, string processId);
+
+        [LoggerMessage(9231, LogLevel.Warning,
+            "GDAL dispatch executor failed to emit raster execution telemetry for job {OperationId}")]
+        public static partial void TelemetryEmitFailed(ILogger logger, string operationId, Exception exception);
     }
 }

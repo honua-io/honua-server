@@ -45,7 +45,8 @@ internal static class McpPagination
             }
         }
 
-        var end = Math.Min(offset + pageSize, ordered.Count);
+        var remaining = ordered.Count - offset;
+        var end = offset + Math.Min(pageSize, remaining);
         var page = new List<T>(end - offset);
         for (var i = offset; i < end; i++)
         {

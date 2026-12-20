@@ -1,0 +1,108 @@
+{
+  "schema": "honua.geozarr-conventions-profile/v1",
+  "status": "proposed",
+  "trackingIssue": "https://github.com/honua-io/honua-server/issues/7082",
+  "proseDoc": "docs/reference/protocols/geozarr-conventions-profile.md",
+  "profileRevision": "sha256:d5a3d489f7d6bf08e0b09ccaa84a08f51f01681a7223f8ab25d230a8dabf29bc",
+  "profile": {
+    "specification": {
+      "name": "GeoZarr conventions",
+      "url": "https://geozarr.org/",
+      "ogcTechnicalPaper": "https://docs.ogc.org/techpaper/26-050/26-050.html",
+      "ogcDocumentId": "26-050"
+    },
+    "qualificationBoundary": {
+      "capabilityKey": "raster.multidim-coverage",
+      "claimsConformance": false,
+      "includedInFrozenCngDenominator": false,
+      "note": "No GeoZarr compliance claim until the live conformance cell executes and passes against a pinned candidate. docs/cng-status.md and docs/reference/protocols/cloud-native-standards.md are updated only after passing evidence lands."
+    },
+    "requiredFacets": [
+      {
+        "id": "zarr-core-format",
+        "requirement": "Zarr v2 and bounded v3 core metadata, chunk grid/keying, typed fill values, and declared codec order.",
+        "status": "partial",
+        "currentGap": "Bounded v2/v3 subset reading exists, but generic v3 consolidated metadata, sharding, and full extension negotiation are outside the supported subset."
+      },
+      {
+        "id": "spatial-crs-attributes",
+        "requirement": "Read and serve GeoZarr spatial reference metadata (proj:code, proj:wkt2, proj:projjson, spatial:dimensions, spatial:transform, spatial:bbox).",
+        "status": "not-implemented",
+        "currentGap": "Current Zarr metadata uses custom CRS/extent fields and CF coordinate axes rather than GeoZarr spatial/proj attributes."
+      },
+      {
+        "id": "multiscales-metadata",
+        "requirement": "Read and serve GeoZarr multiscales declarations (layout, asset, transform, resampling_method) across overview levels.",
+        "status": "not-implemented",
+        "currentGap": "Multiscales pyramid declarations are not yet parsed or emitted on Zarr stores."
+      },
+      {
+        "id": "tile-matrix-set",
+        "requirement": "Expose aligned tile-matrix metadata matching served Zarr overview scales and spatial bounds.",
+        "status": "not-implemented",
+        "currentGap": "Zarr tile slicing does not yet advertise GeoZarr-derived tile-matrix-set metadata."
+      },
+      {
+        "id": "discovery-advertising",
+        "requirement": "Advertise GeoZarr-conformant datasets in STAC and OGC API discovery links with matching CRS and resolution levels.",
+        "status": "not-implemented",
+        "currentGap": "Discovery mapping does not yet emit GeoZarr asset roles, CRS, or multiscale resolution-level descriptors."
+      },
+      {
+        "id": "negative-rejection",
+        "requirement": "Fail closed on unsupported required extensions, malformed mandatory GeoZarr attributes, or mismatched CRS/transform definitions.",
+        "status": "not-implemented",
+        "currentGap": "GeoZarr attribute validation and extension rejection are not yet implemented."
+      }
+    ],
+    "conformanceCell": {
+      "cellId": "geozarr-conventions-v1",
+      "mode": "proposed",
+      "targetLocation": "scripts/conformance/cng/",
+      "checks": [
+        {
+          "id": "GEOZARR-01",
+          "facet": "zarr-core-format",
+          "assertion": "Zarr v2/v3 metadata, shape, dtype, chunk grid, fill values, and codec pipeline match independent reader decoding.",
+          "noSilentFallback": true
+        },
+        {
+          "id": "GEOZARR-02",
+          "facet": "spatial-crs-attributes",
+          "assertion": "Served GeoZarr CRS and spatial transform/bbox attributes round-trip against the fixture authority definition.",
+          "noSilentFallback": true
+        },
+        {
+          "id": "GEOZARR-03",
+          "facet": "multiscales-metadata",
+          "assertion": "Multiscales layout entries enumerate every overview level with consistent shape, scale, and asset paths.",
+          "noSilentFallback": true
+        },
+        {
+          "id": "GEOZARR-04",
+          "facet": "tile-matrix-set",
+          "assertion": "Published tile-matrix metadata agrees with multiscale resolutions and serves pixel-aligned tile requests.",
+          "noSilentFallback": true
+        },
+        {
+          "id": "GEOZARR-05",
+          "facet": "discovery-advertising",
+          "assertion": "STAC and OGC API discovery responses advertise matching CRS, bounds, and resolution levels for the dataset.",
+          "noSilentFallback": true
+        },
+        {
+          "id": "GEOZARR-06",
+          "facet": "negative-rejection",
+          "assertion": "Malformed mandatory GeoZarr metadata or unsupported required extensions are rejected with explicit client errors.",
+          "noSilentFallback": true
+        }
+      ]
+    },
+    "relatedIssues": [
+      "https://github.com/honua-io/honua-server/issues/3270",
+      "https://github.com/honua-io/honua-server/issues/6909",
+      "https://github.com/honua-io/honua-server/issues/3407",
+      "https://github.com/honua-io/honua-server/issues/3383"
+    ]
+  }
+}

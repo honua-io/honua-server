@@ -56,6 +56,10 @@ public readonly record struct FeatureEditBatch
     [JsonIgnore]
     public ImmutableArray<OwnerEditGuard> OwnerGuards { get; init; }
 
+    // Authenticated owner identity used to enforce durable edit sessions on versioned writes.
+    [JsonIgnore]
+    public string? CallerOwner { get; init; }
+
     public FeatureEditBatch()
     {
         Operations = ImmutableArray<FeatureEditOperation>.Empty;

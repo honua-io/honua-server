@@ -1053,8 +1053,7 @@ internal static partial class FeatureStreamEndpoints
                 return (bbox, $"Unable to project bbox to layer {layer.LayerId} spatial reference.");
             }
 
-            var env = geometry.EnvelopeInternal;
-            return ([env.MinX, env.MinY, env.MaxX, env.MaxY], null);
+            return BuildProjectedBbox(geometry, layer.LayerId);
         }
         catch (ArgumentException)
         {

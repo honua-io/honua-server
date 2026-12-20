@@ -975,11 +975,18 @@ if (replicaProvider != DataProviderNames.DuckDb &&
     // Branch-versioning manager (ADR-0051) — Postgres-only; read-only/non-Postgres
     // providers register the NoOp stub (SupportsVersioning=false) in their ServiceCollectionExtensions.
     builder.Services.AddScoped<Honua.Core.Features.FeatureStore.Abstractions.IVersionManager>(sp =>
-        new Honua.Db.Postgres.Features.FeatureStore.Services.PostgresVersionManager(
+    {
+        var schemaName = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext>()?.CurrentSchema
+            ?? builder.Configuration["Database:Schema"];
+        return new Honua.Db.Postgres.Features.FeatureStore.Services.PostgresVersionManager(
             sp.GetRequiredService<Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider>(),
-            schemaName: sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext>()?.CurrentSchema
-                ?? builder.Configuration["Database:Schema"],
-            versionLock: sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IVersionLock>()));
+            new Honua.Db.Postgres.Features.FeatureStore.Services.PostgresVersionManagerOptions
+            {
+                SchemaName = schemaName,
+                VersionLock = sp.GetRequiredService<Honua.Core.Features.FeatureStore.Abstractions.IVersionLock>(),
+                ReadSecurity = Honua.Core.Features.FeatureStore.Services.LayerReadSecurityResolver.FromServices(sp),
+            });
+    });
 }
 
 // The version lock serializes reconcile, post and resolve per (service, version) across nodes on a
@@ -1045,6 +1052,7 @@ builder.Services.AddEnterpriseIdentity(builder.Configuration);
 builder.Services.AddSecurityHeaders(builder.Configuration);
 // Configure security audit log sink
 builder.Services.AddHonuaAuditLog();
+Honua.Server.Features.Admin.LayerUsage.LayerUsageServiceCollectionExtensions.AddHonuaLayerUsage(builder.Services, builder.Configuration);
 // Operator switches that widen the audit trail (AuditLog:Policy); both off by default.
 builder.Services.AddHonuaAuditPolicy(builder.Configuration);
 // SIEM export connectors (Splunk HEC / Microsoft Sentinel / S3 / syslog) + audit retention and
@@ -1603,6 +1611,7 @@ app.UseRateLimiting();
 // Required-authentication routes must see every validated credential type and run after
 // rate limiting so 401/403 challenges cannot bypass configured rate-limit buckets.
 app.UseAuthorization();
+Honua.Server.Features.Admin.LayerUsage.LayerUsageServiceCollectionExtensions.UseHonuaLayerUsageSampling(app);
 Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
 
 // Validate query, form, geometry-body, and header inputs after authentication, rate limiting,

@@ -724,11 +724,11 @@ internal static partial class WmtsRequestHandlers
         }
 
         var maxRowIndex = isBuiltInGrid
-            ? GetWmtsMaxTileRowIndex(tileMatrix)
-            : (int)(customLevel!.Value.MatrixHeight - 1);
+            ? (long)GetWmtsMaxTileRowIndex(tileMatrix)
+            : MaxValidTileIndex(customLevel!.Value.MatrixHeight);
         var maxColIndex = isBuiltInGrid
-            ? GetWmtsMaxTileColIndex(tileGrid, tileMatrix)
-            : (int)(customLevel!.Value.MatrixWidth - 1);
+            ? (long)GetWmtsMaxTileColIndex(tileGrid, tileMatrix)
+            : MaxValidTileIndex(customLevel!.Value.MatrixWidth);
         if (tileRow > maxRowIndex)
         {
             return CreateWmtsExceptionReport(context, "TileOutOfRange", "TileRow", "TILEROW is outside the valid range for TILEMATRIX.");
@@ -753,45 +753,90 @@ internal static partial class WmtsRequestHandlers
         // dimension and record it on the render descriptor. Shape A: recorded only —
         // the render itself does not yet apply the vertical slice (deferred Shape B).
         var verticalSelection = ResolveWmtsLayerVerticalSelection(layer, query);
-        var renderDescriptors = new RenderLayerDescriptor[]
+        var planInput = new WmtsTileCachePlanInput
         {
-            BuildRenderDescriptor(layer, verticalSelection) with
+            Service = service,
+            ServiceId = serviceId,
+            Publication = layer.Publication,
+            Resource = layer.Resource,
+            StorageLayerId = layer.StorageLayerId,
+            SnapshotEtag = layer.Snapshot?.Etag ?? string.Empty,
+            ServiceSrid = serviceSrid,
+            MaxFeatures = MaxFeaturesPerLayer,
+            Style = styleValue!,
+            Format = formatValue!,
+            TileMatrixSet = tileMatrixSet!,
+            TileMatrix = tileMatrix,
+            TileCol = tileCol,
+            TileRow = tileRow,
+            TemporalFilter = tileTemporalFilter,
+            VerticalSelection = verticalSelection,
+            CustomGridGeometry = customGridGeometry,
+            BypassCache = ShouldDisableWmtsCaching(context)
+        };
+        return await WmtsTileCache.GetOrRenderAsync(
+            new WmtsTileCache.WmtsTileGetOrRenderRequest
             {
-                Source = new MetadataV2ServiceLayerTriple(service, layer.Publication, layer.Resource)
-                {
-                    StorageLayerId = layer.StorageLayerId,
-                    Snapshot = layer.Snapshot
-                }
+                Context = context,
+                Input = planInput,
+                RenderAsync = maskedFields => RenderWmtsVectorTileAsync(
+                    context,
+                    new WmtsVectorTileRenderInput
+                    {
+                        Service = service,
+                        Layer = layer,
+                        ServiceSrid = serviceSrid,
+                        VerticalSelection = verticalSelection,
+                        MaskedFields = maskedFields,
+                        TileMatrix = tileMatrix,
+                        TileRow = tileRow,
+                        TileCol = tileCol,
+                        BuiltInGrid = isBuiltInGrid ? tileGrid : null,
+                        CustomGrid = customGridGeometry,
+                        TemporalFilter = tileTemporalFilter
+                    },
+                    tileTemporalCancellationToken)
+            },
+            tileTemporalCancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record WmtsVectorTileRenderInput
+    {
+        public required MetadataV2Service Service { get; init; }
+        public required WmtsLayer Layer { get; init; }
+        public required int ServiceSrid { get; init; }
+        public VerticalSelection? VerticalSelection { get; init; }
+        public System.Collections.Immutable.ImmutableArray<string>? MaskedFields { get; init; }
+        public required int TileMatrix { get; init; }
+        public required int TileRow { get; init; }
+        public required int TileCol { get; init; }
+        public TileGridKind? BuiltInGrid { get; init; }
+        public GridGeometry? CustomGrid { get; init; }
+        public TemporalFilter? TemporalFilter { get; init; }
+    }
+
+    private static Task<RasterTileRenderResult> RenderWmtsVectorTileAsync(
+        HttpContext context,
+        WmtsVectorTileRenderInput input,
+        CancellationToken cancellationToken)
+    {
+        var descriptor = BuildRenderDescriptor(input.Layer, input.VerticalSelection) with
+        {
+            Source = new MetadataV2ServiceLayerTriple(input.Service, input.Layer.Publication, input.Layer.Resource)
+            {
+                StorageLayerId = input.Layer.StorageLayerId,
+                Snapshot = input.Layer.Snapshot
             }
         };
+        if (input.MaskedFields is { } masked)
+        {
+            descriptor = descriptor with { EnforcedMaskedFields = masked };
+        }
 
-        var renderResult = isBuiltInGrid
-            ? await RenderRasterTileForGridAsync(
-                context,
-                serviceSrid,
-                renderDescriptors,
-                tileMatrix,
-                tileRow,
-                tileCol,
-                MaxFeaturesPerLayer,
-                tileGrid,
-                tileTemporalCancellationToken,
-                tileTemporalFilter is null ? null : [tileTemporalFilter]).ConfigureAwait(false)
-            : await RenderRasterTileForGridAsync(
-                context,
-                serviceSrid,
-                renderDescriptors,
-                tileMatrix,
-                tileRow,
-                tileCol,
-                MaxFeaturesPerLayer,
-                customGridGeometry!,
-                tileTemporalCancellationToken,
-                tileTemporalFilter is null ? null : [tileTemporalFilter]).ConfigureAwait(false);
-
-        return renderResult.IsSuccess
-            ? Results.Bytes(renderResult.ImageBytes, PngMimeType)
-            : renderResult.Error!;
+        TemporalFilter?[]? filters = input.TemporalFilter is { } f ? [f] : null;
+        return input.BuiltInGrid is { } grid
+            ? RenderRasterTileForGridAsync(context, input.ServiceSrid, [descriptor], input.TileMatrix, input.TileRow, input.TileCol, MaxFeaturesPerLayer, grid, cancellationToken, filters)
+            : RenderRasterTileForGridAsync(context, input.ServiceSrid, [descriptor], input.TileMatrix, input.TileRow, input.TileCol, MaxFeaturesPerLayer, input.CustomGrid!, cancellationToken, filters);
     }
 
     private static async Task<IResult> HandleWmtsGetFeatureInfo(
@@ -929,8 +974,8 @@ internal static partial class WmtsRequestHandlers
         // The gridset's own matrix dimensions bound the valid TILEROW/TILECOL ranges. For the
         // built-in WebMercatorQuad pyramid this is the same 2^z square as before; WorldCRS84Quad
         // (2*2^z cols x 2^z rows) and custom grids use their configured matrix dimensions.
-        var maxTileRowIndex = (int)(gridLevel.MatrixHeight - 1);
-        var maxTileColIndex = (int)(gridLevel.MatrixWidth - 1);
+        var maxTileRowIndex = MaxValidTileIndex(gridLevel.MatrixHeight);
+        var maxTileColIndex = MaxValidTileIndex(gridLevel.MatrixWidth);
         if (tileRow > maxTileRowIndex)
         {
             return CreateWmtsExceptionReport(context, "TileOutOfRange", "TileRow", "TILEROW is outside the valid range for TILEMATRIX.");
@@ -2225,6 +2270,9 @@ internal static partial class WmtsRequestHandlers
         grid = TileGridKind.WebMercatorQuad;
         return false;
     }
+
+    private static long MaxValidTileIndex(long matrixSize)
+        => matrixSize <= 0 ? -1 : matrixSize - 1;
 
     private static int GetWmtsMaxTileRowIndex(int tileMatrix)
         => tileMatrix < 0 ? 0 : (int)((1L << tileMatrix) - 1);

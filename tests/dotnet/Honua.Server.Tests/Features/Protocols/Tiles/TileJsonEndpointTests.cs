@@ -193,11 +193,9 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
 
         var tileUri = BuildTileUri(tileTemplate!, minZoom, 0, 0);
         var tileResponse = await _fixture.Client.GetAsync(tileUri);
-        tileResponse.IsSuccessStatusCode.Should().BeTrue();
-        if (tileResponse.StatusCode == HttpStatusCode.OK)
-        {
-            tileResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
-        }
+        tileResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        tileResponse.Content.Headers.ContentType!.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
+        (await tileResponse.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
     }
 
     [IntegrationTest]

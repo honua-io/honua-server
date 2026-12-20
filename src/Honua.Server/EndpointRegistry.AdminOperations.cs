@@ -51,6 +51,7 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/jobs/{jobId}/actions"),
         new("GET", "/api/v1/admin/jobs/{jobId}/steps"),
         new("GET", "/api/v1/admin/jobs/{jobId}/diagnostics"),
+        new("POST", "/api/v1/admin/jobs/{jobId}/diagnostics/bundle"),
         new("POST", "/api/v1/admin/jobs/{jobId}/cancel"),
         new("POST", "/api/v1/admin/jobs/{jobId}/retry"),
 
@@ -79,6 +80,7 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/fieldcollection/sync-cursor"),
         new("GET", "/api/v1/fieldcollection/changes"),
         new("POST", "/api/v1/fieldcollection/changes"),
+        new("GET", "/api/v1/fieldcollection/layers/{layerId}/change-feed"),
 
         // Forms package lifecycle, offline policy, and submissions
         new("GET", "/api/v1/admin/forms"),

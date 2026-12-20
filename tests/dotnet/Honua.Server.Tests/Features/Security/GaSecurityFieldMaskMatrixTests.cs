@@ -288,17 +288,8 @@ public sealed partial class GaSecurityFieldMaskMatrixTests(GaSecurityFieldMaskMa
         var unknown = await CallAsync(UnknownField);
 
         masked.StatusCode.Should().Be(unknown.StatusCode).And.Be(StatusCode.InvalidArgument);
-        if (parameter == "where")
-        {
-            // gRPC pre-validates where expressions via FeatureQuerySecurity (locked by GrpcMaskedFieldPredicateTests),
-            // which emits UnknownFilterFieldException rather than filter-translator wording.
-            masked.Status.Detail.Should().Be(Honua.Core.Exceptions.UnknownFilterFieldException.ForProperty(MaskedDisplayField).Message);
-        }
-        else
-        {
-            masked.Status.Detail.Replace(MaskedDisplayField, UnknownField, StringComparison.Ordinal)
-                .Should().Be(unknown.Status.Detail);
-        }
+        masked.Status.Detail.Replace(MaskedDisplayField, UnknownField, StringComparison.Ordinal)
+            .Should().Be(unknown.Status.Detail);
     }
 
     private GrpcChannel CreateGrpcWebChannel()

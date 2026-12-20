@@ -699,7 +699,8 @@ public sealed class SpecParser : ISpecParser
         var numberToken = state.Peek();
         state.Advance();
 
-        if (!double.TryParse(numberToken.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var numberValue))
+        if (!double.TryParse(numberToken.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var numberValue)
+            || !double.IsFinite(numberValue))
         {
             state.Diagnostics.Add(SpecDiagnostic.Error(
                 SpecDiagnosticCode.SyntaxError,
@@ -733,14 +734,28 @@ public sealed class SpecParser : ISpecParser
 
         if (!numberToken.Text.Contains('.') && !numberToken.Text.Contains('e') && !numberToken.Text.Contains('E'))
         {
-            return new LiteralNode(
-                numberToken.Span,
-                SpecTypeKind.Integer,
-                Number: numberValue,
-                Integer: (long)numberValue);
+            return CreateIntegerLiteral(state, numberToken, numberValue);
         }
 
         return new LiteralNode(numberToken.Span, SpecTypeKind.Number, Number: numberValue);
+    }
+
+    private static LiteralNode CreateIntegerLiteral(ParserState state, SpecToken numberToken, double numberValue)
+    {
+        if (!long.TryParse(numberToken.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var intValue))
+        {
+            state.Diagnostics.Add(SpecDiagnostic.Error(
+                SpecDiagnosticCode.SyntaxError,
+                $"Integer literal '{numberToken.Text}' is out of range.",
+                numberToken.Span));
+            return new LiteralNode(numberToken.Span, SpecTypeKind.Unknown);
+        }
+
+        return new LiteralNode(
+            numberToken.Span,
+            SpecTypeKind.Integer,
+            Number: numberValue,
+            Integer: intValue);
     }
 
     private static ArrayLiteral? ParseArray(ParserState state)

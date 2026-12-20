@@ -322,12 +322,12 @@ internal sealed class LayerValidationService(
         MetadataV2StorageBinding storageBinding,
         List<LayerValidationCheck> checks)
     {
-        if (storageBinding.StorageType != MetadataV2StorageType.RelationalTable)
+        if (storageBinding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
         {
             checks.Add(Error(
                 "storage-mapping",
-                "Storage binding is not a relational table.",
-                MetadataV2StorageType.RelationalTable.ToString(),
+                "Storage binding is not a relational table or SQL view.",
+                $"{MetadataV2StorageType.RelationalTable} or {MetadataV2StorageType.SqlView}",
                 storageBinding.StorageType.ToString()));
             return null;
         }

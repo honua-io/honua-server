@@ -116,19 +116,15 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/VectorTileServer/tile/1/0/0.pbf");
 
-        // The seeded geometry may or may not intersect this specific tile, so accept either
-        // rendered bytes or an empty (204) tile; both are valid pipeline outcomes.
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        // Seeded layer 0 points (-122.x, 37.x) lie inside zoom 1 tile (0,0).
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // This fixture authenticates every request, so the tile is never stored; PublicLayerSharedCacheTests covers the public case.
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
 
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
-            var bytes = await response.Content.ReadAsByteArrayAsync();
-            bytes.Should().NotBeEmpty();
-        }
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        bytes.Should().NotBeEmpty();
     }
 
     [IntegrationTest]

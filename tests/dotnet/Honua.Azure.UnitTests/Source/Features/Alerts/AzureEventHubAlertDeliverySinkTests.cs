@@ -1,12 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Azure.Messaging.EventHubs;
+using Azure.Messaging.EventHubs.Producer;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Alerts;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 
 namespace Honua.Server.Tests.Features.Alerts;
 
@@ -150,6 +153,21 @@ public sealed class AzureEventHubAlertDeliverySinkTests
         Assert.True(publisher.LastProperties.ContainsKey("X-Honua-Trigger-Type"));
         Assert.True(publisher.LastProperties.ContainsKey("X-Honua-Severity"));
         Assert.True(publisher.LastProperties.ContainsKey("X-Honua-Incident-Status"));
+    }
+
+    [UnitTest]
+    public async Task EventHubPublisher_NonTransientEventHubsException_ReturnsNonRetryableFailure()
+    {
+        var client = new Mock<EventHubProducerClient>();
+        client.Setup(c => c.SendAsync(It.IsAny<IEnumerable<EventData>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new EventHubsException(isTransient: false, "hub", "secret internal detail", EventHubsException.FailureReason.MessageSizeExceeded));
+        var publisher = new EventHubPublisher(client.Object);
+
+        var result = await publisher.SendAsync(BinaryData.FromString("{}"), new Dictionary<string, object>(), CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+        Assert.DoesNotContain("secret internal detail", result.Error ?? string.Empty, StringComparison.Ordinal);
     }
 
     [UnitTest]

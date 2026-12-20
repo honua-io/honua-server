@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 546,
+    "operationCount": 549,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 475,
+      "admin-api": 478,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -20,7 +20,7 @@
       "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 309,
+      "admin.control-plane": 312,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -447,6 +447,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-capabilities"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/catalog/search",
+      "operationId": "searchCatalog",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-catalog-search"
     },
     {
       "spec": "admin-api",
@@ -2117,6 +2127,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-jobs-jobid-diagnostics"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/jobs/{jobId}/diagnostics/bundle",
+      "operationId": "exportConsoleJobDiagnosticBundle",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-jobs-jobid-diagnostics-bundle"
     },
     {
       "spec": "admin-api",
@@ -4410,6 +4430,26 @@
     },
     {
       "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/services/{serviceName}/settings-caps",
+      "operationId": "getServiceSettingsCaps",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-services-servicename-settings-caps"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/services/{serviceName}/settings-caps",
+      "operationId": "updateServiceSettingsCaps",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-services-servicename-settings-caps"
+    },
+    {
+      "spec": "admin-api",
       "method": "PUT",
       "path": "/api/v1/admin/services/{serviceName}/timeinfo",
       "operationId": "updateServiceTimeInfo",
@@ -4687,6 +4727,26 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-tile-operations-jobs-jobid-retry"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/usage/layers",
+      "operationId": "getLayerUsageRollup",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-usage-layers"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/usage/layers/export",
+      "operationId": "exportLayerUsageLog",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-usage-layers-export"
     },
     {
       "spec": "admin-api",
