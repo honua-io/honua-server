@@ -92,16 +92,16 @@ internal sealed class PostgresZarrStore : IZarrStore
         ZarrRegistrationRequest request,
         long id,
         DateTimeOffset createdAt) => new()
-    {
-        Id = id,
-        LayerId = request.LayerId,
-        Name = request.Name,
-        Description = request.Description,
-        Provider = request.Provider,
-        Bucket = request.Bucket,
-        RootPath = request.RootPath,
-        CreatedAt = createdAt
-    };
+        {
+            Id = id,
+            LayerId = request.LayerId,
+            Name = request.Name,
+            Description = request.Description,
+            Provider = request.Provider,
+            Bucket = request.Bucket,
+            RootPath = request.RootPath,
+            CreatedAt = createdAt
+        };
 
     public async Task<bool> UnregisterAsync(long id, CancellationToken cancellationToken = default)
     {
