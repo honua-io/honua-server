@@ -424,6 +424,20 @@
       "source": "src/Honua.Ai/Features/Protocols/Mcp/Mcp/McpTelemetry.cs"
     },
     {
+      "instrument": "honua.mcp.agent.usage.bytes",
+      "kind": "Counter",
+      "unit": "bytes",
+      "series": ["honua_mcp_agent_usage_bytes_total"],
+      "source": "src/Honua.Ai/Features/Protocols/Mcp/Mcp/McpAgentUsageTracker.cs"
+    },
+    {
+      "instrument": "honua.mcp.agent.usage.requests",
+      "kind": "Counter",
+      "unit": "{request}",
+      "series": ["honua_mcp_agent_usage_requests_total"],
+      "source": "src/Honua.Ai/Features/Protocols/Mcp/Mcp/McpAgentUsageTracker.cs"
+    },
+    {
       "instrument": "honua.mcp.boundary.rejection",
       "kind": "Counter",
       "unit": "{rejection}",
