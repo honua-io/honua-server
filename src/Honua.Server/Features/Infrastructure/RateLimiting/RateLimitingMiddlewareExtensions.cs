@@ -58,7 +58,8 @@ public static class RateLimitingMiddlewareExtensions
                         Throttles = services.GetRequiredService<IOptions<RateLimitThrottleOptions>>(),
                         RequestThrottle = requestThrottle,
                         Logger = services.GetRequiredService<ILogger<RateLimitingMiddleware>>(),
-                        TimeProvider = services.GetService<TimeProvider>() ?? TimeProvider.System
+                        TimeProvider = services.GetService<TimeProvider>() ?? TimeProvider.System,
+                        PostgresCounterStore = services.GetService<PostgresRateLimitCounterStore>()
                     });
             });
             return context => middleware.Value.InvokeAsync(context);

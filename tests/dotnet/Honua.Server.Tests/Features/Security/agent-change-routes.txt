@@ -204,6 +204,7 @@ POST /api/v{version:apiVersion}/admin/investigations/
 POST /api/v{version:apiVersion}/admin/investigations/{investigationId}/links
 POST /api/v{version:apiVersion}/admin/investigations/{investigationId}/pins
 POST /api/v{version:apiVersion}/admin/jobs/{jobId}/cancel
+POST /api/v{version:apiVersion}/admin/jobs/{jobId}/diagnostics/bundle
 POST /api/v{version:apiVersion}/admin/jobs/{jobId}/retry
 POST /api/v{version:apiVersion}/admin/license/
 POST /api/v{version:apiVersion}/admin/license/upload
