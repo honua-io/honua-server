@@ -50,27 +50,30 @@ internal static class RasterImportDimensions
     // A header that cannot be read here is left to PostGIS, which names the file unreadable.
     private static PixelSize? ReadTiff(ReadOnlySpan<byte> file)
     {
+        var entries = ReadTiffEntries(file);
+        return ReadTiffScalar(entries, TiffConstants.TagImageWidth) is { } width
+            && ReadTiffScalar(entries, TiffConstants.TagImageLength) is { } height
+            ? new PixelSize(width, height)
+            : null;
+    }
+
+    // The first directory's entries, or none when the header cannot be read.
+    internal static IfdEntry[] ReadTiffEntries(ReadOnlySpan<byte> file)
+    {
         try
         {
             var (parser, firstIfdOffset) = TiffIfdParser.ParseHeader(file);
-            if (firstIfdOffset <= 0 || firstIfdOffset >= file.Length)
-            {
-                return null;
-            }
-
-            var entries = parser.ParseIfd(file[(int)firstIfdOffset..]).Entries;
-            return ReadTiffScalar(entries, TiffConstants.TagImageWidth) is { } width
-                && ReadTiffScalar(entries, TiffConstants.TagImageLength) is { } height
-                ? new PixelSize(width, height)
-                : null;
+            return firstIfdOffset <= 0 || firstIfdOffset >= file.Length
+                ? []
+                : parser.ParseIfd(file[(int)firstIfdOffset..]).Entries;
         }
         catch (InvalidDataException)
         {
-            return null;
+            return [];
         }
     }
 
-    private static long? ReadTiffScalar(IfdEntry[] entries, ushort tag)
+    internal static long? ReadTiffScalar(IfdEntry[] entries, ushort tag)
     {
         foreach (var entry in entries)
         {

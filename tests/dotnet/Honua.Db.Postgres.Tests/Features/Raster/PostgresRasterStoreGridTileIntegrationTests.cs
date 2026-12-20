@@ -966,6 +966,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             command.Parameters.AddWithValue("layer", LayerId);
             command.Parameters.AddWithValue("bands", bands);
             var id = (long)(await command.ExecuteScalarAsync())!;
+            await fixture.ExecuteAsync("UPDATE raster_data SET fourth_band_is_alpha = band_count = 4", schemaName);
             var tile = await CreateStore(schemaName).GetImageTileAsync(LayerId, id,
                 new RasterTileWindow
                 {

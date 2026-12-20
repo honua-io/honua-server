@@ -72,6 +72,7 @@ internal static class PostgresRasterMapSqlBuilder
                        r.skew_y,
                        r.convex_hull,
                        r.created_at,
+                       r.fourth_band_is_alpha,
                        COALESCE(r.acquisition_date, r.created_at) AS effective_acquisition,
                        rl.layer_order
                 FROM {{rasterDataTable}} r
@@ -90,9 +91,12 @@ internal static class PostgresRasterMapSqlBuilder
             """;
 
     private static string FormatEncodedRasterExpression(string formatName)
-        => formatName is "PNG" or "JPEG"
-            ? "CASE WHEN ST_NumBands(rast) > 4 THEN ST_Band(rast, ARRAY[1,2,3]) ELSE rast END"
-            : "rast";
+        => formatName switch
+        {
+            "PNG" => PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.For("filtered", "TRUE").FourthBand),
+            "JPEG" => PostgresRasterStore.SelectDisplayBands("rast", RecordedAlphaSql.None.FourthBand),
+            _ => "rast"
+        };
 
     // The window CTEs read the rows of `filtered`: each raster's header and the blocks it needs.
     private static (string SelectionPredicate, string RasterExpr) BuildClipAndProjectionExpressions(
@@ -161,7 +165,8 @@ internal static class PostgresRasterMapSqlBuilder
     private static string BuildUnfilteredWindowCtes((string SelectionPredicate, string RasterExpr) filter)
         => $$"""
             filtered AS MATERIALIZED (
-                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order
+                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
+                       fourth_band_is_alpha
                 FROM source
                 WHERE TRUE{{filter.SelectionPredicate}}
             ),
@@ -201,7 +206,8 @@ internal static class PostgresRasterMapSqlBuilder
                 WHERE {{rangePredicate}}
             ),
             filtered AS MATERIALIZED (
-                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order
+                SELECT id, srid, scale_x, scale_y, skew_x, skew_y, effective_acquisition, created_at, layer_order,
+                       fourth_band_is_alpha
                 FROM source
                 WHERE effective_acquisition = (SELECT target_acquisition FROM selected_time){{filter.SelectionPredicate}}
             ),

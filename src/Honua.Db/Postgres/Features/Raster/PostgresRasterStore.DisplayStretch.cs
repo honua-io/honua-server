@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
+using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Db.Postgres.Features.Raster;
@@ -30,14 +31,14 @@ internal sealed partial class PostgresRasterStore
     {
         var stats = await ReadDisplayStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
         var bounds = BuildAutoTileStretchBounds(stats);
-        return bounds is { Count: > 0 } ? BuildStretchedRasterExpression(rasterExpr, bounds) : rasterExpr;
+        return bounds is { Count: > 0 } ? BuildStretchedDisplayExpression(rasterExpr, bounds) : rasterExpr;
     }
 
     private async Task<RasterStatistics[]> ReadDisplayStatisticsAsync(
         SourceRangeRequest source, CancellationToken cancellationToken)
     {
         var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
-        return source.Bands is not { Length: > 0 } && stats.Length > 4 ? stats[..3] : stats;
+        return source.Bands is not { Length: > 0 } && stats.Length > DisplayColorBands ? stats[..DisplayColorBands] : stats;
     }
 
     private static bool IsUnrenderedPicture(RasterQuery query)
@@ -57,13 +58,43 @@ internal sealed partial class PostgresRasterStore
             && query.Terrain is null
             && query.Colormap is null;
 
-    internal static string BuildDisplayBandCapExpression(string rasterExpression)
+    private const int DisplayColorBands = 3;
+
+    internal static string BuildDisplayBandCapExpression(string rasterExpression, string fourthBandIsAlpha)
         => $"(WITH band_cap_input AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
-            + "SELECT CASE WHEN ST_NumBands(rast) > 4 THEN ST_Band(rast, ARRAY[1,2,3]) ELSE rast END FROM band_cap_input)";
+            + $"SELECT {SelectDisplayBands("rast", fourthBandIsAlpha)} FROM band_cap_input)";
+
+    // A picture draws bands one to three. A fourth band is kept only when it is recorded as alpha;
+    // otherwise it is data such as near infrared, and reading it as opacity hides valid pixels.
+    internal static string SelectDisplayBands(string raster, string fourthBandIsAlpha)
+        => $"CASE WHEN ST_NumBands({raster}) > 4 OR (ST_NumBands({raster}) = 4 AND NOT ({fourthBandIsAlpha})) "
+            + $"THEN ST_Band({raster}, ARRAY[1,2,3]) ELSE {raster} END";
+
+    // JPEG has no alpha channel, so it never carries a fourth band.
+    private string FourthBandAlphaSql(RasterFormat format, string rasterPredicate)
+        => format == RasterFormat.PNG
+            ? RecordedAlphaSql.For(_rasterDataTable, rasterPredicate).FourthBand
+            : RecordedAlphaSql.None.FourthBand;
+
+    // Three bounds over four bands means the display selection kept a recorded alpha band. Opacity
+    // is an absolute scale, so it is converted to bytes instead of stretched over its observed range.
+    internal static string BuildStretchedDisplayExpression(string rasterExpression, IReadOnlyList<StretchBounds> bounds)
+        => bounds.Count != DisplayColorBands
+            ? BuildStretchedRasterExpression(rasterExpression, bounds)
+            : $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
+                + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
+                + $"SELECT CASE WHEN ST_NumBands(rast) = 4 THEN ST_AddBand(colors, {BuildByteAlphaExpression("rast", 4)}) ELSE colors END FROM display_colors)";
+
+    private static string BuildByteAlphaExpression(string raster, int band)
+    {
+        var bandText = band.ToString(CultureInfo.InvariantCulture);
+        return $"ST_MapAlgebra({raster}, {bandText}, '8BUI', CASE WHEN ST_BandPixelType({raster}, {bandText}) = '16BUI' "
+            + "THEN 'LEAST(255.0, GREATEST(0.0, [rast.val] / 257.0))' ELSE '[rast.val]' END, 0)";
+    }
 
     private static IReadOnlyList<StretchBounds>? CapDisplayStretchBounds(
         IReadOnlyList<StretchBounds>? stretchBounds, RasterFormat format)
-        => RequiresDisplayBandCap(format) && stretchBounds is { Count: > 4 }
+        => RequiresDisplayBandCap(format) && stretchBounds is { Count: > DisplayColorBands }
             ? [stretchBounds[0], stretchBounds[1], stretchBounds[2]]
             : stretchBounds;
 
