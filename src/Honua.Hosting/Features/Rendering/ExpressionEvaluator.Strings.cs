@@ -50,7 +50,7 @@ internal static partial class ExpressionEvaluator
         var needle = Evaluate(array[1], properties, zoom);
         var haystack = Evaluate(array[2], properties, zoom);
         var rawFrom = array.Length >= 4
-            ? (int)Math.Truncate(ConvertToFloat(Evaluate(array[3], properties, zoom), 0f))
+            ? ToClampedIndex(ConvertToFloat(Evaluate(array[3], properties, zoom), 0f))
             : 0;
         var fromIndex = Math.Max(0, rawFrom);
 
@@ -101,13 +101,13 @@ internal static partial class ExpressionEvaluator
         }
 
         var rawInput = Evaluate(array[1], properties, zoom);
-        var rawStart = (int)Math.Truncate(ConvertToFloat(Evaluate(array[2], properties, zoom), 0f));
+        var rawStart = ToClampedIndex(ConvertToFloat(Evaluate(array[2], properties, zoom), 0f));
 
         if (rawInput is string input)
         {
             var start = NormalizeSliceIndex(rawStart, input.Length);
             var end = array.Length >= 4
-                ? NormalizeSliceIndex((int)Math.Truncate(ConvertToFloat(Evaluate(array[3], properties, zoom), input.Length)), input.Length)
+                ? NormalizeSliceIndex(ToClampedIndex(ConvertToFloat(Evaluate(array[3], properties, zoom), input.Length)), input.Length)
                 : input.Length;
             return end <= start ? string.Empty : input[start..end];
         }
@@ -116,12 +116,28 @@ internal static partial class ExpressionEvaluator
         {
             var start = NormalizeSliceIndex(rawStart, items.Length);
             var end = array.Length >= 4
-                ? NormalizeSliceIndex((int)Math.Truncate(ConvertToFloat(Evaluate(array[3], properties, zoom), items.Length)), items.Length)
+                ? NormalizeSliceIndex(ToClampedIndex(ConvertToFloat(Evaluate(array[3], properties, zoom), items.Length)), items.Length)
                 : items.Length;
             return end <= start ? Array.Empty<object?>() : items[start..end];
         }
 
         return string.Empty;
+    }
+
+    private static int ToClampedIndex(float value)
+    {
+        if (float.IsNaN(value))
+        {
+            return 0;
+        }
+
+        var truncated = Math.Truncate(value);
+        if (truncated <= int.MinValue)
+        {
+            return int.MinValue;
+        }
+
+        return truncated >= int.MaxValue ? int.MaxValue : (int)truncated;
     }
 
     private static int NormalizeSliceIndex(int index, int length)

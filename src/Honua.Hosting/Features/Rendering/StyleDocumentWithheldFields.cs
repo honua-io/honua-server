@@ -150,9 +150,14 @@ internal static partial class StyleDocumentWithheldFields
     public static string WithoutWithheldDrawingInfo(string drawingInfoJson, IReadOnlySet<string> withheld)
     {
         ArgumentNullException.ThrowIfNull(withheld);
-        if (withheld.Count == 0 || TryParse(drawingInfoJson) is not JsonObject drawingInfo)
+        if (withheld.Count == 0)
         {
             return drawingInfoJson;
+        }
+
+        if (TryParse(drawingInfoJson) is not JsonObject drawingInfo)
+        {
+            return "{}";
         }
 
         if (drawingInfo["renderer"] is JsonObject renderer && StyleReferences(renderer, withheld))

@@ -97,7 +97,8 @@ internal sealed class HostValidationMiddleware(
             if (allowedHost.StartsWith("*.", StringComparison.Ordinal))
             {
                 var suffix = allowedHost[2..];
-                if (requestHost.EndsWith($".{suffix}", StringComparison.OrdinalIgnoreCase))
+                if (requestHost.Length > suffix.Length + 1
+                    && requestHost.EndsWith($".{suffix}", StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }

@@ -45,7 +45,7 @@ internal sealed class AnonymousOnlyOutputCachePolicy : IOutputCachePolicy
     }
 
     private static bool IsAuthenticated(HttpContext context)
-        => context.User?.Identity?.IsAuthenticated == true;
+        => context.User?.Identities.Any(static identity => identity.IsAuthenticated) == true;
 
     private static void DisableCaching(OutputCacheContext context)
     {

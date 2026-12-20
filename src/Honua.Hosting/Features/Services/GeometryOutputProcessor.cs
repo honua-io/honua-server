@@ -123,7 +123,9 @@ internal static class GeometryOutputProcessor
 
     private static double? ResolveSimplifyTolerance(Geometry geometry, GeometryLimits limits)
     {
-        if (limits.SimplifyTolerance is not { } simplifyToleranceMeters || simplifyToleranceMeters <= 0)
+        if (limits.SimplifyTolerance is not { } simplifyToleranceMeters
+            || !double.IsFinite(simplifyToleranceMeters)
+            || simplifyToleranceMeters <= 0)
         {
             return null;
         }
