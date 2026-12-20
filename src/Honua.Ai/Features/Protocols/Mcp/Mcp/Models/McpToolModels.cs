@@ -270,6 +270,10 @@ internal sealed class McpProposeOperationOutput
     [JsonPropertyName("message")]
     public string? Message { get; set; }
 
+    [JsonPropertyName("blockingReasons")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? BlockingReasons { get; set; }
+
     [JsonPropertyName("result")]
     public JsonElement? Result { get; set; }
 

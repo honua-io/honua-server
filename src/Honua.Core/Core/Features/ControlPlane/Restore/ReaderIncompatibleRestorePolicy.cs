@@ -30,6 +30,30 @@ public static class PreMigrationRestoreCodes
     public const string TransportUnavailable = "restore-transport-unavailable";
 
     public const string TargetUnknown = "restore-target-unknown";
+
+    public static bool IsRefusalCode(string? code)
+        => code is BackupRequired or BackupUnverified or BackupChecksumMismatch
+            or BackupImageMismatch or BackupSchemaAhead or ScopeViolation
+            or ReadbackIncomplete or RetargetUnsupported or TargetUnknown;
+
+    public static bool TryReadRefusalCode(string? message, out string code)
+    {
+        code = string.Empty;
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return false;
+        }
+
+        var separator = message.IndexOf(':', StringComparison.Ordinal);
+        var candidate = (separator >= 0 ? message[..separator] : message).Trim();
+        if (!IsRefusalCode(candidate))
+        {
+            return false;
+        }
+
+        code = candidate;
+        return true;
+    }
 }
 
 public enum RestoreDecisionKind

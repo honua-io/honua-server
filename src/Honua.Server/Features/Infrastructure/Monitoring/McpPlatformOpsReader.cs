@@ -470,7 +470,8 @@ internal sealed class McpPlatformOpsReader(
             ResourceUri = result.ProposalId is null ? null : McpResourceUris.ProposalUri(result.ProposalId),
             ExecutionOperationId = result.ExecutionOperationId,
             SupportedKinds = ResolveSupportedKinds(),
-            Message = result.Message
+            Message = result.Message,
+            BlockingReasons = result.BlockingReasons.Count == 0 ? null : result.BlockingReasons.ToArray(),
         };
     }
 
