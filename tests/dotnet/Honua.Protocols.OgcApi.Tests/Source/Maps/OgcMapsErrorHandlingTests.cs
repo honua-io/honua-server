@@ -42,7 +42,7 @@ public sealed class OgcMapsErrorHandlingTests(WebAppFixture fixture) : IClassFix
         var response = await _fixture.Client.GetAsync(
             "/ogc/maps/collections//map?f=png");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [IntegrationTest]

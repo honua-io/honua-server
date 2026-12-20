@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://honua.io/schemas/warehouse-live-evidence.v1.schema.json",
+  "title": "Honua Warehouse Live Evidence Artifact (v1)",
+  "description": "Attested warehouse CI evidence artifact emitted by scripts/ci/warehouse-live-evidence.py. Distinguishes real-warehouse runs from not-configured runs and excludes stand-in suites from live execution counts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract",
+    "provider",
+    "project",
+    "evidenceStatus",
+    "expectedEngine",
+    "actualEngine",
+    "engineVersion",
+    "regionOrSku",
+    "fixtureRevision",
+    "authMode",
+    "standInEvidence",
+    "standInUsed",
+    "liveSentinel",
+    "missingCredentials",
+    "commit",
+    "runUrl",
+    "observedAt",
+    "expiresAt",
+    "executedLiveCases",
+    "counts",
+    "cases"
+  ],
+  "properties": {
+    "contract": {
+      "const": "honua.warehouse-live-evidence/v1"
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "snowflake",
+        "redshift",
+        "databricks",
+        "sqlserver"
+      ]
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidenceStatus": {
+      "type": "string",
+      "enum": [
+        "real-warehouse",
+        "not-configured"
+      ]
+    },
+    "expectedEngine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "actualEngine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "engineVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "regionOrSku": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fixtureRevision": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "authMode": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "standInEvidence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "standInUsed": {
+      "type": "boolean"
+    },
+    "liveSentinel": {
+      "type": "string",
+      "minLength": 1
+    },
+    "missingCredentials": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "runUrl": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "observedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "executedLiveCases": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passed",
+        "failed",
+        "skipped",
+        "total",
+        "standInPassed",
+        "standInFailed",
+        "standInSkipped"
+      ],
+      "properties": {
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "standInPassed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "standInFailed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "standInSkipped": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "outcome",
+          "classification"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "Passed",
+              "Failed",
+              "NotExecuted",
+              "Inconclusive",
+              "Timeout",
+              "Error",
+              "Aborted",
+              "Unknown"
+            ]
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "live",
+              "stand-in"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

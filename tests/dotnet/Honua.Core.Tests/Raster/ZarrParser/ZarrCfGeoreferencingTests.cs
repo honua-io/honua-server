@@ -98,6 +98,23 @@ public sealed class ZarrCfGeoreferencingTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadMetadataAsync_BigEndianCoordinateDtype_RegistersUngeoreferencedAsBefore()
+    {
+        var objects = Store(latitudes: [37.70, 37.75, 37.80, 37.85]);
+        Edit(objects, "longitude/.zarray", array =>
+        {
+            array["dtype"] = ">f8";
+            array["fill_value"] = null;
+        });
+
+        var metadata = await ReadAsync(objects);
+
+        metadata.Srid.Should().Be(0);
+        metadata.Arrays.Should().Contain(array => array.Name == "sea_surface_temperature");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadMetadataAsync_IrregularLatitude_IsNotTreatedAsARegularGrid()
     {
         var metadata = await ReadAsync(Store(latitudes: [37.70, 37.75, 37.81, 37.85]));

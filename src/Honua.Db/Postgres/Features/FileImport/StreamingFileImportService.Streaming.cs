@@ -87,7 +87,7 @@ internal sealed partial class StreamingFileImportService
                     CoordinateEpoch = coordinateEpoch
                 },
                 cancellationToken);
-            request = request with { TargetSrid = target.StorageSrid, KeyColumns = target.KeyField is { } key ? [key.Name] : [] };
+            request = request with { TargetSrid = target.StorageSrid, KeyColumns = target.KeyField is { } key ? [.. key.Names] : [] };
             var requestedDatumSelection = target.RequestedDatumSelection;
             var loadTableName = target.LoadTableName;
             var hadExistingTarget = target.HadExistingTarget;

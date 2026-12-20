@@ -269,14 +269,17 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
     }
 
     private PostgresFeatureStoreRefactored CreateFeatureStore()
+        => CreateTestFeatureStore(_fixture.DataSource, _schema);
+
+    internal static PostgresFeatureStoreRefactored CreateTestFeatureStore(Npgsql.NpgsqlDataSource dataSource, string schema)
     {
-        var connectionProvider = new TestDatabaseConnectionProvider(_fixture.DataSource, () => _schema);
+        var connectionProvider = new TestDatabaseConnectionProvider(dataSource, () => schema);
         var poolProvider = new DefaultObjectPoolProvider();
         var stringBuilderPool = poolProvider.Create(new Microsoft.Extensions.ObjectPool.StringBuilderPooledObjectPolicy());
         var dictionaryPool = poolProvider.Create(new DictionaryPooledObjectPolicy());
         var geometryProcessor = new GeometryProcessor();
-        var cacheManager = new FeatureCacheManager(connectionProvider, NullLogger<FeatureCacheManager>.Instance, _schema);
-        var queryBuilder = new FeatureQueryBuilder(stringBuilderPool, geometryProcessor, _schema);
+        var cacheManager = new FeatureCacheManager(connectionProvider, NullLogger<FeatureCacheManager>.Instance, schema);
+        var queryBuilder = new FeatureQueryBuilder(stringBuilderPool, geometryProcessor, schema);
         var dataAccess = new FeatureDataAccess(new FeatureDataAccessDependencies(
             connectionProvider,
             geometryProcessor,
@@ -287,7 +290,7 @@ public sealed class BranchVersioningAsyncReconcileTests : IClassFixture<PrivateD
             PerformanceOptions: null,
             LimitsOptions: null,
             PerformanceMonitor: null,
-            SchemaName: _schema));
+            SchemaName: schema));
 
         return new PostgresFeatureStoreRefactored(
             queryBuilder,

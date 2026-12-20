@@ -6,9 +6,12 @@ Validates that desktop GIS and BI clients can connect to and work with Honua Ser
 > the release evidence path restored by ticket #938. Current Real-Client
 > Interop Matrix evidence comes from `.github/workflows/client-interop-nightly.yml`
 > and the Docker harness documented in `docker/client-compat/README.md`.
-> The helper script below still references the older
-> `docker/client-compat-compose.yml` and `docker/client-compat-seed.sql` names;
-> update that script before using it for release evidence.
+> The helper script below still references the gitignored local files
+> `docker/client-compat-compose.yml` and `docker/client-compat-seed.sql`, which
+> are not included in this repository (they are listed in `.gitignore`). For the
+> maintained harness, use `docker/client-compat/compose.yml` and
+> `tests/seed/client-compat-v1.sql` as documented in
+> `docker/client-compat/README.md`.
 
 ## Prerequisites
 
@@ -35,7 +38,7 @@ Validates that desktop GIS and BI clients can connect to and work with Honua Ser
 
 ### WSL: `client-compat-server.sh`
 
-Builds the Honua Server Docker image, starts PostGIS + Honua via `docker/client-compat-compose.yml`, seeds the database with `docker/client-compat-seed.sql`, and verifies all protocol endpoints are responding.
+Builds the Honua Server Docker image, expects local gitignored `docker/client-compat-compose.yml` and `docker/client-compat-seed.sql` files (not tracked in this repository; see `docker/client-compat/README.md` for the maintained Compose harness), starts PostGIS + Honua, seeds the database, and verifies all protocol endpoints are responding.
 
 The seed data creates a `compat` service with 9 layers covering all geometry types, CRS variations, and edge cases:
 
@@ -102,12 +105,11 @@ Admin API key for write operations: `compat-admin-password` (via `X-API-Key` hea
 ## Files
 
 ```
-docker/
-  client-compat-seed.sql        # Seed data (9 layers, 1960 features)
-  client-compat-compose.yml     # PostGIS 17 on port 5437 + Honua on 8080
 scripts/
   client-compat/
-    client-compat-server.sh       # WSL: start/seed/teardown
+    client-compat-server.sh       # WSL: legacy start/seed/teardown helper (expects untracked local compose/seed files)
     run-client-compat-tests.ps1   # Windows: generate connections, launch apps, record results
     README.md                     # This file
 ```
+
+Tracked harness files live under `docker/client-compat/` (for example, `docker/client-compat/compose.yml` and `docker/client-compat/README.md`) and `tests/seed/client-compat-v1.sql`. The legacy `client-compat-server.sh` script instead references gitignored local paths `docker/client-compat-compose.yml` and `docker/client-compat-seed.sql`, which are not present in this repository.

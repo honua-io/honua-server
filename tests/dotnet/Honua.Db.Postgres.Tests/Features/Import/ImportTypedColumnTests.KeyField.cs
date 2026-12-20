@@ -145,6 +145,79 @@ public sealed partial class ImportTypedColumnTests
             .Should().Be("10:a2,20:b");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_CompositeKeyUpsertAndReplace_MatchesAllPartsAndKeepsObjectIds()
+    {
+        var dataset = await CreateKeyedDatasetAsync("keyed_composite");
+        const string initial = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[0,1]},"properties":{"parcel":10,"unit":"A","name":"ten-a"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"parcel":10,"unit":"B","name":"ten-b"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[2,1]},"properties":{"parcel":20,"unit":"A","name":"twenty-a"}}]}
+            """;
+        var created = await dataset.LoadAsync(ImportLoadMode.CreateOnly, initial, "parcel,unit");
+        created.Success.Should().BeTrue(created.ErrorMessage);
+        created.KeyField.Should().Be("parcel,unit");
+
+        const string upsert = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"parcel":10,"unit":"B","name":"ten-b2"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[3,1]},"properties":{"parcel":20,"unit":"B","name":"twenty-b"}}]}
+            """;
+        var upserted = await dataset.LoadAsync(ImportLoadMode.Upsert, upsert);
+        upserted.Success.Should().BeTrue(upserted.ErrorMessage);
+
+        const string replace = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[2,1]},"properties":{"parcel":20,"unit":"A","name":"twenty-a2"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[0,1]},"properties":{"parcel":10,"unit":"A","name":"ten-a2"}},
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[4,1]},"properties":{"parcel":30,"unit":"C","name":"thirty-c"}}]}
+            """;
+        var replaced = await dataset.LoadAsync(ImportLoadMode.Replace, replace);
+        replaced.Success.Should().BeTrue(replaced.ErrorMessage);
+        (await dataset.ScalarAsync("SELECT string_agg(parcel::text || ':' || unit || ':' || id::text || ':' || name, ',' ORDER BY parcel, unit) FROM {0}"))
+            .Should().Be("10:A:1:ten-a2,20:A:3:twenty-a2,30:C:6:thirty-c");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_CompositeKeyDifferentOrder_IsRefusedNamingBoth()
+    {
+        var dataset = await CreateKeyedDatasetAsync("keyed_composite_order");
+        const string initial = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[0,1]},"properties":{"parcel":10,"unit":"A","name":"one"}}]}
+            """;
+        (await dataset.LoadAsync(ImportLoadMode.CreateOnly, initial, "parcel,unit")).Success.Should().BeTrue();
+
+        var refused = await dataset.LoadAsync(ImportLoadMode.Replace, initial, "unit,parcel");
+
+        refused.Success.Should().BeFalse();
+        refused.ErrorMessage.Should().Contain("'parcel,unit'").And.Contain("'unit,parcel'");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_CompositeKeyAppendRepeatingTuple_IsRefused()
+    {
+        var dataset = await CreateKeyedDatasetAsync("keyed_composite_append");
+        const string initial = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[0,1]},"properties":{"parcel":10,"unit":"A","name":"one"}}]}
+            """;
+        (await dataset.LoadAsync(ImportLoadMode.CreateOnly, initial, "parcel,unit")).Success.Should().BeTrue();
+
+        const string repeated = """
+            {"type":"FeatureCollection","features":[
+              {"type":"Feature","geometry":{"type":"Point","coordinates":[0,1]},"properties":{"parcel":10,"unit":"A","name":"dup"}}]}
+            """;
+        var refused = await dataset.LoadAsync(ImportLoadMode.Append, repeated);
+
+        refused.Success.Should().BeFalse();
+        refused.ErrorMessage.Should().Contain("'10,A'");
+    }
+
     private static string Parcels(params (long Parcel, string Name)[] parcels)
         => "{\"type\":\"FeatureCollection\",\"features\":[" + string.Join(",", parcels.Select(static (parcel, index) => string.Create(
             CultureInfo.InvariantCulture,
@@ -199,7 +272,10 @@ public sealed partial class ImportTypedColumnTests
         public async Task<ImportResult> LoadAsync(ImportLoadMode mode, SourceFile file, string? keyField = null)
         {
             await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(file.Content));
-            var result = await service.ImportFileAsync(Request(stream, mode, file.Name) with { KeyColumns = keyField is null ? [] : [keyField] });
+            var result = await service.ImportFileAsync(Request(stream, mode, file.Name) with
+            {
+                KeyColumns = keyField is null ? [] : keyField.Split(',', StringSplitOptions.TrimEntries),
+            });
             _physicalTable = result.PhysicalTableName ?? _physicalTable;
             return result;
         }
