@@ -7,11 +7,7 @@ namespace Honua.Geoprocessing.CustomCode;
 
 public static class CustomCodeJobContract
 {
-    public const string RuntimeProfile = "custom-code";
-
-    public static bool UsesBrokeredLane(string? runtimeProfile)
-        => string.Equals(runtimeProfile, RuntimeProfile, StringComparison.Ordinal)
-            || string.Equals(runtimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal);
+    public const string RuntimeProfile = RuntimeProfiles.CustomCode;
 
     // A server must not submit a job to a worker whose contract version is below this one.
     public const int ContractVersion = 1;

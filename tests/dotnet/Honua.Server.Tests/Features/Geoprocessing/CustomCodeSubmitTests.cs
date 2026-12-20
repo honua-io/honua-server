@@ -624,13 +624,57 @@ public sealed class CustomCodeSubmitTests
     [InlineData("10", 3)]
     [Operation(Operations.Create)]
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
-    public async Task SubmitJob_CustomCode_RequestedAttemptsLimitTheJobWithinThePlatformMaximum(
+    public async Task SubmitJob_CustomCodeWithoutRegisteredWorkload_RequestedAttemptsLimitTheJobWithinThePlatformMaximum(
         string requestedAttempts, int expectedMaxAttempts)
     {
         var metadata = CustomCodeMetadata();
         metadata[GpResourceProfile.RetryAttemptsRequestKey] = requestedAttempts;
 
         var job = await CreateService().SubmitJobAsync(CustomCodePlan(), null, OwnerPrincipal(), metadata);
+
+        job.RetryPolicy.Should().NotBeNull();
+        job.RetryPolicy!.MaxAttempts.Should().Be(expectedMaxAttempts);
+    }
+
+    [UnitTheory]
+    [InlineData("1", 1)]
+    [InlineData(null, 2)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    public async Task SubmitJob_CustomCodeWithRegisteredWorkload_RequestedAttemptsWinOverTheWorkloadDefault(
+        string? requestedAttempts, int expectedMaxAttempts)
+    {
+        var workloadRegistry = Substitute.For<IExecutionJobDefinitionRegistry>();
+        workloadRegistry.ListAsync(Arg.Any<CancellationToken>()).Returns(new[]
+        {
+            new ExecutionJobDefinition
+            {
+                WorkloadId = "customcode-remote",
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.AwsBatch,
+                Backend = "aws-batch",
+                WorkloadName = "Custom-code remote",
+                ArtifactReference = "ecr/honua-customcode-py:latest",
+                RuntimeProfile = CustomCodeJobContract.RuntimeProfile,
+                Parameters = new Dictionary<string, string>
+                {
+                    [GpResourceProfile.BatchRetryAttemptsKey] = "2"
+                }
+            }
+        });
+        var backend = Substitute.For<IBatchComputeBackend>();
+        backend.BackendName.Returns("aws-batch");
+        backend.TargetKind.Returns(BatchComputeTargetKind.AwsBatch);
+        backend.StartAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeSubmissionResult { Status = ExecutionJobStatus.Provisioning, ProviderOperationId = "job-cc-1" });
+        var metadata = CustomCodeMetadata();
+        if (requestedAttempts is not null)
+        {
+            metadata[GpResourceProfile.RetryAttemptsRequestKey] = requestedAttempts;
+        }
+
+        var job = await CreateService(workloadRegistry: workloadRegistry, backends: [backend])
+            .SubmitJobAsync(CustomCodePlan(), null, OwnerPrincipal(), metadata);
 
         job.RetryPolicy.Should().NotBeNull();
         job.RetryPolicy!.MaxAttempts.Should().Be(expectedMaxAttempts);

@@ -258,16 +258,31 @@ public sealed class CustomCodeBatchBoundaryTests
         {
             NextDescribeResult = new AwsBatchJobState { JobId = "attempt-1", Status = "FAILED", ExitCode = exitCode }
         };
-        var job = AwsBatchComputeBackendTests.CreateJob(
-            providerOperationId: "attempt-1", status: ExecutionJobStatus.Running) with
-        {
-            AttemptCount = 1,
-            Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
-        };
+        var job = OwnerScopedJob(
+            AwsBatchComputeBackendTests.CreateJob(providerOperationId: "attempt-1", status: ExecutionJobStatus.Running),
+            RuntimeProfiles.CustomCode);
 
         var stored = await ReconcileAsync(job, client);
 
         Assert.Equal(expectedStatus, stored.Status);
+    }
+
+    [UnitTheory]
+    [InlineData(RuntimeProfiles.Native)]
+    [InlineData(RuntimeProfiles.Managed)]
+    public async Task FailedAttempt_OwnerScopedJobOutsideTheHarnessLane_IsRequeuedOnExitCodeOne(string runtimeProfile)
+    {
+        var client = new StubAwsBatchJobClient
+        {
+            NextDescribeResult = new AwsBatchJobState { JobId = "attempt-1", Status = "FAILED", ExitCode = 1 }
+        };
+        var job = OwnerScopedJob(
+            AwsBatchComputeBackendTests.CreateJob(providerOperationId: "attempt-1", status: ExecutionJobStatus.Running),
+            runtimeProfile);
+
+        var stored = await ReconcileAsync(job, client);
+
+        Assert.Equal(ExecutionJobStatus.Queued, stored.Status);
     }
 
     [UnitTest]
@@ -277,16 +292,21 @@ public sealed class CustomCodeBatchBoundaryTests
         {
             NextListJobsResult = [new AwsBatchJobState { JobId = "attempt-1", Status = "FAILED", ExitCode = 1 }]
         };
-        var job = AwsBatchComputeBackendTests.CreateJob(status: ExecutionJobStatus.Provisioning) with
-        {
-            AttemptCount = 1,
-            Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
-        };
+        var job = OwnerScopedJob(
+            AwsBatchComputeBackendTests.CreateJob(status: ExecutionJobStatus.Provisioning),
+            RuntimeProfiles.GpuPack);
 
         var stored = await ReconcileAsync(job, client);
 
         Assert.Equal(ExecutionJobStatus.Failed, stored.Status);
     }
+
+    private static ExecutionJobRecord OwnerScopedJob(ExecutionJobRecord job, string runtimeProfile) => job with
+    {
+        AttemptCount = 1,
+        Spec = job.Spec with { RuntimeProfile = runtimeProfile },
+        Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
+    };
 
     private static async Task<ExecutionJobRecord> ReconcileAsync(ExecutionJobRecord job, StubAwsBatchJobClient client)
     {

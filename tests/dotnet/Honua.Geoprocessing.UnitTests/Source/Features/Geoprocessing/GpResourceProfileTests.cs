@@ -149,7 +149,9 @@ public sealed class GpResourceProfileTests
     [InlineData("5", null, 3)]
     [InlineData(null, null, null)]
     [InlineData("0", null, null)]
-    public void ResolveRetryPolicy_PrefersTheResolvedBatchLimitAndCapsIt(
+    // BuildSpec projects the request into batch.retry_attempts before merging workload defaults, so
+    // the batch key already carries the request's value whenever both are present on a spec.
+    public void ResolveRetryPolicy_ProjectedSpecParameters_PrefersTheBatchLimitAndCapsIt(
         string? batchAttempts, string? requestedAttempts, int? expectedMaxAttempts)
     {
         var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
