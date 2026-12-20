@@ -1,3 +1,8 @@
+---
+type: reference
+title: "Local AWS Emulator Evaluation (CloudFront, S3, SQS)"
+description: "Evaluation of Floci and aws-emulator as local AWS emulators for S3, SQS, and CloudFront CI and integration lanes."
+---
 # Local AWS Emulator Evaluation (CloudFront, S3, SQS)
 
 Tracking issue: `#7391`. Snapshot verified directly against upstream repositories
