@@ -11,7 +11,21 @@ internal static partial class ODataEndpoints
 {
     public static IEndpointRouteBuilder MapODataEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        // OData service document
+        MapMetadataEndpoints(endpoints);
+        MapLayerEndpoints(endpoints);
+        MapAllFeaturesEndpoints(endpoints);
+        MapLayerFeaturesEndpoints(endpoints);
+        MapCreateFeatureEndpoints(endpoints);
+        MapSingleFeatureReadEndpoints(endpoints);
+        MapUpdateFeatureEndpoints(endpoints);
+        MapReplaceFeatureEndpoints(endpoints);
+        MapDeleteFeatureEndpoints(endpoints);
+        MapBatchAndAdvancedEndpoints(endpoints);
+        return endpoints;
+    }
+
+    private static void MapMetadataEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata",
             (HttpContext context, [FromServices] ODataMetadataHandler handler) => handler.HandleGetServiceDocument(context))
             .WithDisplayName("OData Service Document")
@@ -21,7 +35,6 @@ internal static partial class ODataEndpoints
             .Produces<Models.ServiceDocument>(200, "application/json")
             .Produces(404);
 
-        // OData metadata document
         endpoints.MapGet("/odata/$metadata",
             (HttpContext context, [FromServices] ODataMetadataHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleGetMetadataAsync(context, cancellationToken))
@@ -30,25 +43,16 @@ internal static partial class ODataEndpoints
             .WithSummary("Get OData metadata document")
             .WithTags("OData")
             .Produces<string>(200, "application/xml")
-            .Produces(404);
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
+    }
 
-        // OData entity sets (layers as collections)
+    private static void MapLayerEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Layers",
-            (HttpContext context,
-                [FromServices] ODataQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
-                handler.HandleGetLayersAsync(
-                    context,
-                    query.Filter,
-                    query.Select,
-                    query.Orderby,
-                    query.Top,
-                    query.Skip,
-                    query.Skiptoken,
-                    query.Count,
-                    query.Format,
-                    cancellationToken))
+            (HttpContext context, [FromServices] ODataQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
+                handler.HandleGetLayersAsync(context, query.Filter, query.Select, query.Orderby, query.Top, query.Skip, query.Skiptoken, query.Count, query.Format, cancellationToken))
             .WithDisplayName("OData Layers Collection")
             .WithName("ODataLayers")
             .WithSummary("Get layers collection with OData query parameters")
@@ -58,10 +62,7 @@ internal static partial class ODataEndpoints
             .Produces(404);
 
         endpoints.MapGet("/odata/Layers/$count",
-            (HttpContext context,
-                [FromServices] ODataQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, [FromServices] ODataQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetLayersCountAsync(context, query.Filter, query.Format, cancellationToken))
             .WithDisplayName("OData Layers Count")
             .WithName("ODataLayersCount")
@@ -71,13 +72,8 @@ internal static partial class ODataEndpoints
             .Produces(400)
             .Produces(404);
 
-        // OData single layer
         endpoints.MapGet("/odata/Layers({layerId:int})",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, [FromServices] ODataQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetLayerAsync(context, layerId, query.Select, query.Format, cancellationToken))
             .WithDisplayName("OData Layer")
             .WithName("ODataLayer")
@@ -85,31 +81,13 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(404);
+    }
 
-        // OData features collection (all layers requires LayerId filter)
+    private static void MapAllFeaturesEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Features",
-            (HttpContext context,
-                [FromServices] ODataStreamingQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
-                handler.HandleGetFeaturesAsync(
-                    context,
-                    null,
-                    query.Filter,
-                    query.Select,
-                    query.Orderby,
-                    query.Top,
-                    query.Skip,
-                    query.Skiptoken,
-                    query.Count,
-                    query.Expand,
-                    query.Compute,
-                    query.Search,
-                    query.Apply,
-                    query.Deltatoken,
-                    query.Format,
-                    query.Bbox,
-                    cancellationToken))
+            (HttpContext context, [FromServices] ODataStreamingQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
+                handler.HandleGetFeaturesAsync(context, null, query.Filter, query.Select, query.Orderby, query.Top, query.Skip, query.Skiptoken, query.Count, query.Expand, query.Compute, query.Search, query.Apply, query.Deltatoken, query.Format, query.Bbox, cancellationToken))
             .WithDisplayName("OData Features Collection")
             .WithName("ODataFeatures")
             .WithSummary("Get features with OData query parameters ($filter, $select, $orderby, $top, $skip, $count, $search, $apply)")
@@ -119,10 +97,7 @@ internal static partial class ODataEndpoints
             .Produces(404);
 
         endpoints.MapGet("/odata/Features/$count",
-            (HttpContext context,
-                [FromServices] ODataStreamingQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, [FromServices] ODataStreamingQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetFeaturesCountAsync(context, null, query.Filter, query.Format, cancellationToken))
             .WithDisplayName("OData Features Count")
             .WithName("ODataFeaturesCount")
@@ -131,32 +106,13 @@ internal static partial class ODataEndpoints
             .Produces<string>(200, "text/plain")
             .Produces(400)
             .Produces(404);
+    }
 
-        // OData features for a specific layer (canonical)
+    private static void MapLayerFeaturesEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Layers({layerId:int})/Features",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataStreamingQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
-                handler.HandleGetFeaturesAsync(
-                    context,
-                    layerId,
-                    query.Filter,
-                    query.Select,
-                    query.Orderby,
-                    query.Top,
-                    query.Skip,
-                    query.Skiptoken,
-                    query.Count,
-                    query.Expand,
-                    query.Compute,
-                    query.Search,
-                    query.Apply,
-                    query.Deltatoken,
-                    query.Format,
-                    query.Bbox,
-                    cancellationToken))
+            (HttpContext context, int layerId, [FromServices] ODataStreamingQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
+                handler.HandleGetFeaturesAsync(context, layerId, query.Filter, query.Select, query.Orderby, query.Top, query.Skip, query.Skiptoken, query.Count, query.Expand, query.Compute, query.Search, query.Apply, query.Deltatoken, query.Format, query.Bbox, cancellationToken))
             .WithDisplayName("OData Layer Features Collection")
             .WithName("ODataLayerFeatures")
             .WithSummary("Get features for a layer with OData query parameters")
@@ -166,11 +122,7 @@ internal static partial class ODataEndpoints
             .Produces(404);
 
         endpoints.MapGet("/odata/Layers({layerId:int})/Features/$count",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataStreamingQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, [FromServices] ODataStreamingQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetFeaturesCountAsync(context, layerId, query.Filter, query.Format, cancellationToken))
             .WithDisplayName("OData Layer Features Count")
             .WithName("ODataLayerFeaturesCount")
@@ -180,12 +132,13 @@ internal static partial class ODataEndpoints
             .Produces(400)
             .Produces(404);
 
+        MapLegacyLayerFeaturesEndpoints(endpoints);
+    }
+
+    private static void MapLegacyLayerFeaturesEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Features({layerId:int})/$count",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataStreamingQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, [FromServices] ODataStreamingQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetFeaturesCountAsync(context, layerId, query.Filter, query.Format, cancellationToken))
             .WithDisplayName("OData Layer Features Count (Legacy)")
             .WithName("ODataLayerFeaturesCountLegacy")
@@ -195,31 +148,9 @@ internal static partial class ODataEndpoints
             .Produces(400)
             .Produces(404);
 
-        // Legacy layer-scoped features endpoint
         endpoints.MapGet("/odata/Features({layerId:int})",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataStreamingQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
-                handler.HandleGetFeaturesAsync(
-                    context,
-                    layerId,
-                    query.Filter,
-                    query.Select,
-                    query.Orderby,
-                    query.Top,
-                    query.Skip,
-                    query.Skiptoken,
-                    query.Count,
-                    query.Expand,
-                    query.Compute,
-                    query.Search,
-                    query.Apply,
-                    query.Deltatoken,
-                    query.Format,
-                    query.Bbox,
-                    cancellationToken))
+            (HttpContext context, int layerId, [FromServices] ODataStreamingQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
+                handler.HandleGetFeaturesAsync(context, layerId, query.Filter, query.Select, query.Orderby, query.Top, query.Skip, query.Skiptoken, query.Count, query.Expand, query.Compute, query.Search, query.Apply, query.Deltatoken, query.Format, query.Bbox, cancellationToken))
             .WithDisplayName("OData Features Collection (Legacy)")
             .WithName("ODataFeaturesLegacy")
             .WithSummary("Legacy layer-scoped features endpoint")
@@ -227,8 +158,10 @@ internal static partial class ODataEndpoints
             .Produces<Models.ODataResponse>(200, "application/json")
             .Produces(400)
             .Produces(404);
+    }
 
-        // POST - Create a new feature (collection)
+    private static void MapCreateFeatureEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var createFeature = endpoints.MapPost("/odata/Features",
             (HttpContext context, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleCreateFeatureAsync(context, null, cancellationToken))
@@ -236,12 +169,10 @@ internal static partial class ODataEndpoints
             .WithName("ODataCreateFeature")
             .WithSummary("Create a new feature")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(201, "application/json")
-            .Produces(400)
-            .Produces(404);
-        createFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddCreateResponses(createFeature);
 
-        // POST - Create a new feature for a layer
         var createLayerFeature = endpoints.MapPost("/odata/Layers({layerId:int})/Features",
             (HttpContext context, int layerId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleCreateFeatureAsync(context, layerId, cancellationToken))
@@ -249,19 +180,15 @@ internal static partial class ODataEndpoints
             .WithName("ODataCreateLayerFeature")
             .WithSummary("Create a new feature in the specified layer")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(201, "application/json")
-            .Produces(400)
-            .Produces(404);
-        createLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddCreateResponses(createLayerFeature);
+    }
 
-        // GET - Get a single feature
+    private static void MapSingleFeatureReadEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
-            (HttpContext context,
-                int layerId,
-                long objectId,
-                [FromServices] ODataCrudHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetSingleFeatureAsync(context, layerId, objectId, query.Select, query.Format, cancellationToken))
             .WithDisplayName("OData Get Feature")
             .WithName("ODataGetFeature")
@@ -271,11 +198,7 @@ internal static partial class ODataEndpoints
             .Produces(404);
 
         endpoints.MapGet("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})/$ref",
-            (HttpContext context,
-                int layerId,
-                long objectId,
-                [FromServices] ODataCrudHandler handler,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleGetFeatureReferenceAsync(context, layerId, objectId, cancellationToken))
             .WithDisplayName("OData Get Feature Reference")
             .WithName("ODataGetFeatureReference")
@@ -285,12 +208,7 @@ internal static partial class ODataEndpoints
             .Produces(404);
 
         endpoints.MapGet("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})/$value",
-            (HttpContext context,
-                int layerId,
-                long objectId,
-                [FromServices] ODataCrudHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetFeatureValueAsync(context, layerId, objectId, query.Format, cancellationToken))
             .WithDisplayName("OData Get Feature Value")
             .WithName("ODataGetFeatureValue")
@@ -299,13 +217,13 @@ internal static partial class ODataEndpoints
             .Produces<string>(200, "application/json")
             .Produces(404);
 
+        MapSingleFeatureLayerAndLegacyReads(endpoints);
+    }
+
+    private static void MapSingleFeatureLayerAndLegacyReads(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Layers({layerId:int})/Features({objectId:long})",
-            (HttpContext context,
-                int layerId,
-                long objectId,
-                [FromServices] ODataCrudHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetSingleFeatureAsync(context, layerId, objectId, query.Select, query.Format, cancellationToken))
             .WithDisplayName("OData Get Feature (Layer)")
             .WithName("ODataGetLayerFeature")
@@ -314,14 +232,8 @@ internal static partial class ODataEndpoints
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(404);
 
-        // Legacy feature key format
         endpoints.MapGet("/odata/Features({layerId:int},{objectId:long})",
-            (HttpContext context,
-                int layerId,
-                long objectId,
-                [FromServices] ODataCrudHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleGetSingleFeatureAsync(context, layerId, objectId, query.Select, query.Format, cancellationToken))
             .WithDisplayName("OData Get Feature (Legacy)")
             .WithName("ODataGetFeatureLegacy")
@@ -329,8 +241,10 @@ internal static partial class ODataEndpoints
             .WithTags("OData")
             .Produces<Dictionary<string, object?>>(200, "application/json")
             .Produces(404);
+    }
 
-        // PATCH - Update an existing feature
+    private static void MapUpdateFeatureEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var updateFeature = endpoints.MapPatch("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleUpdateFeatureAsync(context, layerId, objectId, cancellationToken))
@@ -338,12 +252,9 @@ internal static partial class ODataEndpoints
             .WithName("ODataUpdateFeature")
             .WithSummary("Update an existing feature")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(400)
-            .Produces(404)
-            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        updateFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(updateFeature);
 
         var updateLayerFeature = endpoints.MapPatch("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -352,12 +263,9 @@ internal static partial class ODataEndpoints
             .WithName("ODataUpdateLayerFeature")
             .WithSummary("Update an existing feature in a layer")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(400)
-            .Produces(404)
-            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        updateLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(updateLayerFeature);
 
         var legacyUpdateFeature = endpoints.MapPatch("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -366,14 +274,13 @@ internal static partial class ODataEndpoints
             .WithName("ODataUpdateFeatureLegacy")
             .WithSummary("Legacy feature key format")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(400)
-            .Produces(404)
-            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        legacyUpdateFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(legacyUpdateFeature);
+    }
 
-        // PUT - Replace an existing feature
+    private static void MapReplaceFeatureEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var replaceFeature = endpoints.MapPut("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleReplaceFeatureAsync(context, layerId, objectId, cancellationToken))
@@ -381,12 +288,9 @@ internal static partial class ODataEndpoints
             .WithName("ODataReplaceFeature")
             .WithSummary("Replace an existing feature")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(400)
-            .Produces(404)
-            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        replaceFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(replaceFeature);
 
         var replaceLayerFeature = endpoints.MapPut("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -395,12 +299,9 @@ internal static partial class ODataEndpoints
             .WithName("ODataReplaceLayerFeature")
             .WithSummary("Replace an existing feature in a layer")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(400)
-            .Produces(404)
-            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        replaceLayerFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(replaceLayerFeature);
 
         var legacyReplaceFeature = endpoints.MapPut("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -409,14 +310,13 @@ internal static partial class ODataEndpoints
             .WithName("ODataReplaceFeatureLegacy")
             .WithSummary("Legacy feature key format")
             .WithTags("OData")
-            .Produces<Dictionary<string, object?>>(200, "application/json")
-            .Produces(400)
-            .Produces(404)
-            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
-            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json");
-        legacyReplaceFeature.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+            .AllowAnonymous()
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
+        AddUpdateResponses(legacyReplaceFeature);
+    }
 
-        // DELETE - Delete a feature
+    private static void MapDeleteFeatureEndpoints(IEndpointRouteBuilder endpoints)
+    {
         var deleteFeature = endpoints.MapDelete("/odata/Features(LayerId={layerId:int},ObjectId={objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
                 handler.HandleDeleteFeatureAsync(context, layerId, objectId, cancellationToken))
@@ -424,9 +324,8 @@ internal static partial class ODataEndpoints
             .WithName("ODataDeleteFeature")
             .WithSummary("Delete a feature")
             .WithTags("OData")
-            .Produces(204)
-            .Produces(404);
-        deleteFeature.AllowAnonymous();
+            .AllowAnonymous();
+        AddDeleteResponses(deleteFeature);
 
         var deleteLayerFeature = endpoints.MapDelete("/odata/Layers({layerId:int})/Features({objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -435,9 +334,8 @@ internal static partial class ODataEndpoints
             .WithName("ODataDeleteLayerFeature")
             .WithSummary("Delete a feature in a layer")
             .WithTags("OData")
-            .Produces(204)
-            .Produces(404);
-        deleteLayerFeature.AllowAnonymous();
+            .AllowAnonymous();
+        AddDeleteResponses(deleteLayerFeature);
 
         var legacyDeleteFeature = endpoints.MapDelete("/odata/Features({layerId:int},{objectId:long})",
             (HttpContext context, int layerId, long objectId, [FromServices] ODataCrudHandler handler, CancellationToken cancellationToken) =>
@@ -446,10 +344,12 @@ internal static partial class ODataEndpoints
             .WithName("ODataDeleteFeatureLegacy")
             .WithSummary("Legacy feature key format")
             .WithTags("OData")
-            .Produces(204)
-            .Produces(404);
-        legacyDeleteFeature.AllowAnonymous();
+            .AllowAnonymous();
+        AddDeleteResponses(legacyDeleteFeature);
+    }
 
+    private static void MapBatchAndAdvancedEndpoints(IEndpointRouteBuilder endpoints)
+    {
         // The batch handler performs per-operation authorization checks so read-only
         // requests to public layers can succeed while writes remain protected.
         var batch = endpoints.MapPost("/odata/$batch",
@@ -464,13 +364,13 @@ internal static partial class ODataEndpoints
             .Produces(400);
         batch.AllowAnonymous().WithMetadata(HandlerAuthorizedEndpointMetadata.Instance);
 
-        // GET - Aggregation with $apply (legacy)
+        MapAdvancedQueryEndpoints(endpoints);
+    }
+
+    private static void MapAdvancedQueryEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/odata/Features({layerId:int})/$apply",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataAdvancedQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
+            (HttpContext context, int layerId, [FromServices] ODataAdvancedQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
                 handler.HandleApplyAsync(context, layerId, query.Apply, query.Filter, query.Format, cancellationToken))
             .WithDisplayName("OData Aggregation")
             .WithName("ODataApply")
@@ -480,26 +380,9 @@ internal static partial class ODataEndpoints
             .Produces(400)
             .Produces(404);
 
-        // GET - Full-text search with $search (legacy)
         endpoints.MapGet("/odata/Features({layerId:int})/$search",
-            (HttpContext context,
-                int layerId,
-                [FromServices] ODataAdvancedQueryHandler handler,
-                [AsParameters] ODataQueryOptions query,
-                CancellationToken cancellationToken) =>
-                handler.HandleSearchAsync(
-                    context,
-                    layerId,
-                    query.Search,
-                    query.Filter,
-                    query.Orderby,
-                    query.Select,
-                    query.Expand,
-                    query.Top,
-                    query.Skip,
-                    query.Count,
-                    query.Format,
-                    cancellationToken))
+            (HttpContext context, int layerId, [FromServices] ODataAdvancedQueryHandler handler, [AsParameters] ODataQueryOptions query, CancellationToken cancellationToken) =>
+                handler.HandleSearchAsync(context, layerId, query.Search, query.Filter, query.Orderby, query.Select, query.Expand, query.Top, query.Skip, query.Count, query.Format, cancellationToken))
             .WithDisplayName("OData Search")
             .WithName("ODataSearch")
             .WithSummary("Full-text search across feature attributes using PostgreSQL text search")
@@ -507,7 +390,36 @@ internal static partial class ODataEndpoints
             .Produces<Models.ODataSearchResult>(200, "application/json")
             .Produces(400)
             .Produces(404);
-
-        return endpoints;
     }
+
+    private static RouteHandlerBuilder AddCreateResponses(RouteHandlerBuilder builder) =>
+        builder
+            .Produces<Dictionary<string, object?>>(201, "application/json")
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType);
+
+    private static RouteHandlerBuilder AddUpdateResponses(RouteHandlerBuilder builder) =>
+        builder
+            .Produces<Dictionary<string, object?>>(200, "application/json")
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status409Conflict, "application/json")
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces(StatusCodes.Status415UnsupportedMediaType)
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
+
+    private static RouteHandlerBuilder AddDeleteResponses(RouteHandlerBuilder builder) =>
+        builder
+            .Produces(204)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces<Models.ODataError>(StatusCodes.Status412PreconditionFailed, "application/json")
+            .Produces<Models.ODataError>(StatusCodes.Status423Locked, "application/json");
 }

@@ -375,7 +375,7 @@ internal sealed class ODataCrudHandler(
 
         var createOutboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
             context,
-            resolvedLayerId.Value,
+            createStorageLayerId,
             HonuaTelemetry.Protocols.OData,
             serviceProtocol: ODataProtocolConstants.ProtocolName,
             // Metadata V2 carries the canonical resource SRID used by the outbox
@@ -633,7 +633,7 @@ internal sealed class ODataCrudHandler(
         // GeometryChanged is a best-effort delta signal.
         var updateOutboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
             context,
-            layerId,
+            updateStorageLayerId,
             HonuaTelemetry.Protocols.OData,
             serviceProtocol: ODataProtocolConstants.ProtocolName,
             // Metadata V2 carries the canonical resource SRID used by the outbox
@@ -769,7 +769,7 @@ internal sealed class ODataCrudHandler(
         var ifNoneMatch = context.Request.Headers.IfNoneMatch.ToString();
         var deleteOutboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
             context,
-            layerId,
+            deleteStorageLayerId,
             HonuaTelemetry.Protocols.OData,
             serviceProtocol: ODataProtocolConstants.ProtocolName,
             // Delete events have no after-image, so the geodesy invariant guard in

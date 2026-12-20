@@ -559,10 +559,10 @@ internal static partial class I3sSceneServerEndpoints
             var persistedExtent = resources?.Extent
                 ?? await ResolveExtentAsync(context, scene, cancellationToken).ConfigureAwait(false);
             var persistedLayer = I3sSceneServiceBuilder.BuildPersistedLayer(scene, resources, persistedType, persistedExtent);
-            if (layerId is not null) { return SerializeLayer(persistedLayer); }
+            if (layerId is not null) { return SerializeLayer(context, scene, persistedLayer); }
             var persistedService = I3sSceneServiceBuilder.BuildService(scene, persistedExtent);
             persistedService.Layers = [persistedLayer];
-            return SerializeService(persistedService);
+            return SerializeService(context, scene, persistedService);
         }
 
         var extent = await ResolveExtentAsync(context, scene, cancellationToken)
@@ -578,11 +578,11 @@ internal static partial class I3sSceneServerEndpoints
         if (layerId is null)
         {
             var service = I3sSceneServiceBuilder.BuildService(scene, extent, datasetType, advertiseNodePages);
-            return SerializeService(service);
+            return SerializeService(context, scene, service);
         }
 
         var layer = I3sSceneServiceBuilder.BuildLayer(scene, extent, datasetType, advertiseNodePages);
-        return SerializeLayer(layer);
+        return SerializeLayer(context, scene, layer);
     }
 
     private static async Task<IResult> HandleNodePageAsync(
@@ -626,7 +626,7 @@ internal static partial class I3sSceneServerEndpoints
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
             pages[pageId],
             I3sNodePageJsonContext.Default.I3sNodePageDocument);
-        return Results.Bytes(bytes, I3sContentType);
+        return BinaryResponse(context, gate.Scene!, bytes, I3sContentType);
     }
 
     private static async Task<IResult> HandleStatisticsAsync(
@@ -653,8 +653,9 @@ internal static partial class I3sSceneServerEndpoints
                 return StandardErrorHelpers.CreateNotFound(context, "Scene statistics field was not found.");
             }
 
-            return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(statistics,
-                I3sAttributeStatisticsJsonContext.Default.I3sAttributeStatisticsDocument), I3sContentType);
+            var persistedBytes = JsonSerializer.SerializeToUtf8Bytes(statistics,
+                I3sAttributeStatisticsJsonContext.Default.I3sAttributeStatisticsDocument);
+            return BinaryResponse(context, scene, persistedBytes, I3sContentType);
         }
 
         var extent = await ResolveExtentAsync(context, scene, cancellationToken).ConfigureAwait(false);
@@ -674,7 +675,7 @@ internal static partial class I3sSceneServerEndpoints
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
             stats,
             I3sAttributeStatisticsJsonContext.Default.I3sAttributeStatisticsDocument);
-        return Results.Bytes(bytes, I3sContentType);
+        return BinaryResponse(context, scene, bytes, I3sContentType);
     }
 
     private static bool UsesPersistedResources(HttpContext context) =>
@@ -783,20 +784,20 @@ internal static partial class I3sSceneServerEndpoints
         return record?.DatasetType ?? SceneDatasetType.HostedTiles;
     }
 
-    private static IResult SerializeService(I3sSceneServiceDocument service)
+    private static IResult SerializeService(HttpContext context, SceneDataset scene, I3sSceneServiceDocument service)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
             service,
             I3sServingJsonContext.Default.I3sSceneServiceDocument);
-        return Results.Bytes(bytes, I3sContentType);
+        return BinaryResponse(context, scene, bytes, I3sContentType);
     }
 
-    private static IResult SerializeLayer(I3sSceneLayerDocument layer)
+    private static IResult SerializeLayer(HttpContext context, SceneDataset scene, I3sSceneLayerDocument layer)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
             layer,
             I3sServingJsonContext.Default.I3sSceneLayerDocument);
-        return Results.Bytes(bytes, I3sContentType);
+        return BinaryResponse(context, scene, bytes, I3sContentType);
     }
 
     // When neither a persisted extent nor a tileset z-range is known, the vertical extent is omitted rather than advertised as 0 to 0.
@@ -845,7 +846,10 @@ internal static partial class I3sSceneServerEndpoints
                 TilesetJsonContext.Default.TilesetDocument);
 
             var region = document?.Root.BoundingVolume.Region;
-            if (region is not { Length: >= 6 })
+            if (region is not { Length: >= 6 }
+                || !double.IsFinite(region[4])
+                || !double.IsFinite(region[5])
+                || region[4] > region[5])
             {
                 return null;
             }

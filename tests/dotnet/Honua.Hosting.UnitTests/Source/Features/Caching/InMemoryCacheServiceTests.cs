@@ -7,6 +7,7 @@ using Honua.Core.Features.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 using Honua.Core.Features.Infrastructure.Monitoring;
+using Honua.Hosting.UnitTests.Features.SharedCaching;
 using Honua.Infrastructure.Middleware;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -180,20 +181,22 @@ public sealed partial class InMemoryCacheServiceTests : IDisposable
     [Operation(Operations.Cache)]
     public async Task SetAsync_WithTtl_ExpiresAfterTtl()
     {
-        // Arrange
+        var clock = new ManualTimeProvider();
+        using var cache = new InMemoryCacheService(
+            Options.Create(_options),
+            NullLogger<InMemoryCacheService>.Instance,
+            _performanceMonitor,
+            clock);
         var item = new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false };
         var shortTtl = TimeSpan.FromMilliseconds(50);
 
-        // Act
-        await _cacheService.SetAsync("item:short", item, shortTtl);
+        await cache.SetAsync("item:short", item, shortTtl);
 
-        // Wait for expiration
-        await Task.Delay(100);
+        clock.Advance(TimeSpan.FromMilliseconds(49));
+        (await cache.GetAsync<MetadataV2Field>("item:short")).Should().NotBeNull();
 
-        var result = await _cacheService.GetAsync<MetadataV2Field>("item:short");
-
-        // Assert
-        result.Should().BeNull();
+        clock.Advance(TimeSpan.FromMilliseconds(2));
+        (await cache.GetAsync<MetadataV2Field>("item:short")).Should().BeNull();
     }
 
     [UnitTest]

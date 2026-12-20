@@ -63,6 +63,12 @@ public static class BuildingSceneLayerBuilder
                     foreach (var v in surface.Ring)
                     {
                         var (lon, lat, height) = transform(v.X, v.Y, v.Z);
+                        if (!double.IsFinite(lon) || !double.IsFinite(lat) || !double.IsFinite(height))
+                        {
+                            throw new ArgumentException(
+                                "CityGML transform produced non-finite coordinates.",
+                                nameof(transform));
+                        }
                         vertices.Add(new SceneVertex(lon, lat, height));
 
                         if (lon < west) west = lon;

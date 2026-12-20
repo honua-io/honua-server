@@ -15,13 +15,17 @@ internal static class AlertDispatchRetryPolicy
         ArgumentNullException.ThrowIfNull(options);
 
         var exponent = Math.Clamp(attemptNumber - 1, 0, 10);
-        var multiplier = 1 << exponent;
+        var multiplier = 1L << exponent;
 
-        var rawDelay = TimeSpan.FromTicks(options.InitialBackoff.Ticks * multiplier);
-        var delay = rawDelay > options.MaxBackoff
-            ? options.MaxBackoff
-            : rawDelay;
+        var initialTicks = Math.Max(0L, options.InitialBackoff.Ticks);
+        var maxTicks = Math.Max(0L, options.MaxBackoff.Ticks);
+        var delayTicks = initialTicks > maxTicks / multiplier
+            ? maxTicks
+            : initialTicks * multiplier;
+        var delay = TimeSpan.FromTicks(delayTicks);
 
-        return now + delay;
+        return DateTimeOffset.MaxValue - now < delay
+            ? DateTimeOffset.MaxValue
+            : now + delay;
     }
 }

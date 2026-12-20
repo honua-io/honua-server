@@ -117,4 +117,63 @@ public sealed class AzureMapsGeocodeProviderTests
             return Task.FromResult<HttpResponseMessage>(response);
         }
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WhenBodyStallsAfterHeaders_TimesOutAsNetworkTimeout()
+    {
+        using var httpClient = new HttpClient(new StalledBodyHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = new AzureMapsGeocodeProvider(
+            new AzureMapsProviderConfiguration
+            {
+                BaseUrl = "https://example.com",
+                SubscriptionKey = "test-key",
+                TimeoutSeconds = 1,
+                ApiVersion = "1.0",
+                MaxResults = 10
+            },
+            httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("1 Microsoft Way", 5, 4326, null), CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(4)));
+
+        Assert.Equal(GeocodeErrorCodes.NetworkTimeout, exception.ErrorCode);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ForwardGeocodeAsync_WhenResponseExceedsMaxBytes_ThrowsGeocodeProviderException()
+    {
+        using var httpClient = new HttpClient(new OversizedBodyHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = CreateProvider(httpClient);
+
+        var exception = await Assert.ThrowsAsync<GeocodeProviderException>(() => provider
+            .ForwardGeocodeAsync(new ForwardGeocodeRequest("1 Microsoft Way", 5, 4326, null), CancellationToken.None));
+
+        Assert.Equal(GeocodeErrorCodes.ServiceUnavailable, exception.ErrorCode);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task CheckHealthAsync_WhenRequestTimesOut_WrapsAsGeocodeProviderException()
+    {
+        using var httpClient = new HttpClient(new TimeoutHttpMessageHandler())
+        {
+            BaseAddress = new Uri("https://example.com/", UriKind.Absolute)
+        };
+        var provider = CreateProvider(httpClient);
+
+        var health = await provider.CheckHealthAsync(CancellationToken.None);
+
+        Assert.False(health.IsHealthy);
+        Assert.Contains("GeocodeProviderException", health.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("timed out", health.ErrorMessage, StringComparison.Ordinal);
+    }
 }

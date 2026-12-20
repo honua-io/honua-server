@@ -124,4 +124,46 @@ public class AzureKeyVaultResolverReferenceValidationTests
     {
         public HttpClient CreateClient(string name) => new();
     }
+
+    [SecurityTest]
+    [Fact]
+    public async Task ResolveSecretAsync_WhenCallerCancelsManagedIdentityFetch_PropagatesOperationCanceled()
+    {
+        using var cts = new CancellationTokenSource();
+        var prevTenant = Environment.GetEnvironmentVariable("AZURE_TENANT_ID");
+        var prevClient = Environment.GetEnvironmentVariable("AZURE_CLIENT_ID");
+        var prevSecret = Environment.GetEnvironmentVariable("AZURE_CLIENT_SECRET");
+        Environment.SetEnvironmentVariable("AZURE_TENANT_ID", null);
+        Environment.SetEnvironmentVariable("AZURE_CLIENT_ID", null);
+        Environment.SetEnvironmentVariable("AZURE_CLIENT_SECRET", null);
+        try
+        {
+            using var httpClient = new HttpClient(new CancellingHandler(cts), disposeHandler: true);
+            using var metadataClient = new HttpClient(new CancellingHandler(cts), disposeHandler: true);
+            using var resolver = new AzureKeyVaultResolver(new AzureKeyVaultResolverOptions
+            {
+                HttpClient = httpClient,
+                MetadataClient = metadataClient,
+                Logger = NullLogger<AzureKeyVaultResolver>.Instance
+            });
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                resolver.ResolveSecretAsync("azure:keyvault:myvault:my-secret", cts.Token));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AZURE_TENANT_ID", prevTenant);
+            Environment.SetEnvironmentVariable("AZURE_CLIENT_ID", prevClient);
+            Environment.SetEnvironmentVariable("AZURE_CLIENT_SECRET", prevSecret);
+        }
+    }
+
+    private sealed class CancellingHandler(CancellationTokenSource cts) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cts.Cancel();
+            return Task.FromCanceled<HttpResponseMessage>(cancellationToken);
+        }
+    }
 }

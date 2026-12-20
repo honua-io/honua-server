@@ -153,14 +153,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     queryAdapterResult.ErrorMessage ?? "Invalid query parameters.");
             }
 
-            var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
-            var unifiedQueryValidation = _queryProcessor.ValidateQuery(unifiedQuery, resource);
+            // Validate user-supplied fields before OptimizeQuery adds an internal default
+            // OrderBy on the primary identifier, which may be hidden from clients.
+            var unifiedQueryValidation = _queryProcessor.ValidateQuery(queryAdapterResult.Query.Value, resource);
             if (!unifiedQueryValidation.IsValid)
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
                     unifiedQueryValidation.ErrorMessage ?? "Invalid query parameters.");
             }
+
+            var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
 
             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
             var featureReader = registeredQuery is null

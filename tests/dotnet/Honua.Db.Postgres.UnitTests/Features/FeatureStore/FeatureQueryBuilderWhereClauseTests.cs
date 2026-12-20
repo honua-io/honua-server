@@ -81,4 +81,30 @@ public sealed class FeatureQueryBuilderWhereClauseTests
 
         parameters.Should().Equal("Salt AND Pepper", "open");
     }
+
+    [Fact]
+    public void ConvertNamedParametersToPositional_SingleQuotedKeyWithAtP_PreservesKeyAndShiftsOnlyPlaceholders()
+    {
+        var paramIndex = 2;
+
+        var sql = FeatureQueryBuilder.ConvertNamedParametersToPositional(
+            "\"attributes\" ->> 'ref_@p0' = @p0 AND \"attributes\" ->> 'other_@p5' = @p1",
+            ref paramIndex);
+
+        sql.Should().Be("\"attributes\" ->> 'ref_@p0' = $2 AND \"attributes\" ->> 'other_@p5' = $3");
+        paramIndex.Should().Be(4);
+    }
+
+    [Fact]
+    public void ConvertNamedParametersToPositional_QuotedOversizedDigits_DoesNotThrowOverflowException()
+    {
+        var paramIndex = 3;
+
+        var sql = FeatureQueryBuilder.ConvertNamedParametersToPositional(
+            "\"attributes\" ->> 'id_@p99999999999999' = @p0",
+            ref paramIndex);
+
+        sql.Should().Be("\"attributes\" ->> 'id_@p99999999999999' = $3");
+        paramIndex.Should().Be(4);
+    }
 }

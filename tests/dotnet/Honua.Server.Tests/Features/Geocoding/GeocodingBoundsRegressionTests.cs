@@ -46,6 +46,28 @@ public sealed class GeocodingBoundsRegressionTests
         await Assert.ThrowsAsync<GeocodeRequestException>(() => provider.SuggestAsync(request));
     }
 
+    [UnitTheory]
+    [InlineData(double.NaN, 0, null)]
+    [InlineData(double.PositiveInfinity, 0, null)]
+    [InlineData(0, double.NegativeInfinity, null)]
+    [InlineData(181, 0, null)]
+    [InlineData(0, -91, null)]
+    [InlineData(0, 0, double.PositiveInfinity)]
+    [InlineData(0, 0, double.NaN)]
+    public async Task LocalPostgisReverse_InvalidCoordinatesOrRadius_ThrowsGeocodeRequestException(
+        double x,
+        double y,
+        double? distanceMeters)
+    {
+        await using var dataSource = NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Database=unused");
+        using var provider = new LocalPostgisGeocodeProvider(
+            dataSource,
+            new LocalGeocoderProviderConfiguration { Table = "geocode_ref" });
+        var request = new CoreReverseGeocodeRequest(x, y, DistanceMeters: distanceMeters);
+
+        await Assert.ThrowsAsync<GeocodeRequestException>(() => provider.ReverseGeocodeAsync(request));
+    }
+
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]

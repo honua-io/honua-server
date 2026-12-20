@@ -6,6 +6,7 @@ using Honua.Core.Features.Federation.Abstractions;
 using Honua.Core.Features.Federation.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Server.Features.Admin.Federation.Models;
+using Honua.Server.Features.Admin.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Microsoft.AspNetCore.Mvc;
@@ -114,7 +115,7 @@ internal static class FederationEndpoints
         Id = source.Id,
         DisplayName = source.DisplayName,
         Kind = source.Kind.ToString(),
-        Endpoint = source.Endpoint.ToString(),
+        Endpoint = ConfigurationSecretRedactor.RedactUrl(source.Endpoint),
         RemoteLayer = source.RemoteLayer,
         RequestTimeoutSeconds = (int)source.RequestTimeout.TotalSeconds,
         Enabled = source.Enabled,

@@ -13,6 +13,7 @@ using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.Protocols.Ogc.Api.Features.Services;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.Services;
 
@@ -217,5 +218,98 @@ public class OgcResponseFormatterTests
 
         OgcFeaturesQueryHandler.CanUseRawPointGeoJsonFastPath(point3D, query).Should().BeFalse();
         OgcFeaturesQueryHandler.CanUseRawPointGeoJsonFastPath(point2D, query).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void BuildHtmlDocument_NonNumericCounts_HtmlEncodesValues()
+    {
+        var json = """{"type":"FeatureCollection","numberMatched":"<script>x</script>","numberReturned":"<b>2</b>"}""";
+
+        var html = OgcResponseFormatter.BuildHtmlDocument("Test", json);
+
+        html.Should().NotContain("<script>x</script>");
+        html.Should().NotContain("<b>2</b>");
+        html.Should().Contain("&lt;script&gt;x&lt;/script&gt;");
+        html.Should().Contain("&lt;b&gt;2&lt;/b&gt;");
+    }
+
+    [UnitTest]
+    public void BuildHtmlDocument_UnsafeLinkSchemes_OmitsAnchorElements()
+    {
+        var json = """
+            {
+              "type": "FeatureCollection",
+              "links": [
+                { "href": "javascript:alert(1)", "title": "js" },
+                { "href": " data:text/html,<script>alert(1)</script>", "title": "data" },
+                { "href": "vbscript:msgbox(1)", "title": "vbs" },
+                { "href": "//evil.example/x", "title": "proto" },
+                { "href": "https://example.test/ok", "title": "https" },
+                { "href": "/ogc/features/collections/a/items", "title": "rel" }
+              ]
+            }
+            """;
+
+        var html = OgcResponseFormatter.BuildHtmlDocument("Test", json);
+
+        html.Should().NotContain("href=\"javascript:");
+        html.Should().NotContain("href=\" data:");
+        html.Should().NotContain("href=\"vbscript:");
+        html.Should().NotContain("href=\"//evil.example");
+        html.Should().Contain("href=\"https://example.test/ok?f=html\"");
+        html.Should().Contain("href=\"/ogc/features/collections/a/items?f=html\"");
+    }
+
+    [UnitTest]
+    public async Task FormatMetadataResponse_UnsafeLinkSchemes_OmitsAnchorElements()
+    {
+        var payload = new LandingPage
+        {
+            Title = "Test",
+            Links =
+            [
+                Link.Create("javascript:alert(1)", "about", "text/html"),
+                Link.Create("\tjava\nscript:alert(1)", "about", "text/html"),
+                Link.Create("data:text/html,hi", "about", "text/html"),
+                Link.Create("http://example.test/safe", "self", "text/html"),
+                Link.Create("/ogc/records", "items", "text/html")
+            ]
+        };
+
+        var result = OgcCommonUtilities.FormatMetadataResponse(
+            payload, OgcJsonContext.Default.LandingPage, MediaTypes.Html, "Landing");
+        await using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging()
+            .BuildServiceProvider();
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var html = await new StreamReader(context.Response.Body, Encoding.UTF8).ReadToEndAsync();
+
+        html.Should().NotContain("href=\"javascript:");
+        html.Should().NotContain("href=\"\tjava");
+        html.Should().NotContain("href=\"data:");
+        html.Should().Contain("href=\"http://example.test/safe\"");
+        html.Should().Contain("href=\"/ogc/records\"");
+    }
+
+    [UnitTest]
+    public void BuildGmlSingleFeature_MalformedPointCoordinates_EscapesXmlText()
+    {
+        var feature = new GeoJsonFeature
+        {
+            Id = 1,
+            Geometry = new SimpleGeoJsonGeometry
+            {
+                Type = "Point",
+                CoordinatesJson = "1 2</gml:pos><injected/>"
+            }
+        };
+
+        var gml = OgcResponseFormatter.BuildGmlSingleFeature(feature);
+
+        gml.Should().NotContain("<injected/>");
+        gml.Should().Contain("&lt;/gml:pos&gt;&lt;injected/&gt;");
     }
 }

@@ -153,11 +153,13 @@ internal sealed partial class DatabricksConnectionDriver : IConnectionDriver, IS
         }
 
         var port = 0;
-        if (builder.TryGetValue("Port", out var portValue)
-            && portValue is not null
-            && !int.TryParse(portValue.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out port))
+        if (builder.TryGetValue("Port", out var portValue) && portValue is not null)
         {
-            throw new ArgumentException("Databricks connection port must be an integer.");
+            if (!int.TryParse(portValue.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out port)
+                || port is < 1 or > 65535)
+            {
+                throw new ArgumentException("Databricks connection port must be an integer between 1 and 65535.");
+            }
         }
 
         return (RequireHttpsEndpoint(hostValue.ToString()!, port), warehouseValue.ToString()!, tokenValue.ToString()!);

@@ -102,4 +102,19 @@ public sealed class AlertChannelCircuitBreakerTests
         (await breaker.IsOpenAsync(Webhook, CancellationToken.None)).Should().BeFalse();
         (await breaker.AdmitDeliveryAsync(Webhook, CancellationToken.None)).Should().Be(AlertCircuitAdmission.Closed);
     }
+
+    [UnitTest]
+    public void ComputeNextAttempt_WhenInitialBackoffMultipliedOverflows_ClampsToMaxBackoff()
+    {
+        var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var options = new AlertDispatchOptions
+        {
+            InitialBackoff = TimeSpan.FromTicks(long.MaxValue / 4),
+            MaxBackoff = TimeSpan.FromMinutes(5)
+        };
+
+        var nextAttempt = AlertDispatchRetryPolicy.ComputeNextAttempt(attemptNumber: 10, now, options);
+
+        nextAttempt.Should().Be(now + options.MaxBackoff);
+    }
 }

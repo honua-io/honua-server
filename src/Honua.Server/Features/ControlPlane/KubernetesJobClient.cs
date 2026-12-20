@@ -81,17 +81,19 @@ internal sealed partial class KubernetesJobClient(
                 cancellationToken).ConfigureAwait(false);
 
         using var client = httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = KubernetesErrorBodyReader.CreateTimeoutTokenSource(client.Timeout, cancellationToken);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.Conflict)
         {
-            await ThrowApiErrorAsync(response, "create Job", cancellationToken).ConfigureAwait(false);
+            await ThrowApiErrorAsync(response, "create Job", requestToken).ConfigureAwait(false);
         }
 
         KubernetesJobStatusSnapshot? snapshot = null;
         if (response.IsSuccessStatusCode)
         {
-            snapshot = await ParseJobResponseAsync(response, cancellationToken).ConfigureAwait(false);
+            snapshot = await ParseJobResponseAsync(response, requestToken).ConfigureAwait(false);
         }
 
         return new KubernetesJobCreateResult
@@ -116,7 +118,9 @@ internal sealed partial class KubernetesJobClient(
                 cancellationToken).ConfigureAwait(false);
 
         using var client = httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = KubernetesErrorBodyReader.CreateTimeoutTokenSource(client.Timeout, cancellationToken);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -125,10 +129,10 @@ internal sealed partial class KubernetesJobClient(
 
         if (!response.IsSuccessStatusCode)
         {
-            await ThrowApiErrorAsync(response, "get Job", cancellationToken).ConfigureAwait(false);
+            await ThrowApiErrorAsync(response, "get Job", requestToken).ConfigureAwait(false);
         }
 
-        var snapshot = await ParseJobResponseAsync(response, cancellationToken).ConfigureAwait(false);
+        var snapshot = await ParseJobResponseAsync(response, requestToken).ConfigureAwait(false);
         return new KubernetesJobFetchResult
         {
             StatusCode = response.StatusCode,
@@ -152,8 +156,17 @@ internal sealed partial class KubernetesJobClient(
                 cancellationToken).ConfigureAwait(false);
 
         using var client = httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = KubernetesErrorBodyReader.CreateTimeoutTokenSource(client.Timeout, cancellationToken);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
+        return await ReadDeleteJobResultAsync(response, requestToken).ConfigureAwait(false);
+    }
+
+    private async Task<KubernetesJobDeleteResult> ReadDeleteJobResultAsync(
+        HttpResponseMessage response,
+        CancellationToken requestToken)
+    {
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return new KubernetesJobDeleteResult { StatusCode = response.StatusCode };
@@ -161,7 +174,7 @@ internal sealed partial class KubernetesJobClient(
 
         if (!response.IsSuccessStatusCode)
         {
-            await ThrowApiErrorAsync(response, "delete Job", cancellationToken).ConfigureAwait(false);
+            await ThrowApiErrorAsync(response, "delete Job", requestToken).ConfigureAwait(false);
         }
 
         // Kubernetes may return either the Job object or a bare Status kind on DELETE.
@@ -169,7 +182,7 @@ internal sealed partial class KubernetesJobClient(
         // so the adapter can preserve Succeeded/Failed outcomes that occurred between
         // the pre-delete GET and this DELETE. A Status body yields an empty snapshot
         // (no conditions, no pod counts) which the caller treats as non-terminal.
-        var snapshot = await TryParseJobResponseAsync(response, cancellationToken).ConfigureAwait(false);
+        var snapshot = await TryParseJobResponseAsync(response, requestToken).ConfigureAwait(false);
         return new KubernetesJobDeleteResult
         {
             StatusCode = response.StatusCode,
@@ -190,7 +203,9 @@ internal sealed partial class KubernetesJobClient(
             .ConfigureAwait(false);
 
         using var client = httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var timeoutCts = KubernetesErrorBodyReader.CreateTimeoutTokenSource(client.Timeout, cancellationToken);
+        var requestToken = timeoutCts?.Token ?? cancellationToken;
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -199,11 +214,11 @@ internal sealed partial class KubernetesJobClient(
 
         if (!response.IsSuccessStatusCode)
         {
-            await ThrowApiErrorAsync(response, "list Pods", cancellationToken).ConfigureAwait(false);
+            await ThrowApiErrorAsync(response, "list Pods", requestToken).ConfigureAwait(false);
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+        await using var stream = await response.Content.ReadAsStreamAsync(requestToken).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: requestToken)
             .ConfigureAwait(false);
 
         return KubernetesJobManifestSerializer.ParsePodList(document.RootElement);
@@ -249,18 +264,7 @@ internal sealed partial class KubernetesJobClient(
         string operation,
         CancellationToken cancellationToken)
     {
-        string body;
-        try
-        {
-            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        }
-        // Intentional catch-all: this is a best-effort read of the error response body for
-        // diagnostics; a failure to read it must not prevent the caller from surfacing the
-        // original API error, so a placeholder is substituted instead.
-        catch (Exception readEx) when (readEx is not OutOfMemoryException)
-        {
-            body = $"<unreadable response body: {readEx.Message}>";
-        }
+        var body = await KubernetesErrorBodyReader.ReadBoundedAsync(response, cancellationToken).ConfigureAwait(false);
 
         Log.KubernetesApiError(logger, operation, (int)response.StatusCode, body);
         throw new HttpRequestException(

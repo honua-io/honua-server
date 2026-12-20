@@ -473,6 +473,39 @@ public sealed class QueryFeaturesToolTests
         structured.TryGetProperty("nextOffset", out _).Should().BeFalse();
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_query_features")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task QueryFeatures_ResultOffsetAtIntMax_DoesNotOverflowNextOffsetNegative()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new QueryResult<Feature>
+            {
+                TotalCount = int.MaxValue,
+                HasMoreResults = true,
+                Items =
+                [
+                    new Feature
+                    {
+                        Id = 1,
+                        Geometry = null,
+                        Attributes = ImmutableDictionary<string, object?>.Empty.Add("name", "edge")
+                    }
+                ]
+            });
+
+        var response = await DispatchAsync(
+            reader,
+            QueryFeaturesTool.ToolName,
+            $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":0,"resultOffset":{{int.MaxValue}},"returnGeometry":false}""");
+
+        var structured = SuccessfulContent(response);
+        structured.TryGetProperty("nextOffset", out var nextOffset).Should().BeFalse(
+            $"nextOffset must not overflow negative (got {nextOffset})");
+    }
+
     private static QueryResult<Feature> BuildPolygonFeaturesResult(int count) => new()
     {
         TotalCount = count,
