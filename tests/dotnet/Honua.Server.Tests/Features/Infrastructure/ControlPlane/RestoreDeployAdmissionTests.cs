@@ -15,6 +15,7 @@ public sealed class RestoreDeployAdmissionTests
     [UnitTheory]
     [InlineData("queued", true)]
     [InlineData("acting", true)]
+    [InlineData(RestoreDeployAdmission.RdsRefusedPhase, true)]
     [InlineData("submitting-rds", false)]
     [InlineData("awaiting-rds", false)]
     public async Task CanReleaseOwnerAsync_FailedRestoreWithoutChild_ReleasesOnlyBeforeProviderSubmission(

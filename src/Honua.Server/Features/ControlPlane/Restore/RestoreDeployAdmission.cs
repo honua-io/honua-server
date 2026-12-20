@@ -10,6 +10,7 @@ namespace Honua.ControlPlane;
 internal sealed class RestoreDeployAdmission : IAsyncDisposable
 {
     internal const string CellOwnerId = "restore-cell-exclusive-owner";
+    internal const string RdsRefusedPhase = "rds-refused";
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     private static readonly Action<ILogger, string, Exception?> FailedOwnerReleased = LoggerMessage.Define<string>(
         LogLevel.Information, new EventId(9583, "FailedRestoreOwnerReleased"),
@@ -80,14 +81,15 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
     // A failed wrapper is insufficient when its child may still be changing the substrate.
     // Missing records and interrupted provider submissions remain fenced for investigation.
     // Every provider submission checkpoints a later phase or a child id first, so a restore that
-    // failed while still "acting" with no child never reached a provider.
+    // failed while still "acting" with no child never reached a provider. A database restore the
+    // provider refused before creating anything is checkpointed as refused and is equally quiet.
     internal static async Task<bool> CanReleaseOwnerAsync(
         IWorkflowOperationStore store, WorkflowOperationRecord? operation, CancellationToken cancellationToken)
     {
         if (operation?.Kind != WorkflowOperationKind.PreMigrationRestore) return false;
         if (operation.Status == WorkflowOperationStatus.Succeeded) return true;
         if (operation.Status != WorkflowOperationStatus.Failed || operation.PreMigrationRestore is not { } checkpoint) return false;
-        if (string.IsNullOrWhiteSpace(checkpoint.DeployOperationId)) return checkpoint.Phase is "queued" or "acting";
+        if (string.IsNullOrWhiteSpace(checkpoint.DeployOperationId)) return checkpoint.Phase is "queued" or "acting" or RdsRefusedPhase;
         var child = await store.GetAsync(checkpoint.DeployOperationId, cancellationToken).ConfigureAwait(false);
         // Remote providers can keep executing after a failed response; their terminal records
         // alone do not establish quiescence. Automatic failure recovery is local Compose only.

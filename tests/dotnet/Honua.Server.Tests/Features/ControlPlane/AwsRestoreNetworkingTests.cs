@@ -3,6 +3,7 @@
 
 using Amazon.RDS;
 using Amazon.RDS.Model;
+using Amazon.Runtime;
 using Honua.Cloud.Aws.Features.ControlPlane;
 using Honua.TestKit.Attributes;
 using NSubstitute;
@@ -55,13 +56,49 @@ public sealed class AwsRestoreNetworkingTests
         rds.RestoreDBInstanceFromDBSnapshotAsync(Arg.Any<RestoreDBInstanceFromDBSnapshotRequest>(), Arg.Any<CancellationToken>())
             .Returns(new RestoreDBInstanceFromDBSnapshotResponse { DBInstance = new DBInstance { DbiResourceId = "db-resource-1" } });
         using var client = new AwsRdsCellRestoreClient(rds);
-        var id = await client.BeginAsync(new AwsRdsRestoreCommand(
+        var start = await client.BeginAsync(new AwsRdsRestoreCommand(
             "honua-cert-snapshot", "honua-cert-restore-0123456789abcdef", "honua-cert-", "honua-cert-subnet", "cert", 10,
             ["sg-01234567"]), CancellationToken.None);
-        Assert.Equal("db-resource-1", id);
+        Assert.Equal("db-resource-1", start.ResourceId);
+        Assert.False(start.RefusedBeforeCreation);
         await rds.Received(1).RestoreDBInstanceFromDBSnapshotAsync(
             Arg.Is<RestoreDBInstanceFromDBSnapshotRequest>(request => request.VpcSecurityGroupIds.SequenceEqual(new[] { "sg-01234567" })),
             Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(ErrorType.Sender, "AccessDenied", true)]
+    [InlineData(ErrorType.Sender, "DBSubnetGroupNotFoundFault", true)]
+    [InlineData(ErrorType.Sender, "DBInstanceAlreadyExists", false)]
+    [InlineData(ErrorType.Receiver, "InternalFailure", false)]
+    public async Task BeginRestore_ProviderRejection_ReportsRefusalOnlyWhenNothingCanExist(
+        ErrorType errorType, string errorCode, bool refusedBeforeCreation)
+    {
+        var rds = Substitute.For<IAmazonRDS>();
+        rds.RestoreDBInstanceFromDBSnapshotAsync(Arg.Any<RestoreDBInstanceFromDBSnapshotRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<RestoreDBInstanceFromDBSnapshotResponse>(
+                new AmazonRDSException("rejected") { ErrorType = errorType, ErrorCode = errorCode }));
+        using var client = new AwsRdsCellRestoreClient(rds);
+        var start = await client.BeginAsync(new AwsRdsRestoreCommand(
+            "honua-cert-snapshot", "honua-cert-restore-0123456789abcdef", "honua-cert-", "honua-cert-subnet", "cert", 10,
+            ["sg-01234567"]), CancellationToken.None);
+        Assert.Null(start.ResourceId);
+        Assert.Equal(refusedBeforeCreation, start.RefusedBeforeCreation);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task BeginRestore_NetworkFailure_IsNotTreatedAsRefusal()
+    {
+        var rds = Substitute.For<IAmazonRDS>();
+        rds.RestoreDBInstanceFromDBSnapshotAsync(Arg.Any<RestoreDBInstanceFromDBSnapshotRequest>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<RestoreDBInstanceFromDBSnapshotResponse>(new HttpRequestException("connection reset")));
+        using var client = new AwsRdsCellRestoreClient(rds);
+        var start = await client.BeginAsync(new AwsRdsRestoreCommand(
+            "honua-cert-snapshot", "honua-cert-restore-0123456789abcdef", "honua-cert-", "honua-cert-subnet", "cert", 10,
+            ["sg-01234567"]), CancellationToken.None);
+        Assert.False(start.RefusedBeforeCreation);
     }
 
     [UnitTest]

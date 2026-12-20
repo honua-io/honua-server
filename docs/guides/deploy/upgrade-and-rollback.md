@@ -536,10 +536,12 @@ For an RDS-backed cell (such as ECS) that also uses the product restore executor
 
 The executor refuses a restore when the security groups are absent or the cell prefix cannot
 fit a unique replacement instance ID. A restore that fails before it submits anything to the
-provider (for example, an audit write or cell-scope check fails) releases the cell on the next
-deploy or restore. A restore that fails after submitting an RDS restore or a prior-image deploy
-to a cloud target retains the cell ownership record for operator investigation, and deploy
-create, submit, promote and rollback are refused while it remains.
+provider (for example, an audit write or cell-scope check fails), or whose RDS restore request
+RDS rejects outright (for example, missing permissions or an unknown subnet group), releases the
+cell on the next deploy or restore. A restore that fails after RDS accepted a restore, when the
+RDS response was lost, or after a prior-image deploy was submitted to a cloud target retains the
+cell ownership record for operator investigation, and deploy create, submit, promote and
+rollback are refused while it remains. No product action clears that record yet.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider
