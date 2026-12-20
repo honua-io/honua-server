@@ -383,6 +383,7 @@ PUT /api/v{version:apiVersion}/admin/services/{serviceName}/access-policy
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/discovery
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/folder
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/layers/{serviceLayerIndex:int}/metadata
+PUT /api/v{version:apiVersion}/admin/services/{serviceName}/layers/{serviceLayerIndex:int}/protocols/
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/mapserver
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/protocols
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/timeinfo
