@@ -232,6 +232,11 @@ public class TestQualityValidationTests : IAsyncLifetime
         _output.WriteLine($"XSS Safety: {xssResult.SafetyScore:P1}");
 
         // Authorization tests require dev auth bypass disabled so admin endpoints enforce credentials
+        await AssertAuthorizationEnforcedAsync();
+    }
+
+    private async Task AssertAuthorizationEnforcedAsync()
+    {
         var authFixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).WithTestAuthorization();
         await authFixture.InitializeAsync();
         try
@@ -253,7 +258,6 @@ public class TestQualityValidationTests : IAsyncLifetime
         {
             await authFixture.DisposeAsync();
         }
-
     }
 
     [IntegrationTest]
