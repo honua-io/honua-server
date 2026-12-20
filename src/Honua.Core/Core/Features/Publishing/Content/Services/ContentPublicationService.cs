@@ -112,6 +112,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             SourceContentId = request.SourceContentId,
             SourcePackageId = request.SourcePackageId,
             ContentHash = contentHash,
+            ContentPayload = request.ContentPayload,
             ContentVersionId = request.ContentVersionId,
             SourceMetadataRevision = request.SourceMetadataRevision,
             SourceMetadataEtag = request.SourceMetadataEtag,
@@ -248,7 +249,8 @@ public sealed class ContentPublicationService : IContentPublicationService
         var maxRevision = await _store.GetMaxRevisionAsync(publicationId, cancellationToken).ConfigureAwait(false);
         var newRevision = maxRevision + 1;
         var versionId = Guid.NewGuid().ToString("D");
-        var contentHash = ResolveContentHash(request.ContentPayload, request.ContentHash);
+        var active = await _store.GetVersionByIdAsync(publicationId, route.ActiveVersionId, cancellationToken).ConfigureAwait(false);
+        var (contentPayload, contentHash) = ResolveRepublishedContent(request, active);
 
         var version = new ContentPublicationVersion
         {
@@ -258,10 +260,11 @@ public sealed class ContentPublicationService : IContentPublicationService
             Kind = route.Kind,
             RouteSlug = route.RouteSlug,
             RoutePath = route.RoutePath,
-            Title = request.Title ?? await ActiveTitleAsync(route, cancellationToken).ConfigureAwait(false),
+            Title = request.Title ?? active?.Title,
             SourceContentId = request.SourceContentId,
             SourcePackageId = request.SourcePackageId,
             ContentHash = contentHash,
+            ContentPayload = contentPayload,
             ContentVersionId = request.ContentVersionId,
             SourceMetadataRevision = request.SourceMetadataRevision,
             SourceMetadataEtag = request.SourceMetadataEtag,
@@ -298,11 +301,22 @@ public sealed class ContentPublicationService : IContentPublicationService
         return new ContentPublicationDetail { Route = updatedRoute, Versions = versions };
     }
 
-    private async Task<string?> ActiveTitleAsync(ContentPublicationRouteState route, CancellationToken cancellationToken)
-    {
-        var active = await _store.GetVersionByIdAsync(route.PublicationId, route.ActiveVersionId, cancellationToken).ConfigureAwait(false);
-        return active?.Title;
-    }
+    private static (string? Payload, string? Hash) ResolveRepublishedContent(
+        RepublishContentRequest request,
+        ContentPublicationVersion? active)
+        => active is { ContentPayload: not null } && KeepsActiveContent(request, active)
+            ? (active.ContentPayload, active.ContentHash)
+            : (request.ContentPayload, ResolveContentHash(request.ContentPayload, request.ContentHash));
+
+    private static bool KeepsActiveContent(RepublishContentRequest request, ContentPublicationVersion active)
+        => string.IsNullOrEmpty(request.ContentPayload)
+            && IsOmittedOrEqual(request.ContentHash, active.ContentHash)
+            && IsOmittedOrEqual(request.SourceContentId, active.SourceContentId)
+            && IsOmittedOrEqual(request.SourcePackageId, active.SourcePackageId)
+            && IsOmittedOrEqual(request.ContentVersionId, active.ContentVersionId);
+
+    private static bool IsOmittedOrEqual(string? requested, string? current)
+        => string.IsNullOrWhiteSpace(requested) || string.Equals(requested, current, StringComparison.Ordinal);
 
     public async Task<ContentPublicationDetail> RollbackAsync(
         string publicationId,

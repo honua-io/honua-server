@@ -163,11 +163,7 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         await SetVisibilityPublicAsync(detail.Route.PublicationId);
 
         // Republish to v2 with a new manifest; the active route now points at v2.
-        var republishBody = JsonSerializer.Serialize(
-            new RepublishContentRequest { AppManifestId = "manifest-v2", AppBundleArtifactId = "bundle-v2" },
-            ContentPublicationJsonContext.Default.RepublishContentRequest);
-        var republish = await _adminClient.PostAsync($"/api/v1/console/publications/{detail.Route.PublicationId}/republish", JsonContent(republishBody));
-        republish.StatusCode.Should().Be(HttpStatusCode.OK);
+        await RepublishAsync(detail.Route.PublicationId, new RepublishContentRequest { AppManifestId = "manifest-v2", AppBundleArtifactId = "bundle-v2" });
 
         // Active read sees v2.
         var active = await DeserializeAsync(
@@ -184,11 +180,46 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         previewView.AppManifestId.Should().Be("manifest-v1");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/published/{*routeSlug}")]
+    [Endpoint("POST /api/v1/console/publications")]
+    [Endpoint("POST /api/v1/console/publications/{publicationId}/republish")]
+    public async Task PublishedMap_ServesTheDocumentOfEachRevision()
+    {
+        const string original = """{ "version": 8, "name": "original" }""";
+        const string revised = """{ "version": 8, "name": "revised" }""";
+        var publicationId = (await PublishAsync("document-map", ContentPublicationKind.Map, contentPayload: original)).Route.PublicationId;
+        await SetVisibilityPublicAsync(publicationId);
+        (await ReadDocumentAsync("document-map")).Should().Be(original);
+
+        await RepublishAsync(publicationId, new RepublishContentRequest { ContentPayload = revised });
+        (await ReadDocumentAsync("document-map")).Should().Be(revised);
+        (await ReadDocumentAsync("document-map?version=1")).Should().Be(original);
+
+        await RepublishAsync(publicationId, new RepublishContentRequest { Title = "Renamed" });
+        (await ReadDocumentAsync("document-map")).Should().Be(revised, "a title change must not drop the published document");
+    }
+
+    private async Task<string?> ReadDocumentAsync(string routeAndQuery)
+    {
+        using var response = await _anonymousClient.GetAsync("/api/v1/published/" + routeAndQuery);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var view = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return view.RootElement.TryGetProperty("contentPayload", out var payload) ? payload.GetString() : null;
+    }
+
+    private async Task RepublishAsync(string publicationId, RepublishContentRequest request)
+    {
+        var body = JsonSerializer.Serialize(request, ContentPublicationJsonContext.Default.RepublishContentRequest);
+        using var response = await _adminClient.PostAsync($"/api/v1/console/publications/{publicationId}/republish", JsonContent(body));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private async Task<ContentPublicationDetail> PublishAsync(
-        string slug, ContentPublicationKind kind, string? manifestId = null, string? bundleId = null)
+        string slug, ContentPublicationKind kind, string? manifestId = null, string? bundleId = null, string? contentPayload = null)
     {
         var body = JsonSerializer.Serialize(
-            new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug, AppManifestId = manifestId, AppBundleArtifactId = bundleId },
+            new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug, AppManifestId = manifestId, AppBundleArtifactId = bundleId, ContentPayload = contentPayload },
             ContentPublicationJsonContext.Default.PublishContentRequest);
         var response = await _adminClient.PostAsync("/api/v1/console/publications", JsonContent(body));
         response.StatusCode.Should().Be(HttpStatusCode.Created);

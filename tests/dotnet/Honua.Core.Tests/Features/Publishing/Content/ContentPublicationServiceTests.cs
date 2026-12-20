@@ -211,6 +211,36 @@ public sealed class ContentPublicationServiceTests
         renamed.Versions.Single(version => version.Revision == 3).Title.Should().Be("Parcels 2027");
     }
 
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_WithoutContent_KeepsTheActiveDocumentAndItsHash()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = "kept-map", ContentPayload = "v1" }, Actor, null);
+
+        await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { Title = "Renamed" }, Actor, null);
+
+        var renamed = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        renamed!.ContentPayload.Should().Be("v1");
+        renamed.ContentHash.Should().Be(ContentPublicationCrypto.Sha256Hex("v1"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_ReferringToOtherContent_DoesNotServeTheEarlierDocument()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = "moved-map", SourceContentId = "source-a", ContentPayload = "v1" }, Actor, null);
+
+        await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { SourceContentId = "source-b", ContentHash = "hash-b" }, Actor, null);
+
+        var moved = await service.GetVersionAsync(published.Route.PublicationId, "2");
+        moved!.ContentPayload.Should().BeNull();
+        moved.ContentHash.Should().Be("hash-b");
+    }
+
     [UnitTheory]
     [Operation(Operations.Create)]
     [InlineData("../admin", "routeSlug cannot be used. A route slug is 1 to 200 characters")]
