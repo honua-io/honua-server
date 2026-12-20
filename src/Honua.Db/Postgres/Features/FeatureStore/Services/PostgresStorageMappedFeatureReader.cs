@@ -1784,17 +1784,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return _geometryColumn;
         }
 
-        // When the upstream translator already emitted a JSONB attribute accessor
-        // (`"attributes" ->> 'field'`), our regex passes will re-visit the literal
-        // `"attributes"` token. That is the storage column itself, not a schema
-        // field, so resolve it back to the quoted identifier verbatim.
-        if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn) &&
-            fieldName.Equals(_mapping.AttributesColumn, StringComparison.OrdinalIgnoreCase) &&
-            !fieldName.Equals(_primaryIdFieldName, StringComparison.OrdinalIgnoreCase))
-        {
-            return ValidateAndQuoteIdentifier(_mapping.AttributesColumn!);
-        }
-
         // A mapped source column resolves to its own field. A document store keys values by field name only.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase)
@@ -1849,13 +1838,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         // field's physical column may have the same spelling.
         var field = _resource.SchemaFields.FirstOrDefault(candidate =>
             candidate.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
-        if (field is not null && !_mapping.StoresAttributesAsDocument)
+        if (field is null)
         {
-            return ResolveFieldColumnExpression(field, sql);
+            return ResolveColumnExpression(fieldName, sql);
         }
 
-        var column = ResolveColumnExpression(fieldName, sql);
-        if (field is null || !column.StartsWith('(') || !column.Contains("->>", StringComparison.Ordinal))
+        var column = ResolveFieldColumnExpression(field, sql);
+        if (!_mapping.StoresAttributesAsDocument || !column.StartsWith('(') || !column.Contains("->>", StringComparison.Ordinal))
         {
             return column;
         }

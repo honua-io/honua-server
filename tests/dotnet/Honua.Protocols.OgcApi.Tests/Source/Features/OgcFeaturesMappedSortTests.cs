@@ -167,6 +167,58 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("id", "A")]
+    [InlineData("-id", "Z")]
+    [InlineData("attributes", "A")]
+    [InlineData("-attributes", "Z")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_PublicIdNamedLikeDocumentColumn_IgnoresMaskedSiblingWhenSorting(string sort, string expected)
+    {
+        _masks.Names = ["a"];
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            ALTER TABLE {Table} ADD COLUMN attributes jsonb;
+            UPDATE {Table} SET attributes = jsonb_build_object(
+                'a', objectid, 'attributes', CASE WHEN objectid = 1 THEN 'Z' ELSE 'A' END, 'name', name);
+            """;
+        await command.ExecuteNonQueryAsync();
+        BindDocumentSource();
+
+        using var client = _fixture.CreateClient();
+        await AssertDocumentIdAsync(client, sort, expected);
+        command.CommandText = $"UPDATE {Table} SET attributes = attributes || jsonb_build_object('a', 3 - objectid)";
+        await command.ExecuteNonQueryAsync();
+        await AssertDocumentIdAsync(client, sort, expected);
+    }
+
+    private void BindDocumentSource()
+    {
+        var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
+        var binding = graph.StorageBindings.Single();
+        var options = new Dictionary<string, JsonElement>(binding.Options)
+        {
+            ["attributesColumn"] = JsonSerializer.SerializeToElement("attributes")
+        };
+        var fields = graph.Resources.Single().SchemaFields
+            .Select(field => field.Name == "objectid" ? field with { SemanticRoles = [] } : field);
+        SetSource(graph with { StorageBindings = [binding with { Options = options }] },
+        [
+            .. fields,
+            new() { Name = "attributes", Type = MetadataV2FieldType.String, Nullable = false, SemanticRoles = ["id.primary"] },
+            new() { Name = "a", Type = MetadataV2FieldType.BigInteger }
+        ]);
+    }
+
+    private static async Task AssertDocumentIdAsync(HttpClient client, string sort, string expected)
+    {
+        using var json = JsonDocument.Parse(await client.GetStringAsync(Page + sort));
+        var feature = json.RootElement.GetProperty("features")[0];
+        feature.GetProperty("id").GetString().Should().Be(expected);
+        feature.GetProperty("properties").TryGetProperty("a", out _).Should().BeFalse();
+    }
+
     private void BindSource(params MetadataV2Field[] extraFields)
     {
         var graph = ProviderSmokeGraph.Build(Table, "unregistered", "postgis");
