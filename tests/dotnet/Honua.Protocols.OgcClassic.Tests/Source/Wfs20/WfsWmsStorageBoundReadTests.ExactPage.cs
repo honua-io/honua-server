@@ -15,6 +15,50 @@ public sealed partial class WfsWmsStorageBoundReadTests
     private const string ExactFeatureRequest =
         $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}";
 
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_ExactSingleResourceGeoJson_SharesGmlVersionWithoutReadingTheRowAgain()
+    {
+        const string request = $"{ExactFeatureRequest}&RESOURCEID={ServiceName}.{TypeName}.1&COUNT=1";
+        using var gml = await _fixture.Client.GetAsync(request);
+        gml.EnsureSuccessStatusCode();
+        gml.Headers.ETag.Should().NotBeNull();
+
+        using var listener = CaptureCommands();
+        using var json = await _fixture.Client.GetAsync(
+            $"{request}&OUTPUTFORMAT=application/geo%2Bjson", HttpCompletionOption.ResponseHeadersRead);
+        json.EnsureSuccessStatusCode();
+        json.Headers.ETag.Should().Be(gml.Headers.ETag);
+        var length = json.Content.Headers.ContentLength;
+        var bytes = await json.Content.ReadAsByteArrayAsync();
+        length.Should().Be(bytes.Length);
+        using var page = JsonDocument.Parse(bytes);
+        var root = page.RootElement;
+        root.GetProperty("numberMatched").GetInt64().Should().Be(1);
+        root.GetProperty("features")[0].GetProperty("properties").GetProperty("name").GetString().Should().Be(Marker);
+        _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal) &&
+                !sql.Contains("SELECT COUNT(", StringComparison.OrdinalIgnoreCase))
+            .Should().ContainSingle("the version must describe the same snapshot as the JSON body");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_ExactGeometryOnlyResource_OmitsFullFeatureVersion()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            $"{ExactFeatureRequest}&RESOURCEID={ServiceName}.{TypeName}.1&COUNT=1&OUTPUTFORMAT=application/json&PROPERTYNAME=geom");
+        response.EnsureSuccessStatusCode();
+        using var page = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+        var feature = page.RootElement.GetProperty("features")[0];
+        feature.GetProperty("geometry").GetProperty("type").GetString().Should().Be("Point");
+        feature.GetProperty("properties").TryGetProperty("name", out _).Should().BeFalse();
+        response.Headers.ETag.Should().BeNull();
+    }
+
     [IntegrationTheory]
     [InlineData("application/json", "application/json", "")]
     [InlineData("application/geo%2Bjson", "application/geo+json", "&PROPERTYNAME=name")]
