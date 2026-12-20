@@ -226,6 +226,20 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public void Discover_FeatureClassThatCannotBeRead_IsNamedInAWarningBesideTheReadableOnes()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var before = FileGdbReader.Discover(gdb.Path);
+        before.Warnings.Should().BeEmpty();
+
+        gdb.CorruptTable(before.Layers.Single(layer => layer.Name == "point").FileNumber);
+        var after = FileGdbReader.Discover(gdb.Path);
+
+        after.Layers.Should().BeEquivalentTo(before.Layers.Where(layer => layer.Name != "point"));
+        after.Warnings.Should().Equal("File Geodatabase tables that could not be read are left out: point.");
+    }
+
+    [UnitTest]
     public async Task ReadLayerStreamingAsync_RowDeletedInGsr_KeepsEachRowsObjectIdAsAnAttribute()
     {
         using var gdb = ExtractedGdb.Open();
@@ -402,6 +416,9 @@ public sealed class FileGdbReaderFidelityTests
             Array.Clear(index, 16 + ((objectId - 1) * entrySize), entrySize);
             File.WriteAllBytes(indexPath, index);
         }
+
+        public void CorruptTable(int fileNumber)
+            => File.WriteAllBytes(System.IO.Path.Join(Path, $"a{fileNumber:x8}.gdbtable"), [0, 1, 2, 3]);
 
         public void Dispose() => Directory.Delete(_root, recursive: true);
     }

@@ -147,13 +147,35 @@ internal sealed class PostgresNetworkTopologyGenerationStore : INetworkTopologyG
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("Draft topology generation allocation could not be read back.");
 
-        await NetworkTopologyDraftSeeder.StageActiveEdgesAsync(transaction, saved, cancellationToken).ConfigureAwait(false);
-        await NetworkTopologyDraftSeeder.StageActiveRestrictionsAsync(transaction, saved, active.Generation, cancellationToken)
-            .ConfigureAwait(false);
+        await CopyRestrictionsAsync(transaction, active.Generation, saved, cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         return saved;
     }
+
+    private static async Task CopyRestrictionsAsync(
+        IDatabaseSession transaction,
+        long activeGeneration,
+        NetworkTopologyGeneration draft,
+        CancellationToken cancellationToken)
+        => await transaction.ExecuteAsync(
+                """
+                INSERT INTO honua.network_topology_restriction_edits
+                    (dataset_id, generation, restriction_id, from_edge_id, via_vertex_id, to_edge_id,
+                     kind, penalty, attributes)
+                SELECT dataset_id, @generation, restriction_id, from_edge_id, via_vertex_id, to_edge_id,
+                       kind, penalty, attributes
+                FROM honua.network_topology_restriction_edits
+                WHERE dataset_id = @dataset_id AND generation = @active_generation;
+                """,
+                new Dictionary<string, object?>
+                {
+                    ["dataset_id"] = draft.DatasetId,
+                    ["generation"] = draft.Generation,
+                    ["active_generation"] = activeGeneration,
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
 
     private sealed record ActiveGenerationSeed(
         long Generation, long SourceRevision, string EdgeTable, string VertexTable, int Srid);

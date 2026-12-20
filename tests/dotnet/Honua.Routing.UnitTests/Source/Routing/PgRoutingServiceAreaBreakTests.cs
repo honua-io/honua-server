@@ -51,6 +51,8 @@ public sealed class PgRoutingServiceAreaBreakTests
 
         public bool IsTransactional => false;
 
+        public TimeSpan? CommandTimeout { get; set; }
+
         public Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Unexpected routing SQL: " + sql);
 

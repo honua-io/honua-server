@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Globalization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -73,6 +74,23 @@ public sealed class NetworkTopologyRebuildJobExecutorTests
         Assert.Equal(ExecutionJobStatus.Succeeded, result.Status);
         Assert.Equal(1, state.CompleteCalls);
         Assert.True(state.HeartbeatCalls >= 1);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_Build_RaisesTheServingTimeoutsBeforeTouchingTheNetwork()
+    {
+        var session = CreateSession(new SessionBehavior());
+        var executor = CreateExecutor(CreateRebuildStore(new RebuildStoreState()), CreateSessionFactory(session), TimeSpan.FromMinutes(1));
+
+        await executor.ExecuteAsync(CreateJob(), CreateJobContext(), CancellationToken.None);
+
+        Assert.Equal(NetworkTopologyShadowTopologyBuilder.StatementBudget, session.CommandTimeout);
+        var statements = session.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(IDatabaseSession.ExecuteAsync))
+            .Select(call => (string)call.GetArguments()[0]!)
+            .ToArray();
+        Assert.Contains("set_config('statement_timeout'", statements[0], StringComparison.Ordinal);
+        Assert.Contains(statements[1..], sql => sql.Contains("CREATE TABLE", StringComparison.Ordinal));
     }
 
     private static NetworkTopologyRebuildJobExecutor CreateExecutor(
@@ -149,7 +167,9 @@ public sealed class NetworkTopologyRebuildJobExecutorTests
         return state.HeartbeatResult;
     }
 
-    private static IDatabaseSessionFactory CreateSessionFactory(SessionBehavior behavior)
+    private static IDatabaseSessionFactory CreateSessionFactory(SessionBehavior behavior) => CreateSessionFactory(CreateSession(behavior));
+
+    private static IDatabaseSession CreateSession(SessionBehavior behavior)
     {
         var session = Substitute.For<IDatabaseSession>();
         session.ExecuteAsync(Arg.Any<string>(), Arg.Any<object?>(), Arg.Any<CancellationToken>())
@@ -177,6 +197,14 @@ public sealed class NetworkTopologyRebuildJobExecutorTests
             });
         session.QuerySingleOrDefaultAsync(Arg.Any<string>(), Arg.Any<Func<IDatabaseRow, (long, long, long)>>(), Arg.Any<object?>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<Func<IDatabaseRow, (long, long, long)>>(1)(new CountsRow()));
+        session.QuerySingleOrDefaultAsync(Arg.Any<string>(), Arg.Any<Func<IDatabaseRow, NetworkTopologyBaseNetwork>>(), Arg.Any<object?>(), Arg.Any<CancellationToken>())
+            .Returns(new NetworkTopologyBaseNetwork("public.ways", "public.ways_vertices_pgr"));
+        session.BeginTransactionAsync(Arg.Any<IsolationLevel>(), Arg.Any<CancellationToken>()).Returns(session);
+        return session;
+    }
+
+    private static IDatabaseSessionFactory CreateSessionFactory(IDatabaseSession session)
+    {
         var factory = Substitute.For<IDatabaseSessionFactory>();
         factory.OpenAsync(Arg.Any<CancellationToken>()).Returns(session);
         return factory;
