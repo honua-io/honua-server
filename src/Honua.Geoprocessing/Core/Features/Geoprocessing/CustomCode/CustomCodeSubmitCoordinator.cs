@@ -50,12 +50,15 @@ internal sealed class CustomCodeSubmitCoordinator(
             throw new CustomCodeSubmitRejectedException(paramRejection!);
         }
 
+        // The worker must fetch exactly the URL that was validated, not another spelling of it.
+        specParams[CustomCodeJobContract.RepoUrlParam] = repoUri!.AbsoluteUri;
+
         // Signed-only posture: the pinned commit must carry a valid signature by a
         // trusted key. Run the verification seam and fail closed on anything that is
         // not a verified, trusted signature. This is the supply-chain (T4) gate.
         if (requiresSignatureVerification)
         {
-            await EnsureCommitTrustedAsync(repoUri!, commitSha!, options, cancellationToken).ConfigureAwait(false);
+            await EnsureCommitTrustedAsync(repoUri, commitSha!, options, cancellationToken).ConfigureAwait(false);
         }
 
         if (string.IsNullOrWhiteSpace(options.ApiBaseUrl) ||

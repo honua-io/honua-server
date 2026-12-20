@@ -477,6 +477,38 @@ public sealed class CustomCodeSubmitTests
             .Where(e => e.Message.Contains("must not embed credentials"));
     }
 
+    [UnitTheory]
+    [InlineData("https://github.com\\honua-io\\example.git")]
+    [InlineData("https://github.com/honua-io/exam ple.git")]
+    [InlineData("https://github.com/honua-io/exam\tple.git")]
+    [InlineData("https://github.com/honua-io/@scope/example.git")]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    public async Task SubmitJob_CustomCode_RepoUrlWithUnsupportedCharacters_Rejected(string repoUrl)
+    {
+        var sut = CreateService();
+
+        var act = async () => await sut.SubmitJobAsync(
+            CustomCodePlan(), null, OwnerPrincipal(), CustomCodeMetadata(repoUrl: repoUrl));
+
+        await act.Should().ThrowAsync<GeoprocessingValidationException>().WithMessage("*repo_url*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    public async Task SubmitJob_CustomCode_WorkerReceivesTheCanonicalValidatedRepoUrl()
+    {
+        var sut = CreateService(options => options.RepoAllowlist = ["github.com/honua-io"]);
+        var metadata = CustomCodeMetadata(repoUrl: "https://GitHub.com:443/other/../honua-io/example.git");
+
+        var job = await sut.SubmitJobAsync(CustomCodePlan(), null, OwnerPrincipal(), metadata);
+
+        const string canonical = "https://github.com/honua-io/example.git";
+        job.Spec.Parameters[CustomCodeJobContract.RepoUrlParam].Should().Be(canonical);
+        job.Spec.Parameters[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.RepoUrlEnvName)].Should().Be(canonical);
+    }
+
     // -----------------------------------------------------------------------
     // declared_scope ⊆ owner
     // -----------------------------------------------------------------------
