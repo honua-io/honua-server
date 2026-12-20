@@ -9,6 +9,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Protocols.Zarr;
+using Honua.Server.Tests.Features.OperationsToolset;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
@@ -116,9 +117,9 @@ public sealed class ZarrServiceCollectionExtensionsTests
     [Operation(Operations.TestInfrastructure)]
     public void AddZarrServices_WithoutDatabaseStore_LogsInMemoryFallback()
     {
-        var messages = new List<string>();
+        var logs = new TypedProposalCurrentApiKeyTests.RecordingLogs();
         var services = CreateServices();
-        services.AddSingleton<ILoggerProvider>(new CapturingLoggerProvider(messages));
+        services.AddSingleton<ILoggerProvider>(logs);
 
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions
         {
@@ -126,26 +127,7 @@ public sealed class ZarrServiceCollectionExtensionsTests
             ValidateScopes = true
         });
         provider.GetRequiredService<IZarrStore>().Should().BeOfType<InMemoryZarrStore>();
-        messages.Should().Contain(message => message.Contains(nameof(InMemoryZarrStore), StringComparison.Ordinal));
-    }
-
-    private sealed class CapturingLoggerProvider(List<string> messages) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(messages);
-        public void Dispose() { }
-    }
-
-    private sealed class CapturingLogger(List<string> messages) : ILogger
-    {
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-            => messages.Add(formatter(state, exception));
+        logs.Messages.Should().Contain(message => message.Contains(nameof(InMemoryZarrStore), StringComparison.Ordinal));
     }
 
     private static ServiceCollection CreateServices()

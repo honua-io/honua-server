@@ -60,16 +60,7 @@ internal static class ServiceCollectionExtensions
                 provider.GetRequiredService<ILogger<PostgresMultidimensionalCoverageStore>>(),
                 schemaName));
 
-        // Register durable Zarr store catalog as a singleton to match slice-reader lifetimes.
-        services.AddSingleton<IZarrStore>(provider =>
-        {
-            var logger = provider.GetRequiredService<ILogger<PostgresZarrStore>>();
-            PostgresRasterLog.ZarrStoreSelected(logger, nameof(PostgresZarrStore));
-            return new PostgresZarrStore(
-                provider.GetRequiredService<NpgsqlDataSource>(),
-                logger,
-                schemaName);
-        });
+        AddPostgresZarrStore(services, schemaName);
 
         // Register surface-analysis service
         services.AddScoped<ISurfaceAnalysisService>(provider =>
@@ -95,5 +86,18 @@ internal static class ServiceCollectionExtensions
                 schemaName));
 
         return services;
+    }
+
+    private static void AddPostgresZarrStore(IServiceCollection services, string? schemaName)
+    {
+        services.AddSingleton<IZarrStore>(provider =>
+        {
+            var logger = provider.GetRequiredService<ILogger<PostgresZarrStore>>();
+            PostgresRasterLog.ZarrStoreSelected(logger, nameof(PostgresZarrStore));
+            return new PostgresZarrStore(
+                provider.GetRequiredService<NpgsqlDataSource>(),
+                logger,
+                schemaName);
+        });
     }
 }

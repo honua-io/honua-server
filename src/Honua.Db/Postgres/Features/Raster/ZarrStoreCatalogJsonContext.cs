@@ -8,40 +8,46 @@ using Honua.Core.Features.Raster.Multidimensional.Domain;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
-internal sealed record ZarrFillValueRecord(
-    string Kind,
-    bool? BoolValue = null,
-    long? Int64Value = null,
-    ulong? UInt64Value = null,
-    uint? Float32Bits = null,
-    ulong? Float64Bits = null,
-    string? StringValue = null);
+internal sealed class ZarrFillValueRecord
+{
+    public required string Kind { get; init; }
+    public bool? BoolValue { get; init; }
+    public long? Int64Value { get; init; }
+    public ulong? UInt64Value { get; init; }
+    public uint? Float32Bits { get; init; }
+    public ulong? Float64Bits { get; init; }
+    public string? StringValue { get; init; }
+}
 
-internal sealed record ZarrArrayMetadataRecord(
-    string Name,
-    ZarrFormatVersion ZarrFormat,
-    string RelativePath,
-    int[] Shape,
-    int[] Chunks,
-    string DataType,
-    string Order,
-    string? Compressor,
-    ZarrFillValueRecord? FillValue,
-    string[] DimensionNames,
-    ZarrChunkKeyEncoding ChunkKeyEncoding);
+internal sealed class ZarrArrayMetadataRecord
+{
+    public required string Name { get; init; }
+    public required ZarrFormatVersion ZarrFormat { get; init; }
+    public required string RelativePath { get; init; }
+    public required int[] Shape { get; init; }
+    public required int[] Chunks { get; init; }
+    public required string DataType { get; init; }
+    public required string Order { get; init; }
+    public string? Compressor { get; init; }
+    public ZarrFillValueRecord? FillValue { get; init; }
+    public required string[] DimensionNames { get; init; }
+    public required ZarrChunkKeyEncoding ChunkKeyEncoding { get; init; }
+}
 
-internal sealed record ZarrStoreMetadataRecord(
-    ZarrFormatVersion ZarrFormat,
-    int Srid,
-    RasterExtent Extent,
-    ZarrArrayMetadataRecord[] Arrays,
-    string? PrimaryVariable,
-    string? SpatialXDimension,
-    string? SpatialYDimension,
-    string? TemporalDimension,
-    TemporalExtent? Temporal,
-    ZarrAxis[] Axes,
-    bool YAxisAscending);
+internal sealed class ZarrStoreMetadataRecord
+{
+    public required ZarrFormatVersion ZarrFormat { get; init; }
+    public required int Srid { get; init; }
+    public required RasterExtent Extent { get; init; }
+    public required ZarrArrayMetadataRecord[] Arrays { get; init; }
+    public string? PrimaryVariable { get; init; }
+    public string? SpatialXDimension { get; init; }
+    public string? SpatialYDimension { get; init; }
+    public string? TemporalDimension { get; init; }
+    public TemporalExtent? Temporal { get; init; }
+    public required ZarrAxis[] Axes { get; init; }
+    public bool YAxisAscending { get; init; }
+}
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -52,18 +58,20 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
     public static string Serialize(ZarrStoreMetadata metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        var record = new ZarrStoreMetadataRecord(
-            metadata.ZarrFormat,
-            metadata.Srid,
-            metadata.Extent,
-            metadata.Arrays.Select(ToArrayRecord).ToArray(),
-            metadata.PrimaryVariable,
-            metadata.SpatialXDimension,
-            metadata.SpatialYDimension,
-            metadata.TemporalDimension,
-            metadata.Temporal,
-            metadata.Axes,
-            metadata.YAxisAscending);
+        var record = new ZarrStoreMetadataRecord
+        {
+            ZarrFormat = metadata.ZarrFormat,
+            Srid = metadata.Srid,
+            Extent = metadata.Extent,
+            Arrays = metadata.Arrays.Select(ToArrayRecord).ToArray(),
+            PrimaryVariable = metadata.PrimaryVariable,
+            SpatialXDimension = metadata.SpatialXDimension,
+            SpatialYDimension = metadata.SpatialYDimension,
+            TemporalDimension = metadata.TemporalDimension,
+            Temporal = metadata.Temporal,
+            Axes = metadata.Axes,
+            YAxisAscending = metadata.YAxisAscending,
+        };
         return JsonSerializer.Serialize(record, Default.ZarrStoreMetadataRecord);
     }
 
@@ -85,19 +93,20 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
             record.YAxisAscending);
     }
 
-    private static ZarrArrayMetadataRecord ToArrayRecord(ZarrArrayMetadata array)
-        => new(
-            array.Name,
-            array.ZarrFormat,
-            array.RelativePath,
-            array.Shape,
-            array.Chunks,
-            array.DataType,
-            array.Order,
-            array.Compressor,
-            EncodeFillValue(array.FillValue),
-            array.DimensionNames,
-            array.ChunkKeyEncoding);
+    private static ZarrArrayMetadataRecord ToArrayRecord(ZarrArrayMetadata array) => new()
+    {
+        Name = array.Name,
+        ZarrFormat = array.ZarrFormat,
+        RelativePath = array.RelativePath,
+        Shape = array.Shape,
+        Chunks = array.Chunks,
+        DataType = array.DataType,
+        Order = array.Order,
+        Compressor = array.Compressor,
+        FillValue = EncodeFillValue(array.FillValue),
+        DimensionNames = array.DimensionNames,
+        ChunkKeyEncoding = array.ChunkKeyEncoding,
+    };
 
     private static ZarrArrayMetadata FromArrayRecord(ZarrArrayMetadataRecord record)
         => new(
@@ -118,13 +127,13 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
     private static ZarrFillValueRecord? EncodeFillValue(object? value) => value switch
     {
         null => null,
-        bool boolean => new("bool", BoolValue: boolean),
-        long signed => new("i64", Int64Value: signed),
-        ulong unsigned => new("u64", UInt64Value: unsigned),
-        int signed32 => new("i32", Int64Value: signed32),
-        float single => new("f32", Float32Bits: BitConverter.SingleToUInt32Bits(single)),
-        double number => new("f64", Float64Bits: BitConverter.DoubleToUInt64Bits(number)),
-        string text => new("str", StringValue: text),
+        bool boolean => new() { Kind = "bool", BoolValue = boolean },
+        long signed => new() { Kind = "i64", Int64Value = signed },
+        ulong unsigned => new() { Kind = "u64", UInt64Value = unsigned },
+        int signed32 => new() { Kind = "i32", Int64Value = signed32 },
+        float single => new() { Kind = "f32", Float32Bits = BitConverter.SingleToUInt32Bits(single) },
+        double number => new() { Kind = "f64", Float64Bits = BitConverter.DoubleToUInt64Bits(number) },
+        string text => new() { Kind = "str", StringValue = text },
         _ => throw new InvalidOperationException($"Unsupported Zarr fill value type '{value.GetType().Name}'.")
     };
 

@@ -52,7 +52,29 @@ internal sealed class PostgresZarrStore : IZarrStore
         ArgumentNullException.ThrowIfNull(request);
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand($"""
+        await using var command = CreateRegisterCommand(connection, request);
+
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("Zarr store INSERT did not return the expected row.");
+            }
+
+            return BuildRegisteredRow(request, reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1));
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            throw new InvalidOperationException(
+                $"A Zarr store is already registered for layer {request.LayerId} at " +
+                $"{request.Provider}://{request.Bucket}/{request.RootPath}.", ex);
+        }
+    }
+
+    private NpgsqlCommand CreateRegisterCommand(NpgsqlConnection connection, ZarrRegistrationRequest request)
+    {
+        var command = new NpgsqlCommand($"""
             INSERT INTO {_tableName} (layer_id, name, description, provider, bucket, root_path)
             VALUES (@layerId, @name, @description, @provider, @bucket, @rootPath)
             RETURNING id, created_at
@@ -63,34 +85,23 @@ internal sealed class PostgresZarrStore : IZarrStore
         command.Parameters.AddWithValue("provider", request.Provider.ToString());
         command.Parameters.AddWithValue("bucket", request.Bucket);
         command.Parameters.AddWithValue("rootPath", request.RootPath);
-
-        try
-        {
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                throw new InvalidOperationException("Zarr store INSERT did not return the expected row.");
-            }
-
-            return new ZarrRegistration
-            {
-                Id = reader.GetInt64(0),
-                LayerId = request.LayerId,
-                Name = request.Name,
-                Description = request.Description,
-                Provider = request.Provider,
-                Bucket = request.Bucket,
-                RootPath = request.RootPath,
-                CreatedAt = reader.GetFieldValue<DateTimeOffset>(1)
-            };
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            throw new InvalidOperationException(
-                $"A Zarr store is already registered for layer {request.LayerId} at " +
-                $"{request.Provider}://{request.Bucket}/{request.RootPath}.", ex);
-        }
+        return command;
     }
+
+    private static ZarrRegistration BuildRegisteredRow(
+        ZarrRegistrationRequest request,
+        long id,
+        DateTimeOffset createdAt) => new()
+    {
+        Id = id,
+        LayerId = request.LayerId,
+        Name = request.Name,
+        Description = request.Description,
+        Provider = request.Provider,
+        Bucket = request.Bucket,
+        RootPath = request.RootPath,
+        CreatedAt = createdAt
+    };
 
     public async Task<bool> UnregisterAsync(long id, CancellationToken cancellationToken = default)
     {

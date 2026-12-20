@@ -29,7 +29,10 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
         try
         {
-            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: true, includeCloudRasterCatalog: true);
+            await CreateBaseLayerSchemaAsync(schema);
+            await CreateMultidimCatalogAsync(schema);
+            await CreateCloudRasterCatalogAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
             var firstStore = CreateStore(schema);
             var created = await firstStore.RegisterAsync(CreateRequest());
             var metadata = CreateMetadataWithAllFillValueKinds();
@@ -86,7 +89,9 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
         try
         {
-            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: true, includeCloudRasterCatalog: false);
+            await CreateBaseLayerSchemaAsync(schema);
+            await CreateMultidimCatalogAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
             await ApplyZarrMigrationAsync(schema);
 
             var store = CreateStore(schema);
@@ -106,7 +111,8 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
         try
         {
-            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: false, includeCloudRasterCatalog: false);
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
             var store = CreateStore(schema);
             var created = await store.RegisterAsync(CreateRequest());
 
@@ -133,7 +139,8 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresZarrStoreTests));
         try
         {
-            await CreateSchemaTablesAsync(schema, includeMultidimCatalog: false, includeCloudRasterCatalog: false);
+            await CreateBaseLayerSchemaAsync(schema);
+            await ApplyZarrMigrationAsync(schema);
             var store = CreateStore(schema);
             var created = await store.RegisterAsync(CreateRequest());
             await store.UpdateMetadataAsync(created.Id, CreateMetadataWithAllFillValueKinds());
@@ -211,37 +218,29 @@ public sealed class PostgresZarrStoreTests(PostgresFixture fixture)
         actual.Should().Be(expected);
     }
 
-    private async Task CreateSchemaTablesAsync(string schema, bool includeMultidimCatalog, bool includeCloudRasterCatalog)
-    {
-        await ExecuteAsync(schema, $"""
+    private Task CreateBaseLayerSchemaAsync(string schema)
+        => ExecuteAsync(schema, $"""
             CREATE TABLE "{schema}".layers (
                 layer_id INTEGER PRIMARY KEY
             );
             INSERT INTO "{schema}".layers (layer_id) VALUES ({LayerId});
             """);
 
-        if (includeMultidimCatalog)
-        {
-            await ExecuteAsync(schema, $"""
-                CREATE TABLE IF NOT EXISTS "{schema}".multidim_coverage_catalog (
-                    id BIGSERIAL PRIMARY KEY,
-                    layer_id INTEGER NOT NULL REFERENCES "{schema}".layers(layer_id) ON DELETE CASCADE
-                );
-                """);
-        }
+    private Task CreateMultidimCatalogAsync(string schema)
+        => ExecuteAsync(schema, $"""
+            CREATE TABLE IF NOT EXISTS "{schema}".multidim_coverage_catalog (
+                id BIGSERIAL PRIMARY KEY,
+                layer_id INTEGER NOT NULL REFERENCES "{schema}".layers(layer_id) ON DELETE CASCADE
+            );
+            """);
 
-        if (includeCloudRasterCatalog)
-        {
-            await ExecuteAsync(schema, $"""
-                CREATE TABLE IF NOT EXISTS "{schema}".cloud_raster_catalog (
-                    id BIGSERIAL PRIMARY KEY,
-                    layer_id INTEGER NOT NULL
-                );
-                """);
-        }
-
-        await ApplyZarrMigrationAsync(schema);
-    }
+    private Task CreateCloudRasterCatalogAsync(string schema)
+        => ExecuteAsync(schema, $"""
+            CREATE TABLE IF NOT EXISTS "{schema}".cloud_raster_catalog (
+                id BIGSERIAL PRIMARY KEY,
+                layer_id INTEGER NOT NULL
+            );
+            """);
 
     private async Task ApplyZarrMigrationAsync(string schema)
     {
