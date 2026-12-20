@@ -135,6 +135,18 @@ public sealed class OgcFeatureEntityTagTests
     }
 
     [UnitTest]
+    public void Compute_DelegatesToCoreFeatureVersionToken()
+    {
+        var feature = Feature.Create(
+            42,
+            [0x01, 0x01, 0x00, 0x00, 0x03],
+            ImmutableDictionary<string, object?>.Empty.Add("name", "shared-token"));
+
+        OgcFeatureEntityTag.Compute(feature, ETagService)
+            .Should().Be(FeatureVersionToken.Compute(feature));
+    }
+
+    [UnitTest]
     public void MatchesEntityOrRepresentation_ConsistentRepresentationETag_ReturnsTrue()
     {
         var v2 = MakeFeature(1, "updated");

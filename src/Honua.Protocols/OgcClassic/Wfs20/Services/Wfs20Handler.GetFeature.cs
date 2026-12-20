@@ -7,6 +7,8 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters.Fes20;
@@ -223,6 +225,14 @@ internal sealed partial class Wfs20Handler
                         pagedResult.ReturnedCount,
                         pagedResult.NumberMatchedSummary);
 
+                    if (!string.IsNullOrWhiteSpace(resourceId) && pagedResult.ReturnedCount == 1)
+                    {
+                        await TrySetSingleFeatureETagAsync(
+                            context,
+                            new SingleFeatureETagTarget(resolvedReader, descriptor.StorageLayerId, query),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+
                     return pagedResult.Result;
                 }
             }
@@ -309,7 +319,10 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata), cancellationToken);
+            return await FormatPlanSetResultAsync(
+                planSet,
+                new PlanFormatOptions(context, normalizedFormat, responseMetadata, !string.IsNullOrWhiteSpace(resourceId)),
+                cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -479,10 +492,22 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(request.NormalizedFormat, responseMetadata), cancellationToken);
+        return await FormatPlanSetResultAsync(
+            planSet,
+            new PlanFormatOptions(context, request.NormalizedFormat, responseMetadata, !string.IsNullOrWhiteSpace(request.ResourceId)),
+            cancellationToken);
     }
 
-    private readonly record struct PlanFormatOptions(string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata);
+    private readonly record struct PlanFormatOptions(
+        HttpContext Context,
+        string NormalizedFormat,
+        FeatureCollectionResponseMetadata ResponseMetadata,
+        bool SingleResourceRequested = false);
+
+    private readonly record struct SingleFeatureETagTarget(
+        IFeatureReader Reader,
+        int StorageLayerId,
+        FeatureQuery Query);
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
@@ -504,6 +529,15 @@ internal sealed partial class Wfs20Handler
                 cancellationToken)
         };
 
+        if (options.SingleResourceRequested && returnedCount == 1 && planSet.Plans.Length == 1 && planSet.TotalMatched == 1)
+        {
+            var plan = planSet.Plans[0];
+            await TrySetSingleFeatureETagAsync(
+                options.Context,
+                new SingleFeatureETagTarget(ReaderFor(plan), plan.Descriptor.StorageLayerId, plan.Query),
+                cancellationToken).ConfigureAwait(false);
+        }
+
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
@@ -511,6 +545,24 @@ internal sealed partial class Wfs20Handler
         }
 
         return result;
+    }
+
+    private static async Task TrySetSingleFeatureETagAsync(
+        HttpContext context,
+        SingleFeatureETagTarget target,
+        CancellationToken cancellationToken)
+    {
+        if (!target.Query.ObjectIds.HasValue || target.Query.ObjectIds.Value.Length != 1)
+        {
+            return;
+        }
+
+        var feature = await target.Reader.GetAsync(target.StorageLayerId, target.Query.ObjectIds.Value[0], cancellationToken)
+            .ConfigureAwait(false);
+        if (feature.HasValue)
+        {
+            context.Response.Headers.ETag = FeatureVersionToken.Compute(feature.Value);
+        }
     }
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all

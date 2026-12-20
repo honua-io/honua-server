@@ -162,6 +162,26 @@ public sealed class ODataCrudServiceStorageLayerTests
         return await service.CreateFeatureAsync(new ODataCreateRequest(RouteLayerId, new ParsedFeaturePayload { Attributes = new Dictionary<string, object?> { ["name"] = "Canonical City" } }, "https://example.test", StorageLayerId, CreateNamedResource(), reader), CancellationToken.None);
     }
 
+    [UnitTest]
+    public async Task GetFeatureAsync_ReturnsCoreFeatureVersionToken()
+    {
+        var feature = Feature.Create(
+            ObjectId,
+            geometry: null,
+            ImmutableDictionary<string, object?>.Empty.Add("name", "shared-token"));
+        var reader = Substitute.For<IFeatureReader>();
+        var service = CreateService(reader);
+        reader.GetAsync(StorageLayerId, ObjectId, Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<Feature?>(feature));
+
+        var result = await service.GetFeatureAsync(
+            RouteLayerId, ObjectId, "https://example.test", reader, StorageLayerId, CreateNamedResource(),
+            CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.ETag.Should().Be(FeatureVersionToken.Compute(feature));
+    }
+
     private static ODataCrudService CreateService(IFeatureReader reader)
     {
         var resourceValidator = Substitute.For<IResourceValidator>();

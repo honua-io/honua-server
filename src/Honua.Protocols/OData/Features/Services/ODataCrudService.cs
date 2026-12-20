@@ -129,7 +129,7 @@ internal sealed partial class ODataCrudService
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var payloadRequest = CreatePayloadRequest(layerId, featureValue, (geometry, attributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = ComputeFeatureEtag(payloadRequest);
+            var etag = FeatureVersionToken.Compute(featureValue);
 
             return ODataCrudResult<Dictionary<string, object?>>.Success(response, etag);
         }
@@ -248,7 +248,7 @@ internal sealed partial class ODataCrudService
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var payloadRequest = CreatePayloadRequest(layerId, createdFeature, (responseGeometry, serializedAttributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = ComputeFeatureEtag(payloadRequest);
+            var etag = FeatureVersionToken.Compute(createdFeature);
             return ODataCrudResult<Dictionary<string, object?>>.Created(response, etag, locationHeader, createdFeature);
         }
         catch (ResourceConflictException ex)
@@ -312,7 +312,7 @@ internal sealed partial class ODataCrudService
                 axisOrder);
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var currentAttributes = ODataAttributeSerializer.Serialize(existingFeatureValue.Attributes);
-            var currentEtag = ComputeFeatureEtag(CreatePayloadRequest(layerId, existingFeatureValue, (currentGeometry, currentAttributes, hiddenFields)));
+            var currentEtag = FeatureVersionToken.Compute(existingFeatureValue);
 
             if (!string.IsNullOrWhiteSpace(ifMatch) &&
                 !_etagService.MatchesPrecondition(ifMatch, currentEtag))
@@ -410,9 +410,7 @@ internal sealed partial class ODataCrudService
                     }
                     if (current.HasValue)
                     {
-                        var geometry = ODataGeometryConverter.ConvertWkbToGeometry(_geometryService, current.Value.Geometry, srid, axisOrder);
-                        var attributes = ODataAttributeSerializer.Serialize(current.Value.Attributes);
-                        var latestEtag = ComputeFeatureEtag(CreatePayloadRequest(layerId, current.Value, (geometry, attributes, hiddenFields)));
+                        var latestEtag = FeatureVersionToken.Compute(current.Value);
                         if ((!string.IsNullOrWhiteSpace(ifMatch) && !_etagService.MatchesPrecondition(ifMatch, latestEtag)) ||
                             (!string.IsNullOrWhiteSpace(ifNoneMatch) && !_etagService.IsModified(ifNoneMatch, latestEtag)))
                         {
@@ -444,7 +442,7 @@ internal sealed partial class ODataCrudService
             var serializedAttributes = ODataAttributeSerializer.Serialize(result.Value.Attributes);
             var payloadRequest = CreatePayloadRequest(layerId, result.Value, (responseGeometry, serializedAttributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = ComputeFeatureEtag(payloadRequest);
+            var etag = FeatureVersionToken.Compute(result.Value);
 
             return ODataCrudResult<Dictionary<string, object?>>.Success(response, etag, result.Value);
         }
@@ -498,18 +496,7 @@ internal sealed partial class ODataCrudService
                 return ODataCrudResult<object>.NotFound($"Feature {objectId} not found in layer {layerId}");
             }
 
-            var axisOrder = await ODataCrsUtilities.ResolveAxisOrderAsync(
-                _crsRegistry,
-                srid,
-                cancellationToken);
-            var currentGeometry = ODataGeometryConverter.ConvertWkbToGeometry(
-                _geometryService,
-                existingFeature.Value.Geometry,
-                srid,
-                axisOrder);
-            var currentAttributes = ODataAttributeSerializer.Serialize(existingFeature.Value.Attributes);
-            var currentEtag = ComputeFeatureEtag(CreatePayloadRequest(
-                layerId, existingFeature.Value, (currentGeometry, currentAttributes, resource.HiddenSchemaFieldNames())));
+            var currentEtag = FeatureVersionToken.Compute(existingFeature.Value);
 
             if (!string.IsNullOrWhiteSpace(ifMatch) &&
                 !_etagService.MatchesPrecondition(ifMatch, currentEtag))
@@ -737,13 +724,6 @@ internal sealed partial class ODataCrudService
         Feature feature,
         (ODataSpatialGeometry? Geometry, IReadOnlyDictionary<string, object?> Attributes, IReadOnlySet<string>? HiddenFields) data)
         => new() { LayerId = layerId, Feature = feature, Geometry = data.Geometry, Attributes = data.Attributes, HiddenFields = data.HiddenFields };
-
-    private string ComputeFeatureEtag(ODataUtilityService.ODataFeaturePayloadRequest request)
-    {
-        var payload = ODataUtilityService.BuildFeaturePayload(request);
-        var json = ODataUtilityService.SerializeForEtag(payload);
-        return _etagService.ComputeETag(json);
-    }
 
     private static partial class Log
     {

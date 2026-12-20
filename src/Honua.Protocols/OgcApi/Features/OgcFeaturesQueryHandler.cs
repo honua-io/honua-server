@@ -835,8 +835,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     ? MediaTypes.GeoJson
                     : MediaTypes.Json;
                 var payload = JsonSerializer.SerializeToUtf8Bytes(ogcFeature, OgcJsonContext.Default.GeoJsonFeature);
-                var representationETag = OgcFeatureEntityTag.ComputeRepresentation(payload, entityETag, _etagService);
-                var cachedResponse = new CachedResponse(payload, contentType, representationETag);
+                var cachedResponse = new CachedResponse(payload, contentType, entityETag);
                 if (canCache && cacheKey != null && ResponseCacheUtilities.ShouldCache(context, _cacheOptions))
                 {
                     await _responseCache.SetAsync(cacheKey, cachedResponse, cacheTtl, cancellationToken);
