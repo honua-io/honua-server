@@ -4,6 +4,7 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.MultiTenancy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -55,5 +56,22 @@ internal static partial class ImportEndpoints
         }
 
         return visible.ToArray();
+    }
+
+    // Read-only upload progress endpoints fall back to IUploadProgressStore when cloud storage is absent;
+    // cancellation stays 503 because IUploadProgressStore cannot cancel in-flight uploads.
+    private static Task WriteMissingCloudStorageProgressErrorAsync(
+        HttpContext context,
+        IUploadProgressStore? progressStore)
+    {
+        if (progressStore is not null)
+        {
+            return AdminResponseWriter.WriteErrorAsync(context, "Upload not found", StatusCodes.Status404NotFound);
+        }
+
+        return AdminResponseWriter.WriteErrorAsync(
+            context,
+            "File storage service not available",
+            StatusCodes.Status503ServiceUnavailable);
     }
 }
