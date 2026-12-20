@@ -46,7 +46,7 @@ internal sealed class CoordinatedContainerStepExecutor(
         {
             Outcome = MapOutcome(deploy),
             ChildOperationId = deploy.OperationId,
-            Detail = deploy.CurrentPhase ?? "Container rollout submitted.",
+            Detail = DescribeBlockedPlan(deploy) ?? deploy.CurrentPhase ?? "Container rollout submitted.",
             ObservedRevision = deploy.ObservedState,
             ExpectedRevision = deploy.Deploy?.CurrentRevision
         };
@@ -74,7 +74,7 @@ internal sealed class CoordinatedContainerStepExecutor(
         {
             Outcome = MapOutcome(deploy),
             ChildOperationId = childOperationId,
-            Detail = deploy.CurrentPhase,
+            Detail = DescribeBlockedPlan(deploy) ?? deploy.CurrentPhase,
             ObservedRevision = deploy.ObservedState,
             ExpectedRevision = deploy.Deploy?.CurrentRevision
         };
@@ -114,8 +114,15 @@ internal sealed class CoordinatedContainerStepExecutor(
         WorkflowOperationStatus.Reconciling when deploy.Deploy?.Protection != null => CoordinatedStepOutcome.Observing,
         WorkflowOperationStatus.RolledBack => CoordinatedStepOutcome.RolledBack,
         WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired => CoordinatedStepOutcome.Failed,
+        // Nothing submits a blocked plan later, so waiting on it would hold the release open indefinitely.
+        WorkflowOperationStatus.Planned when deploy.BlockingReasons.Count > 0 => CoordinatedStepOutcome.Failed,
         _ => CoordinatedStepOutcome.Pending
     };
+
+    private static string? DescribeBlockedPlan(WorkflowOperationRecord deploy)
+        => deploy.Status == WorkflowOperationStatus.Planned && deploy.BlockingReasons.Count > 0
+            ? $"Container rollout cannot be submitted: {string.Join(" ", deploy.BlockingReasons)}"
+            : null;
 }
 
 internal sealed class CoordinatedMetadataStepExecutor(

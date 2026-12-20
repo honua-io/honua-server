@@ -12,6 +12,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -43,6 +44,38 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
     public async Task Reconcile_ProductionContainerChildRecordMissing_RequiresManualIntervention()
     {
         await RunScenarioAsync(priorRevisionAvailable: true, removeChildBeforeRestart: true);
+    }
+
+    [UnitTest]
+    public async Task Reconcile_ContainerPlanBlocked_FailsTheStepWithTheReasonInsteadOfWaiting()
+    {
+        const string blockingReason = "Deployment alarm is firing.";
+        var store = new InMemoryWorkflowOperationStore();
+        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
+        var backend = new ReplicaPairDeployBackend(provider) { PlanBlockingReason = blockingReason };
+        var reconciler = CreateProductionReconciler(store, backend, new FaultingMetadataStep());
+        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
+
+        WorkflowOperationRecord? unwinding = null;
+        for (var cycle = 0; cycle < 10 && unwinding is null; cycle++)
+        {
+            await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+            var current = (await store.GetAsync(operation.OperationId))!;
+            if (current.Status == WorkflowOperationStatus.AwaitingApproval)
+            {
+                await CoordinatedGateTestApproval.ApproveAsync(store, current);
+            }
+            else if (current.Status == WorkflowOperationStatus.RollbackRequested)
+            {
+                unwinding = current;
+            }
+        }
+
+        unwinding.Should().NotBeNull("a container plan that cannot be submitted must not hold the release open");
+        unwinding!.ErrorMessage.Should().Contain(blockingReason);
+        unwinding.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Status
+            .Should().Be(CoordinatedReleaseStepStatus.Failed);
+        provider.CandidateStarts.Should().Be(0);
     }
 
     private async Task RunScenarioAsync(bool priorRevisionAvailable, bool removeChildBeforeRestart = false)
@@ -372,6 +405,7 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         public const string Name = "test-replica-pair";
 
         public int RollbackRequestCalls { get; private set; }
+        public string? PlanBlockingReason { get; init; }
         public string BackendName => Name;
         public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
@@ -388,9 +422,10 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         public Task<DeployPlan> PlanAsync(DeployOperationSpec spec, CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployPlan
             {
-                IsReadyToSubmit = !spec.RequiresApproval,
+                IsReadyToSubmit = !spec.RequiresApproval && PlanBlockingReason is null,
                 RequiresApproval = spec.RequiresApproval,
-                RequiresOutOfBandMigrations = true
+                RequiresOutOfBandMigrations = true,
+                BlockingReasons = PlanBlockingReason is null ? [] : [PlanBlockingReason]
             });
 
         public Task<DeploySubmissionResult> StartAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
