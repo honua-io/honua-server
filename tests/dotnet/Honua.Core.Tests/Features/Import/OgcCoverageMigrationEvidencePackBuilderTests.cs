@@ -368,10 +368,10 @@ public sealed class OgcCoverageMigrationEvidencePackBuilderTests
         foreach (var channel in channels.EnumerateArray())
         {
             channel.GetProperty("id").ValueKind.Should().Be(JsonValueKind.String);
-            channel.GetProperty("applyMode").ValueKind.Should().BeOneOf(JsonValueKind.True, JsonValueKind.False);
-            channel.GetProperty("dryRun").ValueKind.Should().BeOneOf(JsonValueKind.True, JsonValueKind.False);
-            channel.GetProperty("coverageCount").ValueKind.Should().Be(JsonValueKind.Number);
-            channel.GetProperty("records").ValueKind.Should().Be(JsonValueKind.Array);
+            channel.GetProperty("applyMode").GetBoolean().Should().BeTrue();
+            channel.GetProperty("dryRun").GetBoolean().Should().BeFalse();
+            channel.GetProperty("coverageCount").GetInt32().Should().Be(2);
+            channel.GetProperty("records").GetArrayLength().Should().Be(2);
             channel.GetProperty("manifest").ValueKind.Should().Be(JsonValueKind.Object);
         }
     }
