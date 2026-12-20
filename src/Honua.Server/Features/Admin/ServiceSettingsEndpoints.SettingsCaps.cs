@@ -4,6 +4,7 @@
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
@@ -33,28 +34,25 @@ internal static partial class ServiceSettingsEndpoints
     internal static async Task<Results<Ok<ApiResponse<ServiceSettingsCapsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
         HandleGetSettingsCaps(
             string serviceName,
-            [FromServices] IMetadataV2GraphProvider graphProvider,
-            [FromServices] IMetadataV2GraphStore? graphStore,
-            ILogger<ServiceSettingsEndpointsLog> logger,
-            HttpContext context)
+            [AsParameters] ServiceSettingsCapsScope scope)
     {
         try
         {
             var snapshot = await GetSnapshotForVisibleServiceAsync(
-                context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var services))
+                scope.Context, scope.GraphProvider, scope.GraphStore, serviceName, scope.Context.RequestAborted).ConfigureAwait(false);
+            if (!TryResolveVisibleServicesByName(scope.Context, snapshot, serviceName, out var services))
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
 
             var settings = services.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
-            context.Response.Headers.ETag = snapshot.Etag;
+            scope.Context.Response.Headers.ETag = snapshot.Etag;
             return TypedResults.Ok(ApiResponse<ServiceSettingsCapsResponse>.CreateSuccess(
                 BuildSettingsCapsResponse(serviceName, settings)));
         }
         catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
-            ServiceSettingsLog.GetServiceSettingsCapsFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
+            ServiceSettingsLog.GetServiceSettingsCapsFailed(scope.Logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
             return TypedResults.Problem(
                 title: "Service settings caps retrieval failed",
                 detail: "An internal error occurred while retrieving service settings caps.",
@@ -66,44 +64,15 @@ internal static partial class ServiceSettingsEndpoints
         HandleUpdateSettingsCaps(
             string serviceName,
             UpdateServiceSettingsCapsRequest request,
-            [FromServices] IMetadataV2GraphProvider graphProvider,
-            [FromServices] IMetadataV2GraphStore graphStore,
-            ILogger<ServiceSettingsEndpointsLog> logger,
-            HttpContext context)
+            [AsParameters] ServiceSettingsCapsScope scope)
     {
         try
         {
-            var snapshot = await GetSnapshotForVisibleServiceAsync(
-                context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var services))
-            {
-                return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
-            }
-
-            var existing = services.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
-            var validationError = ValidateSettingsCaps(request, existing);
-            if (validationError is not null)
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
-            }
-
-            var mutated = await MutateServicesByNameAsync(
-                new ServiceMutation(
-                    graphStore,
-                    serviceName,
-                    svc => svc with { Settings = ApplySettingsCaps(svc.Settings, request) },
-                    svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc)),
-                context.RequestAborted).ConfigureAwait(false);
-            if (!mutated)
-            {
-                return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
-            }
-
-            return await ReloadSettingsCapsAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
+            return await UpdateSettingsCapsCoreAsync(serviceName, request, scope).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
-            ServiceSettingsLog.UpdateServiceSettingsCapsFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
+            ServiceSettingsLog.UpdateServiceSettingsCapsFailed(scope.Logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
             return TypedResults.Problem(
                 title: "Service settings caps update failed",
                 detail: "An internal error occurred while updating service settings caps.",
@@ -111,19 +80,54 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
-    private static async Task<Ok<ApiResponse<ServiceSettingsCapsResponse>>> ReloadSettingsCapsAsync(
-        HttpContext context,
-        IMetadataV2GraphProvider graphProvider,
-        string serviceName,
-        ILogger<ServiceSettingsEndpointsLog> logger)
+    private static async Task<Results<Ok<ApiResponse<ServiceSettingsCapsResponse>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
+        UpdateSettingsCapsCoreAsync(
+            string serviceName,
+            UpdateServiceSettingsCapsRequest request,
+            ServiceSettingsCapsScope scope)
     {
-        await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
-        var refreshed = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        TryResolveVisibleServicesByName(context, refreshed, serviceName, out var updatedServices);
+        var snapshot = await GetSnapshotForVisibleServiceAsync(
+            scope.Context, scope.GraphProvider, scope.GraphStore, serviceName, scope.Context.RequestAborted).ConfigureAwait(false);
+        if (!TryResolveVisibleServicesByName(scope.Context, snapshot, serviceName, out var services))
+        {
+            return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
+        }
+
+        var existing = services.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
+        var validationError = ValidateSettingsCaps(request, existing);
+        if (validationError is not null)
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
+        }
+
+        var graphStore = scope.GraphStore
+            ?? throw new InvalidOperationException("IMetadataV2GraphStore is required to update service settings caps.");
+        var mutated = await MutateServicesByNameAsync(
+            new ServiceMutation(
+                graphStore,
+                serviceName,
+                svc => svc with { Settings = ApplySettingsCaps(svc.Settings, request) },
+                svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(scope.Context, svc)),
+            scope.Context.RequestAborted).ConfigureAwait(false);
+        if (!mutated)
+        {
+            return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
+        }
+
+        return await ReloadSettingsCapsAsync(serviceName, scope).ConfigureAwait(false);
+    }
+
+    private static async Task<Ok<ApiResponse<ServiceSettingsCapsResponse>>> ReloadSettingsCapsAsync(
+        string serviceName,
+        ServiceSettingsCapsScope scope)
+    {
+        await InvalidateServiceCatalogCacheAsync(scope.Context, scope.GraphProvider, serviceName, scope.Logger).ConfigureAwait(false);
+        var refreshed = await scope.GraphProvider.GetCurrentAsync(scope.Context.RequestAborted).ConfigureAwait(false);
+        TryResolveVisibleServicesByName(scope.Context, refreshed, serviceName, out var updatedServices);
         var updatedSettings = (updatedServices ?? Array.Empty<MetadataV2Service>())
             .Select(static s => s.Settings)
             .FirstOrDefault(static s => s is not null);
-        context.Response.Headers.ETag = refreshed.Etag;
+        scope.Context.Response.Headers.ETag = refreshed.Etag;
         return TypedResults.Ok(ApiResponse<ServiceSettingsCapsResponse>.CreateSuccess(
             BuildSettingsCapsResponse(serviceName, updatedSettings)));
     }
@@ -230,4 +234,18 @@ internal static partial class ServiceSettingsEndpoints
             MaxAttachmentSizeBytes = s.MaxAttachmentSizeBytes,
         };
     }
+}
+
+internal sealed class ServiceSettingsCapsScope
+{
+    [FromServices]
+    public IMetadataV2GraphProvider GraphProvider { get; init; } = null!;
+
+    [FromServices]
+    public IMetadataV2GraphStore? GraphStore { get; init; }
+
+    [FromServices]
+    public ILogger<ServiceSettingsEndpoints.ServiceSettingsEndpointsLog> Logger { get; init; } = null!;
+
+    public HttpContext Context { get; init; } = null!;
 }
