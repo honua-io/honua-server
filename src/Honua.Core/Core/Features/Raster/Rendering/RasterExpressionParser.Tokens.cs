@@ -114,14 +114,14 @@ internal static partial class RasterExpressionParser
                 return CountNode(new RasterLiteralNode(Math.E));
             }
 
-            if ((name[0] is 'b' or 'B') && TryParsePositiveBand(name[1..], out var band))
+            if ((name[0] is 'b' or 'B') && ParsePositiveBand(name[1..]) is { } band)
             {
                 RegisterBand(name, start);
                 return CountNode(new RasterBandNode(band));
             }
 
             var marker = name.LastIndexOf("_b", StringComparison.OrdinalIgnoreCase);
-            if (marker > 0 && TryParsePositiveBand(name[(marker + 2)..], out var assetBand))
+            if (marker > 0 && ParsePositiveBand(name[(marker + 2)..]) is { } assetBand)
             {
                 RegisterBand(name, start);
                 return CountNode(new RasterAssetBandNode(name[..marker], assetBand));
@@ -139,8 +139,10 @@ internal static partial class RasterExpressionParser
             }
         }
 
-        private static bool TryParsePositiveBand(string suffix, out int band)
-            => int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out band) && band >= 1;
+        private static int? ParsePositiveBand(string suffix)
+            => int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out var band) && band >= 1
+                ? band
+                : null;
 
         private RasterExpressionNode CountNode(RasterExpressionNode node)
         {

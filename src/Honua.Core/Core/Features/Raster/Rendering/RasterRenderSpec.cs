@@ -25,7 +25,15 @@ public enum RasterOutputFormat
 
 public readonly record struct RasterRescaleRange(double Min, double Max);
 
-public readonly record struct RasterColormapInterval(double Min, double Max, byte Red, byte Green, byte Blue, byte Alpha);
+public readonly record struct RasterColormapInterval
+{
+    public required double Min { get; init; }
+    public required double Max { get; init; }
+    public required byte Red { get; init; }
+    public required byte Green { get; init; }
+    public required byte Blue { get; init; }
+    public required byte Alpha { get; init; }
+}
 
 public sealed record RasterRenderSpec
 {
@@ -158,30 +166,38 @@ public sealed record RasterRenderSpec
 
         if (ColormapIntervals is { Count: > 0 } intervals)
         {
-            writer.WriteStartArray("colormapIntervals");
-            foreach (var entry in intervals.OrderBy(static e => e.Min).ThenBy(static e => e.Max))
-            {
-                writer.WriteStartArray();
-                RasterLiteralNode.WriteCanonicalNumber(writer, entry.Min);
-                RasterLiteralNode.WriteCanonicalNumber(writer, entry.Max);
-                writer.WriteNumberValue(entry.Red);
-                writer.WriteNumberValue(entry.Green);
-                writer.WriteNumberValue(entry.Blue);
-                writer.WriteNumberValue(entry.Alpha);
-                writer.WriteEndArray();
-            }
-
-            writer.WriteEndArray();
+            WriteColormapIntervals(writer, intervals);
             return;
         }
 
-        if (Colormap is null)
+        if (Colormap is not null)
         {
-            return;
+            WriteColormapEntries(writer, Colormap);
+        }
+    }
+
+    private static void WriteColormapIntervals(Utf8JsonWriter writer, IReadOnlyList<RasterColormapInterval> intervals)
+    {
+        writer.WriteStartArray("colormapIntervals");
+        foreach (var entry in intervals.OrderBy(static e => e.Min).ThenBy(static e => e.Max))
+        {
+            writer.WriteStartArray();
+            RasterLiteralNode.WriteCanonicalNumber(writer, entry.Min);
+            RasterLiteralNode.WriteCanonicalNumber(writer, entry.Max);
+            writer.WriteNumberValue(entry.Red);
+            writer.WriteNumberValue(entry.Green);
+            writer.WriteNumberValue(entry.Blue);
+            writer.WriteNumberValue(entry.Alpha);
+            writer.WriteEndArray();
         }
 
+        writer.WriteEndArray();
+    }
+
+    private static void WriteColormapEntries(Utf8JsonWriter writer, RasterColormap colormap)
+    {
         writer.WriteStartArray("colormap");
-        foreach (var entry in Colormap.Entries.OrderBy(static e => e.Value))
+        foreach (var entry in colormap.Entries.OrderBy(static e => e.Value))
         {
             writer.WriteStartArray();
             RasterLiteralNode.WriteCanonicalNumber(writer, entry.Value);

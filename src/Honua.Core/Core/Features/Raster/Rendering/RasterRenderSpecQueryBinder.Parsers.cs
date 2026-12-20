@@ -107,7 +107,15 @@ public static partial class RasterRenderSpecQueryBinder
         }
 
         var color = ReadRgba(min, item[1]);
-        return new RasterColormapInterval(min, max, color.Red, color.Green, color.Blue, color.Alpha);
+        return new RasterColormapInterval
+        {
+            Min = min,
+            Max = max,
+            Red = color.Red,
+            Green = color.Green,
+            Blue = color.Blue,
+            Alpha = color.Alpha
+        };
     }
 
     private static RasterColormapEntry ReadRgba(double value, JsonElement rgba)
