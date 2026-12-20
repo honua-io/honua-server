@@ -681,6 +681,12 @@
       "path": "/metadata/layers/{storageLayerId}/drawing-info"
     },
     {
+      "operationId": "getAdminLayerExtrusion",
+      "catalogOperationId": "admin.layer.extrusion.get",
+      "method": "GET",
+      "path": "/metadata/layers/{storageLayerId}/extrusion"
+    },
+    {
       "operationId": "getAdminLayerFields",
       "catalogOperationId": "admin.layer.fields.get",
       "method": "GET",
@@ -721,6 +727,12 @@
       "catalogOperationId": "admin.layer.spatial.get",
       "method": "GET",
       "path": "/metadata/layers/{storageLayerId}/spatial"
+    },
+    {
+      "operationId": "getAdminLayerStatus",
+      "catalogOperationId": "admin.layer.status.get",
+      "method": "GET",
+      "path": "/metadata/layers/{storageLayerId}/status"
     },
     {
       "operationId": "getAdminLayerStyle",
@@ -2409,6 +2421,12 @@
       "path": "/metadata/layers/{storageLayerId}/drawing-info"
     },
     {
+      "operationId": "setAdminLayerExtrusion",
+      "catalogOperationId": "admin.layer.extrusion.set",
+      "method": "PUT",
+      "path": "/metadata/layers/{storageLayerId}/extrusion"
+    },
+    {
       "operationId": "setAdminLayerPopupInfo",
       "catalogOperationId": "admin.layer.popup-info.set",
       "method": "PUT",
@@ -2431,6 +2449,12 @@
       "catalogOperationId": "admin.layer.spatial.set",
       "method": "PUT",
       "path": "/metadata/layers/{storageLayerId}/spatial"
+    },
+    {
+      "operationId": "setAdminLayerStatus",
+      "catalogOperationId": "admin.layer.status.set",
+      "method": "PUT",
+      "path": "/metadata/layers/{storageLayerId}/status"
     },
     {
       "operationId": "setAgentAuthorityCeiling",
