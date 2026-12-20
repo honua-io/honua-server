@@ -80,15 +80,7 @@ def validate_schema_file(schema_path: Path = DEFAULT_SCHEMA_PATH) -> dict[str, A
     return schema
 
 
-def validate_plan(plan: dict[str, Any]) -> None:
-    if not isinstance(plan, dict):
-        raise ValueError("plan must be a JSON object")
-    _reject_forbidden(plan)
-    if set(plan) != REQUIRED_TOP:
-        raise ValueError(f"plan keys {sorted(plan)} must equal {sorted(REQUIRED_TOP)}")
-    if plan["schema"] != SCHEMA_CONST:
-        raise ValueError(f"schema must equal {SCHEMA_CONST}")
-
+def _validate_request_and_store(plan: dict[str, Any]) -> None:
     req = plan["request"]
     if not isinstance(req, dict) or req.get("request_kind") not in {"tile", "window"}:
         raise ValueError("request.request_kind must be 'tile' or 'window'")
@@ -96,12 +88,10 @@ def validate_plan(plan: dict[str, Any]) -> None:
         raise ValueError("tile request requires request.tile")
     if req["request_kind"] == "window" and not isinstance(req.get("window"), dict):
         raise ValueError("window request requires request.window")
-
     sel = plan["store_selection"]
     if not isinstance(sel, dict):
         raise ValueError("store_selection must be an object")
-    store_id = sel.get("store_id")
-    candidates = sel.get("candidate_store_ids")
+    store_id, candidates = sel.get("store_id"), sel.get("candidate_store_ids")
     if not isinstance(store_id, str) or not STORE_ID_RE.fullmatch(store_id):
         raise ValueError("store_selection.store_id must be an opaque identifier")
     if not isinstance(candidates, list) or not candidates or len(set(candidates)) != len(candidates):
@@ -111,24 +101,11 @@ def validate_plan(plan: dict[str, Any]) -> None:
     if sel.get("zarr_format") not in {"v2", "v3"}:
         raise ValueError("store_selection.zarr_format must be 'v2' or 'v3'")
 
-    decision = plan["decision"]
-    if not isinstance(decision, dict) or decision.get("outcome") not in {"allow", "refuse"}:
-        raise ValueError("decision.outcome must be 'allow' or 'refuse'")
-    reasons = decision.get("refusal_reasons")
-    if not isinstance(reasons, list):
-        raise ValueError("decision.refusal_reasons must be an array")
-    if decision["outcome"] == "refuse" and not reasons:
-        raise ValueError("outcome='refuse' requires at least one refusal_reasons entry")
-    for idx, reason in enumerate(reasons):
-        if not isinstance(reason, dict) or reason.get("code") not in REFUSAL_CODES or not reason.get("message"):
-            raise ValueError(f"decision.refusal_reasons[{idx}] is invalid")
 
-    reads = plan["reads"]
+def _sum_reads(reads: Any) -> tuple[int, int, int]:
     if not isinstance(reads, list):
         raise ValueError("reads must be an array")
-    sum_chunks = 0
-    sum_decoded = 0
-    sum_compressed = 0
+    sum_chunks = sum_decoded = sum_compressed = 0
     for idx, entry in enumerate(reads):
         if not isinstance(entry, dict):
             raise ValueError(f"reads[{idx}] must be an object")
@@ -141,66 +118,74 @@ def validate_plan(plan: dict[str, Any]) -> None:
         sum_chunks += entry["chunk_count"]
         sum_decoded += entry["estimated_decoded_bytes"]
         sum_compressed += entry["estimated_compressed_bytes"]
+    return sum_chunks, sum_decoded, sum_compressed
 
+
+def _validate_decision_and_totals(plan: dict[str, Any], sums: tuple[int, int, int]) -> None:
+    decision = plan["decision"]
+    if not isinstance(decision, dict) or decision.get("outcome") not in {"allow", "refuse"}:
+        raise ValueError("decision.outcome must be 'allow' or 'refuse'")
+    reasons = decision.get("refusal_reasons")
+    if not isinstance(reasons, list):
+        raise ValueError("decision.refusal_reasons must be an array")
+    if decision["outcome"] == "refuse" and not reasons:
+        raise ValueError("outcome='refuse' requires at least one refusal_reasons entry")
+    for idx, reason in enumerate(reasons):
+        if not isinstance(reason, dict) or reason.get("code") not in REFUSAL_CODES or not reason.get("message"):
+            raise ValueError(f"decision.refusal_reasons[{idx}] is invalid")
+    sum_chunks, sum_decoded, sum_compressed = sums
     totals = plan["totals"]
     if (
-        totals.get("max_chunks") != MAX_CHUNKS
-        or totals.get("max_decoded_bytes") != MAX_DECODED_BYTES
+        totals.get("max_chunks") != MAX_CHUNKS or totals.get("max_decoded_bytes") != MAX_DECODED_BYTES
         or totals.get("max_compressed_bytes") != MAX_COMPRESSED_BYTES
         or totals.get("max_concurrent_reads") != MAX_CONCURRENT_READS
     ):
         raise ValueError("totals serving limits must match documented Zarr limits")
-    if totals.get("chunk_count") != sum_chunks:
+    if (totals.get("chunk_count"), totals.get("estimated_decoded_bytes"), totals.get("estimated_compressed_bytes")) != sums:
         raise ValueError("totals.chunk_count does not match sum of reads")
-    if totals.get("estimated_decoded_bytes") != sum_decoded:
-        raise ValueError("totals.estimated_decoded_bytes does not match sum of reads")
-    if totals.get("estimated_compressed_bytes") != sum_compressed:
-        raise ValueError("totals.estimated_compressed_bytes does not match sum of reads")
-    if decision["outcome"] == "allow":
-        if sum_chunks > MAX_CHUNKS or sum_decoded > MAX_DECODED_BYTES or sum_compressed > MAX_COMPRESSED_BYTES:
-            raise ValueError("outcome='allow' cannot exceed documented Zarr serving limits")
+    if decision["outcome"] == "allow" and (
+        sum_chunks > MAX_CHUNKS or sum_decoded > MAX_DECODED_BYTES or sum_compressed > MAX_COMPRESSED_BYTES
+    ):
+        raise ValueError("outcome='allow' cannot exceed documented Zarr serving limits")
+
+
+def validate_plan(plan: dict[str, Any]) -> None:
+    if not isinstance(plan, dict):
+        raise ValueError("plan must be a JSON object")
+    _reject_forbidden(plan)
+    if set(plan) != REQUIRED_TOP:
+        raise ValueError(f"plan keys {sorted(plan)} must equal {sorted(REQUIRED_TOP)}")
+    if plan["schema"] != SCHEMA_CONST:
+        raise ValueError(f"schema must equal {SCHEMA_CONST}")
+    _validate_request_and_store(plan)
+    _validate_decision_and_totals(plan, _sum_reads(plan["reads"]))
 
 
 def _sample_tile_plan() -> dict[str, Any]:
     return {
         "schema": SCHEMA_CONST,
         "request": {
-            "layer_id": "42",
-            "request_kind": "tile",
+            "layer_id": "42", "request_kind": "tile", "variable": "temperature",
             "tile": {"tile_matrix_set_id": "WebMercatorQuad", "z": 5, "x": 10, "y": 12},
-            "variable": "temperature",
         },
         "store_selection": {
-            "store_id": "store_primary_v3",
-            "zarr_format": "v3",
-            "selection_reason": "explicit-store-id",
+            "store_id": "store_primary_v3", "zarr_format": "v3", "selection_reason": "explicit-store-id",
             "candidate_store_ids": ["store_primary_v3", "store_archive_v2"],
         },
         "decision": {"outcome": "allow", "refusal_reasons": []},
-        "reads": [
-            {
-                "array_name": "temperature",
-                "dtype": "<f4",
-                "chunk_shape": [1, 256, 256],
-                "chunk_ranges": [
-                    {"axis": "t", "start": 0, "stop": 1},
-                    {"axis": "y", "start": 2, "stop": 4},
-                    {"axis": "x", "start": 3, "stop": 5},
-                ],
-                "chunk_count": 4,
-                "estimated_decoded_bytes": 1048576,
-                "estimated_compressed_bytes": 524288,
-            }
-        ],
+        "reads": [{
+            "array_name": "temperature", "dtype": "<f4", "chunk_shape": [1, 256, 256],
+            "chunk_ranges": [
+                {"axis": "t", "start": 0, "stop": 1},
+                {"axis": "y", "start": 2, "stop": 4},
+                {"axis": "x", "start": 3, "stop": 5},
+            ],
+            "chunk_count": 4, "estimated_decoded_bytes": 1048576, "estimated_compressed_bytes": 524288,
+        }],
         "totals": {
-            "chunk_count": 4,
-            "estimated_decoded_bytes": 1048576,
-            "estimated_compressed_bytes": 524288,
-            "estimated_output_bytes": 262144,
-            "max_chunks": MAX_CHUNKS,
-            "max_decoded_bytes": MAX_DECODED_BYTES,
-            "max_compressed_bytes": MAX_COMPRESSED_BYTES,
-            "max_concurrent_reads": MAX_CONCURRENT_READS,
+            "chunk_count": 4, "estimated_decoded_bytes": 1048576, "estimated_compressed_bytes": 524288,
+            "estimated_output_bytes": 262144, "max_chunks": MAX_CHUNKS, "max_decoded_bytes": MAX_DECODED_BYTES,
+            "max_compressed_bytes": MAX_COMPRESSED_BYTES, "max_concurrent_reads": MAX_CONCURRENT_READS,
         },
     }
 
