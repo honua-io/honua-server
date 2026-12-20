@@ -51,24 +51,13 @@ public sealed partial class OutputCacheKeyCoverageTests
     [MemberData(nameof(RegisteredPolicies))]
     public async Task RegisteredPolicy_NeverServesAnEntryStoredForADifferentRequest(string policyName)
     {
+        await AssertCachesIdenticalRequestsAsync(policyName);
         foreach (var (stored, later, storedCookie) in DistinctRequests)
         {
             await AssertDistinctAsync(policyName, Path + stored, Path + later, storedCookie);
         }
 
         await AssertDistinctAsync(policyName, "/OGC/Features/Collections?f=json", Path + "?f=json", storedCookie: null);
-    }
-
-    [Fact]
-    public async Task IdenticalAnonymousRequests_AreStillServedFromTheCache()
-    {
-        using var host = await StartHostAsync("OgcLandingPage");
-        using var client = host.GetTestClient();
-
-        var first = await client.GetStringAsync(Path + "?f=json&b=2&a=1");
-        var second = await client.GetStringAsync(Path + "?f=json&b=2&a=1");
-
-        second.Should().Be(first);
     }
 
     [Fact]
@@ -83,6 +72,26 @@ public sealed partial class OutputCacheKeyCoverageTests
             .ToList();
 
         unregistered.Should().BeEmpty("a CacheOutput name with no registered policy silently caches nothing");
+    }
+
+    // Each policy must cache in this host, or the distinctness checks below prove nothing for it.
+    private static readonly Dictionary<string, string> NotCachedInTestHost = new(StringComparer.Ordinal);
+
+    private static async Task AssertCachesIdenticalRequestsAsync(string policyName)
+    {
+        if (NotCachedInTestHost.ContainsKey(policyName))
+        {
+            return;
+        }
+
+        using var host = await StartHostAsync(policyName);
+        using var client = host.GetTestClient();
+
+        var first = await GetAsync(client, Path + "?f=json", cookie: null);
+        var second = await GetAsync(client, Path + "?f=json", cookie: null);
+
+        first.Status.Should().Be(HttpStatusCode.OK);
+        second.Body.Should().Be(first.Body, $"policy {policyName} must cache an identical anonymous request in this host");
     }
 
     private static async Task AssertDistinctAsync(string policyName, string storedRequest, string laterRequest, string? storedCookie)
