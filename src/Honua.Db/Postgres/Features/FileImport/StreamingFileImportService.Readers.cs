@@ -119,7 +119,8 @@ internal sealed partial class StreamingFileImportService
         command.CommandText = $"SELECT {columnProjection} FROM {SqlIdentifier.QuoteIdentifier(layer.TableName)}";
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var rows = new GeoPackageRows(reader.GetOrdinal(layer.GeometryColumn), layer.Srid);
+        var geometryOrdinal = ResolveGeometryColumnOrdinal(ordinaryColumns, layer);
+        var rows = new GeoPackageRows(geometryOrdinal, layer.Srid);
         var rowIndex = 0;
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -201,18 +202,64 @@ internal sealed partial class StreamingFileImportService
                     $"GeoPackage exceeds the maximum of {MaxGeoPackageLayers:N0} feature layers.");
             }
 
-            var tableName = reader.GetString(0);
-            var geometryColumn = reader.GetString(1);
-            var srsId = reader.IsDBNull(2) ? (int?)null : reader.GetInt32(2);
-            var organization = hasSrsColumns && !reader.IsDBNull(3) ? reader.GetString(3) : null;
-            var organizationCoordSysId = hasSrsColumns && !reader.IsDBNull(4) ? reader.GetInt32(4) : (int?)null;
-            layers.Add(new GeoPackageLayerInfo(
-                tableName,
-                geometryColumn,
-                ResolveGeoPackageSrid(srsId, organization, organizationCoordSysId)));
+            layers.Add(ReadGeoPackageLayerInfo(reader, hasSrsColumns));
         }
 
         return layers;
+    }
+
+    private static int ResolveGeometryColumnOrdinal(
+        IReadOnlyList<string> ordinaryColumns,
+        GeoPackageLayerInfo layer)
+    {
+        for (var i = 0; i < ordinaryColumns.Count; i++)
+        {
+            if (string.Equals(ordinaryColumns[i], layer.GeometryColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        throw new InvalidDataException(
+            $"GeoPackage layer '{layer.TableName}' is missing its geometry column.");
+    }
+
+    private static GeoPackageLayerInfo ReadGeoPackageLayerInfo(SqliteDataReader reader, bool hasSrsColumns)
+    {
+        var tableName = ReadRequiredMetadataName(reader, 0, "table_name");
+        var geometryColumn = ReadRequiredMetadataName(reader, 1, "column_name");
+        var srsId = ReadNullableInt64(reader, 2);
+        var organization = hasSrsColumns && !reader.IsDBNull(3) ? reader.GetString(3) : null;
+        var organizationCoordSysId = hasSrsColumns ? ReadNullableInt32(reader, 4) : null;
+        return new GeoPackageLayerInfo(
+            tableName,
+            geometryColumn,
+            ResolveGeoPackageSrid(srsId, organization, organizationCoordSysId));
+    }
+
+    private static string ReadRequiredMetadataName(SqliteDataReader reader, int ordinal, string fieldName)
+    {
+        if (reader.IsDBNull(ordinal))
+        {
+            throw new InvalidDataException($"GeoPackage metadata column '{fieldName}' cannot be NULL.");
+        }
+
+        var value = reader.GetString(ordinal);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new InvalidDataException($"GeoPackage metadata column '{fieldName}' cannot be empty.");
+        }
+
+        return value;
+    }
+
+    private static long? ReadNullableInt64(SqliteDataReader reader, int ordinal)
+        => reader.IsDBNull(ordinal) ? null : reader.GetInt64(ordinal);
+
+    private static int? ReadNullableInt32(SqliteDataReader reader, int ordinal)
+    {
+        var value = ReadNullableInt64(reader, ordinal);
+        return value is >= int.MinValue and <= int.MaxValue ? (int)value : null;
     }
 
     private static async Task EnsureGeoPackageMetadataRowLimitAsync(
@@ -248,7 +295,7 @@ internal sealed partial class StreamingFileImportService
         return true;
     }
 
-    private static int? ResolveGeoPackageSrid(int? srsId, string? organization, int? organizationCoordSysId)
+    private static int? ResolveGeoPackageSrid(long? srsId, string? organization, int? organizationCoordSysId)
     {
         if (!srsId.HasValue)
         {
@@ -276,6 +323,6 @@ internal sealed partial class StreamingFileImportService
 
         // No gpkg_spatial_ref_sys row matched srs_id. Fall back to the raw value on the chance the
         // file numbers by EPSG directly (legacy/malformed writers).
-        return srsId.Value > 0 ? srsId.Value : null;
+        return srsId.Value is > 0 and <= int.MaxValue ? (int)srsId.Value : null;
     }
 }
