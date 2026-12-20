@@ -32,10 +32,7 @@ public sealed class WfsPropertyNameResolverTests
     [InlineData("/eo_x003A_cloud_cover")]
     public void Resolve_PrefixedFieldSpellings_ReturnsCanonicalName(string requestedName)
     {
-        var resolved = WfsPropertyNameResolver.Resolve(
-            _resource,
-            requestedName,
-            allowGeometryAlias: true);
+        var resolved = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(_resource, requestedName) { AllowGeometryAlias = true });
 
         resolved.Should().Be("eo:cloud_cover");
     }
@@ -43,10 +40,7 @@ public sealed class WfsPropertyNameResolverTests
     [Fact]
     public void Resolve_UnknownEncodedField_ReturnsNull()
     {
-        var resolved = WfsPropertyNameResolver.Resolve(
-            _resource,
-            "missing_x003A_field",
-            allowGeometryAlias: true);
+        var resolved = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(_resource, "missing_x003A_field") { AllowGeometryAlias = true });
 
         resolved.Should().BeNull();
     }
@@ -59,10 +53,7 @@ public sealed class WfsPropertyNameResolverTests
             SchemaFields = [.. _resource.SchemaFields, new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }]
         };
 
-        var resolved = WfsPropertyNameResolver.Resolve(
-            resource,
-            "missing_x003A_name",
-            allowGeometryAlias: true);
+        var resolved = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "missing_x003A_name") { AllowGeometryAlias = true });
 
         resolved.Should().BeNull();
     }
@@ -79,10 +70,7 @@ public sealed class WfsPropertyNameResolverTests
             ]
         };
 
-        var resolved = WfsPropertyNameResolver.Resolve(
-            resource,
-            "eo_x003A_cloud_cover",
-            allowGeometryAlias: true);
+        var resolved = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo_x003A_cloud_cover") { AllowGeometryAlias = true });
 
         resolved.Should().Be("eo:cloud_cover");
     }

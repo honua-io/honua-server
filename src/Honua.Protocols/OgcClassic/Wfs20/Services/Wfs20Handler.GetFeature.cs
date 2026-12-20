@@ -179,17 +179,22 @@ internal sealed partial class Wfs20Handler
                 {
                     using var singleCqlScope = WfsCqlFilterHelper.BeginScope(
                         WfsCqlFilterHelper.ResolveSingleTypeFilter(WfsCqlFilterHelper.Current, filter));
-                    var query = (await BuildFeatureQueryAsync(
-                        descriptor,
-                        propertyName,
-                        sortBy,
-                        bbox,
-                        filter,
-                        resourceId,
-                        srsName,
-                        enforceResourceIdTypeMatch: true,
-                        requireResourceIdQualifier: selectedTypes.Length > 1,
-                        cancellationToken: cancellationToken).ConfigureAwait(false)) with
+                    var builtQuery = await BuildFeatureQueryWithProjectionAsync(
+                        new WfsFeatureQueryRequest
+                        {
+                            Descriptor = descriptor,
+                            PropertyName = propertyName,
+                            SortBy = sortBy,
+                            Bbox = bbox,
+                            Filter = filter,
+                            ResourceId = resourceId,
+                            SrsName = srsName,
+                            ResourceIdMode = selectedTypes.Length > 1
+                                ? ResourceIdMatchingMode.MultiTypeQualified
+                                : ResourceIdMatchingMode.SingleType
+                        },
+                        cancellationToken).ConfigureAwait(false);
+                    var query = builtQuery.Query with
                     {
                         Offset = offset,
                         Limit = maxFeatures
@@ -218,7 +223,8 @@ internal sealed partial class Wfs20Handler
                             Query = query,
                             NormalizedFormat = normalizedFormat,
                             Reader = resolvedReader,
-                            PagingRequest = pagingRequest
+                            PagingRequest = pagingRequest,
+                            RequestedOutFields = builtQuery.RequestedOutFields
                         },
                         cancellationToken);
 
@@ -610,12 +616,10 @@ internal sealed partial class Wfs20Handler
         int count,
         CancellationToken cancellationToken)
     {
-        var plans = ImmutableArray.CreateBuilder<LayerQueryPlan>();
         var firstFesFilter = xmlQueries.FirstOrDefault(q => !string.IsNullOrWhiteSpace(q.Filter))?.Filter;
         var perQueryCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(
             WfsCqlFilterHelper.Current, firstFesFilter, xmlQueries.Count);
-        var remainingOffset = offset;
-        var remainingCount = count;
+        var budget = new PagingBudget { RemainingOffset = offset, RemainingCount = count };
         long totalMatched = 0;
 
         for (var queryIndex = 0; queryIndex < xmlQueries.Count; queryIndex++)
@@ -627,64 +631,40 @@ internal sealed partial class Wfs20Handler
                 Wfs20Utilities.ParseTypeNames(xmlQuery.TypeNames));
             foreach (var featureType in selectedTypes)
             {
-                var query = await BuildFeatureQueryAsync(
-                    featureType,
-                    xmlQuery.PropertyName,
-                    xmlQuery.SortBy ?? sortBy,
-                    bbox,
-                    xmlQuery.Filter,
-                    resourceId,
-                    xmlQuery.SrsName ?? fallbackSrsName,
-                    enforceResourceIdTypeMatch: true,
-                    requireResourceIdQualifier: selectedTypes.Length > 1,
-                    cancellationToken: cancellationToken);
+                var builtQuery = await BuildFeatureQueryWithProjectionAsync(
+                    new WfsFeatureQueryRequest
+                    {
+                        Descriptor = featureType,
+                        PropertyName = xmlQuery.PropertyName,
+                        SortBy = xmlQuery.SortBy ?? sortBy,
+                        Bbox = bbox,
+                        Filter = xmlQuery.Filter,
+                        ResourceId = resourceId,
+                        SrsName = xmlQuery.SrsName ?? fallbackSrsName,
+                        ResourceIdMode = selectedTypes.Length > 1
+                            ? ResourceIdMatchingMode.MultiTypeQualified
+                            : ResourceIdMatchingMode.SingleType
+                    },
+                    cancellationToken).ConfigureAwait(false);
 
                 var reader = await ResolveQueryReaderAsync(featureType, cancellationToken).ConfigureAwait(false);
-                var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, cancellationToken)
+                var layerMatched = await reader.CountAsync(featureType.StorageLayerId, builtQuery.Query, cancellationToken)
                     .ConfigureAwait(false);
                 totalMatched += layerMatched;
 
-                if (layerMatched == 0)
+                TryAddPagingPlan(budget, new PagingPlanCandidate
                 {
-                    continue;
-                }
-
-                if (remainingOffset >= layerMatched)
-                {
-                    remainingOffset -= (int)Math.Min(remainingOffset, layerMatched);
-                    continue;
-                }
-
-                if (remainingCount <= 0)
-                {
-                    continue;
-                }
-
-                var layerOffset = remainingOffset;
-                remainingOffset = 0;
-                var availableCount = layerMatched - layerOffset;
-                var layerLimit = (int)Math.Min(remainingCount, Math.Min(availableCount, int.MaxValue));
-
-                if (layerLimit <= 0)
-                {
-                    continue;
-                }
-
-                plans.Add(new LayerQueryPlan(
-                    featureType,
-                    query with { Offset = layerOffset, Limit = layerLimit },
-                    layerMatched,
-                    xmlQuery.SrsName ?? fallbackSrsName,
-                    reader)
-                {
-                    IncludeGeometry = ShouldProjectGeometry(featureType.Resource, xmlQuery.PropertyName)
+                    FeatureType = featureType,
+                    BuiltQuery = builtQuery,
+                    LayerMatched = layerMatched,
+                    Reader = reader,
+                    SrsName = xmlQuery.SrsName ?? fallbackSrsName,
+                    PropertyName = xmlQuery.PropertyName
                 });
-
-                remainingCount -= layerLimit;
             }
         }
 
-        return new LayerQueryPlanSet(plans.ToImmutable(), totalMatched);
+        return new LayerQueryPlanSet(budget.Plans.ToImmutableArray(), totalMatched);
     }
 
     private static bool TryGetMultiQueryXmlRequest(

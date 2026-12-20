@@ -475,7 +475,7 @@ internal sealed partial class Wfs20Handler
 
     private static ValueReferenceResolution ResolveValueReference(MetadataV2Object resource, string valueReference)
     {
-        var resolvedName = WfsPropertyNameResolver.Resolve(resource, valueReference, allowGeometryAlias: true)
+        var resolvedName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, valueReference) { AllowGeometryAlias = true })
             ?? throw new ArgumentException($"Unknown valueReference '{valueReference}' for feature type '{resource.Metadata.Name}'.");
 
         var geometryField = resource.FindPrimaryGeometryField();
