@@ -606,7 +606,7 @@ internal static partial class StaticMapEndpoints
             {
                 if (!float.TryParse(styleParts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var sw) ||
                     !float.IsFinite(sw) ||
-                    sw <= 0f)
+                    sw <= 0f || sw > 100f)
                 {
                     error = "Invalid path stroke width.";
                     return false;

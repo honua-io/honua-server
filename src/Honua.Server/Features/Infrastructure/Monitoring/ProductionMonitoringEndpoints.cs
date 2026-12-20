@@ -248,6 +248,7 @@ internal static class ProductionMonitoringEndpoints
     }
 
     private static async Task<IResult> GetComprehensiveHealth(
+        HttpContext httpContext,
         [FromServices] Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckService healthCheckService,
         [FromServices] ILoggerFactory loggerFactory)
     {
@@ -255,7 +256,7 @@ internal static class ProductionMonitoringEndpoints
 
         try
         {
-            var healthReport = await healthCheckService.CheckHealthAsync();
+            var healthReport = await healthCheckService.CheckHealthAsync(cancellationToken: httpContext.RequestAborted);
 
             var response = new ComprehensiveHealthResponse
             {

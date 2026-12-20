@@ -82,10 +82,10 @@ internal static class TileOperationsEndpoints
                 TileOperationsJsonContext.Default.TileOperationStartResponse,
                 statusCode: StatusCodes.Status202Accepted);
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException)
         {
             return ProblemJson(
-                ProblemDetailsHelpers.CreateAdminProblemDetails(context, StatusCodes.Status400BadRequest, ex.Message));
+                ProblemDetailsHelpers.CreateAdminProblemDetails(context, StatusCodes.Status400BadRequest, "Invalid tile operation request."));
         }
         catch (InvalidOperationException ex) when (string.Equals(
             ex.Message,
@@ -343,6 +343,15 @@ internal static class TileOperationsEndpoints
                 StatusCodes.Status400BadRequest,
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
                 "Export a Layer as files with POST /api/v1/admin/exports.");
+        }
+
+        if (operation is not ("seed" or "warm" or "invalidate" or "purge" or "archive" or "publish"))
+        {
+            return ProblemDetailsHelpers.CreateAdminProblemDetails(
+                context,
+                StatusCodes.Status400BadRequest,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                "Operation must be one of: seed, warm, invalidate, purge, archive, publish, export.");
         }
 
         return null;
