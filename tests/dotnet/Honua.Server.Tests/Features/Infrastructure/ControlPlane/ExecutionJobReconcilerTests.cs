@@ -253,6 +253,53 @@ public sealed partial class ExecutionJobReconcilerTests
     }
 
     [Fact]
+    [Trait("Tier", "Fast")]
+    public async Task ReconcileExecutionJob_LocalWorkerReportsProgressOnRecord_KeepsRecordAndProjectsItOntoProgress()
+    {
+        var job = CreateJobRecord(
+            operationId: "job-local-reporting",
+            status: ExecutionJobStatus.Running,
+            backend: LocalBatchComputeBackend.BackendId,
+            targetKind: BatchComputeTargetKind.KubernetesJob,
+            percentComplete: 20,
+            currentPhase: "Streaming layer features") with
+        {
+            AttemptCount = 1,
+            ClaimedBy = "worker-a",
+            ClaimedAt = DateTimeOffset.UtcNow
+        };
+        var jobStore = new InMemoryExecutionJobStore(job);
+        var progressStore = new InMemoryProgressStore();
+        await progressStore.SetProgressAsync(
+            "job-local-reporting",
+            GeoprocessingProgress.CreateForSubmittedJob("job-local-reporting", "plan-local"));
+        var backend = new LocalBatchComputeBackend(progressStore, [Substitute.For<IJobCancellationNotifier>()]);
+        var sut = new ExecutionJobReconciler(
+            jobStore,
+            [backend],
+            progressStore,
+            NullLogger<ExecutionJobReconciler>.Instance);
+
+        await sut.ReconcileExecutionJobAsync("job-local-reporting");
+        var reported = (await jobStore.GetAsync("job-local-reporting"))! with
+        {
+            PercentComplete = 80,
+            CurrentPhase = "Writing results"
+        };
+        await jobStore.TrySetAsync(reported);
+        await sut.ReconcileExecutionJobAsync("job-local-reporting");
+
+        var stored = await jobStore.GetAsync("job-local-reporting");
+        stored!.Status.Should().Be(ExecutionJobStatus.Running);
+        stored.PercentComplete.Should().Be(80);
+        stored.CurrentPhase.Should().Be("Writing results");
+        var progress = await progressStore.GetProgressAsync<GeoprocessingProgress>("job-local-reporting");
+        progress!.WorkflowStatus.Should().Be(GeoprocessingWorkflowStatus.Running);
+        progress.PercentComplete.Should().Be(80);
+        progress.CurrentPhase.Should().Be("Writing results");
+    }
+
+    [Fact]
     public async Task ReconcileExecutionJob_UnclaimedLocalRetry_StaleRunningProgress_StaysQueuedAndResetsProgress()
     {
         var job = CreateJobRecord(

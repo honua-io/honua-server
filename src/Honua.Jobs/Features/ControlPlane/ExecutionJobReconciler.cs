@@ -163,6 +163,11 @@ internal sealed partial class ExecutionJobReconciler(
             else
             {
                 reconcileOutcome = "unchanged";
+                if (job.Spec.Kind == ExecutionJobKind.Geoprocessing
+                    && string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal))
+                {
+                    await ProjectOntoProgressStoreAsync(job, reconciliationCancellation.Token).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex) when (licenseCancellation.IsCancellationRequested && ex is not OutOfMemoryException)
@@ -568,17 +573,22 @@ internal sealed partial class ExecutionJobReconciler(
             return;
         }
 
+        await ProjectOntoProgressStoreAsync(updated, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ProjectOntoProgressStoreAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    {
         try
         {
             var existing = await progressStore
-                .GetProgressAsync<GeoprocessingProgress>(updated.OperationId, cancellationToken)
+                .GetProgressAsync<GeoprocessingProgress>(job.OperationId, cancellationToken)
                 .ConfigureAwait(false);
 
-            var bridged = BuildProgress(updated, existing);
-            if (bridged != null)
+            var bridged = BuildProgress(job, existing);
+            if (bridged != null && bridged != existing)
             {
                 await progressStore
-                    .SetProgressAsync(updated.OperationId, bridged, ProgressRetention, cancellationToken)
+                    .SetProgressAsync(job.OperationId, bridged, ProgressRetention, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -587,7 +597,7 @@ internal sealed partial class ExecutionJobReconciler(
             // Deliberately broad: bridging progress is a best-effort side effect of
             // reconciliation and must not fail the reconcile cycle that already persisted
             // the durable job-status transition.
-            Log.ExecutionJobProgressBridgeFailed(logger, updated.OperationId, ex);
+            Log.ExecutionJobProgressBridgeFailed(logger, job.OperationId, ex);
         }
     }
 

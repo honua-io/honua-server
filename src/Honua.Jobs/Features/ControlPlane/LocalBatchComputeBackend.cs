@@ -43,6 +43,12 @@ internal sealed class LocalBatchComputeBackend(
         ExecutionJobRecord job,
         CancellationToken cancellationToken = default)
     {
+        // Geoprocessing workers report on the job record; their progress entry is a projection of it.
+        if (job.Spec.Kind == ExecutionJobKind.Geoprocessing)
+        {
+            return ObserveRecord(job);
+        }
+
         var progress = await progressStore.GetProgressAsync(job.OperationId, cancellationToken).ConfigureAwait(false);
         return BuildObservation(job, progress);
     }
@@ -74,17 +80,10 @@ internal sealed class LocalBatchComputeBackend(
     {
         if (progress == null)
         {
-            return new BatchComputeObservation
-            {
-                Status = job.Status,
-                ProviderOperationId = job.OperationId,
-                PercentComplete = job.PercentComplete,
-                Message = job.CurrentPhase
-            };
+            return ObserveRecord(job);
         }
 
-        var mappedStatus = job.Spec.Kind is ExecutionJobKind.Geoprocessing
-            or ExecutionJobKind.Export or ExecutionJobKind.TileCache
+        var mappedStatus = job.Spec.Kind is ExecutionJobKind.Export or ExecutionJobKind.TileCache
             or ExecutionJobKind.GeoservicesImport or ExecutionJobKind.GeoServerImport
             or ExecutionJobKind.TileCachePackageImport or ExecutionJobKind.LayerFeatureCleanup
             ? job.Status
@@ -97,6 +96,15 @@ internal sealed class LocalBatchComputeBackend(
             Message = progress.CurrentPhase ?? progress.ErrorMessage ?? job.CurrentPhase
         };
     }
+
+    private static BatchComputeObservation ObserveRecord(ExecutionJobRecord job)
+        => new()
+        {
+            Status = job.Status,
+            ProviderOperationId = job.OperationId,
+            PercentComplete = job.PercentComplete,
+            Message = job.CurrentPhase
+        };
 
     private static ExecutionJobStatus MapStatus(OperationStatus progressStatus, ExecutionJobStatus currentStatus)
         => progressStatus switch
