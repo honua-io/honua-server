@@ -36,7 +36,7 @@ public sealed class PublicationFilterAdminEndpointTests
         using var getResponse = await fixture.Client.GetAsync("/api/v1/admin/metadata/publications/pub-roads/filter");
         using var putResponse = await fixture.Client.PutAsJsonAsync(
             "/api/v1/admin/metadata/publications/pub-roads/filter",
-            new { permanentFilter = new { expression = "status = 'active'", language = "arcgis-sql" } });
+            new { permanentFilter = new { expression = "status = 'active'", language = "geoservices-sql" } });
 
         getResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         putResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -56,9 +56,9 @@ public sealed class PublicationFilterAdminEndpointTests
     }
 
     [IntegrationTheory]
-    [InlineData("not a valid expression ===", "arcgis-sql")]
+    [InlineData("not a valid expression ===", "geoservices-sql")]
     [InlineData("status = 'active'", "unknown-lang")]
-    [InlineData("   ", "arcgis-sql")]
+    [InlineData("   ", "geoservices-sql")]
     [Endpoint("PUT /api/v1/admin/metadata/publications/{publicationId}/filter")]
     public async Task PutPublicationFilter_InvalidPayload_ReturnsBadRequest(string expression, string language)
     {
@@ -84,7 +84,7 @@ public sealed class PublicationFilterAdminEndpointTests
 
         using (var setRoads = await client.PutAsJsonAsync(
             "/api/v1/admin/metadata/publications/pub-roads/filter",
-            new { permanentFilter = new { expression = "status = 'open'", language = "arcgis-sql" } }))
+            new { permanentFilter = new { expression = "status = 'open'", language = "geoservices-sql" } }))
         {
             var body = await setRoads.Content.ReadAsStringAsync();
             setRoads.StatusCode.Should().Be(HttpStatusCode.OK, body);
@@ -144,10 +144,8 @@ public sealed class PublicationFilterAdminEndpointTests
         var graphProvider = fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
         var publication = snapshot.Graph.Publications.First(p =>
-            p.PublicationType == MetadataV2LayerType.EsriFeatureLayer
-            && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId
-            && snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc)
-            && string.Equals(svc.Metadata.Name, WebAppFixture.TestServiceId, StringComparison.OrdinalIgnoreCase));
+            string.Equals(p.ServiceId, $"svc-{WebAppFixture.TestServiceId}-feature", StringComparison.Ordinal)
+            && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId);
         var publicationPath = $"/api/v1/admin/metadata/publications/{Uri.EscapeDataString(publication.Metadata.Id)}/filter";
         var queryPath = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1%3D1&outFields=*&returnGeometry=false&f=json";
 
@@ -161,7 +159,7 @@ public sealed class PublicationFilterAdminEndpointTests
         {
             using var setResponse = await adminClient.PutAsJsonAsync(
                 publicationPath,
-                new { permanentFilter = new { expression = "category = 'test'", language = "arcgis-sql" } });
+                new { permanentFilter = new { expression = "category = 'test'", language = "geoservices-sql" } });
             setResponse.StatusCode.Should().Be(HttpStatusCode.OK, await setResponse.Content.ReadAsStringAsync());
 
             using var filteredResponse = await anonymousClient.GetAsync(queryPath);
@@ -200,9 +198,9 @@ public sealed class PublicationFilterAdminEndpointTests
                 accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddStorageBinding("bind-assets", "res-assets", "assets", storageLayerId: 1)
             .AddPublication("pub-roads", "svc-infra", "res-assets", layerIndex: 0, storageBindingId: "bind-assets",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer)
+                publicationType: MetadataV2LayerType.OgcCollection)
             .AddPublication("pub-bridges", "svc-infra", "res-assets", layerIndex: 1, storageBindingId: "bind-assets",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer)
+                publicationType: MetadataV2LayerType.OgcCollection)
             .Build();
         var store = new InMemoryMetadataV2GraphStore(graph);
 
