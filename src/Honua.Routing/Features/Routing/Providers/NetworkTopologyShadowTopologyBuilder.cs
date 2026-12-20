@@ -74,7 +74,8 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         var (edgeTable, vertexTable) = ComputeShadowTableNames(datasetId, generation, attempt);
 
         await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
+        // The vertex and edge tables are built by separate statements, so both must read the same snapshot of the network.
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
             .ConfigureAwait(false);
         await ApplyStatementBudgetAsync(transaction, cancellationToken).ConfigureAwait(false);
 

@@ -93,6 +93,17 @@ public sealed class NetworkTopologyRebuildJobExecutorTests
         Assert.Contains(statements[1..], sql => sql.Contains("CREATE TABLE", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ExecuteAsync_Build_ReadsTheNetworkFromOneSnapshot()
+    {
+        var session = CreateSession(new SessionBehavior());
+        var executor = CreateExecutor(CreateRebuildStore(new RebuildStoreState()), CreateSessionFactory(session), TimeSpan.FromMinutes(1));
+
+        await executor.ExecuteAsync(CreateJob(), CreateJobContext(), CancellationToken.None);
+
+        await session.Received(1).BeginTransactionAsync(IsolationLevel.RepeatableRead, Arg.Any<CancellationToken>());
+    }
+
     private static NetworkTopologyRebuildJobExecutor CreateExecutor(
         INetworkTopologyRebuildStore store, IDatabaseSessionFactory sessionFactory, TimeSpan heartbeatInterval)
     {
