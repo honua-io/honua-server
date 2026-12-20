@@ -105,6 +105,19 @@ public sealed class WorkProgrammeCalendarTests
     }
 
     [UnitTest]
+    public void ResolveDueAtUtc_DstSpringForwardGapWithSubMinuteTime_ResolvesToTransitionStart()
+    {
+        var timeZone = TimeZoneInfo.FindSystemTimeZoneById(NewYorkTimeZone);
+
+        var resolved = WorkProgrammeCalendar.ResolveDueAtUtc(
+            new DateOnly(2026, 3, 8),
+            new TimeOnly(2, 30, 45, 500),
+            timeZone);
+
+        resolved.Should().Be(new DateTimeOffset(2026, 3, 8, 7, 0, 0, TimeSpan.Zero));
+    }
+
+    [UnitTest]
     public void ResolveDueAtUtc_DstFallBackOverlap_SelectsEarliestInstant()
     {
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(NewYorkTimeZone);

@@ -232,15 +232,38 @@ public static class WorkProgrammeCalendar
 
     private static DateTime AdvancePastDstGap(DateTime local, TimeZoneInfo timeZone)
     {
+        var previous = local;
         for (var minute = 1; minute <= DstGapSearchMinutes; minute++)
         {
             var candidate = local.AddMinutes(minute);
             if (!timeZone.IsInvalidTime(candidate))
             {
-                return candidate;
+                return FindFirstValidInstant(previous, candidate, timeZone);
             }
+
+            previous = candidate;
         }
 
         throw new InvalidOperationException($"Unable to resolve DST gap for '{local:O}' in time zone '{timeZone.Id}'.");
+    }
+
+    private static DateTime FindFirstValidInstant(DateTime invalid, DateTime valid, TimeZoneInfo timeZone)
+    {
+        var low = invalid.Ticks;
+        var high = valid.Ticks;
+        while (high - low > 1)
+        {
+            var mid = low + ((high - low) / 2);
+            if (timeZone.IsInvalidTime(new DateTime(mid, valid.Kind)))
+            {
+                low = mid;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+
+        return new DateTime(high, valid.Kind);
     }
 }
