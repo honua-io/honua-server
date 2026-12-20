@@ -36,46 +36,18 @@ def _extract_worktask_statuses(cs_path: Path = WORKTASK_CONTRACTS_PATH) -> set[s
     return set(STATUS_CONST_RE.findall(match.group(1)))
 
 
-def validate_spec(spec: dict[str, Any], *, worktask_statuses: set[str] | None = None) -> None:
-    if spec.get("openapi") != "3.1.0":
-        raise ValueError("spec must declare openapi 3.1.0")
-    paths = spec.get("paths")
-    if not isinstance(paths, dict):
-        raise ValueError("spec must include paths object")
-    missing_paths = REQUIRED_PATHS - set(paths)
-    if missing_paths:
-        raise ValueError(f"missing required Open311 paths: {sorted(missing_paths)}")
-
+def _check_media_types(paths: dict[str, Any]) -> None:
     for path_name, path_item in paths.items():
         for method, op in path_item.items():
             if method.lower() not in {"get", "post"}:
                 continue
-            responses = op.get("responses", {})
-            ok = responses.get("200", {})
-            content = ok.get("content", {})
+            content = op.get("responses", {}).get("200", {}).get("content", {})
             for media in ("application/json", "application/xml"):
                 if media not in content:
                     raise ValueError(f"{method.upper()} {path_name} missing {media} response")
 
-    post_req = paths["/requests.{format}"]["post"]
-    cache_header = (
-        post_req.get("responses", {})
-        .get("200", {})
-        .get("headers", {})
-        .get("Cache-Control", {})
-        .get("schema", {})
-        .get("const")
-    )
-    if cache_header != "private, no-store":
-        raise ValueError("POST /requests.{format} must require Cache-Control: private, no-store")
 
-    public_schema = spec["components"]["schemas"]["PublicServiceRequest"]
-    if public_schema.get("additionalProperties") is not False:
-        raise ValueError("PublicServiceRequest must set additionalProperties=false")
-    leaked_pii = PII_FIELDS & set(public_schema.get("properties", {}))
-    if leaked_pii:
-        raise ValueError(f"PublicServiceRequest exposes PII fields: {sorted(leaked_pii)}")
-
+def _check_status_map(spec: dict[str, Any], worktask_statuses: set[str] | None) -> None:
     status_map = spec.get("x-honua-worktask-status-map")
     if not isinstance(status_map, dict):
         raise ValueError("spec missing x-honua-worktask-status-map")
@@ -85,6 +57,31 @@ def validate_spec(spec: dict[str, Any], *, worktask_statuses: set[str] | None = 
     for wt_status, o311_status in status_map.items():
         if o311_status not in {"open", "closed"}:
             raise ValueError(f"invalid Open311 status {o311_status!r} for {wt_status}")
+
+
+def validate_spec(spec: dict[str, Any], *, worktask_statuses: set[str] | None = None) -> None:
+    if spec.get("openapi") != "3.1.0":
+        raise ValueError("spec must declare openapi 3.1.0")
+    paths = spec.get("paths")
+    if not isinstance(paths, dict):
+        raise ValueError("spec must include paths object")
+    missing_paths = REQUIRED_PATHS - set(paths)
+    if missing_paths:
+        raise ValueError(f"missing required Open311 paths: {sorted(missing_paths)}")
+    _check_media_types(paths)
+    cache_header = (
+        paths["/requests.{format}"]["post"].get("responses", {}).get("200", {})
+        .get("headers", {}).get("Cache-Control", {}).get("schema", {}).get("const")
+    )
+    if cache_header != "private, no-store":
+        raise ValueError("POST /requests.{format} must require Cache-Control: private, no-store")
+    public_schema = spec["components"]["schemas"]["PublicServiceRequest"]
+    if public_schema.get("additionalProperties") is not False:
+        raise ValueError("PublicServiceRequest must set additionalProperties=false")
+    leaked_pii = PII_FIELDS & set(public_schema.get("properties", {}))
+    if leaked_pii:
+        raise ValueError(f"PublicServiceRequest exposes PII fields: {sorted(leaked_pii)}")
+    _check_status_map(spec, worktask_statuses)
 
 
 class Open311SpecTests(unittest.TestCase):
