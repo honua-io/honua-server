@@ -213,6 +213,20 @@ public class PostgresSqlFilterTranslatorTests
     }
 
     [Fact]
+    public void Translate_SubstringWithWidenedLongOffset_ClampsBeforeIntegerCast()
+    {
+        var expression = new BinaryExpression(
+            new FunctionCall("SUBSTRING", [new PropertyReference("name"), new Literal(2147483648L, LiteralType.Number)]),
+            BinaryOperator.Equal,
+            new Literal("x", LiteralType.Text));
+
+        var result = _translator.Translate(expression, _resource);
+
+        result.Sql.Should().Be("SUBSTRING(\"name\", GREATEST(LEAST((@p0)::numeric, 2147483647), -2147483648)::int) = @p1");
+        result.Parameters.Should().Equal(2147483648L, "x");
+    }
+
+    [Fact]
     public void Translate_BinaryComparison_ReturnsCorrectSQL()
     {
         // Arrange

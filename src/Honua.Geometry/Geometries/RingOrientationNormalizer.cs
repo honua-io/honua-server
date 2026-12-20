@@ -8,22 +8,45 @@ namespace Honua.Core.Geometries;
 
 public static class RingOrientationNormalizer
 {
+    private const int MaxCollectionNestingDepth = 32;
+
+    private enum RingWinding
+    {
+        ExteriorCcw,
+        ExteriorCw,
+    }
+
     public static Geometry Normalize(Geometry geometry, bool wantExteriorCcw)
     {
         ArgumentNullException.ThrowIfNull(geometry);
-        return Reorient(geometry, wantExteriorCcw) ?? geometry;
+        return ReorientCore(geometry, ToWinding(wantExteriorCcw), depth: 0) ?? geometry;
     }
 
     public static Geometry? Reorient(Geometry geometry, bool wantExteriorCcw)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        return ReorientCore(geometry, ToWinding(wantExteriorCcw), depth: 0);
+    }
+
+    private static RingWinding ToWinding(bool wantExteriorCcw)
+        => wantExteriorCcw ? RingWinding.ExteriorCcw : RingWinding.ExteriorCw;
+
+    private static Geometry? ReorientCore(Geometry geometry, RingWinding winding, int depth)
+    {
+        if (depth > MaxCollectionNestingDepth)
+        {
+            throw new ArgumentException(
+                $"Geometry collection exceeds the maximum nesting depth of {MaxCollectionNestingDepth}.");
+        }
+
+        var wantExteriorCcw = winding == RingWinding.ExteriorCcw;
         return geometry switch
         {
             Polygon polygon => ReorientPolygon(polygon, wantExteriorCcw),
             MultiPolygon multiPolygon => ReorientMultiPolygon(multiPolygon, wantExteriorCcw),
             // Points, lines, and their multis carry no ring orientation, but a heterogeneous
             // GeometryCollection may still contain polygons that need reorienting.
-            GeometryCollection collection => ReorientCollection(collection, wantExteriorCcw),
+            GeometryCollection collection => ReorientCollection(collection, winding, depth),
             _ => null,
         };
     }
@@ -84,12 +107,12 @@ public static class RingOrientationNormalizer
         return result;
     }
 
-    private static GeometryCollection? ReorientCollection(GeometryCollection collection, bool wantExteriorCcw)
+    private static GeometryCollection? ReorientCollection(GeometryCollection collection, RingWinding winding, int depth)
     {
         Geometry[]? geometries = null;
         for (var i = 0; i < collection.NumGeometries; i++)
         {
-            var reoriented = Reorient(collection.GetGeometryN(i), wantExteriorCcw);
+            var reoriented = ReorientCore(collection.GetGeometryN(i), winding, depth + 1);
             if (reoriented is not null)
             {
                 geometries ??= CopyComponents<Geometry>(collection);

@@ -35,6 +35,7 @@ public static class SpecJsonReader
         {
             foreach (var source in sourcesEl.EnumerateArray())
             {
+                EnsureObject(source, "sources element");
                 var id = TryGetString(source, "id") ?? string.Empty;
                 var props = ImmutableArray.CreateBuilder<ObjectField>();
                 foreach (var prop in source.EnumerateObject())
@@ -63,6 +64,7 @@ public static class SpecJsonReader
         {
             foreach (var clause in scopeEl.EnumerateArray())
             {
+                EnsureObject(clause, "scope element");
                 ReferenceNode? target = null;
                 SpecExpression? where = null;
                 if (clause.TryGetProperty("target", out var targetEl) && ReadExpression(targetEl) is ReferenceNode r)
@@ -87,6 +89,7 @@ public static class SpecJsonReader
         {
             foreach (var step in computeEl.EnumerateArray())
             {
+                EnsureObject(step, "compute element");
                 var id = TryGetString(step, "id") ?? string.Empty;
                 var op = TryGetString(step, "op") ?? string.Empty;
 
@@ -141,6 +144,7 @@ public static class SpecJsonReader
         {
             foreach (var output in outputsEl.EnumerateArray())
             {
+                EnsureObject(output, "outputs element");
                 var id = TryGetString(output, "id") ?? string.Empty;
                 SpecExpression expression = output.TryGetProperty("expr", out var exprEl)
                     ? ReadExpression(exprEl)
@@ -278,6 +282,11 @@ public static class SpecJsonReader
 
             if (kind != SpecTypeKind.Unknown)
             {
+                if (valueEl.ValueKind != JsonValueKind.Number || unitEl.ValueKind != JsonValueKind.String)
+                {
+                    throw new FormatException("Canonical spec unit literal requires numeric value and string unit.");
+                }
+
                 literal = new LiteralNode(
                     SourceSpan.Synthetic,
                     kind,
@@ -376,6 +385,14 @@ public static class SpecJsonReader
             : ImmutableArray<string>.Empty;
 
         return new ReferenceNode(SourceSpan.Synthetic, root, segments, call);
+    }
+
+    private static void EnsureObject(JsonElement element, string description)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            throw new FormatException($"Canonical spec {description} must be a JSON object.");
+        }
     }
 
     private static string? TryGetString(JsonElement element, string name)

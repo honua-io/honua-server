@@ -103,13 +103,13 @@ internal sealed class BinaryNode(ExpressionTokenKind op, ExpressionNode left, Ex
             case ExpressionTokenKind.NotEqual:
                 return !ExpressionValues.AreEqual(l, r);
             case ExpressionTokenKind.LessThan:
-                return ExpressionValues.Compare(l, r) < 0;
+                return ExpressionValues.TryCompare(l, r) < 0;
             case ExpressionTokenKind.LessEqual:
-                return ExpressionValues.Compare(l, r) <= 0;
+                return ExpressionValues.TryCompare(l, r) <= 0;
             case ExpressionTokenKind.GreaterThan:
-                return ExpressionValues.Compare(l, r) > 0;
+                return ExpressionValues.TryCompare(l, r) > 0;
             case ExpressionTokenKind.GreaterEqual:
-                return ExpressionValues.Compare(l, r) >= 0;
+                return ExpressionValues.TryCompare(l, r) >= 0;
             default:
                 throw new ExpressionEvaluationException($"unsupported binary operator '{op}'");
         }
@@ -167,7 +167,8 @@ internal static class ExpressionValues
             case decimal m: result = (double)m; return true;
             case bool b: result = b ? 1d : 0d; return true;
             case DateTimeOffset dto: result = dto.ToUnixTimeMilliseconds(); return true;
-            case string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed):
+            case string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && double.IsFinite(parsed):
                 result = parsed; return true;
             default:
                 result = 0d; return false;
@@ -179,6 +180,12 @@ internal static class ExpressionValues
         null => false,
         bool b => b,
         double d => Math.Abs(d) >= ZeroTolerance,
+        float f => Math.Abs(f) >= ZeroTolerance,
+        int i => i != 0,
+        long l => l != 0,
+        short sh => sh != 0,
+        byte by => by != 0,
+        decimal m => Math.Abs(m) >= (decimal)ZeroTolerance,
         string s => s.Length > 0 && !string.Equals(s, "false", StringComparison.OrdinalIgnoreCase) && s != "0",
         _ => true,
     };
@@ -212,10 +219,15 @@ internal static class ExpressionValues
             StringComparison.Ordinal);
     }
 
-    public static int Compare(object? left, object? right)
+    public static int? TryCompare(object? left, object? right)
     {
         if (TryToNumber(left, out var ln) && TryToNumber(right, out var rn))
         {
+            if (double.IsNaN(ln) || double.IsNaN(rn))
+            {
+                return null;
+            }
+
             return ln.CompareTo(rn);
         }
 
@@ -223,4 +235,7 @@ internal static class ExpressionValues
             ExpressionEngine.ToInvariantString(left),
             ExpressionEngine.ToInvariantString(right));
     }
+
+    public static int Compare(object? left, object? right)
+        => TryCompare(left, right) ?? throw new ExpressionEvaluationException("cannot order NaN values");
 }
