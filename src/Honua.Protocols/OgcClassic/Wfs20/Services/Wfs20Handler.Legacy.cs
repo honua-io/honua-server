@@ -53,9 +53,7 @@ internal sealed partial class Wfs20Handler
 
         var descriptors = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
             await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
-        var omissionRecorder = new CapabilitiesOmissionRecorder(
-            context.RequestServices.GetService<ICapabilitiesOmissionStore>(),
-            context.RequestServices.GetService<TimeProvider>());
+        var omissionRecorder = CreateOmissionRecorder(context);
         var featureTypes = await BuildFeatureTypesAsync(descriptors, omissionRecorder, cancellationToken).ConfigureAwait(false);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl.TrimEnd('/')}/wfs");
 

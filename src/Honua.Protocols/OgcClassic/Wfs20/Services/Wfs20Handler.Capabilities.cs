@@ -133,8 +133,8 @@ internal sealed partial class Wfs20Handler
 
     private static CapabilitiesOmissionRecorder CreateOmissionRecorder(HttpContext context) =>
         new(
-            context.RequestServices.GetService<ICapabilitiesOmissionStore>(),
-            context.RequestServices.GetService<TimeProvider>());
+            context.RequestServices?.GetService<ICapabilitiesOmissionStore>(),
+            context.RequestServices?.GetService<TimeProvider>());
 
     private static WfsFeatureCountLimits ResolveCountLimits(HttpContext context)
     {
