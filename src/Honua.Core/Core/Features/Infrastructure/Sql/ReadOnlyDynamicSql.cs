@@ -89,7 +89,14 @@ internal static class ReadOnlyDynamicSql
                 var current = _sql[_index];
                 if (current == '\'')
                 {
-                    _index = SkipSingleQuotedLiteral(_sql, _index + 1);
+                    _index = IsEscapeStringPrefix(_sql, _index)
+                        ? SkipEscapeQuotedLiteral(_sql, _index + 1)
+                        : SkipSingleQuotedLiteral(_sql, _index + 1);
+                }
+                else if (current == '$')
+                {
+                    var afterDollar = TrySkipDollarQuotedLiteral(_sql, _index);
+                    _index = afterDollar >= 0 ? afterDollar : _index + 1;
                 }
                 else if (current == '"')
                 {
@@ -163,6 +170,95 @@ internal static class ReadOnlyDynamicSql
 
         throw new ArgumentException("SQL command text contains an unterminated string literal.", nameof(sql));
     }
+
+    private static bool IsEscapeStringPrefix(ReadOnlySpan<char> sql, int quoteIndex)
+        => quoteIndex >= 1
+           && (sql[quoteIndex - 1] is 'E' or 'e')
+           && (quoteIndex == 1 || !IsIdentifierPart(sql[quoteIndex - 2]));
+
+    private static bool IsIdentifierPart(char c)
+        => char.IsLetterOrDigit(c) || c is '_' or '$';
+
+    private static int SkipEscapeQuotedLiteral(ReadOnlySpan<char> sql, int index)
+    {
+        while (index < sql.Length)
+        {
+            if (sql[index] == '\\')
+            {
+                if (index + 1 >= sql.Length)
+                {
+                    break;
+                }
+
+                index += 2;
+                continue;
+            }
+
+            if (sql[index] == '\'')
+            {
+                if (index + 1 < sql.Length && sql[index + 1] == '\'')
+                {
+                    index += 2;
+                    continue;
+                }
+
+                return index + 1;
+            }
+
+            index++;
+        }
+
+        throw new ArgumentException("SQL command text contains an unterminated string literal.", nameof(sql));
+    }
+
+    private static int TrySkipDollarQuotedLiteral(ReadOnlySpan<char> sql, int start)
+    {
+        if (start > 0 && IsIdentifierPart(sql[start - 1]))
+        {
+            return -1;
+        }
+
+        var tagEnd = FindDollarQuoteTagEnd(sql, start);
+        if (tagEnd < 0)
+        {
+            return -1;
+        }
+
+        var tag = sql.Slice(start, tagEnd - start + 1);
+        var closingOffset = sql[(tagEnd + 1)..].IndexOf(tag, StringComparison.Ordinal);
+        if (closingOffset < 0)
+        {
+            throw new ArgumentException("SQL command text contains an unterminated string literal.", nameof(sql));
+        }
+
+        return tagEnd + 1 + closingOffset + tag.Length;
+    }
+
+    private static int FindDollarQuoteTagEnd(ReadOnlySpan<char> sql, int start)
+    {
+        var index = start + 1;
+        if (index < sql.Length && sql[index] == '$')
+        {
+            return index;
+        }
+
+        if (index >= sql.Length || !IsDollarTagStart(sql[index]))
+        {
+            return -1;
+        }
+
+        index++;
+        while (index < sql.Length && IsDollarTagPart(sql[index]))
+        {
+            index++;
+        }
+
+        return index < sql.Length && sql[index] == '$' ? index : -1;
+    }
+
+    private static bool IsDollarTagStart(char c) => char.IsLetter(c) || c is '_' || c >= 0x80;
+
+    private static bool IsDollarTagPart(char c) => char.IsLetterOrDigit(c) || c is '_' || c >= 0x80;
 
     private static int SkipDoubleQuotedIdentifier(ReadOnlySpan<char> sql, int index)
     {
