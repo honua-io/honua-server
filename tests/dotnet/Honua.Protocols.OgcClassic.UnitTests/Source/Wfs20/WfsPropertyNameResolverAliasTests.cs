@@ -25,6 +25,7 @@ public sealed class WfsPropertyNameResolverAliasTests
         var publicationAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["geom_4326"] = "shape",
+            ["parcel_num"] = "apn",
         };
 
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "shape")
@@ -58,13 +59,22 @@ public sealed class WfsPropertyNameResolverAliasTests
             ],
         };
 
+        var publicationAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["disp_col"] = "display name",
+            ["eo_col"] = "eo:cloud_cover",
+            ["trap_col"] = "eo_x003A_cloud_cover",
+        };
+
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "honua:display_x0020_name")
         {
-            AllowGeometryAlias = true
+            AllowGeometryAlias = true,
+            FieldAliases = publicationAliases
         }).Should().Be("disp_col");
         WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo_x003A_cloud_cover")
         {
-            AllowGeometryAlias = true
+            AllowGeometryAlias = true,
+            FieldAliases = publicationAliases
         }).Should().Be("eo_col");
     }
 }

@@ -22,6 +22,7 @@ public sealed class OgcExposedFieldMappingTests
         var publicationAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["geom_4326"] = "shape",
+            ["raw_name"] = "display_name",
         };
 
         var mapping = OgcExposedFieldMapping.For(resource, publicationAliases);
@@ -33,6 +34,21 @@ public sealed class OgcExposedFieldMappingTests
         mapping.ResolvePhysicalName("shape").Should().Be("geom_4326");
         mapping.ResolvePhysicalName("DISPLAY_NAME").Should().Be("raw_name");
         mapping.ResolvePhysicalName("plain_col").Should().Be("plain_col");
+    }
+
+    [UnitTest]
+    public void For_FieldDisplayAliasWithoutPublicationAlias_KeepsCanonicalWireName()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime, Alias = "observed at", SourceColumn = "observed at" },
+            new MetadataV2Field { Name = "street_name", Type = MetadataV2FieldType.String, Alias = "street name", SourceColumn = "street name" });
+
+        var mapping = OgcExposedFieldMapping.For(resource);
+
+        mapping.HasAliases.Should().BeFalse();
+        mapping.HasAliasesOrComputed.Should().BeFalse();
+        mapping.ExposedNameOf(resource.SchemaFields[0]).Should().Be("observed_at");
+        mapping.ExposedNameOf(resource.SchemaFields[1]).Should().Be("street_name");
     }
 
     [UnitTest]
@@ -49,7 +65,12 @@ public sealed class OgcExposedFieldMappingTests
                 Expression = "$feature.unit_price * $feature.qty",
             });
 
-        var mapping = OgcExposedFieldMapping.For(resource);
+        var publicationAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["unit_price"] = "price",
+            ["total"] = "line_total",
+        };
+        var mapping = OgcExposedFieldMapping.For(resource, publicationAliases);
         using var jsonDoc = JsonDocument.Parse("12.5");
         var physical = new Dictionary<string, object?>
         {
@@ -115,9 +136,14 @@ public sealed class OgcExposedFieldMappingTests
     public void RewriteFilter_AliasedProperty_RewritesToPhysicalColumnName()
     {
         var resource = CreateResource(
-            new MetadataV2Field { Name = "raw_status", Type = MetadataV2FieldType.String, Alias = "status" },
-            new MetadataV2Field { Name = "geom_4326", Type = MetadataV2FieldType.Geometry, Alias = "shape" });
-        var mapping = OgcExposedFieldMapping.For(resource);
+            new MetadataV2Field { Name = "raw_status", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "geom_4326", Type = MetadataV2FieldType.Geometry });
+        var publicationAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["raw_status"] = "status",
+            ["geom_4326"] = "shape",
+        };
+        var mapping = OgcExposedFieldMapping.For(resource, publicationAliases);
         var filter = new BinaryExpression(
             new PropertyReference("status"),
             BinaryOperator.Equal,

@@ -232,7 +232,7 @@ internal sealed class OgcExposedFieldMapping
             }
         }
 
-        return !string.IsNullOrWhiteSpace(field.Alias) ? field.Alias.Trim() : field.Name;
+        return field.Name;
     }
 
     private Dictionary<string, object?> NormalizeVisibleAttributes(
