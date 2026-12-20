@@ -753,7 +753,7 @@ internal static partial class WmtsRequestHandlers
             {
                 Context = context,
                 Input = planInput,
-                RenderAsync = maskedFields => RenderWmtsVectorTileAsync(
+                RenderAsync = cachePlan => RenderWmtsVectorTileAsync(
                     context,
                     new WmtsVectorTileRenderInput
                     {
@@ -761,7 +761,7 @@ internal static partial class WmtsRequestHandlers
                         Layer = layer,
                         ServiceSrid = serviceSrid,
                         VerticalSelection = verticalSelection,
-                        MaskedFields = maskedFields,
+                        CachePlan = cachePlan,
                         TileMatrix = tileMatrix,
                         TileRow = tileRow,
                         TileCol = tileCol,
@@ -780,7 +780,7 @@ internal static partial class WmtsRequestHandlers
         public required WmtsLayer Layer { get; init; }
         public required int ServiceSrid { get; init; }
         public VerticalSelection? VerticalSelection { get; init; }
-        public System.Collections.Immutable.ImmutableArray<string>? MaskedFields { get; init; }
+        public WmtsTileCachePlan? CachePlan { get; init; }
         public required int TileMatrix { get; init; }
         public required int TileRow { get; init; }
         public required int TileCol { get; init; }
@@ -796,17 +796,14 @@ internal static partial class WmtsRequestHandlers
     {
         var descriptor = BuildRenderDescriptor(input.Layer, input.VerticalSelection) with
         {
+            StylePlan = input.CachePlan?.KeyRequest.StylePlan,
+            EnforcedMaskedFields = input.CachePlan?.EnforcedMaskedFields,
             Source = new MetadataV2ServiceLayerTriple(input.Service, input.Layer.Publication, input.Layer.Resource)
             {
                 StorageLayerId = input.Layer.StorageLayerId,
                 Snapshot = input.Layer.Snapshot
             }
         };
-        if (input.MaskedFields is { } masked)
-        {
-            descriptor = descriptor with { EnforcedMaskedFields = masked };
-        }
-
         TemporalFilter?[]? filters = input.TemporalFilter is { } f ? [f] : null;
         return input.BuiltInGrid is { } grid
             ? RenderRasterTileForGridAsync(context, input.ServiceSrid, [descriptor], input.TileMatrix, input.TileRow, input.TileCol, MaxFeaturesPerLayer, grid, cancellationToken, filters)

@@ -9,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Rendering;
@@ -30,6 +31,7 @@ internal sealed record WmtsTileCacheKeyRequest
     public required int ServiceSrid { get; init; }
     public required int MaxFeatures { get; init; }
     public required string Style { get; init; }
+    public required RasterMapRenderingPipeline.RasterStylePlan StylePlan { get; init; }
     public required string Format { get; init; }
     public required string TileMatrixSet { get; init; }
     public required int TileMatrix { get; init; }
@@ -49,13 +51,6 @@ internal sealed record WmtsTileCacheReadRequest
     public required ICloudFileStorage? Storage { get; init; }
     public required CloudStorageOptions? StorageOptions { get; init; }
     public required string ObjectKey { get; init; }
-}
-
-internal sealed record WmtsTileCacheWriteRequest
-{
-    public required ICloudFileStorage? Storage { get; init; }
-    public required WmtsTileCacheKeyRequest KeyRequest { get; init; }
-    public required byte[] ImageBytes { get; init; }
 }
 
 internal sealed record WmtsTileCachePlanInput
@@ -107,24 +102,25 @@ internal static class WmtsTileCache
             cancellationToken);
 
     internal static Task TryWriteAsync(
-        WmtsTileCacheWriteRequest request,
+        WmtsTileCachePlan plan,
+        byte[] imageBytes,
         CancellationToken cancellationToken)
         => CloudTileCache.TryWriteAsync(new CloudTileCacheWriteRequest
         {
-            Storage = request.Storage,
-            StorageOptions = request.KeyRequest.StorageOptions,
-            ObjectKey = BuildObjectKey(request.KeyRequest),
-            Data = request.ImageBytes,
+            Storage = plan.Storage,
+            StorageOptions = plan.KeyRequest.StorageOptions,
+            ObjectKey = plan.ObjectKey,
+            Data = imageBytes,
             ContentType = "image/png",
-            FileName = $"{request.KeyRequest.TileMatrix.ToString(CultureInfo.InvariantCulture)}-{request.KeyRequest.TileCol.ToString(CultureInfo.InvariantCulture)}-{request.KeyRequest.TileRow.ToString(CultureInfo.InvariantCulture)}.png",
-            Metadata = BuildMetadata(request.KeyRequest)
+            FileName = $"{plan.KeyRequest.TileMatrix.ToString(CultureInfo.InvariantCulture)}-{plan.KeyRequest.TileCol.ToString(CultureInfo.InvariantCulture)}-{plan.KeyRequest.TileRow.ToString(CultureInfo.InvariantCulture)}.png",
+            Metadata = BuildMetadata(plan.KeyRequest)
         }, cancellationToken);
 
     internal sealed record WmtsTileGetOrRenderRequest
     {
         public required HttpContext Context { get; init; }
         public required WmtsTileCachePlanInput Input { get; init; }
-        public required Func<ImmutableArray<string>?, Task<RasterMapRenderingPipeline.RasterTileRenderResult>> RenderAsync { get; init; }
+        public required Func<WmtsTileCachePlan?, Task<RasterMapRenderingPipeline.RasterTileRenderResult>> RenderAsync { get; init; }
     }
 
     internal static async Task<IResult> GetOrRenderAsync(
@@ -139,7 +135,7 @@ internal static class WmtsTileCache
             return Results.Bytes(hit.Data, hit.ContentType);
         }
 
-        var renderResult = await request.RenderAsync(cachePlan?.EnforcedMaskedFields).ConfigureAwait(false);
+        var renderResult = await request.RenderAsync(cachePlan).ConfigureAwait(false);
         if (!renderResult.IsSuccess)
         {
             return renderResult.Error!;
@@ -147,8 +143,7 @@ internal static class WmtsTileCache
 
         if (cachePlan is { } writePlan)
         {
-            await TryWriteAsync(new WmtsTileCacheWriteRequest { Storage = writePlan.Storage, KeyRequest = writePlan.KeyRequest, ImageBytes = renderResult.ImageBytes }, cancellationToken)
-                .ConfigureAwait(false);
+            await TryWriteAsync(writePlan, renderResult.ImageBytes, cancellationToken).ConfigureAwait(false);
         }
 
         return Results.Bytes(renderResult.ImageBytes, "image/png");
@@ -172,7 +167,12 @@ internal static class WmtsTileCache
         var (keyContext, maskedFields) = await ResolveKeyContextAsync(
             new WmtsPolicyResolveTarget { Context = context, Input = input, Storage = storage, StorageOptions = storageOptions },
             cancellationToken).ConfigureAwait(false);
-        var keyRequest = CreateKeyRequest(input, keyContext);
+        var styleSources = new RasterStyleSources(
+            context.RequestServices.GetRequiredService<ILayerStyleCatalog>(),
+            context.RequestServices.GetService<IGeoServicesStyleConverter>());
+        var stylePlan = await RasterMapRenderingPipeline.GetRasterStylePlanAsync(
+            styleSources, input.Resource, input.StorageLayerId, cancellationToken).ConfigureAwait(false);
+        var keyRequest = CreateKeyRequest(input, keyContext, stylePlan);
         return new WmtsTileCachePlan
         {
             Storage = storage,
@@ -235,6 +235,7 @@ internal static class WmtsTileCache
             request.ServiceSrid.ToString(CultureInfo.InvariantCulture),
             request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
             LengthPrefix(style),
+            CloudTileCache.Hash(request.StylePlan.MapLibreStyleJson ?? string.Empty),
             LengthPrefix(format),
             LengthPrefix(matrixSet),
             EncodeCustomGrid(request.CustomGridGeometry),
@@ -268,7 +269,10 @@ internal static class WmtsTileCache
         public required string ScopeKey { get; init; }
     }
 
-    private static WmtsTileCacheKeyRequest CreateKeyRequest(WmtsTileCachePlanInput input, WmtsTileKeyContext keyContext)
+    private static WmtsTileCacheKeyRequest CreateKeyRequest(
+        WmtsTileCachePlanInput input,
+        WmtsTileKeyContext keyContext,
+        RasterMapRenderingPipeline.RasterStylePlan stylePlan)
         => new()
         {
             StorageOptions = keyContext.StorageOptions,
@@ -282,6 +286,7 @@ internal static class WmtsTileCache
             ServiceSrid = input.ServiceSrid,
             MaxFeatures = input.MaxFeatures,
             Style = input.Style,
+            StylePlan = stylePlan,
             Format = input.Format,
             TileMatrixSet = input.TileMatrixSet,
             TileMatrix = input.TileMatrix,

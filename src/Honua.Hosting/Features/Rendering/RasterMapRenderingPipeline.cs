@@ -53,6 +53,8 @@ internal static partial class RasterMapRenderingPipeline
 {
     internal sealed class RasterStylePlan
     {
+        public required string? MapLibreStyleJson { get; init; }
+
         public required MapLibreStyleLayer[] StyleLayers { get; init; }
 
         public required string[] ReferencedFields { get; init; }
@@ -64,13 +66,11 @@ internal static partial class RasterMapRenderingPipeline
     {
         public required int StyleVersion { get; init; }
 
-        public string? MapLibreStyleJson { get; init; }
-
         public required RasterStylePlan Plan { get; init; }
 
         public bool Matches(LayerStyleDefinition? style) =>
             StyleVersion == (style?.StyleVersion ?? 0) &&
-            string.Equals(MapLibreStyleJson, style?.MapLibreStyleJson, StringComparison.Ordinal);
+            string.Equals(Plan.MapLibreStyleJson, style?.MapLibreStyleJson, StringComparison.Ordinal);
     }
 
     internal const int TileSize = 256;
@@ -91,6 +91,7 @@ internal static partial class RasterMapRenderingPipeline
         MetadataV2Object? Resource = null)
     {
         public MetadataV2ServiceLayerTriple? Source { get; init; }
+        public RasterStylePlan? StylePlan { get; init; }
     }
 
     internal static RenderLayerDescriptor CreateRenderLayerDescriptorFromV2(
@@ -274,11 +275,11 @@ internal static partial class RasterMapRenderingPipeline
                 continue;
             }
 
-            // With a resource, tiles draw the layer's saved presentation like export and GetMap.
-            var stylePlan = layer.Resource is { } layerResource
+            // A cached tile must render the exact style used to build its key, even during a catalog edit.
+            var stylePlan = layer.StylePlan ?? (layer.Resource is { } layerResource
                 ? await GetRasterStylePlanAsync(styleSources, layerResource, layer.LayerId, cancellationToken)
                     .ConfigureAwait(false)
-                : await GetRasterStylePlanAsync(styleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false);
+                : await GetRasterStylePlanAsync(styleCatalog, layer.LayerId, cancellationToken).ConfigureAwait(false));
             if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom))
             {
                 continue;
@@ -630,7 +631,6 @@ internal static partial class RasterMapRenderingPipeline
         _rasterStylePlanCache[layerId] = new CachedRasterStylePlan
         {
             StyleVersion = style?.StyleVersion ?? 0,
-            MapLibreStyleJson = style?.MapLibreStyleJson,
             Plan = plan
         };
 
@@ -647,6 +647,7 @@ internal static partial class RasterMapRenderingPipeline
 
         return new RasterStylePlan
         {
+            MapLibreStyleJson = mapLibreStyleJson,
             StyleLayers = styleLayers,
             ReferencedFields = referencedFields,
             SimpleCircleStyle = TryResolveSimpleCircleStyle(styleLayers, referencedFields)

@@ -52,6 +52,23 @@ public sealed class WmtsTileCacheTests
     }
 
     [UnitTest]
+    public void BuildObjectKey_DefaultStyleContentChanges_ProducesDistinctKeys()
+    {
+        const string red = """{"type":"fill","paint":{"fill-color":"#ff0000"}}""";
+        const string blue = """{"type":"fill","paint":{"fill-color":"#0000ff"}}""";
+        var request = CreateRequest();
+        string KeyFor(string json) => WmtsTileCache.BuildObjectKey(request with
+        {
+            StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(json)
+        });
+
+        var redKey = KeyFor(red);
+        redKey.Should().NotBe(WmtsTileCache.BuildObjectKey(request));
+        KeyFor(blue).Should().NotBe(redKey);
+        KeyFor(red).Should().Be(redKey);
+    }
+
+    [UnitTest]
     public void BuildObjectKey_CustomGridGeometryChanges_ProduceDistinctKeys()
     {
         var grid = new GridGeometry
@@ -96,9 +113,14 @@ public sealed class WmtsTileCacheTests
         FileUploadRequest? uploaded = null;
         var storage = CreateStorage(key, expected, req => uploaded = req);
 
-        await WmtsTileCache.TryWriteAsync(
-            new WmtsTileCacheWriteRequest { Storage = storage, KeyRequest = request, ImageBytes = expected },
-            CancellationToken.None);
+        var cachePlan = new WmtsTileCachePlan
+        {
+            Storage = storage,
+            KeyRequest = request,
+            ObjectKey = key,
+            EnforcedMaskedFields = []
+        };
+        await WmtsTileCache.TryWriteAsync(cachePlan, expected, CancellationToken.None);
         var hit = await WmtsTileCache.TryReadAsync(
             new WmtsTileCacheReadRequest { Storage = storage, StorageOptions = EnabledOptions, ObjectKey = key },
             CancellationToken.None);
@@ -193,6 +215,7 @@ public sealed class WmtsTileCacheTests
         ServiceSrid = 3857,
         MaxFeatures = 1000,
         Style = "default",
+        StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(null),
         Format = "image/png",
         TileMatrixSet = "WebMercatorQuad",
         TileMatrix = 4,
