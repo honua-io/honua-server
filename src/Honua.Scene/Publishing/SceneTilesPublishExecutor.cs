@@ -921,7 +921,11 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
 
         var binding = snapshot.ResolveStorageBinding(resource);
-        var source = new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId) { StorageBinding = binding };
+        var source = new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId)
+        {
+            StorageBinding = binding,
+            Snapshot = snapshot
+        };
         return (source, parentPolicies);
     }
 

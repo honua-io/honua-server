@@ -11,6 +11,8 @@ public static class SceneGenerationErrorCodes
 
     public const string SourceLayerRestricted = "SCENE_SOURCE_LAYER_RESTRICTED";
 
+    public const string SourceTableUnreadable = "SCENE_SOURCE_TABLE_UNREADABLE";
+
     public const string UnsupportedGeometryType = "SCENE_UNSUPPORTED_GEOMETRY_TYPE";
 
     public const string FeatureLimitExceeded = "SCENE_FEATURE_LIMIT_EXCEEDED";
