@@ -242,17 +242,18 @@ public class NetworkTopologyPromotionAdminEndpointsTests
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("POST /api/v1/admin/network-datasets/{id}/promote")]
-    public async Task Promote_ExistingEdgeDeletedAndAddedAgain_KeepsOnlyTheNewEdge()
+    public async Task Promote_ExistingEdgesDeletedAddedAndDeletedAgain_KeepOnlyTheLastEdit()
     {
-        var datasetId = await RegisterDatasetAsync("readd", edgeCount: 2);
+        var datasetId = await RegisterDatasetAsync("readd", edgeCount: 3);
 
         var candidate = await BuildReadyGenerationAsync(
             datasetId,
-            new { DeleteEdgeIds = new[] { "1" } },
-            new { AddEdges = new[] { EdgeDto("1", "2", "1", cost: "7") } });
+            new { DeleteEdgeIds = new[] { "1", "2" } },
+            new { AddEdges = new[] { EdgeDto("1", "2", "1", cost: "7"), EdgeDto("2", "3", "2", cost: "8") } },
+            new { DeleteEdgeIds = new[] { "2" } });
         await PromoteActiveToAsync(datasetId, candidate);
 
-        Assert.Equal(["1: 2->1 cost 7/-1", "2: 2->3 cost 2/-1"], await ReadActiveEdgesAsync(datasetId));
+        Assert.Equal(["1: 2->1 cost 7/-1", "3: 3->4 cost 3/-1"], await ReadActiveEdgesAsync(datasetId));
     }
 
     [IntegrationTest]
