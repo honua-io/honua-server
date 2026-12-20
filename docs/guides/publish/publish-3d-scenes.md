@@ -37,7 +37,7 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
 }
 ```
 
-Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous, supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and forwards the source layer's access policy onto the scene. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400), `verticalUnit`.
+Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous, supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and gives the scene the access policies of the source layer and its services. A scene is readable without signing in only when those policies allow anonymous reads; when none is set, the scene requires authentication, as the layer does. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400), `verticalUnit`.
 
 Geometry Z values are read as ellipsoidal heights (WGS 84) in metres. If the layer stores Z in another unit, set `verticalUnit` to `feet` or `usSurveyFeet` and generation converts every vertex Z to metres; any other value returns `SCENE_OPTIONS_INVALID`. Generation does not convert between vertical datums, so Z measured against a geoid or local datum (for example NAVD88) sits off by the geoid separation at that location.
 

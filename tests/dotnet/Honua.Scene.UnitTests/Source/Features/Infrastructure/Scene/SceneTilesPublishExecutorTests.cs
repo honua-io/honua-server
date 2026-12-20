@@ -997,10 +997,8 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
     }
 
     [UnitTest]
-    public async Task Execute_NoAccessPolicy_DefaultsToPublic()
+    public async Task Execute_NoAccessPolicy_RequiresAuthentication()
     {
-        // Layers with no AccessPolicy keep the historic public-scene
-        // default; only an explicit AllowAnonymous=false flips the bit.
         BuildLayer();
         _featureSource.Features = SamplePolygons();
 
@@ -1008,8 +1006,9 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             BuildIntent(sceneId: "default-scene"), CancellationToken.None);
 
         var record = _registration.Records.Single(r => r.Id == "default-scene");
-        record.IsPublic.Should().BeTrue();
-        record.RequiresAuth.Should().BeFalse();
+        record.IsPublic.Should().BeFalse();
+        record.RequiresAuth.Should().BeTrue();
+        record.AllowedRoles.Should().BeNull();
     }
 
     [UnitTest]
