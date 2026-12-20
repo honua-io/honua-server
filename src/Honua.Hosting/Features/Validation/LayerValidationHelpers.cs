@@ -194,9 +194,11 @@ internal static partial class LayerValidationHelpers
         }
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
-            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol))
         {
-            var msg = $"{requiredProtocol} is not enabled for this service.";
+            var msg = MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+                ? $"{requiredProtocol} is not enabled for this layer."
+                : $"{requiredProtocol} is not enabled for this service.";
             var error = protocol switch
             {
                 ValidationProtocol.OData => CreateODataError(context, msg, StatusCodes.Status404NotFound),
@@ -279,10 +281,13 @@ internal static partial class LayerValidationHelpers
         if (accessError != null) return new MetadataV2ValidationResult(false, publication, resource, service, accessError);
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
-            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol))
         {
+            var msg = MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+                ? $"{requiredProtocol} is not enabled for this layer."
+                : $"{requiredProtocol} is not enabled for this service.";
             return new MetadataV2ValidationResult(false, publication, resource, service,
-                StandardErrorHelpers.CreateNotFound(context, $"{requiredProtocol} is not enabled for this service."));
+                StandardErrorHelpers.CreateNotFound(context, msg));
         }
 
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
@@ -591,11 +596,12 @@ internal static partial class LayerValidationHelpers
         }
 
         if (!string.IsNullOrWhiteSpace(requiredProtocol) && service is not null &&
-            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol))
+            !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol))
         {
-            var error = StandardErrorHelpers.CreateNotFound(
-                context,
-                $"{requiredProtocol} is not enabled for this service.");
+            var msg = MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+                ? $"{requiredProtocol} is not enabled for this layer."
+                : $"{requiredProtocol} is not enabled for this service.";
+            var error = StandardErrorHelpers.CreateNotFound(context, msg);
             return new MetadataV2ValidationResult(false, publication, resource, service, error);
         }
 

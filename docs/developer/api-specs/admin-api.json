@@ -4289,6 +4289,123 @@
         }
       }
     },
+    "/services/{serviceName}/layers/{serviceLayerIndex}/protocols": {
+      "get": {
+        "tags": [
+          "Services",
+          "Layers"
+        ],
+        "summary": "Get Layer Protocols",
+        "description": "Returns the service default protocols, per-layer disabled protocols, and effective protocols for a layer.",
+        "operationId": "getLayerProtocols",
+        "parameters": [
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceLayerIndex",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Layer protocol settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayerProtocolsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Layer resolves to multiple resources."
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Services",
+          "Layers"
+        ],
+        "summary": "Update Layer Protocols",
+        "description": "Sets protocols disabled for a single layer without altering the service default list.",
+        "operationId": "updateLayerProtocols",
+        "parameters": [
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "serviceLayerIndex",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLayerProtocolsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated layer protocol settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LayerProtocolsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing disabledProtocols or unknown protocol name."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Layer resolves to multiple resources."
+          }
+        }
+      }
+    },
     "/services/{serviceName}/layers/{serviceLayerIndex}/metadata": {
       "put": {
         "tags": [
@@ -56197,6 +56314,58 @@
             }
           }
         ]
+      },
+      "UpdateLayerProtocolsRequest": {
+        "type": "object",
+        "required": [
+          "disabledProtocols"
+        ],
+        "properties": {
+          "disabledProtocols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Protocols disabled for this layer; cannot enable a protocol disabled on the service."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LayerProtocolsResponse": {
+        "type": "object",
+        "required": [
+          "serviceName",
+          "serviceLayerIndex",
+          "serviceProtocols",
+          "disabledProtocols",
+          "effectiveProtocols"
+        ],
+        "properties": {
+          "serviceName": {
+            "type": "string"
+          },
+          "serviceLayerIndex": {
+            "type": "integer"
+          },
+          "serviceProtocols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "disabledProtocols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effectiveProtocols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "ConsoleJobDiagnostics": {
         "type": "object",

@@ -88,9 +88,6 @@ internal static partial class WmsRequestHandlers
         }
     }
 
-    private static bool IsProtocolEnabled(MetadataV2Service? service, string protocol)
-        => service?.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase)) == true;
-
     internal static async Task<IResult> HandleWms(HttpContext context)
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
@@ -130,7 +127,7 @@ internal static partial class WmsRequestHandlers
             }
 
             var svcDef = serviceResult.Resource!;
-            if (!IsProtocolEnabled(svcDef, WmsProtocolName))
+            if (!ServiceProtocols.IsProtocolEnabled(svcDef, WmsProtocolName))
             {
                 return CreateWmsServiceException(context, "OperationNotSupported", "WMS protocol is not enabled for this service.");
             }
@@ -297,7 +294,8 @@ internal static partial class WmsRequestHandlers
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication) || !OgcClassicRasterSupport.IsRenderableResource(resource!)
+            if (!ServiceProtocols.IsProtocolEnabled(service, publication, WmsProtocolName)
+                || !snapshot.IsRoutable(publication) || !OgcClassicRasterSupport.IsRenderableResource(resource!)
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;
