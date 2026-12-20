@@ -27,6 +27,8 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
 {
     private const string AdminPassword = "scene-workflow-admin-key";
     private const string SampleObj = "v -5 0 -5\nv 5 0 -5\nv 5 0 5\nv -5 10 0\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
+    private const double RegionMinHeight = -3.5;
+    private const double RegionMaxHeight = 20.0;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -93,6 +95,25 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
         Assert.Equal(sceneId, asset!.SceneId);
         Assert.Equal(1, asset.PublishedRevision);
         Assert.True(asset.ByteSize > 0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/archive")]
+    [Endpoint("GET /api/v1/admin/scenes")]
+    [Endpoint("GET /api/v1/admin/scenes/{id}")]
+    public async Task IngestArchive_RegionBoundingVolume_PersistsItsHeights()
+    {
+        var sceneId = $"archive-z-{Guid.NewGuid():N}"[..24];
+        using var upload = BuildFileUpload(BuildValidTilesetZip(), "tileset.zip", "application/zip", ("sceneId", sceneId));
+
+        using var ingest = await _client.PostAsync("/api/v1/admin/scenes/ingest/archive", upload);
+        var summaries = await _client.GetFromJsonAsync<SceneDatasetSummary[]>("/api/v1/admin/scenes", JsonOptions);
+        var datasetId = summaries!.Single(summary => summary.Id == sceneId).DatasetId;
+        var stored = await _client.GetFromJsonAsync<SceneDatasetDetail>($"/api/v1/admin/scenes/{datasetId}", JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Created, ingest.StatusCode);
+        Assert.Equal(RegionMinHeight, stored!.Extent!.ZMin);
+        Assert.Equal(RegionMaxHeight, stored.Extent.ZMax);
     }
 
     [IntegrationTest]
@@ -276,12 +297,12 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
               "asset": { "version": "1.1" },
               "geometricError": 100.0,
               "root": {
-                "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, 0.0, 20.0] },
+                "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, {{RegionMinHeight}}, {{RegionMaxHeight}}] },
                 "geometricError": 100.0,
                 "refine": "ADD",
                 "children": [
                   {
-                    "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, 0.0, 20.0] },
+                    "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, {{RegionMinHeight}}, {{RegionMaxHeight}}] },
                     "geometricError": 0.0,
                     "content": { "uri": "0.glb" }
                   }

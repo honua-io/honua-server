@@ -5453,7 +5453,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.AllRoutes_Unauthenticated_Returns401",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.List_ActiveOnly_ByDefault",
-        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.List_WithIncludeInactive_ReturnsAll"
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.List_WithIncludeInactive_ReturnsAll",
+        "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestArchive_RegionBoundingVolume_PersistsItsHeights"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -5532,7 +5533,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Get_KnownDatasetId_Returns200Detail",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Get_UnknownDatasetId_Returns404Problem",
-        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.VerticalExtent_RegisterThenUpdate_RoundTripsHeights"
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.VerticalExtent_RegisterThenUpdate_RoundTripsHeights",
+        "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestArchive_RegionBoundingVolume_PersistsItsHeights"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -10002,7 +10004,7 @@
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_Bbox_SelectsIntersectingVolumes",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_InvalidParameter_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_Negotiation_ServesHtmlAndRefusesUnsupportedTypes",
-        "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_Paging_WalksEveryMatchOnceAndKeepsTheFilter",
+        "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_Paging_WalksEveryMatchOnceAndKeepsTheFilterAndFormat",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.ListCollections_Response_IsNeverStoredBySharedCaches",
         "Honua.Server.Tests.Features.Protocols.Scene.GeoVolumesEndpointTests.RestrictedScene_IsVisibleOnlyToItsRole"
       ],
@@ -23738,6 +23740,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestArchive_AsyncQueueFull_ReturnsRetryAfter",
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestArchive_AsyncUploadBudgetFull_ReturnsRetryAfter",
+        "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestArchive_RegionBoundingVolume_PersistsItsHeights",
         "Honua.Server.Tests.Features.Admin.SceneWorkflowEndpointsTests.IngestArchive_ValidZip_Returns201AndProjectsAssetLifecycleView"
       ],
       "security_tests": [],

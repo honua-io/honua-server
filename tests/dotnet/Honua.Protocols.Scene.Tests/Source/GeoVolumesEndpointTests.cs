@@ -181,17 +181,24 @@ public sealed class GeoVolumesEndpointTests(GeoVolumesSceneHosts hosts)
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/geovolumes/collections")]
-    public async Task ListCollections_Paging_WalksEveryMatchOnceAndKeepsTheFilter()
+    public async Task ListCollections_Paging_WalksEveryMatchOnceAndKeepsTheFilterAndFormat()
     {
         const string Filter = "bbox=10,50,11,51";
         using var first = await GetJsonAsync(hosts.Community, $"{Collections}?{Filter}&limit=1");
-        var next = Links(first.RootElement).Single(link => link.Rel == "next").Href;
-        using var second = await GetJsonAsync(hosts.Community, next);
+        var next = Links(first.RootElement).Single(link => link.Rel == "next");
+        using var second = await GetJsonAsync(hosts.Community, next.Href);
+        using var htmlPage = await GetHtmlEmbeddedJsonAsync(hosts.Community, $"{Collections}?{Filter}&limit=1&f=html");
+        var htmlNext = Links(htmlPage.RootElement).Single(link => link.Rel == "next");
 
         first.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(2);
         first.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
         Ids(first.RootElement).Concat(Ids(second.RootElement)).Should().Equal(Tower, PointCloud);
-        Links(second.RootElement).Select(link => link.Rel).Should().Contain("prev").And.NotContain("next");
+        Links(second.RootElement).Should().ContainSingle(link => link.Rel == "prev")
+            .Which.Type.Should().Be("application/json");
+        Links(second.RootElement).Select(link => link.Rel).Should().NotContain("next");
+        next.Type.Should().Be("application/json");
+        htmlNext.Type.Should().Be("text/html");
+        htmlNext.Href.Should().Contain("f=html");
     }
 
     [IntegrationTest]
@@ -299,6 +306,17 @@ public sealed class GeoVolumesEndpointTests(GeoVolumesSceneHosts hosts)
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return JsonDocument.Parse(body);
+    }
+
+    private static async Task<JsonDocument> GetHtmlEmbeddedJsonAsync(HttpClient client, string url)
+    {
+        using var response = await client.GetAsync(url);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        const string Start = "<pre><code>";
+        var start = body.IndexOf(Start, StringComparison.Ordinal) + Start.Length;
+        var end = body.IndexOf("</code></pre>", start, StringComparison.Ordinal);
+        return JsonDocument.Parse(WebUtility.HtmlDecode(body[start..end]));
     }
 
     private sealed record AdvertisedLink(string Rel, string Href, string Type);

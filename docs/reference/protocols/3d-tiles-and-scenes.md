@@ -233,10 +233,12 @@ Terrain and COPC datasets, and scenes defined only in configuration, do not appe
 Requesting an omitted scene by id returns `404`; a scene that needs sign-in or another
 role returns `401` or `403`.
 
-Publishing from a Layer, CityGML, a model or a point cloud records the heights. Scenes
-published before heights were recorded appear after you publish them again or set
-`extent.zMin` and `extent.zMax` in the [scene registry](#scene-dataset-registry-admin).
-Archive imports need the heights set in the same way.
+Publishing from a Layer, CityGML, a model or a point cloud records the heights. An
+archive import takes them from the root tile's bounding volume (`region`, or a `box` or
+`sphere` placed on the globe). Scenes published or imported before heights were recorded
+appear after you publish them again or set `extent.zMin` and `extent.zMax` in the
+[scene registry](#scene-dataset-registry-admin). Set them the same way for an archive whose
+root bounding volume gives no geographic extent.
 
 The listing reads the registry and does not open scene files. A scene whose files are
 missing or damaged can therefore be listed while its tileset link fails.

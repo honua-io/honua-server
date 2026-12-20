@@ -146,7 +146,7 @@ internal static partial class GeoVolumesHandler
                 .. OgcCommonUtilities.BuildFormatLinks(
                     context.Request, path, view.OutputFormat, OgcCommonUtilities.MetadataFormats, "3D containers"),
                 .. OgcOffsetPaging.BuildPageLinks(
-                    context.Request, new OgcPagedResult(path, MediaTypes.Json, matches.Length), view.Page),
+                    context.Request, new OgcPagedResult(path, view.OutputFormat, matches.Length), view.Page),
             ],
         };
     }
