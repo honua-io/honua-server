@@ -35,13 +35,37 @@ public sealed class AuditWebhooksOutboundServerRegressionTests
             .Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "evt-901"));
 
         using var httpClient = new HttpClient(new ThrowingHandler(new HttpRequestException(secretMessage)));
-        var factory = Substitute.For<IHttpClientFactory>();
-        factory.CreateClient("alerts-digest").Returns(httpClient);
+        using var provider = BuildDigestServiceProvider(dispatchStore, eventStore);
+        using var service = CreateDigestService(provider, httpClient);
 
+        await service.FlushAsync(CancellationToken.None);
+
+        await dispatchStore.Received(1).MarkFailedAsync(
+            91,
+            item.ClaimToken,
+            Arg.Any<DateTimeOffset>(),
+            Arg.Any<DateTimeOffset>(),
+            Arg.Any<bool>(),
+            Arg.Is<string?>(error => error != null && !error.Contains("secret-host") && !error.Contains("abc123")),
+            Arg.Any<CancellationToken>());
+    }
+
+    private static ServiceProvider BuildDigestServiceProvider(
+        IAlertDispatchStore dispatchStore,
+        IAlertEventStore eventStore)
+    {
         var services = new ServiceCollection();
         services.AddSingleton(dispatchStore);
         services.AddSingleton(eventStore);
-        using var provider = services.BuildServiceProvider();
+        return services.BuildServiceProvider();
+    }
+
+    private static DigestFlushBackgroundService CreateDigestService(
+        IServiceProvider provider,
+        HttpClient httpClient)
+    {
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient("alerts-digest").Returns(httpClient);
         var options = Options.Create(new AlertOptions
         {
             Enabled = true,
@@ -55,22 +79,11 @@ public sealed class AuditWebhooksOutboundServerRegressionTests
                 }
             }
         });
-        using var service = new DigestFlushBackgroundService(
+        return new DigestFlushBackgroundService(
             provider.GetRequiredService<IServiceScopeFactory>(),
             factory,
             options,
             NullLogger<DigestFlushBackgroundService>.Instance);
-
-        await service.FlushAsync(CancellationToken.None);
-
-        await dispatchStore.Received(1).MarkFailedAsync(
-            91,
-            item.ClaimToken,
-            Arg.Any<DateTimeOffset>(),
-            Arg.Any<DateTimeOffset>(),
-            Arg.Any<bool>(),
-            Arg.Is<string?>(error => error != null && !error.Contains("secret-host") && !error.Contains("abc123")),
-            Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

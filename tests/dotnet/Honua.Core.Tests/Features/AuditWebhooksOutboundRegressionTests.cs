@@ -113,25 +113,7 @@ public sealed class AuditWebhooksOutboundRegressionTests
             "127.0.0.1",
             "tests",
             "{}");
-        var link = new AuditChainLink
-        {
-            AuditId = 1,
-            Timestamp = ts,
-            EventType = AuditEventType.AdminAction,
-            Actor = "admin",
-            ActorType = AuditActorType.UserId,
-            ResourceType = "alert_rule",
-            ResourceId = "1",
-            Action = "alert_rule.create",
-            Outcome = AuditOutcome.Success,
-            CorrelationId = "corr-1",
-            RemoteIp = "127.0.0.1",
-            UserAgent = "tests",
-            Details = "{}",
-            ActorAgent = null,
-            PreviousHash = null,
-            EntryHash = mac
-        };
+        var link = CreateAuditLink(ts, mac);
 
         var okCursor = new AuditChainVerificationCursor();
         okCursor.Observe(in link, key).Should().BeNull();
@@ -141,6 +123,26 @@ public sealed class AuditWebhooksOutboundRegressionTests
         var badCursor = new AuditChainVerificationCursor();
         badCursor.Observe(in badLink, key).Should().NotBeNull();
     }
+
+    private static AuditChainLink CreateAuditLink(DateTimeOffset ts, string entryHash) => new()
+    {
+        AuditId = 1,
+        Timestamp = ts,
+        EventType = AuditEventType.AdminAction,
+        Actor = "admin",
+        ActorType = AuditActorType.UserId,
+        ResourceType = "alert_rule",
+        ResourceId = "1",
+        Action = "alert_rule.create",
+        Outcome = AuditOutcome.Success,
+        CorrelationId = "corr-1",
+        RemoteIp = "127.0.0.1",
+        UserAgent = "tests",
+        Details = "{}",
+        ActorAgent = null,
+        PreviousHash = null,
+        EntryHash = entryHash
+    };
 
     private static AnalysisReport BuildReportWithMap(string mapUri) => new()
     {
