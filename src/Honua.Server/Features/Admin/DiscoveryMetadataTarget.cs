@@ -153,16 +153,10 @@ internal sealed record DiscoveryMetadataTarget(
         MetadataV2ContactPoint? current,
         DiscoveryContactPoint? requested)
     {
-        if (requested is null)
-        {
-            return current?.AdditionalProperties is { Count: > 0 }
-                ? current with { Name = null, Email = null, Url = null, Phone = null }
-                : null;
-        }
-        var name = NormalizeText(requested.Name);
-        var email = NormalizeText(requested.Email);
-        var url = NormalizeText(requested.Url);
-        var phone = NormalizeText(requested.Phone);
+        var name = NormalizeText(requested?.Name);
+        var email = NormalizeText(requested?.Email);
+        var url = NormalizeText(requested?.Url);
+        var phone = NormalizeText(requested?.Phone);
         if (name is null && email is null && url is null && phone is null)
         {
             return current?.AdditionalProperties is { Count: > 0 }

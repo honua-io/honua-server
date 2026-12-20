@@ -35,7 +35,8 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
             Etag = etag.Deserialize(context.String)!,
         };
         request = ReadCoreFields(fields, request, context);
-        return ReadOptionalFields(fields, request, context);
+        request = ReadDescriptiveFields(fields, request, context);
+        return ReadGovernanceFields(fields, request, context);
     }
 
     private static DiscoveryMetadataUpdateRequest ReadCoreFields(
@@ -65,7 +66,7 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
         return request;
     }
 
-    private static DiscoveryMetadataUpdateRequest ReadOptionalFields(
+    private static DiscoveryMetadataUpdateRequest ReadDescriptiveFields(
         Dictionary<string, JsonElement> fields,
         DiscoveryMetadataUpdateRequest request,
         DiscoveryMetadataJsonContext context)
@@ -86,6 +87,14 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
         {
             request = request with { Attribution = DeserializeField(attribution, context.String) };
         }
+        return request;
+    }
+
+    private static DiscoveryMetadataUpdateRequest ReadGovernanceFields(
+        Dictionary<string, JsonElement> fields,
+        DiscoveryMetadataUpdateRequest request,
+        DiscoveryMetadataJsonContext context)
+    {
         if (fields.TryGetValue("publisher", out var publisher))
         {
             request = request with { Publisher = DeserializeField(publisher, context.String) };
@@ -126,11 +135,12 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
             writer.WritePropertyName("customFields");
             JsonSerializer.Serialize(writer, value.CustomFields, context.IReadOnlyDictionaryStringJsonElement);
         }
-        WriteOptionalFields(writer, value, context);
+        WriteDescriptiveFields(writer, value, context);
+        WriteGovernanceFields(writer, value, context);
         writer.WriteEndObject();
     }
 
-    private static void WriteOptionalFields(
+    private static void WriteDescriptiveFields(
         Utf8JsonWriter writer,
         DiscoveryMetadataUpdateRequest value,
         DiscoveryMetadataJsonContext context)
@@ -152,6 +162,13 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
         {
             writer.WriteString("attribution", value.Attribution);
         }
+    }
+
+    private static void WriteGovernanceFields(
+        Utf8JsonWriter writer,
+        DiscoveryMetadataUpdateRequest value,
+        DiscoveryMetadataJsonContext context)
+    {
         if (value.HasPublisher)
         {
             writer.WriteString("publisher", value.Publisher);
