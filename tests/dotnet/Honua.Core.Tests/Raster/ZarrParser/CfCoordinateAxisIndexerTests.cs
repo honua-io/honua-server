@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
+using Honua.TestKit.Attributes;
 using Xunit;
 
 namespace Honua.Core.Tests.Raster.ZarrParser;
@@ -198,5 +199,42 @@ public class CfCoordinateAxisIndexerTests
         var ok = CfCoordinateAxisIndexer.TryResolveIndexRange(axis, 99, 99, out _, out _, out _);
 
         ok.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Interval_LargeFiniteUpperBound_ClampsWithoutIntOverflow()
+    {
+        var ok = CfCoordinateAxisIndexer.TryResolveIndexRange(
+            EvenlySpaced(0, 1000, 5), 250, 1e12, out var low, out var high, out var error);
+
+        ok.Should().BeTrue(error);
+        low.Should().Be(1);
+        high.Should().Be(4);
+    }
+
+    [UnitTest]
+    public void Interval_LargeFiniteLowerBoundOnDescendingAxis_ClampsWithoutIntOverflow()
+    {
+        var axis = new ZarrAxis("pressure", 4, Coordinates: null, 1000, 500);
+        var ok = CfCoordinateAxisIndexer.TryResolveIndexRange(
+            axis, -1e12, 850, out var low, out var high, out var error);
+
+        ok.Should().BeTrue(error);
+        low.Should().Be(1);
+        high.Should().Be(3);
+    }
+
+    [UnitTest]
+    public void NonFiniteBounds_AreRejected()
+    {
+        var nanOk = CfCoordinateAxisIndexer.TryResolveIndexRange(
+            EvenlySpaced(0, 1000, 5), double.NaN, 500, out _, out _, out var nanError);
+        var infOk = CfCoordinateAxisIndexer.TryResolveIndexRange(
+            EvenlySpaced(0, 1000, 5), 0, double.PositiveInfinity, out _, out _, out var infError);
+
+        nanOk.Should().BeFalse();
+        nanError.Should().Contain("finite");
+        infOk.Should().BeFalse();
+        infError.Should().Contain("finite");
     }
 }

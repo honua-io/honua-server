@@ -33,6 +33,13 @@ public static class CfCoordinateAxisIndexer
             return false;
         }
 
+        if ((reqLow is { } lowVal && !double.IsFinite(lowVal))
+            || (reqHigh is { } highVal && !double.IsFinite(highVal)))
+        {
+            error = $"Subset bounds for axis '{axis.Name}' must be finite.";
+            return false;
+        }
+
         if (reqLow is { } rl && reqHigh is { } rh && rl > rh)
         {
             error = $"Subset bounds for axis '{axis.Name}' must satisfy low <= high.";
@@ -133,19 +140,23 @@ public static class CfCoordinateAxisIndexer
         var loIdx = ascending ? lowIndexFractional : highIndexFractional;
         var hiIdx = ascending ? highIndexFractional : lowIndexFractional;
 
-        var low = (int)Math.Ceiling(loIdx - Epsilon);
-        var high = (int)Math.Floor(hiIdx + Epsilon);
+        var lowBound = Math.Ceiling(loIdx - Epsilon);
+        var highBound = Math.Floor(hiIdx + Epsilon);
 
-        if (high < 0 || low > lastIndex || high < low)
+        if (!double.IsFinite(lowBound) || !double.IsFinite(highBound)
+            || highBound < 0d || lowBound > lastIndex || highBound < lowBound)
         {
             error = $"The requested subset on axis '{axis.Name}' does not intersect the coverage axis [{Fmt(min)}, {Fmt(max)}].";
             return false;
         }
 
-        lowInclusive = Math.Clamp(low, 0, lastIndex);
-        highInclusive = Math.Clamp(high, 0, lastIndex);
+        lowInclusive = ClampToAxisIndex(lowBound, lastIndex);
+        highInclusive = ClampToAxisIndex(highBound, lastIndex);
         return true;
     }
+
+    private static int ClampToAxisIndex(double value, int lastIndex)
+        => double.IsNaN(value) || value <= 0d ? 0 : value >= lastIndex ? lastIndex : (int)value;
 
     private static bool ResolveExplicit(
         ZarrAxis axis,

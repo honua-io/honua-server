@@ -348,21 +348,35 @@ internal static partial class OgcClassicRasterSupport
             : null;
     }
 
-    private static int NeededCogZoom(double resolution, int tileWidth)
-        => (int)Math.Clamp(
-            Math.Ceiling(Math.Log2(CogWorldSpan / (tileWidth * resolution)) - 1e-9),
-            0,
-            TileMath.MaxSupportedZoomLevel);
+    internal static int NeededCogZoom(double resolution, int tileWidth)
+    {
+        if (double.IsNaN(resolution) || tileWidth <= 0)
+        {
+            return 0;
+        }
 
-    private static List<CogTileAddress> CoverMercatorExtent(CogMercatorExtent extent, int zoom, int maxTiles)
+        if (resolution <= 0d)
+        {
+            return resolution == 0d ? TileMath.MaxSupportedZoomLevel : 0;
+        }
+
+        var zoom = Math.Ceiling(Math.Log2(CogWorldSpan / (tileWidth * resolution)) - 1e-9);
+        return double.IsNaN(zoom) || zoom <= 0d
+            ? 0
+            : zoom >= TileMath.MaxSupportedZoomLevel
+                ? TileMath.MaxSupportedZoomLevel
+                : (int)zoom;
+    }
+
+    internal static List<CogTileAddress> CoverMercatorExtent(CogMercatorExtent extent, int zoom, int maxTiles)
     {
         var count = 1 << zoom;
         var span = CogWorldSpan / count;
         var origin = CogWorldSpan / 2;
-        var minX = Math.Clamp((int)Math.Floor(((extent.XMin + origin) / span) + CogEdgeTolerance), 0, count - 1);
-        var maxX = Math.Clamp((int)Math.Ceiling(((extent.XMax + origin) / span) - CogEdgeTolerance) - 1, 0, count - 1);
-        var minY = Math.Clamp((int)Math.Floor(((origin - extent.YMax) / span) + CogEdgeTolerance), 0, count - 1);
-        var maxY = Math.Clamp((int)Math.Ceiling(((origin - extent.YMin) / span) - CogEdgeTolerance) - 1, 0, count - 1);
+        var minX = ClampToTileIndex(Math.Floor(((extent.XMin + origin) / span) + CogEdgeTolerance), count);
+        var maxX = ClampToTileIndex(Math.Ceiling(((extent.XMax + origin) / span) - CogEdgeTolerance) - 1d, count);
+        var minY = ClampToTileIndex(Math.Floor(((origin - extent.YMax) / span) + CogEdgeTolerance), count);
+        var maxY = ClampToTileIndex(Math.Ceiling(((origin - extent.YMin) / span) - CogEdgeTolerance) - 1d, count);
         var xCount = (long)maxX - minX + 1;
         var yCount = (long)maxY - minY + 1;
         if (xCount <= 0 || yCount <= 0)
@@ -384,4 +398,7 @@ internal static partial class OgcClassicRasterSupport
 
         return tiles;
     }
+
+    private static int ClampToTileIndex(double value, int count)
+        => double.IsNaN(value) || value <= 0d ? 0 : value >= count - 1 ? count - 1 : (int)value;
 }
