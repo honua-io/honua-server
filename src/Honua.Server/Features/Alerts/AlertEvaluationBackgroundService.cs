@@ -7,6 +7,11 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Alerts;
 
+internal enum AlertEvaluationPassBoundary
+{
+    BeforeCheckpointPersist
+}
+
 internal sealed partial class AlertEvaluationBackgroundService : BackgroundService, IAlertEvaluationHealth
 {
     private readonly IServiceScopeFactory _scopeFactory;
@@ -15,6 +20,7 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
     private readonly AlertPipelineMetrics _metrics;
     private readonly TimeProvider _time;
     private readonly ILogger<AlertEvaluationBackgroundService> _logger;
+    private readonly Action<AlertEvaluationPassBoundary>? _faultInjector;
 
     private volatile bool _isRunning;
     private long _lastHeartbeatAtTicks;
@@ -27,7 +33,8 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
         IOptions<AlertOptions> options,
         AlertPipelineMetrics metrics,
         ILogger<AlertEvaluationBackgroundService> logger,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        Action<AlertEvaluationPassBoundary>? faultInjector = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _leaderElection = leaderElection ?? throw new ArgumentNullException(nameof(leaderElection));
@@ -35,6 +42,7 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _time = time ?? TimeProvider.System;
+        _faultInjector = faultInjector;
     }
 
     public bool IsEvaluatorEnabled => _options.Enabled;
@@ -206,6 +214,7 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
         if (progressed)
         {
             checkpoint = checkpoint with { LastGeneration = nextGeneration };
+            _faultInjector?.Invoke(AlertEvaluationPassBoundary.BeforeCheckpointPersist);
             await checkpointStore.SetAsync(checkpoint, passToken).ConfigureAwait(false);
         }
 

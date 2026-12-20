@@ -11,6 +11,11 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Alerts;
 
+internal enum AlertPipelinePassBoundary
+{
+    AfterChangeRead
+}
+
 internal sealed partial class AlertPipeline : IAlertPipeline
 {
     private readonly IAlertChangeReader _changeReader;
@@ -22,6 +27,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
     private readonly IAlertEditionPolicy _editionPolicy;
     private readonly AlertDispatchWriter _dispatchWriter;
     private readonly ILogger<AlertPipeline> _logger;
+    private readonly Action<AlertPipelinePassBoundary>? _faultInjector;
 
     public AlertPipeline(
         IAlertChangeReader changeReader,
@@ -32,7 +38,8 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         IAlertEvaluator evaluator,
         IAlertEditionPolicy editionPolicy,
         AlertDispatchWriter dispatchWriter,
-        ILogger<AlertPipeline> logger)
+        ILogger<AlertPipeline> logger,
+        Action<AlertPipelinePassBoundary>? faultInjector = null)
     {
         _changeReader = changeReader ?? throw new ArgumentNullException(nameof(changeReader));
         _ruleRepository = ruleRepository ?? throw new ArgumentNullException(nameof(ruleRepository));
@@ -43,6 +50,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         _editionPolicy = editionPolicy ?? throw new ArgumentNullException(nameof(editionPolicy));
         _dispatchWriter = dispatchWriter ?? throw new ArgumentNullException(nameof(dispatchWriter));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _faultInjector = faultInjector;
     }
 
     public async Task<long> ProcessChangesAsync(
@@ -59,6 +67,8 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         {
             return lastProcessedGeneration;
         }
+
+        _faultInjector?.Invoke(AlertPipelinePassBoundary.AfterChangeRead);
 
         var serviceLookup = await BuildLayerServiceLookupAsync(cancellationToken).ConfigureAwait(false);
         var rulesByLookup = await LoadRulesForChangesAsync(changes, serviceLookup, cancellationToken).ConfigureAwait(false);
