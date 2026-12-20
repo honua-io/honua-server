@@ -667,8 +667,8 @@ internal sealed partial class ODataAggregationHandler
         {
             return Function switch
             {
-                "sum" => _count == 0 ? null : _sum,
-                "avg" or "average" => _count == 0 ? null : _sum / _count,
+                "sum" => _count == 0 || !double.IsFinite(_sum) ? null : _sum,
+                "avg" or "average" => _count == 0 || !double.IsFinite(_sum / _count) ? null : _sum / _count,
                 "min" => _count == 0 ? null : _min,
                 "max" => _count == 0 ? null : _max,
                 "count" => _count,

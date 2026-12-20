@@ -8,10 +8,9 @@ from osgeo import gdal
 
 MIN_ARGS = 2
 gdal.UseExceptions()
-args = gdal.GeneralCmdLineProcessor(sys.argv)
-if len(args) < MIN_ARGS:
+if len(sys.argv) != MIN_ARGS or not sys.argv[1] or sys.argv[1].startswith("-"):
     sys.exit(MIN_ARGS)
-stat = gdal.VSIStatL(args[1], gdal.VSI_STAT_EXISTS_FLAG | gdal.VSI_STAT_SIZE_FLAG)
+stat = gdal.VSIStatL(sys.argv[1], gdal.VSI_STAT_EXISTS_FLAG | gdal.VSI_STAT_SIZE_FLAG)
 if stat is None or stat.size < 0:
     sys.exit(1)
 print(stat.size)

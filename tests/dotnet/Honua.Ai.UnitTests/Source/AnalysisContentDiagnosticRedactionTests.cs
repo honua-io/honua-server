@@ -81,6 +81,38 @@ public sealed class AnalysisContentDiagnosticRedactionTests
         entry.Metadata!["stage"].Should().Be("prepare");
     }
 
+    [UnitTest]
+    [Operation(Operations.JobStatus)]
+    public async Task GetJobLogsAsync_WithBenignUrlBeforeCredentialedUrl_RedactsMessage()
+    {
+        var jobService = Substitute.For<IGeoprocessingJobService>();
+        jobService.GetJobAsync("job-multi-url", Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(FailedJob("job-multi-url", "failed"));
+        var logStore = Substitute.For<IExecutionLogStore>();
+        logStore.TailAsync("job-multi-url", Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionLogTail
+            {
+                Items =
+                [
+                    new ExecutionLogEntry
+                    {
+                        Timestamp = DateTimeOffset.UtcNow,
+                        Level = ExecutionLogLevel.Error,
+                        Message = "See https://docs.example.test then failed on mysql://svc_user:s3cr3t@db.internal:3306/app"
+                    }
+                ],
+                TotalCount = 1
+            });
+        var sut = CreateAnalysisService(jobService, [logStore]);
+
+        var logs = await sut.GetJobLogsAsync("job-multi-url", 50, AnalysisPrincipal(), CancellationToken.None);
+
+        var entry = logs.Entries.Should().ContainSingle().Subject;
+        entry.Message.Should().NotContain("s3cr3t");
+        entry.Message.Should().NotContain("svc_user");
+        entry.Message.Should().NotContain("db.internal");
+    }
+
     private static ExecutionJobRecord FailedJob(string jobId, string errorMessage) => new()
     {
         OperationId = jobId,

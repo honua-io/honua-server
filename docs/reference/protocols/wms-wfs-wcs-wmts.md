@@ -489,6 +489,7 @@ The published classic-service profiles pass in full: WMS 1.1.1/1.3 (127/127 and 
 - [Connect from QGIS](../../guides/connect/qgis.md)
 - [Migrate from GeoServer](../../guides/migrate/from-geoserver.md)
 - [Publish rasters](../../guides/publish/publish-rasters.md)
+- [GeoTIFF 1.1 CITE applicability](geotiff11-cite-applicability.md)
 
 Esri, ArcGIS, and the Esri product names used here are trademarks, registered trademarks, or service
 marks of Esri in the United States and other countries. They identify the products Honua is compatible

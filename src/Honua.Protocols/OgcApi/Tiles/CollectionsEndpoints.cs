@@ -42,7 +42,12 @@ internal static class CollectionsEndpoints
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesCollections")
             .Produces<Collections>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         endpoints.MapGet("/ogc/tiles/collections/{collectionId}", HandleGetCollection)
             .WithDisplayName("OGC API Tiles Collection")
@@ -52,7 +57,12 @@ internal static class CollectionsEndpoints
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesCollection")
             .Produces<CollectionInfo>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
         return endpoints;
     }

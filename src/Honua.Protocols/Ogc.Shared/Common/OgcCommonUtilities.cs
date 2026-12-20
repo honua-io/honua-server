@@ -347,7 +347,7 @@ internal static class OgcCommonUtilities
                 var rel = link.TryGetProperty("rel", out var relProp) ? relProp.GetString() : null;
                 var linkTitle = link.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
 
-                if (string.IsNullOrEmpty(href))
+                if (string.IsNullOrEmpty(href) || !IsSafeHtmlHref(href))
                 {
                     continue;
                 }
@@ -373,6 +373,59 @@ internal static class OgcCommonUtilities
             // bar rather than fail the HTML response.
             return string.Empty;
         }
+    }
+
+    internal static bool IsSafeHtmlHref(string? href)
+    {
+        if (string.IsNullOrWhiteSpace(href))
+        {
+            return false;
+        }
+
+        // Browsers ignore ASCII whitespace/control characters when sniffing URI schemes.
+        var compacted = StripControlAndWhitespace(href);
+        if (compacted.Length == 0
+            || compacted[0] == '\\'
+            || compacted.StartsWith("//", StringComparison.Ordinal)
+            || compacted.StartsWith("/\\", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (compacted[0] is '/' or '?' or '#')
+        {
+            return true;
+        }
+
+        var colon = compacted.IndexOf(':');
+        if (colon < 0)
+        {
+            return true;
+        }
+
+        var delimiter = compacted.AsSpan().IndexOfAny('/', '?', '#');
+        if (delimiter >= 0 && delimiter < colon)
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(compacted, UriKind.Absolute, out var uri)
+            && (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string StripControlAndWhitespace(string value)
+    {
+        var buffer = new StringBuilder(value.Length);
+        foreach (var ch in value)
+        {
+            if (ch > 0x20 && ch != 0x7F)
+            {
+                buffer.Append(ch);
+            }
+        }
+
+        return buffer.ToString();
     }
 
     internal const int MaxCollectionProjectionConcurrency = RequestFanOut.MaxConcurrency;

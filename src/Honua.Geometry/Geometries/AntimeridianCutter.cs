@@ -105,12 +105,20 @@ public static class AntimeridianCutter
         }
 
         var envelope = unwrapped.EnvelopeInternal;
-        var minBand = (int)Math.Floor((envelope.MinX + 180d) / 360d);
-        var maxBand = (int)Math.Ceiling((envelope.MaxX - 180d) / 360d);
-        if (minBand > maxBand || maxBand - minBand > MaxWrapBands)
+        var minBandValue = Math.Floor((envelope.MinX + 180d) / 360d);
+        var maxBandValue = Math.Ceiling((envelope.MaxX - 180d) / 360d);
+        if (!double.IsFinite(minBandValue)
+            || !double.IsFinite(maxBandValue)
+            || minBandValue > maxBandValue
+            || maxBandValue - minBandValue > MaxWrapBands
+            || minBandValue < int.MinValue
+            || maxBandValue > int.MaxValue)
         {
             return false;
         }
+
+        var minBand = (int)minBandValue;
+        var maxBand = (int)maxBandValue;
 
         var factory = unwrapped.Factory;
         var pieces = new List<Polygon>();

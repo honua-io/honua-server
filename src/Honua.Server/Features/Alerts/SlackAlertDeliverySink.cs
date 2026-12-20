@@ -48,7 +48,9 @@ internal sealed partial class SlackAlertDeliverySink : IAlertDeliverySink
             };
         }
 
-        var webhookUrl = dispatchItem.Destination ?? slackOptions.WebhookUrl;
+        var webhookUrl = string.IsNullOrWhiteSpace(dispatchItem.Destination)
+            ? slackOptions.WebhookUrl
+            : dispatchItem.Destination;
 
         try
         {

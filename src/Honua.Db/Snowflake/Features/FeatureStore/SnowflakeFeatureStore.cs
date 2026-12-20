@@ -94,7 +94,7 @@ internal sealed class SnowflakeFeatureStore : IFeatureDataProvider, IFeatureRead
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
         var hasMore = false;
-        if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
+        if (requestedLimit is > 0 && features.Length > requestedLimit.Value)
         {
             hasMore = true;
             features = features.RemoveAt(features.Length - 1);

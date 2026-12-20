@@ -26,6 +26,12 @@ internal static class FlatGeobufFeatureWriter
 {
     private const ushort IndexNodeSize = 16;
 
+    internal enum OutputOrder
+    {
+        SpatialIndex,
+        PreserveInput
+    }
+
     internal sealed class ExportOptions
     {
         internal required MetadataV2Object Resource { get; init; }
@@ -33,6 +39,7 @@ internal static class FlatGeobufFeatureWriter
         internal required IEnumerable<MetadataV2Field> ProjectedFields { get; init; }
         internal int? OutputSrid { get; init; }
         internal string? ResolvedPrimaryIdName { get; init; }
+        internal OutputOrder Order { get; init; } = OutputOrder.SpatialIndex;
         internal ILogger? Logger { get; init; }
     }
 
@@ -71,7 +78,7 @@ internal static class FlatGeobufFeatureWriter
         var reader = new WKBReader(new NtsGeometryServices(PackedCoordinateSequenceFactory.DoubleFactory));
         var rows = new List<Row>(features.Count);
         var envelope = new Envelope();
-        var canIndex = features.Count > 0;
+        var canIndex = features.Count > 0 && options.Order == OutputOrder.SpatialIndex;
         var hasZ = false;
         var hasM = false;
         var layerType = new LayerGeometryType();
@@ -294,21 +301,7 @@ internal static class FlatGeobufFeatureWriter
         }
         if (type is MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset)
         {
-            // GDAL rejects a FlatGeobuf datetime value longer than 32 bytes.
-            // DateTimeOffset "O" writes "+00:00" and is 33 bytes, so every
-            // instant is UTC with a trailing Z and seven fractional digits.
-            return value switch
-            {
-                DateTimeOffset date => FormatFlatGeobufInstant(date),
-                DateTime date => FormatFlatGeobufInstant(date.Kind == DateTimeKind.Unspecified
-                    ? new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc))
-                    : new DateTimeOffset(date.ToUniversalTime())),
-                long milliseconds => FormatFlatGeobufInstant(DateTimeOffset.FromUnixTimeMilliseconds(milliseconds)),
-                double milliseconds => FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds)),
-                _ => DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
-                    ? FormatFlatGeobufInstant(instant)
-                    : OutOfRangeText(value, field, outOfRange)
-            };
+            return FormatDateTimeText(value, field, outOfRange);
         }
         if (type == MetadataV2FieldType.Date && value is string or JsonElement
             && !DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _))
@@ -323,6 +316,25 @@ internal static class FlatGeobufFeatureWriter
             _ => ScalarText(value)
         };
     }
+
+    // GDAL rejects a FlatGeobuf datetime value longer than 32 bytes.
+    // DateTimeOffset "O" writes "+00:00" and is 33 bytes, so every
+    // instant is UTC with a trailing Z and seven fractional digits.
+    private static string FormatDateTimeText(object value, MetadataV2Field field, OutOfRangeTemporalValues outOfRange)
+        => value switch
+        {
+            DateTimeOffset date => FormatFlatGeobufInstant(date),
+            DateTime date => FormatFlatGeobufInstant(date.Kind == DateTimeKind.Unspecified
+                ? new DateTimeOffset(DateTime.SpecifyKind(date, DateTimeKind.Utc))
+                : new DateTimeOffset(date.ToUniversalTime())),
+            long milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds) is { } instant
+                ? FormatFlatGeobufInstant(instant)
+                : OutOfRangeText(value, field, outOfRange),
+            double milliseconds => FormatFlatGeobufInstant(DateTimeOffset.UnixEpoch.AddMilliseconds(milliseconds)),
+            _ => DateTimeOffset.TryParse(ScalarText(value), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant)
+                ? FormatFlatGeobufInstant(instant)
+                : OutOfRangeText(value, field, outOfRange)
+        };
 
     // A date outside the .NET range (infinity, year 10000, BC) keeps the database's text.
     private static string OutOfRangeText(object value, MetadataV2Field field, OutOfRangeTemporalValues outOfRange)

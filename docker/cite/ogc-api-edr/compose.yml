@@ -1,0 +1,82 @@
+services:
+  honua-server:
+    image: honua-server:latest
+    ports:
+      - "${HONUA_BIND_ADDRESS:-127.0.0.1}:${HONUA_CITE_EDR_SERVER_PORT:-8102}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Test
+      Experimental__Features__RedshiftProvider: "false"
+      Experimental__Features__SnowflakeProvider: "false"
+      Experimental__Features__DatabricksProvider: "false"
+      # serve.ogc-api-edr is preview-gated and returns 404 unless explicitly enabled.
+      Capabilities__Experimental__serve.ogc-api-edr__Enabled: "true"
+      ASPNETCORE_URLS: http://+:8080
+      PUBLIC_BASE_URL: http://honua-server:8080
+      HONUA_DEV_AUTH: "true"
+      HONUA_DEV_AUTH_ALLOW_BYPASS: "true"
+      HONUA_REGISTER_TEST_INFRASTRUCTURE: "true"
+      Licensing__DevGrantEdition: Pro
+      Cache__Enabled: "false"
+      DataSource__Provider: postgres
+      HostValidation__Enabled: "false"
+      HostValidation__AllowedHosts__0: honua-server
+      HostValidation__AllowedHosts__1: localhost
+      ConnectionStrings__DefaultConnection: Server=postgres;Port=5432;Database=honua_cite_edr;User Id=postgres;Password=cite_password;
+      ConnectionStrings__honua: Server=postgres;Port=5432;Database=honua_cite_edr;User Id=postgres;Password=cite_password;
+    volumes:
+      - ../../../src/Honua.Server/appsettings.Test.json:/app/appsettings.Test.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - cite-edr-network
+    healthcheck:
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  postgres:
+    image: postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+    environment:
+      POSTGRES_DB: honua_cite_edr
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: cite_password
+      POSTGRES_INITDB_ARGS: --encoding=UTF-8 --lc-collate=C --lc-ctype=C
+    networks:
+      - cite-edr-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d honua_cite_edr"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  cite-runner:
+    image: honua-cite-ogcapi-edr10-ets:1.4-pinned
+    build:
+      context: .
+      dockerfile: Dockerfile.ets
+      args:
+        ETS_COMMIT: 88656db8e3f89a0a9e8da07953644a4831d15012
+    user: "${HONUA_CITE_HOST_UID:-1000}:${HONUA_CITE_HOST_GID:-1000}"
+    environment:
+      HOME: /tmp/cite-home
+      JAVA_TOOL_OPTIONS: -Duser.home=/tmp/cite-home -Xms256m -Xmx1536m
+    command:
+      - -o
+      - /results/raw
+      - /config/test-run-props.xml
+    volumes:
+      - ${HONUA_CITE_EDR_RESULTS_PATH:?set HONUA_CITE_EDR_RESULTS_PATH}:/results
+      - ./config:/config:ro
+    networks:
+      - cite-edr-network
+    depends_on:
+      honua-server:
+        condition: service_healthy
+    profiles:
+      - test
+
+networks:
+  cite-edr-network:
+    driver: bridge

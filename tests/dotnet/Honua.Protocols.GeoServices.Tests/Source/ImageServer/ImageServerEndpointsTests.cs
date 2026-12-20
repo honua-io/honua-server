@@ -1366,11 +1366,8 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             var response = await fixture.Client.GetAsync(
                 $"/rest/services/{TestLayerId}/ImageServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0&LAYER={TestLayerId}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=999&J=10&INFOFORMAT=application/json");
 
-            // The ImageServer WMTS surface emits a WMTS/OWS XML exception. Per WMS/WMTS
-            // convention an exception report is served with HTTP 200, but the current
-            // ImageServer path still carries a 4xx transport status; accept either while
-            // the XML exception body is the authoritative signal.
-            response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
+            // The ImageServer WMTS handler always carries its XML exception report on HTTP 400.
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             var content = await response.Content.ReadAsStringAsync();
             content.Should().Contain("InvalidParameterValue");
         }
@@ -1391,10 +1388,8 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             var response = await fixture.Client.GetAsync(
                 $"/rest/services/{TestLayerId}/ImageServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={TestLayerId}&STYLE=default&FORMAT=image/gif&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
 
-            // The ImageServer WMTS surface emits an XML exception report. Per WMS/WMTS
-            // convention this should be HTTP 200, but the current ImageServer path still
-            // carries a 4xx transport status; accept either — the XML body is authoritative.
-            response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
+            // The ImageServer WMTS handler always carries its XML exception report on HTTP 400.
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
             var content = await response.Content.ReadAsStringAsync();
             content.Should().Contain("InvalidParameterValue");

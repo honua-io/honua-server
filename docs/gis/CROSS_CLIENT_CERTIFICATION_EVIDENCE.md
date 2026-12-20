@@ -316,7 +316,7 @@ The Esri Leaflet Playwright suite (`tests/js-browser/`) emits `client_lane: "js"
 
 The reporter resolves `client_version` from the installed `esri-leaflet` package in `node_modules` and falls back to the semver range in `tests/js-browser/package.json` only when dependencies have not yet been installed.
 
-Evidence files are written to `tests/js-browser/evidence/` during test runs (not to the curated `docs/gis/certification-evidence/` directory). The Playwright cert reporter produces one envelope per protocol exercised:
+Evidence files are written to `tests/js-browser/evidence/` during test runs (the previously curated `docs/gis/certification-evidence/` directory was removed from this public repository in commit `94a000659d0`). The Playwright cert reporter produces one envelope per protocol exercised:
 
 - `<run-id>-js-featureserver.cert.json` — FeatureServer common-core results + EL-EXT-\* extensions
 - `<run-id>-js-mapserver.cert.json` — MapServer common-core results (CERT-QFLT/PAGE/GEOM/ERRH-02 recorded as `not-applicable`) + EL-EXT-02/EL-EXT-04 extensions

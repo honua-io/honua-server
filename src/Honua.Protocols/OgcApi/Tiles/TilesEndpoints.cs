@@ -53,7 +53,7 @@ internal static partial class TilesEndpoints
 
     private static void MapDatasetTileEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/ogc/tiles/tiles", HandleGetDatasetTilesets)
+        MapTilesetMetadataResponses(endpoints.MapGet("/ogc/tiles/tiles", HandleGetDatasetTilesets)
             .WithDisplayName("OGC API Tiles Tilesets List")
             .WithName("OgcTilesTilesets")
             .WithSummary("Get available tilesets for the dataset")
@@ -62,9 +62,9 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesTilesets")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSetsList>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html));
 
-        endpoints.MapGet("/ogc/tiles/tiles/{tileMatrixSetId}", HandleGetDatasetTileset)
+        MapTilesetMetadataResponses(endpoints.MapGet("/ogc/tiles/tiles/{tileMatrixSetId}", HandleGetDatasetTileset)
             .WithDisplayName("OGC API Tiles Dataset Tileset")
             .WithName("OgcTilesDatasetTileset")
             .WithSummary("Get tileset metadata for the dataset")
@@ -73,21 +73,21 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesDatasetTileset")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSet>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html));
 
-        endpoints.MapGet("/ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}", HandleGetDatasetTileItem)
+        MapTileByteResponses(endpoints.MapGet("/ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}", HandleGetDatasetTileItem)
             .WithDisplayName("OGC API Tiles Dataset Tile")
             .WithName("OgcTilesDatasetTile")
             .WithSummary("Get a tile for the dataset")
             .WithDescription("Returns an MVT vector tile or PNG tile for the dataset and tile coordinates")
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesDatasetTile")
-            .WithSharedCacheClass(ResponseCacheClass.Tile);
+            .WithSharedCacheClass(ResponseCacheClass.Tile));
     }
 
     private static void MapCollectionTileEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles", HandleGetCollectionTilesets)
+        MapTilesetMetadataResponses(endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles", HandleGetCollectionTilesets)
             .WithDisplayName("OGC API Tiles Collection Tilesets List")
             .WithName("OgcTilesCollectionTilesets")
             .WithSummary("Get available tilesets for a collection")
@@ -96,9 +96,9 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesCollectionTilesets")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSetsList>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html));
 
-        endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}", HandleGetCollectionTileset)
+        MapTilesetMetadataResponses(endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}", HandleGetCollectionTileset)
             .WithDisplayName("OGC API Tiles Collection Tileset")
             .WithName("OgcTilesCollectionTileset")
             .WithSummary("Get tileset metadata for a collection")
@@ -107,17 +107,36 @@ internal static partial class TilesEndpoints
             .CacheOutput("OgcTilesCollectionTileset")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
             .Produces<TileSet>(200, MediaTypes.Json)
-            .Produces<string>(200, MediaTypes.Html);
+            .Produces<string>(200, MediaTypes.Html));
 
-        endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}", HandleGetCollectionTile)
+        MapTileByteResponses(endpoints.MapGet("/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}", HandleGetCollectionTile)
             .WithDisplayName("OGC API Tiles Collection Tile")
             .WithName("OgcTilesCollectionTile")
             .WithSummary("Get a tile for a collection")
             .WithDescription("Returns an MVT vector tile or PNG tile for the specified collection and tile coordinates")
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesTile")
-            .WithSharedCacheClass(ResponseCacheClass.Tile);
+            .WithSharedCacheClass(ResponseCacheClass.Tile));
     }
+
+    private static void MapTilesetMetadataResponses(RouteHandlerBuilder builder) =>
+        builder
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
+
+    private static void MapTileByteResponses(RouteHandlerBuilder builder) =>
+        builder
+            .Produces(200, contentType: MediaTypes.Mvt)
+            .Produces(200, contentType: MediaTypes.Png)
+            .Produces(204)
+            .Produces(400)
+            .Produces(401)
+            .Produces(403)
+            .Produces(404)
+            .Produces(406);
 
     private static async Task<IResult> HandleGetDatasetTilesets(
         HttpContext context,

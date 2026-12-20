@@ -172,11 +172,6 @@ public sealed record ImportRequest
 
     private void ValidateKeyColumns()
     {
-        if (KeyColumns.Count > 1)
-        {
-            throw new InvalidOperationException("A Dataset has one key field; name a single key field.");
-        }
-
         if (KeyColumns.Any(string.IsNullOrWhiteSpace))
         {
             throw new InvalidOperationException("The key field name cannot be empty.");
@@ -185,6 +180,12 @@ public sealed record ImportRequest
         if (KeyColumns.Any(static key => key.Contains(',', StringComparison.Ordinal)))
         {
             throw new InvalidOperationException("The key field name cannot contain a comma.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (KeyColumns.Any(key => !seen.Add(key)))
+        {
+            throw new InvalidOperationException("The key field list cannot repeat a column.");
         }
     }
 

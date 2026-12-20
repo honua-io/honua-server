@@ -1274,7 +1274,8 @@ public static class Fes20Parser
         }
 
         if (srsName.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(srsName[5..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var epsgCode))
+            && int.TryParse(srsName[5..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var epsgCode)
+            && epsgCode > 0)
         {
             srid = epsgCode;
             return true;
@@ -1288,7 +1289,8 @@ public static class Fes20Parser
                 || srsName.StartsWith("urn:x-ogc:def:crs:EPSG:", StringComparison.OrdinalIgnoreCase))
             && srsName.LastIndexOf(':') is var lastColon
             && lastColon >= 0
-            && int.TryParse(srsName[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var urnEpsgCode))
+            && int.TryParse(srsName[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var urnEpsgCode)
+            && urnEpsgCode > 0)
         {
             srid = urnEpsgCode;
             return true;
@@ -1303,7 +1305,8 @@ public static class Fes20Parser
             var segments = remainder.Split('/');
             if (segments.Length >= 3
                 && string.Equals(segments[0], "EPSG", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(segments[^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var urlEpsgCode))
+                && int.TryParse(segments[^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var urlEpsgCode)
+                && urlEpsgCode > 0)
             {
                 srid = urlEpsgCode;
                 return true;

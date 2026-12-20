@@ -115,4 +115,21 @@ public sealed class GeocodeMagicKeyCodecTests
         Assert.False(GeocodeMagicKeyCodec.TryDecode(string.Concat(payload, ".AAAA"), out var decoded));
         Assert.Null(decoded);
     }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void TryDecode_RejectsOversizedPayloadAndWrongLengthSignature()
+    {
+        var valid = GeocodeMagicKeyCodec.Encode(new GeocodeMagicKey("Main St", "PointAddress", "local"));
+        var dot = valid.IndexOf('.');
+        var payload = valid[..dot];
+        var sig = valid[(dot + 1)..];
+
+        var oversizedPayload = new string('A', GeocodeMagicKeyCodec.MaxPayloadEncodedLength + 1);
+        Assert.False(GeocodeMagicKeyCodec.TryDecode(string.Concat(oversizedPayload, ".", sig), out var decodedOversized));
+        Assert.Null(decodedOversized);
+
+        Assert.False(GeocodeMagicKeyCodec.TryDecode(string.Concat(payload, ".", sig, "A"), out var decodedLongSig));
+        Assert.Null(decodedLongSig);
+    }
 }

@@ -42,6 +42,8 @@ internal static class FolderApprovalAuthorization
 
     internal const string NewIdempotencyKeyRequired = "A proposal with this Idempotency-Key was sealed for a different request or authorization. Submit with a new Idempotency-Key.";
     private static readonly TimeSpan MaximumEvidenceLifetime = TimeSpan.FromDays(30);
+    private const long MinUnixSeconds = -62_135_596_800L;
+    private const long MaxUnixSeconds = 253_402_300_799L;
 
     internal static async Task<OperationProposalPlan> PrepareAsync(
         FolderProposalAdmission admission, CancellationToken cancellationToken)
@@ -139,6 +141,8 @@ internal static class FolderApprovalAuthorization
         if (authentication.Properties?.ExpiresUtc is { } ticketExpiry && ticketExpiry < expiry) expiry = ticketExpiry;
         if (long.TryParse(context.User.FindFirst("exp")?.Value, out var unixExpiry))
         {
+            if (unixExpiry is < MinUnixSeconds or > MaxUnixSeconds)
+                throw new FolderProposalRefusal("The requester credential has expired. Authenticate and submit a fresh proposal.");
             var tokenExpiry = DateTimeOffset.FromUnixTimeSeconds(unixExpiry);
             if (tokenExpiry < expiry) expiry = tokenExpiry;
         }

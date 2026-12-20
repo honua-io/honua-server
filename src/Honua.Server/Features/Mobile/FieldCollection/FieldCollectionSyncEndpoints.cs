@@ -429,7 +429,7 @@ internal static class FieldCollectionSyncEndpoints
     // API-key fallback principals share the admin name, so device-specific cursors require X-Honua-Client-Id.
     // An over-long header is rejected rather than truncated: truncation would let two devices whose
     // ids share a prefix share one cursor and one idempotency scope.
-    private static ClientIdResolution ResolveClientId(HttpContext context)
+    internal static ClientIdResolution ResolveClientId(HttpContext context)
     {
         if (context.Request.Headers.TryGetValue(ClientIdHeader, out var headerValues))
         {
@@ -442,11 +442,21 @@ internal static class FieldCollectionSyncEndpoints
                 }
 
                 var trimmed = raw.Trim();
-                return trimmed.Length > MaxClientIdLength
-                    ? new ClientIdResolution(
+                if (trimmed.Length > MaxClientIdLength)
+                {
+                    return new ClientIdResolution(
                         string.Empty,
-                        BadRequest(context, $"Header '{ClientIdHeader}' must be at most {MaxClientIdLength} characters."))
-                    : new ClientIdResolution(trimmed, null);
+                        BadRequest(context, $"Header '{ClientIdHeader}' must be at most {MaxClientIdLength} characters."));
+                }
+
+                if (trimmed.Any(static ch => char.IsControl(ch)))
+                {
+                    return new ClientIdResolution(
+                        string.Empty,
+                        BadRequest(context, $"Header '{ClientIdHeader}' must not contain control characters."));
+                }
+
+                return new ClientIdResolution(trimmed, null);
             }
         }
 
@@ -454,7 +464,7 @@ internal static class FieldCollectionSyncEndpoints
         return new ClientIdResolution(string.IsNullOrWhiteSpace(name) ? DefaultClientId : name.Trim(), null);
     }
 
-    private readonly record struct ClientIdResolution(string ClientId, IResult? Error);
+    internal readonly record struct ClientIdResolution(string ClientId, IResult? Error);
 
     private static IResult BadRequest(HttpContext context, string detail)
         => ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, detail);

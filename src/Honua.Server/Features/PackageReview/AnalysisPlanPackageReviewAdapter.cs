@@ -58,9 +58,9 @@ internal sealed class AnalysisPlanPackageReviewAdapter : IPackageFamilyReviewAda
                 PackageReviewJsonContext.Default.AnalysisPlanPackagePayload);
             plan = ToDomainPlan(payload);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            findings.Add(InvalidPayloadFinding(ex.Message));
+            findings.Add(InvalidPayloadFinding("Analysis plan payload JSON is malformed or has an unexpected shape."));
             return ValueTask.FromResult(new PackageFamilyReviewResult { Findings = findings });
         }
         catch (GeoprocessingValidationException ex)
@@ -189,7 +189,8 @@ internal sealed class AnalysisPlanPackageReviewAdapter : IPackageFamilyReviewAda
                         $"Plan output at index {i} is null; each entry must be an artifact kind string.");
                 }
 
-                if (!Enum.TryParse<ArtifactKind>(output, ignoreCase: true, out var parsed))
+                if (!Enum.TryParse<ArtifactKind>(output, ignoreCase: true, out var parsed)
+                    || !Enum.IsDefined(parsed))
                 {
                     throw new GeoprocessingValidationException($"Unsupported artifact kind '{output}'.");
                 }
@@ -210,7 +211,8 @@ internal sealed class AnalysisPlanPackageReviewAdapter : IPackageFamilyReviewAda
 
     private static AnalysisPlanStep ToDomainStep(AnalysisPlanStepPackagePayload step, int index)
     {
-        if (!Enum.TryParse<AnalysisPlanStepKind>(step.Kind, ignoreCase: true, out var kind))
+        if (!Enum.TryParse<AnalysisPlanStepKind>(step.Kind, ignoreCase: true, out var kind)
+            || !Enum.IsDefined(kind))
         {
             throw new GeoprocessingValidationException(
                 $"Step '{step.StepId ?? $"at index {index}"}' has unsupported step kind '{step.Kind}'.");

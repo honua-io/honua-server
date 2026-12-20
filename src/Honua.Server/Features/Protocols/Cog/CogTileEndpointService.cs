@@ -9,6 +9,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -70,10 +71,10 @@ internal sealed class CogTileEndpointService
 
     public async Task<IResult> HandleTileAsync(CogTileRouteInput route, CancellationToken cancellationToken)
     {
-        var (outputFormat, routeError) = await ValidateTileRouteAsync(route).ConfigureAwait(false);
-        if (routeError is not null)
+        var routeCheck = await ValidateTileRouteAsync(route).ConfigureAwait(false);
+        if (routeCheck.Error is not null)
         {
-            return routeError;
+            return routeCheck.Error;
         }
 
         var registration = await _store.GetAsync(route.Id, cancellationToken).ConfigureAwait(false);
@@ -99,7 +100,7 @@ internal sealed class CogTileEndpointService
                 "Cloud COG serving requires an active raster.cloud-cog-serving entitlement.");
         }
 
-        return await ResolveAdmittedTileAsync(route, (registration, outputFormat), cancellationToken)
+        return await ResolveAdmittedTileAsync(route, new AdmittedTileTarget(registration, routeCheck.Format, routeCheck.RenderSpec), cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -113,9 +114,19 @@ internal sealed class CogTileEndpointService
             : null;
     }
 
+    private readonly record struct TileRouteValidation(
+        CogTileOutputFormat Format,
+        RasterRenderSpec? RenderSpec,
+        IResult? Error);
+
+    private readonly record struct AdmittedTileTarget(
+        Core.Features.Raster.Domain.CogRegistration Registration,
+        CogTileOutputFormat OutputFormat,
+        RasterRenderSpec? RenderSpec);
+
     private async Task<IResult> ResolveAdmittedTileAsync(
         CogTileRouteInput route,
-        (Core.Features.Raster.Domain.CogRegistration Registration, CogTileOutputFormat OutputFormat) target,
+        AdmittedTileTarget target,
         CancellationToken cancellationToken)
     {
         var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
@@ -128,18 +139,18 @@ internal sealed class CogTileEndpointService
 
         using var heavyScope = heavyLease;
         var outcome = await _resolver.ResolveStandaloneTileAsync(
-                BuildTileRequest(route, target.Registration, target.OutputFormat),
+                BuildTileRequest(route, target),
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return await MapOutcomeToHttpResultAsync(route.Context, outcome).ConfigureAwait(false);
+        return await MapOutcomeToHttpResultAsync(route.Context, outcome, target.RenderSpec).ConfigureAwait(false);
     }
 
-    private async Task<(CogTileOutputFormat Format, IResult? Error)> ValidateTileRouteAsync(CogTileRouteInput route)
+    private async Task<TileRouteValidation> ValidateTileRouteAsync(CogTileRouteInput route)
     {
         if (ParsePublicFormat(route.Format) is not { } outputFormat)
         {
-            return (default, StandardErrorHelpers.CreateBadRequest(
+            return new TileRouteValidation(default, null, StandardErrorHelpers.CreateBadRequest(
                 route.Context,
                 $"Unsupported tile format '{route.Format}'. Supported formats: png, jpg, webp."));
         }
@@ -147,35 +158,44 @@ internal sealed class CogTileEndpointService
         var tmsSupport = CogSupportMatrix.EvaluateTileMatrixSet(route.TileMatrixSetId);
         if (!tmsSupport.IsSupported)
         {
-            return (default, await _problemWriter
+            return new TileRouteValidation(default, null, await _problemWriter
                 .CreateAsync(route.Context, tmsSupport, StatusCodes.Status501NotImplemented)
                 .ConfigureAwait(false));
         }
 
         if (!TryValidateCoordinates(route.Z, route.Y, route.X))
         {
-            return (default, StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates."));
+            return new TileRouteValidation(default, null, StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates."));
         }
 
-        return (outputFormat, null);
+        var boundRender = CogTileRenderProcessor.BindQuery(route.Context.Request.Query);
+        if (!boundRender.IsSuccess)
+        {
+            return new TileRouteValidation(default, null, StandardErrorHelpers.CreateBadRequest(route.Context, boundRender.Error!.Message));
+        }
+
+        return new TileRouteValidation(outputFormat, boundRender.Spec, null);
     }
 
     private static CogStandaloneTileRequest BuildTileRequest(
         CogTileRouteInput route,
-        Core.Features.Raster.Domain.CogRegistration registration,
-        CogTileOutputFormat outputFormat)
+        AdmittedTileTarget target)
     {
         return new CogStandaloneTileRequest
         {
-            Registration = registration,
+            Registration = target.Registration,
             Tile = new TileIndex(route.Z, route.X, route.Y),
-            OutputFormat = outputFormat,
+            OutputFormat = target.OutputFormat,
             TenantId = TenantScopeHelpers.ResolveRequestTenantId(route.Context),
-            AsyncRequested = IsAsyncOptIn(route.Context)
+            AsyncRequested = IsAsyncOptIn(route.Context),
+            RenderSpec = target.RenderSpec,
         };
     }
 
-    private async Task<IResult> MapOutcomeToHttpResultAsync(HttpContext context, CogStandaloneTileOutcome outcome)
+    private async Task<IResult> MapOutcomeToHttpResultAsync(
+        HttpContext context,
+        CogStandaloneTileOutcome outcome,
+        RasterRenderSpec? renderSpec)
     {
         if (outcome.AdmissionDenial is { } denial)
         {
@@ -194,9 +214,17 @@ internal sealed class CogTileEndpointService
             return StandardErrorHelpers.CreateNotFound(context, "Tile not found for the registered cloud raster.");
         }
 
+        var isCustomRender = renderSpec is { IsDefault: false };
+        if (isCustomRender)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+        }
+
         if (!string.IsNullOrWhiteSpace(outcome.ObjectETag))
         {
-            context.Response.Headers.ETag = FormatWeakEtag(outcome.ObjectETag);
+            context.Response.Headers.ETag = isCustomRender && renderSpec?.CanonicalHash is { } hash
+                ? FormatWeakEtag($"{outcome.ObjectETag.Trim().Trim('"')}-{hash}")
+                : FormatWeakEtag(outcome.ObjectETag);
         }
 
         return Results.Bytes(tile.Data, tile.ContentType);

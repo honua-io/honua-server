@@ -385,7 +385,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             };
 
             var readable = importFormats.Contains(name);
-            var writable = name is "csv" or "shapefile" or "geopackage" or "geoparquet";
+            var writable = name is "csv" or "geojson" or "shapefile" or "geopackage" or "geoparquet";
             yield return FileFormatDirection(name, "read", readable);
             yield return FileFormatDirection(name, "write", writable);
         }

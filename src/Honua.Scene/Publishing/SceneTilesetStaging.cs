@@ -38,7 +38,9 @@ internal static class SceneTilesetStaging
     }
 
     private static bool IsSimpleSegment(string? value) =>
-        !string.IsNullOrEmpty(value) &&
+        !string.IsNullOrWhiteSpace(value) &&
+        !string.Equals(value, ".", StringComparison.Ordinal) &&
+        !value.Contains('\0', StringComparison.Ordinal) &&
         !value.Contains('/', StringComparison.Ordinal) &&
         !value.Contains('\\', StringComparison.Ordinal) &&
         !value.Contains("..", StringComparison.Ordinal) &&

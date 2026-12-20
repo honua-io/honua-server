@@ -2,9 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Databricks;
 using Honua.Db.Databricks.Queries.Filters;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Db.Databricks.Tests;
 
@@ -102,6 +106,130 @@ public sealed class DatabricksSqlFilterTranslatorTests
         // Normalized OGC WKB has 21 bytes (42 hex chars), not 25 bytes (50 hex chars).
         Assert.Equal(42, boundHex.Length);
         Assert.StartsWith("0101000000", boundHex, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Translate_ResourceOverload_NullArguments_ThrowArgumentNullException()
+    {
+        var translator = new DatabricksSqlFilterTranslator();
+        var filter = new UnaryExpression(UnaryOperator.IsNull, new PropertyReference("name"));
+        var resource = CreateResource();
+
+        Assert.Throws<ArgumentNullException>(() => translator.Translate(null!, resource));
+        Assert.Throws<ArgumentNullException>(() => translator.Translate(filter, (MetadataV2Object)null!));
+    }
+
+    [Fact]
+    public void Translate_Cql2Filter_ProducesParameterizedDatabricksSql()
+    {
+        var service = CreateFilterService();
+        var resource = CreateTypedResource();
+
+        var parsed = service.ParseAndNormalize(
+            FilterLanguage.Cql2Text,
+            "type = 'commercial' AND area > 100",
+            resource);
+        Assert.True(parsed.IsSuccess, parsed.ErrorMessage);
+
+        var translated = service.Translate(parsed.Expression!, resource);
+        Assert.True(translated.IsSuccess, translated.ErrorMessage);
+        Assert.Equal("(`type` = :p0 AND `area` > :p1)", translated.SqlFilter!.Sql);
+        Assert.Equal(["commercial", 100], translated.SqlFilter.Parameters);
+    }
+
+    [Fact]
+    public void Translate_ODataFilter_ProducesParameterizedDatabricksSql()
+    {
+        var service = CreateFilterService();
+        var resource = CreateTypedResource();
+
+        var parsed = service.ParseAndNormalize(
+            FilterLanguage.OData,
+            "type eq 'commercial' and area ge 50",
+            resource);
+        Assert.True(parsed.IsSuccess, parsed.ErrorMessage);
+
+        var translated = service.Translate(parsed.Expression!, resource);
+        Assert.True(translated.IsSuccess, translated.ErrorMessage);
+        Assert.Equal("(`type` = :p0 AND `area` >= :p1)", translated.SqlFilter!.Sql);
+        Assert.Equal(["commercial", 50], translated.SqlFilter.Parameters);
+    }
+
+    [Fact]
+    public void Translate_ODataInjectionPayload_BindsValueAsParameter()
+    {
+        var service = CreateFilterService();
+        var resource = CreateTypedResource();
+
+        var parsed = service.ParseAndNormalize(
+            FilterLanguage.OData,
+            "type eq 'commercial'' OR 1=1--'",
+            resource);
+        Assert.True(parsed.IsSuccess, parsed.ErrorMessage);
+
+        var translated = service.Translate(parsed.Expression!, resource);
+        Assert.True(translated.IsSuccess, translated.ErrorMessage);
+        Assert.Equal("`type` = :p0", translated.SqlFilter!.Sql);
+        Assert.DoesNotContain("OR 1=1", translated.SqlFilter.Sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("commercial' OR 1=1--", Assert.Single(translated.SqlFilter.Parameters));
+    }
+
+    [Fact]
+    public void Translate_EmptyInAndNotIn_ShortCircuitToBooleanConstants()
+    {
+        var translator = new DatabricksSqlFilterTranslator();
+        var resource = CreateResource();
+        var emptyList = new ValueList([]);
+
+        var inFragment = translator.Translate(
+            new BinaryExpression(new PropertyReference("name"), BinaryOperator.In, emptyList),
+            resource);
+        var notInFragment = translator.Translate(
+            new BinaryExpression(new PropertyReference("name"), BinaryOperator.NotIn, emptyList),
+            resource);
+
+        Assert.Equal("FALSE", inFragment.Sql);
+        Assert.Equal("TRUE", notInFragment.Sql);
+    }
+
+    [Fact]
+    public void AddDatabricksFeatureProvider_RegistersKeyedTranslatorWithoutOverwritingPrimary()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Databricks:Enabled"] = "false" })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddScoped<ISqlFilterTranslator, StubPrimaryTranslator>();
+
+        services.AddDatabricksFeatureProvider(configuration);
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        Assert.IsType<StubPrimaryTranslator>(scope.ServiceProvider.GetRequiredService<ISqlFilterTranslator>());
+        Assert.IsType<DatabricksSqlFilterTranslator>(
+            scope.ServiceProvider.GetRequiredKeyedService<ISqlFilterTranslator>(DataProviderNames.Databricks));
+    }
+
+    private static FilterExpressionService CreateFilterService()
+        => new(new FilterExpressionTranslator(new DatabricksSqlFilterTranslator()));
+
+    private static MetadataV2Object CreateTypedResource()
+        => new()
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-parcels", Name = "parcels" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "type", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "area", Type = MetadataV2FieldType.Double },
+            ],
+        };
+
+    private sealed class StubPrimaryTranslator : ISqlFilterTranslator
+    {
+        public SqlFragment Translate(FilterExpression filter, MetadataV2Object resource)
+            => new("1 = 1", []);
     }
 
     private static MetadataV2Object CreateSpatialResource()

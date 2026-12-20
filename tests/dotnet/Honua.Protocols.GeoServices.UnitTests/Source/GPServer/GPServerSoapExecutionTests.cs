@@ -392,6 +392,23 @@ public sealed class GPServerSoapExecutionTests
         act.Should().Throw<GeoprocessingValidationException>();
     }
 
+    [UnitTheory]
+    [InlineData("99999999999999999")]
+    [InlineData("-99999999999999999")]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("POST /services/{serviceId}/GPServer")]
+    public void Result_RecordSetWithOutOfRangeDateEpoch_ThrowsValidationError(string epochMs)
+    {
+        using var document = JsonDocument.Parse($$$"""
+            {"fields":[{"name":"observed_at","type":"esriFieldTypeDate"}],
+             "features":[{"attributes":{"observed_at":{{{epochMs}}}}}]}
+            """);
+        var act = () => GPServerSoapExecution.BuildResult(
+            [new GPResultResponse { ParamName = "outputTable", DataType = "GPRecordSet", Value = document.RootElement.Clone() }],
+            []);
+        act.Should().Throw<GeoprocessingValidationException>();
+    }
+
     private static XElement Submission(string arguments) => XElement.Parse($"""
         <tns:SubmitJob xmlns:tns="{GeoServices}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
         <ToolName>Area</ToolName>{arguments}</tns:SubmitJob>

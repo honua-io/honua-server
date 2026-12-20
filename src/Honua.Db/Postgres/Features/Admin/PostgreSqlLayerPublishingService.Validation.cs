@@ -689,9 +689,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return hasMulti ? "Multi" + view.Family : view.Family;
     }
 
-    private static string NormalizeGeometryType(string raw)
+    internal static string NormalizeGeometryType(string raw)
     {
-        if (Enum.TryParse<GeometryType>(raw, true, out var parsed))
+        var trimmed = raw.TrimStart();
+        if (trimmed.Length > 0
+            && char.IsAsciiLetter(trimmed[0])
+            && Enum.TryParse<GeometryType>(trimmed, true, out var parsed)
+            && Enum.IsDefined(parsed)
+            && parsed != GeometryType.None)
         {
             return parsed.ToString();
         }

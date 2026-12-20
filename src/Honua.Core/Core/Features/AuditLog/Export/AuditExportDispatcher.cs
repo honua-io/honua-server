@@ -83,7 +83,7 @@ public sealed partial class AuditExportDispatcher
                 // exception (including internal sink timeouts) as a transient
                 // failure so it follows the retry and dead-letter path.
                 LogSinkThrew(sink.SinkType, ex);
-                result = AuditSinkResult.TransientFailure(ex.Message);
+                result = AuditSinkResult.TransientFailure("Audit sink delivery failed.");
             }
 
             if (result.Succeeded)

@@ -146,14 +146,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     queryAdapterResult.ErrorMessage ?? "Invalid query parameters.");
             }
 
-            var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
-            var unifiedQueryValidation = _queryProcessor.ValidateQuery(unifiedQuery, resource);
+            // Validate user-supplied fields before OptimizeQuery adds an internal default
+            // OrderBy on the primary identifier, which may be hidden from clients.
+            var unifiedQueryValidation = _queryProcessor.ValidateQuery(queryAdapterResult.Query.Value, resource);
             if (!unifiedQueryValidation.IsValid)
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
                     unifiedQueryValidation.ErrorMessage ?? "Invalid query parameters.");
             }
+
+            var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
 
             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
             var featureReader = await ResolveReaderAsync(
@@ -807,7 +810,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             stopwatch.Stop();
             OgcFeaturesLog.ItemQueryCompleted(_logger, collectionId, featureId, stopwatch.Elapsed.TotalMilliseconds);
-            var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService);
+            var entityETag = OgcFeatureEntityTag.Compute(entityFeature, _etagService, resource.HiddenSchemaFieldNames());
 
             var responseFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(responseFeature, resource);
             ImmutableArray<Link>? featureLinks = _ogcFeaturesOptions.IncludeFeatureLinks
@@ -835,8 +838,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     ? MediaTypes.GeoJson
                     : MediaTypes.Json;
                 var payload = JsonSerializer.SerializeToUtf8Bytes(ogcFeature, OgcJsonContext.Default.GeoJsonFeature);
-                var representationETag = OgcFeatureEntityTag.ComputeRepresentation(payload, entityETag, _etagService);
-                var cachedResponse = new CachedResponse(payload, contentType, representationETag);
+                // Emit the canonical feature version token as the ETag across HTTP protocols;
+                // cached entries are already keyed separately per output format and CRS.
+                var cachedResponse = new CachedResponse(payload, contentType, entityETag);
                 if (canCache && cacheKey != null && ResponseCacheUtilities.ShouldCache(context, _cacheOptions))
                 {
                     await _responseCache.SetAsync(cacheKey, cachedResponse, cacheTtl, cancellationToken);
