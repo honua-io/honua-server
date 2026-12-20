@@ -4,13 +4,11 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -20,7 +18,6 @@ using Honua.Protocols.Ogc.Api.Records.Models;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
 namespace Honua.Protocols.Ogc.Api.Records;
@@ -28,8 +25,6 @@ namespace Honua.Protocols.Ogc.Api.Records;
 internal static partial class OgcRecordsEndpoints
 {
     internal const string CatalogCollectionId = "honua-catalog";
-    private const int DefaultLimit = 10;
-    private const int MaxLimit = 1_000;
     private const string FeatureServerProtocolName = "FeatureServer";
     private const string MapServerProtocolName = "MapServer";
     private const string OgcFeaturesProtocolName = "OgcFeatures";
@@ -149,19 +144,14 @@ internal static partial class OgcRecordsEndpoints
 
     private static IResult HandleGetApiDefinition(HttpContext context, string? f)
     {
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(context.Request, MetadataQueryParameters);
-        if (validationError is not null)
+        if (OgcCoreMetadataUtilities.ValidateJsonOnlyRequest(context, f, MetadataQueryParameters) is { } error)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return error;
         }
 
-        if (!string.IsNullOrWhiteSpace(f) && !string.Equals(f, "json", StringComparison.OrdinalIgnoreCase))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, $"Unsupported format '{f}'. Supported formats: json.");
-        }
-
-        var maxLimit = ResolveMaxLimit(context);
-        var document = OgcRecordsOpenApiDocument.Build(BaseUrlResolver.GetBaseUrl(context), Math.Min(DefaultLimit, maxLimit), maxLimit);
+        var maxLimit = OgcOffsetPaging.ResolveMaxLimit(context);
+        var document = OgcRecordsOpenApiDocument.Build(
+            BaseUrlResolver.GetBaseUrl(context), OgcOffsetPaging.ResolveDefaultLimit(maxLimit), maxLimit);
         return Results.Text(document, MediaTypes.OpenApi);
     }
 
@@ -271,14 +261,13 @@ internal static partial class OgcRecordsEndpoints
             return formatError;
         }
 
-        var maxLimit = ResolveMaxLimit(context);
-        var (pageLimit, pageOffset, pageError) = ParseLimitOffset(limit, offset, maxLimit);
+        var (requestedPage, pageError) = OgcOffsetPaging.Parse(limit, offset, OgcOffsetPaging.ResolveMaxLimit(context));
         if (pageError is not null)
         {
             return StandardErrorHelpers.CreateBadRequest(context, pageError);
         }
 
-        if (!TryParseBbox(bbox, out var bboxFilter, out var bboxError))
+        if (!OgcBboxFilter.TryParse(bbox, out var bboxFilter, out var bboxError))
         {
             return StandardErrorHelpers.CreateBadRequest(context, bboxError!);
         }
@@ -291,11 +280,11 @@ internal static partial class OgcRecordsEndpoints
         var records = await BuildVisibleRecordsAsync(context, graphProvider, cancellationToken).ConfigureAwait(false);
         var filtered = ApplyFilters(records, bboxFilter, datetimeFilter, q, ids, type, externalIds)
             .Where(record => customFields.Matches(record.Descriptive.CustomFields)).ToArray();
-        var page = filtered.Skip(pageOffset).Take(pageLimit).Select(record => record.Feature).ToImmutableArray();
+        var page = filtered.Skip(requestedPage.Offset).Take(requestedPage.Limit).Select(record => record.Feature).ToImmutableArray();
         var facets = customFields.Facets(filtered.Select(record => record.Descriptive.CustomFields).ToArray());
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        var links = BuildItemsLinks(context, baseUrl, collectionId, filtered.Length, pageLimit, pageOffset);
+        var links = BuildItemsLinks(context, baseUrl, collectionId, filtered.Length, requestedPage);
         var response = new OgcRecordFeatureCollection
         {
             Features = page,
@@ -734,7 +723,7 @@ internal static partial class OgcRecordsEndpoints
 
     private static IEnumerable<CatalogRecord> ApplyFilters(
         IEnumerable<CatalogRecord> records,
-        BboxFilter? bbox,
+        OgcBboxFilter? bbox,
         DateTimeFilter? datetime,
         string? q,
         string? ids,
@@ -775,7 +764,7 @@ internal static partial class OgcRecordsEndpoints
                 continue;
             }
 
-            if (bbox is not null && (record.Bbox is null || !Intersects(record.Bbox.Value, bbox)))
+            if (bbox is not null && (record.Bbox is null || !Intersects(bbox, record.Bbox.Value)))
             {
                 continue;
             }
@@ -795,37 +784,17 @@ internal static partial class OgcRecordsEndpoints
         string baseUrl,
         string collectionId,
         int numberMatched,
-        int limit,
-        int offset)
+        OgcPage page)
     {
         var links = ImmutableArray.CreateBuilder<Link>();
         var currentPath = $"{baseUrl}/ogc/records/collections/{Uri.EscapeDataString(collectionId)}/items";
         links.Add(Link.Create($"{currentPath}{context.Request.QueryString}", RelationTypes.Self, MediaTypes.GeoJson, "Records"));
         links.Add(Link.Create($"{baseUrl}/ogc/records/collections/{Uri.EscapeDataString(collectionId)}", "collection", MediaTypes.Json, "Record collection"));
 
-        var nextOffset = (long)offset + limit;
-        if (nextOffset < numberMatched)
-        {
-            links.Add(Link.Create(BuildPagedHref(context, currentPath, limit, (int)nextOffset), "next", MediaTypes.GeoJson, "Next page"));
-        }
-
-        if (offset > 0)
-        {
-            var previousOffset = Math.Max(0, offset - limit);
-            links.Add(Link.Create(BuildPagedHref(context, currentPath, limit, previousOffset), "prev", MediaTypes.GeoJson, "Previous page"));
-        }
+        links.AddRange(OgcOffsetPaging.BuildPageLinks(
+            context.Request, new OgcPagedResult(currentPath, MediaTypes.GeoJson, numberMatched), page));
 
         return links.ToImmutable();
-    }
-
-    private static string BuildPagedHref(HttpContext context, string currentPath, int limit, int offset)
-    {
-        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(context.Request.QueryString.Value);
-        query["limit"] = limit.ToString(CultureInfo.InvariantCulture);
-        query["offset"] = offset.ToString(CultureInfo.InvariantCulture);
-        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(
-            currentPath,
-            query.SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value))));
     }
 
     private static bool TryPrepareMetadataResponse(HttpContext context, string? f, out string outputFormat, out IResult? errorResult)
@@ -835,82 +804,6 @@ internal static partial class OgcRecordsEndpoints
             MetadataQueryParameters,
             out outputFormat,
             out errorResult);
-
-    internal static int ResolveMaxLimit(HttpContext? context)
-        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value.MaxPageSize is > 0 and var configured
-            ? configured
-            : MaxLimit;
-
-    internal static (int PageLimit, int PageOffset, string? Error) ParseLimitOffset(int? limit, int? offset, int maxLimit)
-    {
-        var pageLimit = limit ?? Math.Min(DefaultLimit, maxLimit);
-        var pageOffset = offset ?? 0;
-
-        if (pageLimit < 1)
-        {
-            return (pageLimit, pageOffset, "limit must be greater than or equal to 1.");
-        }
-
-        // OGC API - Features Part 1 §7.15.4: a limit above the maximum SHALL NOT result in an
-        // error; the maximum is used instead, and the paging links carry the applied value.
-        pageLimit = Math.Min(pageLimit, maxLimit);
-
-        if (pageOffset < 0)
-        {
-            return (pageLimit, pageOffset, "offset must be greater than or equal to 0.");
-        }
-
-        return (pageLimit, pageOffset, null);
-    }
-
-    internal static bool TryParseBbox(string? value, out BboxFilter? bbox, out string? error)
-    {
-        bbox = null;
-        error = null;
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return true;
-        }
-
-        var parts = value.Split(',', StringSplitOptions.TrimEntries);
-        if (parts.Length is not (4 or 6))
-        {
-            error = "bbox must contain four (minx,miny,maxx,maxy) or six (minx,miny,minz,maxx,maxy,maxz) comma-separated numbers.";
-            return false;
-        }
-
-        if (parts.Length == 6 &&
-            (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var minZ) ||
-             !double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var maxZ) ||
-             !double.IsFinite(minZ) ||
-             !double.IsFinite(maxZ) ||
-             minZ > maxZ))
-        {
-            error = "bbox values must be finite and ordered as minx,miny,minz,maxx,maxy,maxz.";
-            return false;
-        }
-
-        var parsed = BoundingBoxOrdinates.Parse(parts);
-        if (!parsed.Succeeded)
-        {
-            error = "bbox must contain four (minx,miny,maxx,maxy) or six (minx,miny,minz,maxx,maxy,maxz) comma-separated numbers.";
-            return false;
-        }
-
-        // minX > maxX is permitted: per RFC 7946 §5.2 and the OGC API bbox parameter,
-        // west > east means the box crosses the antimeridian and must be honored.
-        var (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(parsed.Ordinates);
-        if (minY > maxY || minX is < -180 or > 180 || maxX is < -180 or > 180 ||
-            minY is < -90 or > 90 || maxY is < -90 or > 90 ||
-            (parsed.Ordinates.Length == 6 && parsed.Ordinates[2] > parsed.Ordinates[5]))
-        {
-            error = "bbox values must be within CRS84 bounds (-180,-90,180,90) and ordered as minx,miny,maxx,maxy.";
-            return false;
-        }
-
-        bbox = new BboxFilter(minX, minY, maxX, maxY);
-        return true;
-    }
 
     internal static bool TryParseDatetime(string? value, out DateTimeFilter? filter, out string? error)
     {
@@ -1005,19 +898,9 @@ internal static partial class OgcRecordsEndpoints
             bboxes.Max(b => b[3]));
     }
 
-    private static bool Intersects(ImmutableArray<double> recordBbox, BboxFilter filter)
-    {
-        if (recordBbox.Length != 4 || recordBbox[1] > filter.MaxY || recordBbox[3] < filter.MinY)
-        {
-            return false;
-        }
-
-        // A filter with MinX > MaxX crosses the antimeridian (RFC 7946 §5.2) and
-        // represents the union [MinX, 180] ∪ [-180, MaxX].
-        return filter.MinX > filter.MaxX
-            ? recordBbox[2] >= filter.MinX || recordBbox[0] <= filter.MaxX
-            : recordBbox[0] <= filter.MaxX && recordBbox[2] >= filter.MinX;
-    }
+    private static bool Intersects(OgcBboxFilter filter, ImmutableArray<double> recordBbox)
+        => recordBbox.Length == 4
+            && filter.IntersectsHorizontally(recordBbox[0], recordBbox[1], recordBbox[2], recordBbox[3]);
 
     private static HashSet<string> SplitCsv(string? value, StringComparer comparer)
         => string.IsNullOrWhiteSpace(value)
@@ -1046,8 +929,6 @@ internal static partial class OgcRecordsEndpoints
         // The resolved descriptive metadata the ISO and DCAT encodings of this record are written from.
         public required DescriptiveMetadata Descriptive { get; init; }
     }
-
-    internal sealed record BboxFilter(double MinX, double MinY, double MaxX, double MaxY);
 
     internal sealed record DateTimeFilter(DateTimeOffset? Start, DateTimeOffset? End)
     {
