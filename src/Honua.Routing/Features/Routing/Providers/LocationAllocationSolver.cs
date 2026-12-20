@@ -140,6 +140,8 @@ internal static class LocationAllocationSolver
         return cutoff is { } cut && cost > cut ? double.PositiveInfinity : cost;
     }
 
+    private readonly record struct DemandEvaluation(double Weight, double CandidateCost, double CurrentBest);
+
     private static ObjectiveScore ScoreCandidate(
         LocationAllocationSolveRequest request,
         ScoringState state,
@@ -149,37 +151,40 @@ internal static class LocationAllocationSolver
         double secondary = 0;
         for (var d = 0; d < request.DemandPoints.Count; d++)
         {
-            var weight = request.DemandPoints[d].Weight;
-            var candidateCost = EffectiveCost(state.Matrix[facility][d], request.ImpedanceCutoff);
-            var currentBest = state.Best[d];
-            if (request.ProblemType == LocationAllocationProblemType.MaximizeCoverage)
-            {
-                if (double.IsInfinity(currentBest) && !double.IsInfinity(candidateCost))
-                {
-                    primary += weight;
-                }
-            }
-            else if (request.ProblemType == LocationAllocationProblemType.MinimizeFacilities)
-            {
-                if (double.IsInfinity(currentBest) && !double.IsInfinity(candidateCost))
-                {
-                    primary++;
-                }
-            }
-            else if (!double.IsInfinity(candidateCost) && candidateCost < currentBest)
-            {
-                if (double.IsInfinity(currentBest))
-                {
-                    primary += weight;
-                    secondary -= candidateCost * weight;
-                }
-                else
-                {
-                    secondary += (currentBest - candidateCost) * weight;
-                }
-            }
+            var eval = new DemandEvaluation(
+                request.DemandPoints[d].Weight,
+                EffectiveCost(state.Matrix[facility][d], request.ImpedanceCutoff),
+                state.Best[d]);
+            var delta = ScoreDemandDelta(request.ProblemType, eval);
+            primary += delta.Primary;
+            secondary += delta.Secondary;
         }
 
         return new ObjectiveScore(primary, secondary);
+    }
+
+    private static ObjectiveScore ScoreDemandDelta(LocationAllocationProblemType problemType, DemandEvaluation eval)
+        => problemType switch
+        {
+            LocationAllocationProblemType.MaximizeCoverage => ScoreCoverageDelta(eval.Weight, eval),
+            LocationAllocationProblemType.MinimizeFacilities => ScoreCoverageDelta(1.0, eval),
+            _ => ScoreImpedanceDelta(eval),
+        };
+
+    private static ObjectiveScore ScoreCoverageDelta(double gain, DemandEvaluation eval)
+        => double.IsInfinity(eval.CurrentBest) && !double.IsInfinity(eval.CandidateCost)
+            ? new ObjectiveScore(gain, 0)
+            : new ObjectiveScore(0, 0);
+
+    private static ObjectiveScore ScoreImpedanceDelta(DemandEvaluation eval)
+    {
+        if (double.IsInfinity(eval.CandidateCost) || eval.CandidateCost >= eval.CurrentBest)
+        {
+            return new ObjectiveScore(0, 0);
+        }
+
+        return double.IsInfinity(eval.CurrentBest)
+            ? new ObjectiveScore(eval.Weight, -eval.CandidateCost * eval.Weight)
+            : new ObjectiveScore(0, (eval.CurrentBest - eval.CandidateCost) * eval.Weight);
     }
 }

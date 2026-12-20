@@ -15,29 +15,8 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public async Task ProcessJob_NonLeasedJobWithFinalizeCasExhaustion_DoesNotAbandonAsPartitionLeaseLost()
     {
-        var current = CreateProvisioningJob();
-        var store = Substitute.For<IExecutionJobStore>();
-        store.GetAsync(current.OperationId, Arg.Any<CancellationToken>())
-            .Returns(_ => current);
-        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var candidate = call.Arg<ExecutionJobRecord>();
-                if (candidate.Status == ExecutionJobStatus.Running)
-                {
-                    current = candidate with { Version = current.Version + 1 };
-                    return true;
-                }
-
-                if (candidate.Status == ExecutionJobStatus.Succeeded)
-                {
-                    current = current with { Version = current.Version + 1 };
-                    return false;
-                }
-
-                current = candidate with { Version = current.Version + 1 };
-                return true;
-            });
+        var (store, getCurrent) = CreateFinalizeCasConflictStore(
+            CreateProvisioningJob() with { AttemptCount = 1, RetryPolicy = new JobRetryPolicy { MaxAttempts = 1 } });
         var queue = Substitute.For<IJobQueue>();
         using var service = new JobExecutionService(
             queue,
@@ -48,16 +27,40 @@ public sealed partial class JobExecutionServiceTests
             null,
             NullLogger<JobExecutionService>.Instance);
 
-        await InvokeProcessJobAsync(service, current.OperationId, current.ClaimedBy!);
+        var initial = getCurrent();
+        await InvokeProcessJobAsync(service, initial.OperationId, initial.ClaimedBy!);
 
+        var final = getCurrent();
+        Assert.Equal(ExecutionJobStatus.Queued, final.Status);
+        Assert.Equal("Requeued: Finalization conflicted with concurrent job updates.", final.CurrentPhase);
         await store.DidNotReceive().TrySetAsync(
-            Arg.Is<ExecutionJobRecord>(job => job.Status == ExecutionJobStatus.Queued),
+            Arg.Is<ExecutionJobRecord>(job =>
+                job.CurrentPhase != null &&
+                job.CurrentPhase.Contains("partition lease", StringComparison.OrdinalIgnoreCase)),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());
-        await queue.DidNotReceive().RequeueAsync(
-            current.OperationId,
+        await queue.Received(1).RequeueAsync(
+            initial.OperationId,
             Arg.Any<OperationPriority>(),
-            Arg.Any<TimeSpan?>(),
+            null,
             Arg.Any<CancellationToken>());
+    }
+
+    private static (IExecutionJobStore Store, Func<ExecutionJobRecord> GetCurrent) CreateFinalizeCasConflictStore(
+        ExecutionJobRecord initial)
+    {
+        var current = initial;
+        var store = Substitute.For<IExecutionJobStore>();
+        store.GetAsync(initial.OperationId, Arg.Any<CancellationToken>())
+            .Returns(_ => current);
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var candidate = call.Arg<ExecutionJobRecord>();
+                var succeeded = candidate.Status != ExecutionJobStatus.Succeeded;
+                current = (succeeded ? candidate : current) with { Version = current.Version + 1 };
+                return succeeded;
+            });
+        return (store, () => current);
     }
 }

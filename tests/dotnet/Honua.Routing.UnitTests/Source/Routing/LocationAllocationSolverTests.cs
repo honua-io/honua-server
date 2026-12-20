@@ -148,8 +148,8 @@ public sealed class LocationAllocationSolverTests
         // against facility 2 (newly serves unserved demand 1 weight 1 at cost 10).
         var matrix = new[]
         {
-            new[] { 300.0, double.PositiveInfinity, 1.0 },
-            new[] { 50.0, double.PositiveInfinity, double.PositiveInfinity },
+            new[] { 30_000.0, double.PositiveInfinity, 1.0 },
+            new[] { 5_000.0, double.PositiveInfinity, double.PositiveInfinity },
             new[] { double.PositiveInfinity, 10.0, double.PositiveInfinity },
         };
         var request = Request(3, [100.0, 1.0, 1000.0], LocationAllocationProblemType.MinimizeImpedance, facilitiesToFind: 2);
