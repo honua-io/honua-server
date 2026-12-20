@@ -240,6 +240,11 @@ internal static partial class FeatureServerEndpoints
                 [$"Omit {unsupported}. Append applies the edits array directly."]);
         }
 
+        if (GeoServicesEditInputSpatialReference.Apply(GetValueString(values, "inSR"), features) is { } inSrError)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid append request", [inSrError]);
+        }
+
         // Resolve gdbVersion before the upsert match read: matches must be found within
         // the named version and the resulting adds/updates must be written there, never DEFAULT.
         var gdbVersion = GetValueString(values, "gdbVersion");
