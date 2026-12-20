@@ -496,30 +496,20 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             // the write transaction so a concurrent commit between this check and the
             // write cannot be silently overwritten (TOCTOU).
             string? expectedStateToken = null;
-            var effectiveIfNoneMatch = string.IsNullOrWhiteSpace(ifNoneMatch)
-                ? context.Request.Headers.IfNoneMatch.ToString()
-                : ifNoneMatch;
-            if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(effectiveIfNoneMatch))
+            var preconditionInput = new OgcFeatureEntityTag.PreconditionInput
             {
-                var etag = OgcFeatureEntityTag.Compute(existing, _etagService, resource.HiddenSchemaFieldNames());
-                if (!string.IsNullOrWhiteSpace(ifMatch) &&
-                    !OgcFeatureEntityTag.MatchesEntityOrRepresentation(ifMatch, etag, _etagService))
-                {
-                    return Results.Problem(
-                        statusCode: 412,
-                        title: "Precondition Failed",
-                        detail: "The resource has been modified since the provided ETag.");
-                }
+                Existing = existing,
+                HiddenFields = resource.HiddenSchemaFieldNames(),
+                IfMatch = ifMatch,
+                IfNoneMatch = ifNoneMatch
+            };
+            if (OgcFeatureEntityTag.ValidatePreconditions(context, preconditionInput, _etagService) is { } preconditionFailure)
+            {
+                return preconditionFailure;
+            }
 
-                if (!string.IsNullOrWhiteSpace(effectiveIfNoneMatch) &&
-                    OgcFeatureEntityTag.MatchesEntityOrRepresentation(effectiveIfNoneMatch, etag, _etagService, allowWeak: true))
-                {
-                    return Results.Problem(
-                        statusCode: 412,
-                        title: "Precondition Failed",
-                        detail: "The resource matches the If-None-Match precondition.");
-                }
-
+            if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(ifNoneMatch) || !string.IsNullOrWhiteSpace(context.Request.Headers.IfNoneMatch.ToString()))
+            {
                 expectedStateToken = FeatureStateToken.FromReadSnapshot(existing);
             }
 
@@ -729,29 +719,16 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             // transaction so omitted properties and geometry cannot overwrite concurrent
             // changes, including requests without an explicit If-Match precondition.
             var expectedStateToken = FeatureStateToken.FromReadSnapshot(existing);
-            var effectiveIfNoneMatch = string.IsNullOrWhiteSpace(ifNoneMatch)
-                ? context.Request.Headers.IfNoneMatch.ToString()
-                : ifNoneMatch;
-            if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(effectiveIfNoneMatch))
+            var preconditionInput = new OgcFeatureEntityTag.PreconditionInput
             {
-                var etag = OgcFeatureEntityTag.Compute(existing, _etagService, resource.HiddenSchemaFieldNames());
-                if (!string.IsNullOrWhiteSpace(ifMatch) &&
-                    !OgcFeatureEntityTag.MatchesEntityOrRepresentation(ifMatch, etag, _etagService))
-                {
-                    return Results.Problem(
-                        statusCode: 412,
-                        title: "Precondition Failed",
-                        detail: "The resource has been modified since the provided ETag.");
-                }
-
-                if (!string.IsNullOrWhiteSpace(effectiveIfNoneMatch) &&
-                    OgcFeatureEntityTag.MatchesEntityOrRepresentation(effectiveIfNoneMatch, etag, _etagService, allowWeak: true))
-                {
-                    return Results.Problem(
-                        statusCode: 412,
-                        title: "Precondition Failed",
-                        detail: "The resource matches the If-None-Match precondition.");
-                }
+                Existing = existing,
+                HiddenFields = resource.HiddenSchemaFieldNames(),
+                IfMatch = ifMatch,
+                IfNoneMatch = ifNoneMatch
+            };
+            if (OgcFeatureEntityTag.ValidatePreconditions(context, preconditionInput, _etagService) is { } preconditionFailure)
+            {
+                return preconditionFailure;
             }
 
             var contentTypeError = OgcFeaturePayloadReader.ValidatePatchContentType(context);

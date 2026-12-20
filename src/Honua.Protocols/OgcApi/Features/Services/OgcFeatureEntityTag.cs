@@ -68,7 +68,78 @@ internal static class OgcFeatureEntityTag
         var representationPrefix = string.Concat(RepresentationTagPrefix, entityToken, "-");
         return tokens
             .Select(NormalizeTagToken)
-            .Any(tag => tag.StartsWith(representationPrefix, StringComparison.Ordinal));
+            .Any(tag => tag.StartsWith(representationPrefix, StringComparison.Ordinal)
+                || IsDecoratedEntityToken(tag, entityToken));
+    }
+
+    private static bool IsDecoratedEntityToken(string candidate, string entityToken)
+    {
+        var prefix = string.Concat(entityToken, "-g");
+        if (!candidate.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var suffix = candidate.AsSpan(prefix.Length);
+        var dash = suffix.IndexOf('-');
+        var generation = dash < 0 ? suffix : suffix[..dash];
+        if (generation.IsEmpty)
+        {
+            return false;
+        }
+
+        foreach (var ch in generation)
+        {
+            if (ch is < '0' or > '9')
+            {
+                return false;
+            }
+        }
+
+        return dash < 0 || dash < suffix.Length - 1;
+    }
+
+    public readonly record struct PreconditionInput
+    {
+        public required Feature Existing { get; init; }
+        public IReadOnlySet<string>? HiddenFields { get; init; }
+        public string? IfMatch { get; init; }
+        public string? IfNoneMatch { get; init; }
+    }
+
+    public static IResult? ValidatePreconditions(
+        HttpContext context,
+        PreconditionInput input,
+        IETagService etagService)
+    {
+        var effectiveIfNoneMatch = string.IsNullOrWhiteSpace(input.IfNoneMatch)
+            ? context.Request.Headers.IfNoneMatch.ToString()
+            : input.IfNoneMatch;
+        if (string.IsNullOrWhiteSpace(input.IfMatch) && string.IsNullOrWhiteSpace(effectiveIfNoneMatch))
+        {
+            return null;
+        }
+
+        var etag = Compute(input.Existing, etagService, input.HiddenFields);
+        if (!string.IsNullOrWhiteSpace(input.IfMatch) &&
+            !MatchesEntityOrRepresentation(input.IfMatch, etag, etagService))
+        {
+            return Results.Problem(
+                statusCode: 412,
+                title: "Precondition Failed",
+                detail: "The resource has been modified since the provided ETag.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(effectiveIfNoneMatch) &&
+            MatchesEntityOrRepresentation(effectiveIfNoneMatch, etag, etagService, allowWeak: true))
+        {
+            return Results.Problem(
+                statusCode: 412,
+                title: "Precondition Failed",
+                detail: "The resource matches the If-None-Match precondition.");
+        }
+
+        return null;
     }
 
     private static string NormalizeTagToken(string etag)

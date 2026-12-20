@@ -230,7 +230,13 @@ internal sealed partial class Wfs20Handler
                     {
                         await TrySetSingleFeatureETagAsync(
                             context,
-                            new SingleFeatureETagTarget(resolvedReader, descriptor.StorageLayerId, query, descriptor.Resource.HiddenSchemaFieldNames()),
+                            new SingleFeatureETagTarget
+                            {
+                                Reader = resolvedReader,
+                                StorageLayerId = descriptor.StorageLayerId,
+                                Query = query,
+                                HiddenFields = descriptor.Resource.HiddenSchemaFieldNames()
+                            },
                             cancellationToken).ConfigureAwait(false);
                     }
 
@@ -322,7 +328,10 @@ internal sealed partial class Wfs20Handler
 
             return await FormatPlanSetResultAsync(
                 planSet,
-                new PlanFormatOptions(context, normalizedFormat, responseMetadata, !string.IsNullOrWhiteSpace(resourceId)),
+                new PlanFormatOptions(normalizedFormat, responseMetadata)
+                {
+                    SingleResourceContext = !string.IsNullOrWhiteSpace(resourceId) ? context : null
+                },
                 cancellationToken);
         }
         catch (WfsQueryException ex)
@@ -495,21 +504,27 @@ internal sealed partial class Wfs20Handler
 
         return await FormatPlanSetResultAsync(
             planSet,
-            new PlanFormatOptions(context, request.NormalizedFormat, responseMetadata, !string.IsNullOrWhiteSpace(request.ResourceId)),
+            new PlanFormatOptions(request.NormalizedFormat, responseMetadata)
+            {
+                SingleResourceContext = !string.IsNullOrWhiteSpace(request.ResourceId) ? context : null
+            },
             cancellationToken);
     }
 
     private readonly record struct PlanFormatOptions(
-        HttpContext Context,
         string NormalizedFormat,
-        FeatureCollectionResponseMetadata ResponseMetadata,
-        bool SingleResourceRequested = false);
+        FeatureCollectionResponseMetadata ResponseMetadata)
+    {
+        public HttpContext? SingleResourceContext { get; init; }
+    }
 
-    private readonly record struct SingleFeatureETagTarget(
-        IFeatureReader Reader,
-        int StorageLayerId,
-        FeatureQuery Query,
-        IReadOnlySet<string>? HiddenFields);
+    private readonly record struct SingleFeatureETagTarget
+    {
+        public required IFeatureReader Reader { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public IReadOnlySet<string>? HiddenFields { get; init; }
+    }
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
@@ -531,12 +546,18 @@ internal sealed partial class Wfs20Handler
                 cancellationToken)
         };
 
-        if (options.SingleResourceRequested && returnedCount == 1 && planSet.Plans.Length == 1 && planSet.TotalMatched == 1)
+        if (options.SingleResourceContext is { } responseContext && returnedCount == 1 && planSet.Plans.Length == 1 && planSet.TotalMatched == 1)
         {
             var plan = planSet.Plans[0];
             await TrySetSingleFeatureETagAsync(
-                options.Context,
-                new SingleFeatureETagTarget(ReaderFor(plan), plan.Descriptor.StorageLayerId, plan.Query, plan.Descriptor.Resource.HiddenSchemaFieldNames()),
+                responseContext,
+                new SingleFeatureETagTarget
+                {
+                    Reader = ReaderFor(plan),
+                    StorageLayerId = plan.Descriptor.StorageLayerId,
+                    Query = plan.Query,
+                    HiddenFields = plan.Descriptor.Resource.HiddenSchemaFieldNames()
+                },
                 cancellationToken).ConfigureAwait(false);
         }
 
