@@ -26,6 +26,12 @@ internal static class FlatGeobufFeatureWriter
 {
     private const ushort IndexNodeSize = 16;
 
+    internal enum OutputOrder
+    {
+        SpatialIndex,
+        PreserveInput
+    }
+
     internal sealed class ExportOptions
     {
         internal required MetadataV2Object Resource { get; init; }
@@ -33,6 +39,7 @@ internal static class FlatGeobufFeatureWriter
         internal required IEnumerable<MetadataV2Field> ProjectedFields { get; init; }
         internal int? OutputSrid { get; init; }
         internal string? ResolvedPrimaryIdName { get; init; }
+        internal OutputOrder Order { get; init; } = OutputOrder.SpatialIndex;
         internal ILogger? Logger { get; init; }
     }
 
@@ -71,7 +78,7 @@ internal static class FlatGeobufFeatureWriter
         var reader = new WKBReader(new NtsGeometryServices(PackedCoordinateSequenceFactory.DoubleFactory));
         var rows = new List<Row>(features.Count);
         var envelope = new Envelope();
-        var canIndex = features.Count > 0;
+        var canIndex = features.Count > 0 && options.Order == OutputOrder.SpatialIndex;
         var hasZ = false;
         var hasM = false;
         var layerType = new LayerGeometryType();

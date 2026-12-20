@@ -255,6 +255,7 @@ internal static class ServerSurfacePlaneEndpoints
         }
 
         app.MapObservabilityAuditEndpoints();
+        Honua.Server.Features.Admin.LayerUsage.LayerUsageEndpoints.MapLayerUsageEndpoints(app);
         app.MapObservabilityEventEndpoints();
         app.MapInvestigationEndpoints();
         app.MapOperateObservabilityFixtureEndpoints();
