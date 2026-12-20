@@ -89,6 +89,22 @@ public class JobPoliciesTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void RetryPolicy_ComputeDelay_LinearStrategy_SaturatesAtMaxDelayOnOverflow()
+    {
+        var maxDelay = TimeSpan.FromMinutes(10);
+        var policy = new JobRetryPolicy
+        {
+            MaxAttempts = 100,
+            Strategy = BackoffStrategy.Linear,
+            BaseDelay = TimeSpan.FromDays(365_000),
+            MaxDelay = maxDelay
+        };
+
+        Assert.Equal(maxDelay, policy.ComputeDelay(40));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void RetryPolicy_ComputeDelay_ExponentialStrategy_DoublesEachTime()
     {
         var policy = new JobRetryPolicy
