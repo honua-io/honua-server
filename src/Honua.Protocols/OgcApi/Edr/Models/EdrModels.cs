@@ -107,7 +107,7 @@ internal sealed record EdrParameter
     public string Type { get; init; } = "Parameter";
 
     [JsonPropertyName("description")]
-    public string? Description { get; init; }
+    public ImmutableDictionary<string, string>? Description { get; init; }
 
     [JsonPropertyName("unit")]
     public EdrUnit? Unit { get; init; }
@@ -119,7 +119,7 @@ internal sealed record EdrParameter
 internal sealed record EdrUnit
 {
     [JsonPropertyName("label")]
-    public required string Label { get; init; }
+    public required ImmutableDictionary<string, string> Label { get; init; }
 
     [JsonPropertyName("symbol")]
     public string? Symbol { get; init; }
@@ -131,7 +131,7 @@ internal sealed record EdrObservedProperty
     public string? Id { get; init; }
 
     [JsonPropertyName("label")]
-    public required string Label { get; init; }
+    public required ImmutableDictionary<string, string> Label { get; init; }
 }
 
 // ---- CoverageJSON response models (RFC-style, used for position + cube) ----
@@ -194,6 +194,9 @@ internal sealed record CoverageJsonReferenceSystem
 
     [JsonPropertyName("id")]
     public string? Id { get; init; }
+
+    [JsonPropertyName("calendar")]
+    public string? Calendar { get; init; }
 }
 
 internal sealed record CoverageJsonRange

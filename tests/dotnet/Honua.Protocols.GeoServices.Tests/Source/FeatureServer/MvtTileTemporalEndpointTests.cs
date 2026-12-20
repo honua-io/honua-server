@@ -44,7 +44,7 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         // Non-regression: tiles requested without ?time= must be unaffected.
         var response = await _fixture.Client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the seeded features lie inside this tile and the time filter keeps them");
     }
 
     [IntegrationTest]
@@ -57,12 +57,9 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time={start},{end}");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "seeded features overlap the requested 2024 range");
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
+        (await response.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -75,7 +72,7 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time={encoded}");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the seeded features lie inside this tile and the time filter keeps them");
     }
 
     [IntegrationTest]
@@ -87,7 +84,20 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time=null,{end}");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the seeded features lie inside this tile and the time filter keeps them");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    public async Task GetTile_WithTimeRangeBeforeAnySeededFeature_ReturnsNoContent()
+    {
+        var start = new DateTimeOffset(1990, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var end = new DateTimeOffset(1990, 12, 31, 23, 59, 59, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+        var response = await _fixture.Client.GetAsync(
+            $"/tiles/{TestLayerId}/1/0/0.mvt?time={start},{end}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, "no seeded feature is valid in 1990, so the time filter empties the tile");
     }
 
     [IntegrationTest]
@@ -114,7 +124,7 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time=null,null");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the seeded features lie inside this tile and the time filter keeps them");
     }
 
     [IntegrationTest]

@@ -69,8 +69,14 @@ public static class I3sToTilesetConverter
                 "The I3S fullExtent is outside the WGS-84 geographic range (longitude [-180,180], latitude [-90,90]).");
         }
 
-        var minHeight = extent.Zmin ?? 0.0;
-        var maxHeight = extent.Zmax ?? 0.0;
+        var minHeight = extent.Zmin ?? extent.Zmax ?? 0.0;
+        var maxHeight = extent.Zmax ?? extent.Zmin ?? 0.0;
+        if (!double.IsFinite(minHeight) || !double.IsFinite(maxHeight) || minHeight > maxHeight)
+        {
+            throw new I3sConversionException(
+                I3sConversionErrorReason.MissingExtent,
+                "The I3S fullExtent vertical bounds must be finite and satisfy zmin <= zmax.");
+        }
 
         // Geometric error sized to the 3D geographic diagonal of the extent so a
         // 3D Tiles client refines at a sensible scale, via the shared geodesy

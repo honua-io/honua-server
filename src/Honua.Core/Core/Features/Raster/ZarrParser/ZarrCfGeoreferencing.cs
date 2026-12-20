@@ -205,7 +205,7 @@ internal static partial class ZarrCfGeoreferencing
             .Where(array => array.Shape.Length >= 2 && !IsCoordinate(array))
             .OrderBy(array => array.Name == metadata.PrimaryVariable ? 0 : 1);
 
-    private static bool IsCoordinate(ZarrArrayMetadata array)
+    internal static bool IsCoordinate(ZarrArrayMetadata array)
         => array.Shape.Length == 1 && array.DimensionNames.Length == 1 && array.DimensionNames[0] == array.Name;
 
     [GeneratedRegex(@"/EPSG/0/(\d+)$", RegexOptions.CultureInvariant)]

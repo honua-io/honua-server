@@ -192,7 +192,8 @@ public sealed class EncryptionPostureProviderTests
         posture.PostQuantum!.SigningAlgorithms.Should().Contain("ml-dsa-65");
         posture.PostQuantum.SigningSurfaces.Should().Contain("licensing");
         posture.PostQuantum.SigningSurfaces.Should().NotContain("studio-ai-transcripts");
-        posture.PostQuantum.HybridTlsPosture.Should().BeOneOf("runtime-capable", "unverified");
+        posture.PostQuantum.HybridTlsPosture.Should().Be(
+            posture.PostQuantum.NativeMlKemSupported ? "runtime-capable" : "unverified");
     }
 
     [Trait("Tier", "Fast")]

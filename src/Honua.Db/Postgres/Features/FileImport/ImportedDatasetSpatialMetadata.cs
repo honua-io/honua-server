@@ -171,7 +171,9 @@ internal static class ImportedDatasetSpatialMetadata
                 relation_oid = EXCLUDED.relation_oid, geometry_attnum = EXCLUDED.geometry_attnum,
                 storage_srid = EXCLUDED.storage_srid, coordinate_epoch = EXCLUDED.coordinate_epoch, updated_at = now(),
                 key_field = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_field END,
-                key_type = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_type END
+                key_type = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_type END,
+                key_fields = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_fields END,
+                key_types = CASE WHEN registry.relation_oid = EXCLUDED.relation_oid THEN registry.key_types END
             """, connection, transaction);
         AddTarget(command, schema, table, geometryColumn);
         AddIdentity(command, identity);

@@ -624,17 +624,24 @@ public class Cql2ParserTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("(population + 1) * 2 > 10")]
-    [InlineData("((population + 1) * 2) > 10")]
-    [InlineData("((population + 1) > 10) AND status = 'active'")]
-    [InlineData("(population + 1) BETWEEN 10 AND 20")]
-    [InlineData("(population + 1) IN (10, 20)")]
-    [InlineData("(population + 1) IS NOT NULL")]
-    public void Parse_ParenthesizedArithmeticVariants_Succeed(string cql)
+    [InlineData("(population + 1) * 2 > 10", typeof(BinaryExpression), "GreaterThan")]
+    [InlineData("((population + 1) * 2) > 10", typeof(BinaryExpression), "GreaterThan")]
+    [InlineData("((population + 1) > 10) AND status = 'active'", typeof(BinaryExpression), "And")]
+    [InlineData("(population + 1) BETWEEN 10 AND 20", typeof(BinaryExpression), "And")]
+    [InlineData("(population + 1) IN (10, 20)", typeof(BinaryExpression), "In")]
+    [InlineData("(population + 1) IS NOT NULL", typeof(UnaryExpression), "IsNotNull")]
+    public void Parse_ParenthesizedArithmeticVariants_Succeed(string cql, Type expectedRootType, string expectedOperator)
     {
         var result = _parser.Parse(cql);
 
-        result.Should().NotBeNull();
+        result.Should().BeOfType(expectedRootType);
+        var actualOperator = result switch
+        {
+            BinaryExpression binary => binary.Operator.ToString(),
+            UnaryExpression unary => unary.Operator.ToString(),
+            _ => string.Empty
+        };
+        actualOperator.Should().Be(expectedOperator);
     }
 
     [Trait("Tier", "Fast")]

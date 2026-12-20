@@ -220,14 +220,15 @@ public sealed class SecurityComplianceTests : IAsyncLifetime
 
         // Act
         var response = await _client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
 
-        // Assert
-        response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.BadRequest,
-            HttpStatusCode.Forbidden,
-            HttpStatusCode.Unauthorized,
-            HttpStatusCode.OK
-        );
+        // Assert — X-API-Key header auth is not cookie-based CSRF; assert the GeoServices
+        // response explicitly rather than accepting any 200/400/401/403 status.
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(
+            $"expected a GeoServices error envelope on unedited/invalid applyEdits payload, got: {body}");
+        error.GetProperty("code").GetInt32().Should().BeOneOf([400, 403], body);
     }
 
     [IntegrationTest]

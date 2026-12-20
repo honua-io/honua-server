@@ -241,7 +241,7 @@ public sealed class AuditFixServer_Batch2TemporalStreamingStylingTests
         foreach (var result in new[] { capResult, asOfResult, diffResult, timelineResult, planResult, execResult })
         {
             var statusCode = (result as IStatusCodeHttpResult)?.StatusCode;
-            statusCode.Should().BeOneOf(StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound);
+            statusCode.Should().Be(StatusCodes.Status404NotFound);
         }
 
         await temporalService.DidNotReceive().GetCapabilityAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());

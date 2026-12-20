@@ -280,6 +280,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         bool IsManagedStore,
         IReadOnlyList<string>? SmallintColumns = null)
     {
+        public MetadataV2StorageType StorageType { get; init; } = MetadataV2StorageType.RelationalTable;
+
         public static PublishedLayerStorage ForSourceTable(
             string schema,
             string table,

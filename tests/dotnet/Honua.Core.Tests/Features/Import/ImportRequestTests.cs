@@ -123,7 +123,7 @@ public sealed class ImportRequestTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Validate_WhenMoreThanOneKeyField_Throws()
+    public void Validate_WhenMoreThanOneKeyField_DoesNotThrow()
     {
         using var stream = new MemoryStream();
         var request = new ImportRequest
@@ -137,8 +137,47 @@ public sealed class ImportRequestTests
 
         Action act = () => request.Validate();
 
+        act.Should().NotThrow();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_WhenKeyColumnsRepeatAColumn_Throws()
+    {
+        using var stream = new MemoryStream();
+        var request = new ImportRequest
+        {
+            FileName = "data.geojson",
+            TableName = "table",
+            FileStream = stream,
+            LoadMode = ImportLoadMode.Upsert,
+            KeyColumns = ["parcel", "parcel"]
+        };
+
+        Action act = () => request.Validate();
+
         act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*one key field*");
+            .WithMessage("*repeat*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_WhenKeyColumnsContainWhitespace_Throws()
+    {
+        using var stream = new MemoryStream();
+        var request = new ImportRequest
+        {
+            FileName = "data.geojson",
+            TableName = "table",
+            FileStream = stream,
+            LoadMode = ImportLoadMode.Upsert,
+            KeyColumns = ["parcel", " "]
+        };
+
+        Action act = () => request.Validate();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*empty*");
     }
 
     [Trait("Tier", "Fast")]

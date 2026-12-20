@@ -1,0 +1,76 @@
+{
+  "schema": "honua.coveragejson-suite-pin/v1",
+  "suite_id": "coveragejson-1.0",
+  "capability_key": "serve.ogc-api-edr",
+  "surface": "ogc-api-edr",
+  "canonical_client": "CoverageJSON 1.0 Validator",
+  "client_lane": "coveragejson-1-0",
+  "deployment_target": "local-docker",
+  "required_tier": "nightly",
+  "maturity": "preview",
+  "promotion_policy": "nightly-observation-first",
+  "contract_revision": "coveragejson-1.0-pin@2026-12-20.1",
+  "auth_policy_revision": "anonymous-and-protected-v1",
+  "fixture_revision_template": "docker/cng/seed.sql@{source_sha}",
+  "media_types": [
+    "application/prs.coveragejson+json",
+    "application/prs.coverage+json"
+  ],
+  "sources": {
+    "validator": {
+      "repository": "covjson/covjson-validator",
+      "url": "https://github.com/covjson/covjson-validator",
+      "commit_sha": "b28a86e5e9c434e0977ceb5d9fec3017ad0c6a88",
+      "commit_date": "2026-03-12T11:30:59Z",
+      "release_base_tag": "1.0.0",
+      "release_base_sha": "9c17b9844e6c2f1dcb9aeb6ab0b4acc117dc5a21",
+      "entry_point": "tools/validator.py"
+    },
+    "specification": {
+      "repository": "opengeospatial/CoverageJSON",
+      "url": "https://github.com/opengeospatial/CoverageJSON",
+      "tag": "V1.0.0",
+      "commit_sha": "5e9b6f5e8eec77d60d6338b3d4d9a152f98429c0",
+      "note": "OGC CoverageJSON Community Standard v1.0 tag; bundled JSON schemas were added after V1.0.0 in V1.0.1-draft (568c5d1def36a616b3c32b3c0c5272590723b902)."
+    }
+  },
+  "governed_tests": [
+    {
+      "test_id": "covjson10.edr.position.point_series",
+      "operation": "GetEdrPosition",
+      "facet": "media-schema",
+      "query_kind": "position",
+      "expected_coverage_type": "Coverage",
+      "expected_domain_type": "PointSeries",
+      "description": "Validate live EDR single-POINT position response as a CoverageJSON 1.0 PointSeries Coverage."
+    },
+    {
+      "test_id": "covjson10.edr.position.multipoint_collection",
+      "operation": "GetEdrPosition",
+      "facet": "media-schema",
+      "query_kind": "position-multipoint",
+      "expected_coverage_type": "CoverageCollection",
+      "expected_domain_type": "PointSeries",
+      "description": "Validate live EDR MULTIPOINT position response as a CoverageJSON 1.0 PointSeries CoverageCollection."
+    },
+    {
+      "test_id": "covjson10.edr.cube.grid_subset",
+      "operation": "GetEdrCube",
+      "facet": "media-schema",
+      "query_kind": "cube",
+      "expected_coverage_type": "Coverage",
+      "expected_domain_type": "Grid",
+      "description": "Validate live EDR cube bbox subset response as a CoverageJSON 1.0 Grid Coverage."
+    }
+  ],
+  "required_checks": [
+    "strict-json-parse-no-duplicate-keys-no-nonfinite",
+    "coveragejson-media-type",
+    "top-level-type-and-domain-type",
+    "domain-axes-and-referencing",
+    "temporal-rs-calendar-required",
+    "parameter-and-observed-property-i18n",
+    "ndarray-shape-axis-value-consistency",
+    "external-pinned-covjson-validator-schema"
+  ]
+}

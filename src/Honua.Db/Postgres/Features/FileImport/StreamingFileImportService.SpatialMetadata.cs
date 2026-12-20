@@ -105,7 +105,7 @@ internal sealed partial class StreamingFileImportService
                 {
                     await ImportKeyFields.DropKeyIndexAsync(transaction, (options.Schema, options.Table), cancellationToken);
                 }
-                await EnsureUpsertKeyAsync(connection, options.Schema, options.Table, [keyField.Name], cancellationToken, transaction);
+                await EnsureUpsertKeyAsync(connection, options.Schema, options.Table, [.. keyField.Names], cancellationToken, transaction);
             }
         }
 
