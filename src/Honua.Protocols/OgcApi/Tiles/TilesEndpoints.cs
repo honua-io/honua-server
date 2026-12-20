@@ -712,22 +712,18 @@ internal static partial class TilesEndpoints
                     activity,
                     tileMatrixSetEntry.Id);
 
-                return layers.Length == 1
-                    ? await HandleRasterTileAsync(
-                        context,
-                        layer,
-                        renderContext,
-                        GetTemporalFilterForLayer(layer, temporalFilters),
-                        GetVerticalSelectionForLayer(layer, verticalSelections),
-                        providerQueryRouter,
-                        cancellationToken)
-                    : await HandleDatasetRasterTileAsync(
-                        context,
-                        layers,
-                        renderContext,
-                        temporalFilters,
-                        providerQueryRouter,
-                        cancellationToken);
+                if (layers.Length == 1 && GetVerticalSelectionForLayer(layer, verticalSelections) is { } verticalSelection)
+                {
+                    activity?.SetTag("honua.tile.vertical_selection", verticalSelection.RawValue);
+                }
+
+                return await HandleRasterTileAsync(
+                    context,
+                    layers,
+                    renderContext,
+                    temporalFilters,
+                    providerQueryRouter,
+                    cancellationToken);
             }
 
             // Vector tile path. Built-in gridsets render against the standard WebMercatorQuad /
@@ -808,196 +804,105 @@ internal static partial class TilesEndpoints
 
     private static async Task<IResult> HandleRasterTileAsync(
         HttpContext context,
-        TileRequestLayer layer,
-        RasterTileRenderContext renderContext,
-        TemporalFilter? temporalFilter,
-        VerticalSelection? verticalSelection,
-        FeatureProviderQueryRouter? providerQueryRouter,
-        CancellationToken cancellationToken)
-    {
-        var bounds = renderContext.Bounds;
-        var filterSrid = renderContext.FilterSrid;
-        var tileLimits = renderContext.TileLimits;
-        var tileOptionsValue = renderContext.TileOptions;
-        var activity = renderContext.Activity;
-        var tileset = new TilesetAddress("OgcApiTiles", layer.CollectionId, renderContext.TileMatrixSetId);
-        SharedCacheResponse.UseTileset(context, tileOptionsValue, tileset);
-
-        // Record-but-don't-render the vertical selection (see the documented divergence at
-        // the raster/vector dispatch). The feature query below is unchanged — there is no
-        // Z-aware raster source yet (the Zarr datacube Z-slice render is deferred).
-        if (verticalSelection is { } selection)
-        {
-            activity?.SetTag("honua.tile.vertical_selection", selection.RawValue);
-        }
-
-        var usesRoutedReader = TileFeatureProviderResolver.RequiresRouting(layer.Snapshot, layer.Publication);
-        var readerResolution = await ResolveFeatureReaderAsync(
-            layer,
-            context.RequestServices.GetRequiredService<IFeatureReader>(),
-            providerQueryRouter,
-            cancellationToken).ConfigureAwait(false);
-        var sourceSrid = usesRoutedReader
-            ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
-            : filterSrid;
-        var tileCanvas = await TileRenderer.CreateCanvasAsync(context, (bounds, filterSrid), cancellationToken).ConfigureAwait(false);
-        var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
-        if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, tileCanvas.Zoom))
-        {
-            return EmptyRasterTile(activity);
-        }
-
-        var projection = CreateRasterQueryProjection(
-            TileRenderer.BufferForQuery(bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
-        var spatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid);
-
-        var featureQuery = new FeatureQuery
-        {
-            SpatialFilter = spatialFilter,
-            SpatialReferenceSrid = usesRoutedReader ? sourceSrid : layer.SpatialReferenceSrid,
-            OutputSrid = projection.OutputSrid,
-            Limit = tileLimits.MaxFeaturesPerTile > 0 ? tileLimits.MaxFeaturesPerTile : 10_000,
-            TemporalFilter = temporalFilter
-        };
-
-        QueryResult<Feature> queryResult;
-        try
-        {
-            queryResult = await readerResolution.Reader.QueryAsync(
-                layer.StorageLayerId,
-                featureQuery,
-                cancellationToken);
-        }
-        catch (NotSupportedException) when (projection.UsesProviderTransform)
-        {
-            return CreateUnsupportedRasterCrsResult(context, layer.CollectionId, sourceSrid, filterSrid);
-        }
-
-        if (queryResult.Items.Length == 0)
-        {
-            return EmptyRasterTile(activity);
-        }
-
-        var imageBytes = TileRenderer.RenderTilePng(
-            [
-                new TileRenderer.TileRenderLayer(queryResult.Items, layer.GeometryType, stylePlan.StyleLayers)
-                {
-                    SourceSrid = projection.RenderSourceSrid,
-                    TargetSrid = projection.RenderTargetSrid
-                }
-            ],
-            tileCanvas);
-
-        activity?.SetStatus(ActivityStatusCode.Ok);
-        activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, queryResult.Items.Length);
-        activity?.SetTag("honua.tile.bytes", imageBytes.Length);
-        activity?.SetTag("honua.tile.format", "png");
-
-        return Results.Bytes(imageBytes, MediaTypes.Png);
-    }
-
-    private static async Task<IResult> HandleDatasetRasterTileAsync(
-        HttpContext context,
         TileRequestLayer[] layers,
         RasterTileRenderContext renderContext,
         IReadOnlyDictionary<int, TemporalFilter?> temporalFilters,
         FeatureProviderQueryRouter? providerQueryRouter,
         CancellationToken cancellationToken)
     {
-        var bounds = renderContext.Bounds;
-        var filterSrid = renderContext.FilterSrid;
-        var tileLimits = renderContext.TileLimits;
-        var tileOptionsValue = renderContext.TileOptions;
         var activity = renderContext.Activity;
-        if (layers.Length > 0)
-        {
-            var tileset = new TilesetAddress("OgcApiTiles", layers[0].CollectionId, renderContext.TileMatrixSetId);
-            SharedCacheResponse.UseTileset(context, tileOptionsValue, tileset);
-        }
+        var tileset = new TilesetAddress("OgcApiTiles", layers[0].CollectionId, renderContext.TileMatrixSetId);
+        SharedCacheResponse.UseTileset(context, renderContext.TileOptions, tileset);
 
-        var fallbackFeatureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-        var tileCanvas = await TileRenderer.CreateCanvasAsync(context, (bounds, filterSrid), cancellationToken).ConfigureAwait(false);
-        var renderedLayers = new List<TileRenderer.TileRenderLayer>(layers.Length);
-        var remainingBudget = tileLimits.MaxFeaturesPerTile > 0 ? tileLimits.MaxFeaturesPerTile : 10_000;
-        var totalFeatureCount = 0;
-
+        var tileCanvas = await TileRenderer.CreateCanvasAsync(
+            context, (renderContext.Bounds, renderContext.FilterSrid), cancellationToken).ConfigureAwait(false);
+        using var renderer = new TileRenderer(tileCanvas);
         foreach (var layer in layers)
         {
-            if (remainingBudget <= 0)
+            var layerDraw = new RasterTileLayerDraw(renderer, renderContext, layer, GetTemporalFilterForLayer(layer, temporalFilters));
+            if (await DrawRasterTileLayerAsync(context, layerDraw, providerQueryRouter, cancellationToken).ConfigureAwait(false) is { } error)
             {
-                break;
+                return error;
             }
-
-            // Routed per layer: a multi-collection dataset raster tile request can mix
-            // primary- and secondary-provider-backed collections, so each layer's reader must be
-            // resolved independently rather than sharing one DI-registered primary reader.
-            var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
-            if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, tileCanvas.Zoom))
-            {
-                continue;
-            }
-
-            var usesRoutedReader = TileFeatureProviderResolver.RequiresRouting(layer.Snapshot, layer.Publication);
-            var readerResolution = await ResolveFeatureReaderAsync(
-                layer,
-                fallbackFeatureReader,
-                providerQueryRouter,
-                cancellationToken).ConfigureAwait(false);
-            var sourceSrid = usesRoutedReader
-                ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
-                : filterSrid;
-            var projection = CreateRasterQueryProjection(
-                TileRenderer.BufferForQuery(bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
-            var spatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid);
-            var featureQuery = new FeatureQuery
-            {
-                SpatialFilter = spatialFilter,
-                SpatialReferenceSrid = usesRoutedReader ? sourceSrid : layer.SpatialReferenceSrid,
-                OutputSrid = projection.OutputSrid,
-                Limit = remainingBudget,
-                TemporalFilter = GetTemporalFilterForLayer(layer, temporalFilters)
-            };
-
-            QueryResult<Feature> queryResult;
-            try
-            {
-                queryResult = await readerResolution.Reader.QueryAsync(
-                    layer.StorageLayerId,
-                    featureQuery,
-                    cancellationToken);
-            }
-            catch (NotSupportedException) when (projection.UsesProviderTransform)
-            {
-                return CreateUnsupportedRasterCrsResult(context, layer.CollectionId, sourceSrid, filterSrid);
-            }
-
-            if (queryResult.Items.Length == 0)
-            {
-                continue;
-            }
-
-            renderedLayers.Add(new TileRenderer.TileRenderLayer(queryResult.Items, layer.GeometryType, stylePlan.StyleLayers)
-            {
-                SourceSrid = projection.RenderSourceSrid,
-                TargetSrid = projection.RenderTargetSrid
-            });
-            totalFeatureCount += queryResult.Items.Length;
-            remainingBudget -= queryResult.Items.Length;
         }
 
-        if (renderedLayers.Count == 0)
+        if (renderer.FeatureCount == 0)
         {
             return EmptyRasterTile(activity);
         }
 
-        var imageBytes = TileRenderer.RenderTilePng(renderedLayers, tileCanvas);
+        var imageBytes = renderer.EncodePng();
 
         activity?.SetStatus(ActivityStatusCode.Ok);
-        activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, totalFeatureCount);
+        activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, renderer.FeatureCount);
         activity?.SetTag("honua.tile.bytes", imageBytes.Length);
         activity?.SetTag("honua.tile.format", "png");
 
         return Results.Bytes(imageBytes, MediaTypes.Png);
+    }
+
+    // The per-tile feature limit is a page size here: an image has no way to say that features were left out.
+    private static async Task<IResult?> DrawRasterTileLayerAsync(
+        HttpContext context,
+        RasterTileLayerDraw layerDraw,
+        FeatureProviderQueryRouter? providerQueryRouter,
+        CancellationToken cancellationToken)
+    {
+        var (renderer, renderContext, layer, temporalFilter) = layerDraw;
+        var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
+        if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderer.Zoom))
+        {
+            return null;
+        }
+
+        // Routed per layer: a dataset tile can mix primary- and secondary-provider-backed collections.
+        var usesRoutedReader = TileFeatureProviderResolver.RequiresRouting(layer.Snapshot, layer.Publication);
+        var readerResolution = await ResolveFeatureReaderAsync(
+            layer,
+            context.RequestServices.GetRequiredService<IFeatureReader>(),
+            providerQueryRouter,
+            cancellationToken).ConfigureAwait(false);
+        var filterSrid = renderContext.FilterSrid;
+        var sourceSrid = usesRoutedReader
+            ? readerResolution.StorageSrid ?? layer.SpatialReferenceSrid
+            : filterSrid;
+        var projection = CreateRasterQueryProjection(
+            TileRenderer.BufferForQuery(renderContext.Bounds, filterSrid), filterSrid, sourceSrid, usesRoutedReader);
+        var source = new LayerFeatureSource
+        {
+            Reader = readerResolution.Reader,
+            LayerId = layer.StorageLayerId,
+            Query = new FeatureQuery
+            {
+                SpatialFilter = CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid),
+                SpatialReferenceSrid = usesRoutedReader ? sourceSrid : layer.SpatialReferenceSrid,
+                OutputSrid = projection.OutputSrid,
+                Limit = renderContext.TileLimits.MaxFeaturesPerTile,
+                TemporalFilter = temporalFilter,
+                OrderBy = layer.Resource.FindPrimaryIdField() is { } idField
+                    ? [new OrderByClause(idField.Name, ascending: true, idField.Type)]
+                    : null
+            }
+        };
+
+        try
+        {
+            await foreach (var features in RasterMapRenderingPipeline
+                .ReadDrawBatchesAsync(source, stylePlan.StyleLayers, cancellationToken).ConfigureAwait(false))
+            {
+                renderer.Draw(new TileRenderer.TileRenderLayer(features, layer.GeometryType, stylePlan.StyleLayers)
+                {
+                    SourceSrid = projection.RenderSourceSrid,
+                    TargetSrid = projection.RenderTargetSrid
+                });
+            }
+        }
+        catch (NotSupportedException) when (projection.UsesProviderTransform)
+        {
+            return CreateUnsupportedRasterCrsResult(context, layer.CollectionId, sourceSrid, filterSrid);
+        }
+
+        return null;
     }
 
     private static IResult EmptyRasterTile(Activity? activity)
@@ -2167,6 +2072,12 @@ internal static partial class TilesEndpoints
 
         public MetadataV2GeometryType GeometryType => Resource.ReadGeometryType();
     }
+
+    private sealed record RasterTileLayerDraw(
+        TileRenderer Renderer,
+        RasterTileRenderContext RenderContext,
+        TileRequestLayer Layer,
+        TemporalFilter? TemporalFilter);
 
     private readonly record struct TileRequestLayerResolution(TileRequestLayer? Layer, IResult? Error);
 

@@ -1,12 +1,23 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Net;
 using FluentAssertions;
+using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
+using NSubstitute;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles;
 
@@ -113,6 +124,69 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
 
         var invalidAcceptResponse = await _fixture.Client.SendAsync(invalidAcceptRequest);
         invalidAcceptResponse.StatusCode.Should().Be(HttpStatusCode.NotAcceptable);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0?f=png", new[] { 0 })]
+    [InlineData("/ogc/tiles/tiles/WebMercatorQuad/0/0/0?collections=0,1&f=png", new[] { 0, 1 })]
+    public async Task GetTile_MoreFeaturesThanMaxFeaturesPerTile_DrawsEveryFeatureOfEveryLayer(string url, int[] collections)
+    {
+        const int FeaturesPerLayer = 5;
+        var returned = new ConcurrentDictionary<int, int>();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var layerId = call.ArgAt<int>(0);
+            var query = call.ArgAt<FeatureQuery>(1);
+            var page = Enumerable.Range(0, FeaturesPerLayer)
+                .Skip(query.Offset ?? 0)
+                .Take(query.Limit!.Value)
+                .Select(index => PointAt(layerId, index))
+                .ToImmutableArray();
+            returned.AddOrUpdate(layerId, page.Length, (_, count) => count + page.Length);
+            return new QueryResult<Feature> { Items = page, TotalCount = FeaturesPerLayer };
+        });
+        await using var fixture = new WebAppFixture().ConfigureServices(services =>
+        {
+            services.PostConfigure<LimitsOptions>(static options => options.Tiles.MaxFeaturesPerTile = 2);
+            services.RemoveAll<IFeatureReader>();
+            services.AddSingleton(reader);
+        });
+        await fixture.InitializeAsync();
+
+        using var response = await fixture.Client.GetAsync(url);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        returned.Should().HaveCount(collections.Length).And.OnlyContain(layer => layer.Value == FeaturesPerLayer);
+        using var image = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+        for (var layer = 0; layer < collections.Length; layer++)
+        {
+            for (var index = 0; index < FeaturesPerLayer; index++)
+            {
+                image.GetPixel(PixelX(index), PixelY(returned.Keys.Order().ElementAt(layer))).Alpha.Should().BePositive();
+            }
+        }
+    }
+
+    private static int PixelX(int index) => 40 + (index * 40);
+
+    private static int PixelY(int layerId) => 64 + (layerId % 4 * 40);
+
+    private static Feature PointAt(int layerId, int index)
+    {
+        const double WorldHalfWidth = 20037508.342789244;
+        const double MetersPerPixel = 2 * WorldHalfWidth / 256;
+        return new Feature
+        {
+            Id = index + 1,
+            Geometry = new WKBWriter().Write(new Point(
+                ((PixelX(index) + 0.5) * MetersPerPixel) - WorldHalfWidth,
+                WorldHalfWidth - ((PixelY(layerId) + 0.5) * MetersPerPixel))),
+            Attributes = ImmutableDictionary<string, object?>.Empty
+        };
     }
 
     [IntegrationTest]
