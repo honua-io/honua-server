@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Reflection;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
@@ -104,7 +105,7 @@ public sealed class DatabricksProviderWebAppFixture : IAsyncLifetime
         services.AddSingleton<IMetadataV2GraphStore>(sp => sp.GetRequiredService<TestMetadataV2GraphProvider>());
 
         services.RemoveAll<ISecureConnectionRegistry>();
-        services.AddSingleton<ISecureConnectionRegistry>(new SingleConnectionRegistry(connection));
+        services.AddSingleton(SingleConnectionRegistryProxy.Create(connection));
         services.RemoveAll<ISecureConnectionResolver>();
         services.AddSingleton<ISecureConnectionResolver>(new SingleConnectionResolver(connection));
 
@@ -136,46 +137,51 @@ public sealed class DatabricksProviderWebAppFixture : IAsyncLifetime
         }
     }
 
-    private sealed class SingleConnectionRegistry(DataConnection connection) : ISecureConnectionRegistry
+#pragma warning disable CA1852 // DispatchProxy requires a non-sealed proxy base class.
+    private class SingleConnectionRegistryProxy : DispatchProxy
+#pragma warning restore CA1852
     {
-        public Task<DataConnection?> GetConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)
-            => Task.FromResult<DataConnection?>(connection.ConnectionId == connectionId ? connection : null);
+        private DataConnection _connection = null!;
 
-        public Task<DataConnection?> GetConnectionAsync(string connectionId)
-            => Guid.TryParse(connectionId, out var id)
-                ? GetConnectionAsync(id)
+        internal static ISecureConnectionRegistry Create(DataConnection connection)
+        {
+            var proxy = Create<ISecureConnectionRegistry, SingleConnectionRegistryProxy>();
+            ((SingleConnectionRegistryProxy)(object)proxy)._connection = connection;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var name = targetMethod?.Name;
+            return name switch
+            {
+                nameof(ISecureConnectionRegistry.GetConnectionAsync) => ResolveByIdOrString(args?[0]),
+                nameof(ISecureConnectionRegistry.GetConnectionByNameAsync) => ResolveByName(args?[0] as string),
+                nameof(ISecureConnectionRegistry.GetAllConnectionsAsync) or
+                nameof(ISecureConnectionRegistry.GetActiveConnectionsAsync) => Task.FromResult<IEnumerable<DataConnection>>([_connection]),
+                nameof(ISecureConnectionRegistry.RemoveConnectionAsync) or
+                nameof(ISecureConnectionRegistry.DeleteConnectionAsync) => Task.FromResult(false),
+                nameof(ISecureConnectionRegistry.TestAllConnectionsAsync) => Task.FromResult(new Dictionary<string, ConnectionHealthStatus>()),
+                nameof(ISecureConnectionRegistry.UpdateHealthStatusAsync) => Task.CompletedTask,
+                _ => throw new NotSupportedException($"Unexpected ISecureConnectionRegistry call: {name}"),
+            };
+        }
+
+        private Task<DataConnection?> ResolveByIdOrString(object? arg)
+        {
+            if (arg is Guid guid)
+            {
+                return Task.FromResult<DataConnection?>(_connection.ConnectionId == guid ? _connection : null);
+            }
+
+            return arg is string text && Guid.TryParse(text, out var parsed)
+                ? Task.FromResult<DataConnection?>(_connection.ConnectionId == parsed ? _connection : null)
                 : Task.FromResult<DataConnection?>(null);
+        }
 
-        public Task<DataConnection?> GetConnectionAsync(string connectionId, CancellationToken cancellationToken)
-            => GetConnectionAsync(connectionId);
-
-        public Task<DataConnection?> GetConnectionByNameAsync(string connectionName, CancellationToken cancellationToken = default)
-            => Task.FromResult<DataConnection?>(string.Equals(connection.Name, connectionName, StringComparison.OrdinalIgnoreCase) ? connection : null);
-
-        public Task<DataConnection> CreateConnectionAsync(DataConnection conn, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task RegisterConnectionAsync(DataConnection conn) => throw new NotSupportedException();
-
-        public Task<IEnumerable<DataConnection>> GetAllConnectionsAsync()
-            => Task.FromResult<IEnumerable<DataConnection>>([connection]);
-
-        public Task<bool> RemoveConnectionAsync(string connectionId) => Task.FromResult(false);
-
-        public Task<bool> DeleteConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)
-            => Task.FromResult(false);
-
-        public Task<Dictionary<string, ConnectionHealthStatus>> TestAllConnectionsAsync()
-            => Task.FromResult(new Dictionary<string, ConnectionHealthStatus>());
-
-        public Task UpdateHealthStatusAsync(string connectionId, bool isHealthy, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-
-        public Task<IEnumerable<DataConnection>> GetActiveConnectionsAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IEnumerable<DataConnection>>([connection]);
-
-        public Task<DataConnection> UpdateConnectionAsync(DataConnection conn, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        private Task<DataConnection?> ResolveByName(string? name)
+            => Task.FromResult<DataConnection?>(
+                string.Equals(_connection.Name, name, StringComparison.OrdinalIgnoreCase) ? _connection : null);
     }
 
     private sealed class SingleConnectionResolver(DataConnection connection) : ISecureConnectionResolver
