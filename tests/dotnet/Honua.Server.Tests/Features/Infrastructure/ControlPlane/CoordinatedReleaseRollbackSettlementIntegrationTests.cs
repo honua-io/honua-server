@@ -81,6 +81,75 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         provider.CandidateStarts.Should().Be(0);
     }
 
+    [UnitTest]
+    public async Task Reconcile_ContainerHeldByFiringAlarm_SubmitsTheRolloutOnceTheAlarmClears()
+    {
+        const string alarmReason = "Deployment alarm is firing.";
+        var store = new InMemoryWorkflowOperationStore();
+        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
+        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = alarmReason };
+        var reconciler = CreateProductionReconciler(store, backend, new FaultingMetadataStep());
+        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
+
+        var held = await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
+        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+
+        var child = (await store.GetAsync(held.CoordinatedRelease!.ContainerOperationId!))!;
+        child.Status.Should().Be(WorkflowOperationStatus.Planned);
+        held.CoordinatedRelease.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Detail
+            .Should().Contain(alarmReason);
+        provider.CandidateStarts.Should().Be(0);
+
+        backend.AdmissionAlarmReason = null;
+        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+
+        provider.CandidateStarts.Should().Be(1, "the held rollout is submitted again once admission allows it");
+        (await store.GetAsync(child.OperationId))!.Status.Should().NotBe(WorkflowOperationStatus.Planned);
+    }
+
+    [UnitTest]
+    public async Task Reconcile_ContainerHeldPastTheAdmissionLimit_FailsTheStepWithTheAlarmReason()
+    {
+        const string alarmReason = "Deployment alarm is firing.";
+        var store = new InMemoryWorkflowOperationStore();
+        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
+        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = alarmReason };
+        var reconciler = CreateProductionReconciler(
+            store, backend, new FaultingMetadataStep(), admissionHoldLimit: TimeSpan.Zero);
+        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
+
+        await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
+        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+
+        var unwinding = (await store.GetAsync(operation.OperationId))!;
+        unwinding.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        unwinding.ErrorMessage.Should().Contain(alarmReason);
+        unwinding.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Status
+            .Should().Be(CoordinatedReleaseStepStatus.Failed);
+        provider.CandidateStarts.Should().Be(0);
+    }
+
+    private static async Task<WorkflowOperationRecord> DriveUntilContainerChildCreatedAsync(
+        InMemoryWorkflowOperationStore store, CoordinatedReleaseReconciler reconciler, string operationId)
+    {
+        for (var cycle = 0; cycle < 10; cycle++)
+        {
+            await reconciler.ReconcileCoordinatedReleaseAsync(operationId);
+            var current = (await store.GetAsync(operationId))!;
+            if (!string.IsNullOrWhiteSpace(current.CoordinatedRelease?.ContainerOperationId))
+            {
+                return current;
+            }
+
+            if (current.Status == WorkflowOperationStatus.AwaitingApproval)
+            {
+                await CoordinatedGateTestApproval.ApproveAsync(store, current);
+            }
+        }
+
+        throw new InvalidOperationException("The container rollout child was never created.");
+    }
+
     private async Task RunScenarioAsync(bool priorRevisionAvailable, bool removeChildBeforeRestart = false)
     {
         var ledger = new TransitionLedger
@@ -235,7 +304,8 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         InMemoryWorkflowOperationStore store,
         ReplicaPairDeployBackend backend,
         FaultingMetadataStep metadata,
-        LocalDeployTargetRegistry? registry = null)
+        LocalDeployTargetRegistry? registry = null,
+        TimeSpan? admissionHoldLimit = null)
     {
         registry ??= new LocalDeployTargetRegistry();
         var deployService = new DeployWorkflowService(
@@ -250,7 +320,10 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
             [backend],
             new NoTelemetryEvaluator(),
             NullLogger<DeployWorkflowReconciler>.Instance);
-        var container = new CoordinatedContainerStepExecutor(deployService, deployReconciler, [store]);
+        var container = new CoordinatedContainerStepExecutor(deployService, deployReconciler, [store])
+        {
+            AdmissionHoldLimit = admissionHoldLimit ?? TimeSpan.FromMinutes(30)
+        };
         return new CoordinatedReleaseReconciler(
             store,
             container,
@@ -410,6 +483,7 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
 
         public int RollbackRequestCalls { get; private set; }
         public string? PlanBlockingReason { get; init; }
+        public string? AdmissionAlarmReason { get; set; }
         public string BackendName => Name;
         public DeployTargetKind TargetKind => DeployTargetKind.AwsEcs;
 
@@ -426,14 +500,20 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         public Task<DeployPlan> PlanAsync(DeployOperationSpec spec, CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployPlan
             {
-                IsReadyToSubmit = !spec.RequiresApproval && PlanBlockingReason is null,
+                IsReadyToSubmit = !spec.RequiresApproval && PlanBlockingReason is null && AdmissionAlarmReason is null,
                 RequiresApproval = spec.RequiresApproval,
                 RequiresOutOfBandMigrations = true,
-                BlockingReasons = PlanBlockingReason is null ? [] : [PlanBlockingReason]
+                BlockingReasons = PlanBlockingReason is null ? [] : [PlanBlockingReason],
+                Warnings = AdmissionAlarmReason is null ? [] : [AdmissionAlarmReason]
             });
 
         public Task<DeploySubmissionResult> StartAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
         {
+            if (AdmissionAlarmReason is { } alarmReason)
+            {
+                throw new DeployAdmissionBlockedException(alarmReason);
+            }
+
             provider.StartCandidate();
             return Task.FromResult(new DeploySubmissionResult
             {
