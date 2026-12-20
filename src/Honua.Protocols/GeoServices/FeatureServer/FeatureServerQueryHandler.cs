@@ -2086,11 +2086,8 @@ internal sealed partial class FeatureServerQueryHandler(
         if (validatedParams.ReturnIdsOnly)
         {
             var stopwatch = Stopwatch.StartNew();
-            QueryResult<Feature> result = await _queryExecutor.QueryWithValidationAsync(
-                queryLayer.Service,
-                queryLayer.Resource,
-                queryLayer.Publication,
-                queryLayer.StorageLayerId,
+            var boundedIds = await _queryExecutor.QueryBufferedObjectIdsAsync(
+                queryLayer.Target,
                 query,
                 cancellationToken).ConfigureAwait(false);
             stopwatch.Stop();
@@ -2099,10 +2096,8 @@ internal sealed partial class FeatureServerQueryHandler(
             return new QueryResponse
             {
                 ObjectIdFieldName = objectIdFieldName,
-                ObjectIds = result.Items
-                        .Select(feature => GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName))
-                        .ToArray(),
-                ExceededTransferLimit = result.HasMoreResults,
+                ObjectIds = boundedIds.ObjectIds.ToArray(),
+                ExceededTransferLimit = boundedIds.ExceededTransferLimit,
                 Features = null
             };
         }
