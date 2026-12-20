@@ -167,10 +167,29 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
             // so it never shares a disposed connection provider or request concurrency slot.
             await using var scope = _scopeFactory.CreateAsyncScope();
             var scopedWriter = scope.ServiceProvider.GetRequiredService<IFeatureWriter>();
-            _ = await scopedWriter.ApplyEditsAsync(storageLayerId, batch, cancellationToken).ConfigureAwait(false);
+            EnsureApplied(await scopedWriter.ApplyEditsAsync(storageLayerId, batch, cancellationToken).ConfigureAwait(false));
             return;
         }
 
-        _ = await _featureWriter.ApplyEditsAsync(storageLayerId, batch, cancellationToken).ConfigureAwait(false);
+        EnsureApplied(await _featureWriter.ApplyEditsAsync(storageLayerId, batch, cancellationToken).ConfigureAwait(false));
+    }
+
+    // The writer returns refused and rolled-back edits instead of throwing.
+    private static void EnsureApplied(FeatureEditResult result)
+    {
+        if (result.IsSuccess)
+        {
+            return;
+        }
+
+        var reasons = result.CreateResults.Concat(result.UpdateResults).Concat(result.DeleteResults)
+            .Where(static edit => !edit.IsSuccess)
+            .Select(static edit => edit.ErrorMessage)
+            .Distinct(StringComparer.Ordinal);
+        throw new TemporalRollbackIncompleteException(
+            (result.WasRolledBack
+                ? "The rollback's edits were refused and no feature was changed. "
+                : "The rollback's edits were not confirmed; some may have been applied. ")
+            + string.Join(" ", reasons));
     }
 }

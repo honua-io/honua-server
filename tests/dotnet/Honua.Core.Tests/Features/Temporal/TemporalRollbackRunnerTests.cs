@@ -28,6 +28,7 @@ public sealed class TemporalRollbackRunnerTests
         TemporalCorrectiveJob? capturedJob = null;
         jobSink.SubmitAsync(Arg.Do<TemporalCorrectiveJob>(job => capturedJob = job), Arg.Any<CancellationToken>())
             .Returns(("temporal-test", "Queued"));
+        backgroundWriter.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(FeatureEditResult.Success(0, 0, 1));
         var services = new ServiceCollection();
         services.AddScoped<IFeatureWriter>(_ => backgroundWriter);
         await using var rootProvider = services.BuildServiceProvider();
@@ -51,5 +52,29 @@ public sealed class TemporalRollbackRunnerTests
         call.GetArguments()[0].Should().Be(7);
         var batch = call.GetArguments()[1].Should().BeOfType<FeatureEditBatch>().Subject;
         batch.Deletes.Should().Equal(42L);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task CorrectiveJob_WhenTheWriterRollsTheEditsBack_Fails()
+    {
+        var historyStore = Substitute.For<ITemporalHistoryStore>();
+        var changeTracker = Substitute.For<IChangeTracker>();
+        var writer = Substitute.For<IFeatureWriter>();
+        var jobSink = Substitute.For<ITemporalCorrectiveJobSink>();
+        changeTracker.GetCommittedGenerationAsync(Arg.Any<CancellationToken>()).Returns(10L);
+        historyStore.GetChangesInWindowAsync(7, 5L, 10L, 0L, 1000, Arg.Any<CancellationToken>())
+            .Returns([new TemporalChangeRecord(6L, 42L, TemporalChangeKind.Insert, DateTimeOffset.UtcNow, Attribution: null)]);
+        writer.ApplyEditsAsync(default, default, default).ReturnsForAnyArgs(FeatureEditResult.Rollback(deleteResults: [EditOperationResult.Failure("Feature 42 not found", objectId: 42L)]));
+        TemporalCorrectiveJob? job = null;
+        jobSink.SubmitAsync(Arg.Do<TemporalCorrectiveJob>(submitted => job = submitted), Arg.Any<CancellationToken>())
+            .Returns(("temporal-test", "Queued"));
+        var runner = new TemporalRollbackRunner(historyStore, writer, changeTracker, jobSink);
+
+        await runner.SubmitRollbackAsync(
+            "svc", 0, 7, new ResolvedTemporalCheckpoint(TemporalCheckpoint.ForGeneration(5L), 5L), "rollback");
+        var run = () => job!.Work(CancellationToken.None);
+
+        await run.Should().ThrowAsync<TemporalRollbackIncompleteException>();
     }
 }

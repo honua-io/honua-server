@@ -121,12 +121,18 @@ public sealed partial class InProcessTemporalCorrectiveJobSink : ITemporalCorrec
                 {
                     Status = OperationStatus.Failed,
                     CompletedAt = DateTimeOffset.UtcNow,
-                    ErrorMessage = "The corrective run failed.",
+                    ErrorMessage = DescribeFailure(ex),
                     CurrentPhase = "Failed"
                 },
                 OperationStatus.Processing).ConfigureAwait(false);
         }
     }
+
+    // Only the temporal exceptions carry text written for callers; any other message may expose internals.
+    private static string DescribeFailure(Exception exception)
+        => exception is TemporalRollbackIncompleteException or TemporalRollbackNotPermittedException or TemporalValidationException
+            ? exception.Message
+            : "The corrective run failed.";
 
     // A terminal state already recorded by another writer is left in place.
     private async Task TryTransitionAsync(
