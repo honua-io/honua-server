@@ -358,10 +358,21 @@ public static class CityGmlReader
             {
                 continue;
             }
+            if (!double.IsFinite(x) || !double.IsFinite(y))
+            {
+                throw new CityGmlFormatException(
+                    SceneGenerationErrorCodes.ModelAssetInvalid,
+                    "CityGML posList contains non-finite coordinates.");
+            }
             var z = 0.0;
             if (dimension >= 3)
             {
-                _ = TryParseDouble(tokens[i + 2], out z);
+                if (TryParseDouble(tokens[i + 2], out z) && !double.IsFinite(z))
+                {
+                    throw new CityGmlFormatException(
+                        SceneGenerationErrorCodes.ModelAssetInvalid,
+                        "CityGML posList contains non-finite elevation.");
+                }
             }
             sink.Add(new CityGmlVertex(x, y, z));
         }
@@ -383,10 +394,21 @@ public static class CityGmlReader
         {
             return;
         }
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+        {
+            throw new CityGmlFormatException(
+                SceneGenerationErrorCodes.ModelAssetInvalid,
+                "CityGML pos contains non-finite coordinates.");
+        }
         var z = 0.0;
         if (tokens.Length >= 3)
         {
-            _ = TryParseDouble(tokens[2], out z);
+            if (TryParseDouble(tokens[2], out z) && !double.IsFinite(z))
+            {
+                throw new CityGmlFormatException(
+                    SceneGenerationErrorCodes.ModelAssetInvalid,
+                    "CityGML pos contains non-finite elevation.");
+            }
         }
         sink.Add(new CityGmlVertex(x, y, z));
     }
