@@ -1,0 +1,130 @@
+name: GeoTIFF 1.1 CITE Diagnostic (Nightly)
+
+on:
+  schedule:
+    # Run daily at 05:15 UTC (outside cite-evidence-report at 04:30 UTC
+    # and the reserved 12:00-13:15 UTC quiet window).
+    - cron: '15 5 * * *'
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Live Honua Server base URL to fetch GeoTIFF responses from (optional for config-only diagnostic check)'
+        required: false
+        type: string
+        default: ''
+      server_image:
+        description: 'Immutable candidate image digest (ghcr.io/honua-io/honua-server@sha256:...)'
+        required: false
+        type: string
+        default: ''
+      source_sha:
+        description: 'Full 40-char source commit SHA corresponding to server_image'
+        required: false
+        type: string
+        default: ''
+      candidate_cut_at:
+        description: 'Candidate cut timestamp (ISO-8601 with timezone)'
+        required: false
+        type: string
+        default: ''
+      cog_artifact_id:
+        description: 'Published COG artifact id for range-proxy verification (optional)'
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      base_url:
+        required: false
+        type: string
+        default: ''
+      server_image:
+        required: false
+        type: string
+        default: ''
+      source_sha:
+        required: false
+        type: string
+        default: ''
+      candidate_cut_at:
+        required: false
+        type: string
+        default: ''
+      cog_artifact_id:
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  geotiff11-diagnostic:
+    name: GeoTIFF 1.1 ETS (diagnostic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ETS_REPO: https://github.com/opengeospatial/ets-geotiff11
+      ETS_PINNED_SHA: 99267bfcbf35358d68d793c93953b2adf8551f94
+    steps:
+      - name: Check out honua-server
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Validate pinned GeoTIFF 1.1 config and run unit tests
+        run: |
+          python3 scripts/conformance/geotiff/evaluate_geotiff11.py --check-config
+          python3 -m unittest discover -s scripts/conformance/geotiff/tests -v
+
+      - name: Install Java 17, Maven, and libtiff-tools
+        if: ${{ inputs.base_url != '' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openjdk-17-jdk-headless maven libtiff-tools
+
+      - name: Check out pinned opengeospatial/ets-geotiff11
+        if: ${{ inputs.base_url != '' }}
+        run: |
+          git init /tmp/ets-geotiff11
+          git -C /tmp/ets-geotiff11 remote add origin "${ETS_REPO}"
+          git -C /tmp/ets-geotiff11 fetch --depth 1 origin "${ETS_PINNED_SHA}"
+          git -C /tmp/ets-geotiff11 checkout --detach "${ETS_PINNED_SHA}"
+          test "$(git -C /tmp/ets-geotiff11 rev-parse HEAD)" = "${ETS_PINNED_SHA}"
+
+      - name: Build ets-geotiff11 console JAR
+        if: ${{ inputs.base_url != '' }}
+        run: |
+          mvn -f /tmp/ets-geotiff11/pom.xml -DskipTests package
+          jar_path="$(find /tmp/ets-geotiff11/target -maxdepth 1 -type f \( -name 'ets-geotiff11-*-aio.jar' -o -name 'ets-geotiff11-*-ctl.jar' \) | sort | head -n 1)"
+          if [[ -z "${jar_path}" ]]; then
+            echo "No ets-geotiff11 console JAR produced" >&2
+            exit 1
+          fi
+          echo "ETS_JAR=${jar_path}" >> "${GITHUB_ENV}"
+
+      - name: Run GeoTIFF 1.1 diagnostic evaluator
+        env:
+          HONUA_BASE_URL: ${{ inputs.base_url }}
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CANDIDATE_CUT_AT: ${{ inputs.candidate_cut_at }}
+          HONUA_GEOTIFF_COG_ARTIFACT_ID: ${{ inputs.cog_artifact_id }}
+        run: |
+          bash scripts/conformance/geotiff/run-geotiff11-nightly.sh \
+            --output-dir geotiff11-cite-results \
+            --observed-ets-sha "${ETS_PINNED_SHA}" \
+            ${ETS_JAR:+--ets-jar "${ETS_JAR}"} \
+            ${HONUA_BASE_URL:+--base-url "${HONUA_BASE_URL}"}
+
+      - name: Upload raw GeoTIFF 1.1 results and digest-bound evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: geotiff11-cite-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: geotiff11-cite-results/
+          retention-days: 30
+          if-no-files-found: warn
