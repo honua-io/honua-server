@@ -299,6 +299,62 @@ public sealed partial class ExecutionJobReconcilerTests
         progress.CurrentPhase.Should().Be("Writing results");
     }
 
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ReconcileExecutionJob_LocalJobFinishesDuringProjection_KeepsTerminalProgress(int readsBeforeFinish)
+    {
+        const string operationId = "job-local-finishing";
+        var running = CreateJobRecord(
+            operationId: operationId,
+            status: ExecutionJobStatus.Running,
+            backend: LocalBatchComputeBackend.BackendId,
+            targetKind: BatchComputeTargetKind.KubernetesJob,
+            percentComplete: 90,
+            currentPhase: "Writing results") with
+        {
+            ProviderOperationId = operationId,
+            AttemptCount = 1,
+            ClaimedBy = "worker-a",
+            ClaimedAt = DateTimeOffset.UtcNow
+        };
+        var jobStore = new InMemoryExecutionJobStore(running);
+        var progressStore = new InMemoryProgressStore();
+        await progressStore.SetProgressAsync(operationId, GeoprocessingProgress.CreateForSubmittedJob(operationId, "plan-local"));
+        var completedAt = DateTimeOffset.UtcNow;
+        var completedProgress = GeoprocessingProgress.CreateForSubmittedJob(operationId, "plan-local") with
+        {
+            WorkflowStatus = GeoprocessingWorkflowStatus.Completed,
+            CurrentStageStatus = GeoprocessingStageStatus.Completed,
+            CompletedAt = completedAt,
+            CurrentPhase = "Completed"
+        };
+        for (var read = 0; read < readsBeforeFinish; read++)
+        {
+            jobStore.ActionsAfterReads.Enqueue(() => Task.CompletedTask);
+        }
+
+        jobStore.ActionsAfterReads.Enqueue(async () =>
+        {
+            await jobStore.SetAsync(running with
+            {
+                Status = ExecutionJobStatus.Succeeded,
+                PercentComplete = 100,
+                CompletedAt = completedAt,
+                UpdatedAt = completedAt
+            });
+            await progressStore.SetProgressAsync(operationId, completedProgress);
+        });
+        var backend = new LocalBatchComputeBackend(progressStore, [Substitute.For<IJobCancellationNotifier>()]);
+        var sut = new ExecutionJobReconciler(jobStore, [backend], progressStore, NullLogger<ExecutionJobReconciler>.Instance);
+
+        await sut.ReconcileExecutionJobAsync(operationId);
+
+        var progress = await progressStore.GetProgressAsync<GeoprocessingProgress>(operationId);
+        progress.Should().Be(completedProgress);
+    }
+
     [Fact]
     public async Task ReconcileExecutionJob_UnclaimedLocalRetry_StaleRunningProgress_StaysQueuedAndResetsProgress()
     {
@@ -2246,8 +2302,18 @@ public sealed partial class ExecutionJobReconcilerTests
             return Task.FromResult(true);
         }
 
-        public Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
-            => Task.FromResult(_jobs.TryGetValue(operationId, out var job) ? job : null);
+        public Queue<Func<Task>> ActionsAfterReads { get; } = new();
+
+        public async Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
+        {
+            var job = _jobs.TryGetValue(operationId, out var stored) ? stored : null;
+            if (ActionsAfterReads.TryDequeue(out var afterRead))
+            {
+                await afterRead();
+            }
+
+            return job;
+        }
 
         public Task SetAsync(ExecutionJobRecord operation, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
         {
@@ -2334,6 +2400,18 @@ public sealed partial class ExecutionJobReconcilerTests
             if (current.Status != expectedStatus)
             {
                 return Task.FromResult(ProgressCompareAndSetResult.StatusMismatch(current));
+            }
+
+            _progress[write.OperationId] = write.Progress;
+            return Task.FromResult(ProgressCompareAndSetResult.Updated);
+        }
+
+        public Task<ProgressCompareAndSetResult> TryReplaceProgressAsync(OperationProgressWrite write, IOperationProgress? expectedProgress, CancellationToken cancellationToken = default)
+        {
+            _progress.TryGetValue(write.OperationId, out var current);
+            if (!Equals(current, expectedProgress))
+            {
+                return Task.FromResult(current is null ? ProgressCompareAndSetResult.NotFound : ProgressCompareAndSetResult.StatusMismatch(current));
             }
 
             _progress[write.OperationId] = write.Progress;
