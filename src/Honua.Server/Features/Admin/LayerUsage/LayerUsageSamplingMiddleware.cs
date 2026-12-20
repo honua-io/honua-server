@@ -50,9 +50,15 @@ internal sealed class LayerUsageSamplingMiddleware
         using var countingBody = new ByteCountingStream(originalBody);
         context.Response.Body = countingBody;
         var started = Stopwatch.GetTimestamp();
+        var failed = false;
         try
         {
             await _next(context).ConfigureAwait(false);
+        }
+        catch
+        {
+            failed = true;
+            throw;
         }
         finally
         {
@@ -61,6 +67,9 @@ internal sealed class LayerUsageSamplingMiddleware
             var bytes = countingBody.BytesWritten > 0
                 ? countingBody.BytesWritten
                 : context.Response.ContentLength ?? 0;
+            var statusCode = failed && context.Response.StatusCode < StatusCodes.Status400BadRequest
+                ? StatusCodes.Status500InternalServerError
+                : context.Response.StatusCode;
             _store.Record(new LayerUsageRecord
             {
                 Timestamp = _timeProvider.GetUtcNow(),
@@ -69,7 +78,7 @@ internal sealed class LayerUsageSamplingMiddleware
                 Service = target.Service,
                 LayerIds = target.LayerIds,
                 CallerId = ResolveCallerId(context),
-                StatusCode = context.Response.StatusCode,
+                StatusCode = statusCode,
                 Bytes = bytes,
                 DurationMs = durationMs,
                 Bbox = target.Bbox
