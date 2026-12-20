@@ -6,10 +6,12 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -241,6 +243,64 @@ public sealed class CustomCodeBatchBoundaryTests
         Assert.Equal("accepted-before-crash", observed.ProviderOperationId);
         Assert.Equal(1, client.CancelCallCount);
         await issuer.DidNotReceive().IssueAsync(Arg.Any<ScopedJobTokenRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData(1, ExecutionJobStatus.Failed)]
+    [InlineData(2, ExecutionJobStatus.Failed)]
+    [InlineData(3, ExecutionJobStatus.Queued)]
+    [InlineData(137, ExecutionJobStatus.Queued)]
+    [InlineData(null, ExecutionJobStatus.Queued)]
+    public async Task FailedAttempt_IsRequeuedOnlyWhenTheHarnessDidNotReportTheFailure(
+        int? exitCode, ExecutionJobStatus expectedStatus)
+    {
+        var client = new StubAwsBatchJobClient
+        {
+            NextDescribeResult = new AwsBatchJobState { JobId = "attempt-1", Status = "FAILED", ExitCode = exitCode }
+        };
+        var job = AwsBatchComputeBackendTests.CreateJob(
+            providerOperationId: "attempt-1", status: ExecutionJobStatus.Running) with
+        {
+            AttemptCount = 1,
+            Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
+        };
+
+        var stored = await ReconcileAsync(job, client);
+
+        Assert.Equal(expectedStatus, stored.Status);
+    }
+
+    [UnitTest]
+    public async Task FailedAttemptDiscoveredByName_WithHarnessReportedFailure_IsNotRequeued()
+    {
+        var client = new StubAwsBatchJobClient
+        {
+            NextListJobsResult = [new AwsBatchJobState { JobId = "attempt-1", Status = "FAILED", ExitCode = 1 }]
+        };
+        var job = AwsBatchComputeBackendTests.CreateJob(status: ExecutionJobStatus.Provisioning) with
+        {
+            AttemptCount = 1,
+            Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
+        };
+
+        var stored = await ReconcileAsync(job, client);
+
+        Assert.Equal(ExecutionJobStatus.Failed, stored.Status);
+    }
+
+    private static async Task<ExecutionJobRecord> ReconcileAsync(ExecutionJobRecord job, StubAwsBatchJobClient client)
+    {
+        var store = new InMemoryExecutionJobStore();
+        Assert.True(await store.TryCreateAsync(job));
+        var reconciler = new ExecutionJobReconciler(
+            store,
+            [new AwsBatchComputeBackend(client, NullLogger<AwsBatchComputeBackend>.Instance)],
+            Substitute.For<IUniversalProgressStore>(),
+            NullLogger<ExecutionJobReconciler>.Instance);
+
+        await reconciler.ReconcileExecutionJobAsync(job.OperationId);
+
+        return (await store.GetAsync(job.OperationId))!;
     }
 
     private static JobDefinition SafeDefinition() => new()

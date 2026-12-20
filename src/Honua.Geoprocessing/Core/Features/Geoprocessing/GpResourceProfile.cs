@@ -133,6 +133,17 @@ internal sealed record GpResourceProfile
             : null;
     }
 
+    internal static JobRetryPolicy? ResolveRetryPolicy(IReadOnlyDictionary<string, string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        var attempts = ReadPositiveInt(parameters, BatchRetryAttemptsKey)
+            ?? ReadPositiveInt(parameters, RetryAttemptsRequestKey);
+        return attempts is { } limit
+            ? JobRetryPolicy.Default with { MaxAttempts = Math.Min(limit, JobRetryPolicy.Default.MaxAttempts) }
+            : null;
+    }
+
     public GpResourceProfile MergeMax(GpResourceProfile other)
     {
         ArgumentNullException.ThrowIfNull(other);

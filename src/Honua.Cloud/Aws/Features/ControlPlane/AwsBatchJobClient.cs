@@ -479,7 +479,8 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
                         JobId = summary.JobId,
                         JobArn = summary.JobArn,
                         Status = summary.Status?.Value,
-                        StatusReason = summary.StatusReason
+                        StatusReason = summary.StatusReason,
+                        ExitCode = summary.Container?.ExitCode
                     });
                 }
             }

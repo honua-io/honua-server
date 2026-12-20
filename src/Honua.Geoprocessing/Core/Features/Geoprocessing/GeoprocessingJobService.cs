@@ -1198,7 +1198,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 Vcpus = gpuRes.Vcpus,
                 MemoryMib = gpuRes.MemoryMib,
                 TimeoutSeconds = gpuRes.MaxTimeoutSeconds,
-                RetryAttempts = 1,
+                RetryAttempts = gpuRes.MaxRetryAttempts,
             };
             var estimatedGpuMinutes = managedPackEstimate?.EstimatedGpuMinutes ?? 1.0;
             var gpuCostPerMinute = _admissionOptions?.CurrentValue.GpuCostWeightPerGpuMinute ?? 2.0;
@@ -1379,6 +1379,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     // record. Workers and reconciliation then share the same deadline after
                     // claiming, restart, or a serving-node handoff.
                     TimeoutPolicy = GpResourceProfile.ResolveTimeoutPolicy(spec.Parameters),
+                    // The provider runs an owner-scoped job once per submission, so the attempt
+                    // limit is enforced only by the retry policy on the job record.
+                    RetryPolicy = ownerScope is null ? null : GpResourceProfile.ResolveRetryPolicy(spec.Parameters),
                     AdmissionRatePrincipal = admission is null
                         ? null
                         : ExecutionAdmissionIdentity.ResolveRatePrincipal(ownerId, partitionKey)

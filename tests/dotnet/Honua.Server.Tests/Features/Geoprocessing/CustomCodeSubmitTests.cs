@@ -618,6 +618,24 @@ public sealed class CustomCodeSubmitTests
             .Should().Be($"s3://honua-broker/{job.OperationId}", "both worker harnesses require an s3:// output prefix");
     }
 
+    [UnitTheory]
+    [InlineData("1", 1)]
+    [InlineData("2", 2)]
+    [InlineData("10", 3)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    public async Task SubmitJob_CustomCode_RequestedAttemptsLimitTheJobWithinThePlatformMaximum(
+        string requestedAttempts, int expectedMaxAttempts)
+    {
+        var metadata = CustomCodeMetadata();
+        metadata[GpResourceProfile.RetryAttemptsRequestKey] = requestedAttempts;
+
+        var job = await CreateService().SubmitJobAsync(CustomCodePlan(), null, OwnerPrincipal(), metadata);
+
+        job.RetryPolicy.Should().NotBeNull();
+        job.RetryPolicy!.MaxAttempts.Should().Be(expectedMaxAttempts);
+    }
+
     // -----------------------------------------------------------------------
     // routing
     // -----------------------------------------------------------------------

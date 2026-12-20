@@ -143,6 +143,29 @@ public sealed class GpResourceProfileTests
         effective.MemoryMib.Should().Be(2048);
     }
 
+    [UnitTheory]
+    [InlineData("2", "1", 2)]
+    [InlineData(null, "1", 1)]
+    [InlineData("5", null, 3)]
+    [InlineData(null, null, null)]
+    [InlineData("0", null, null)]
+    public void ResolveRetryPolicy_PrefersTheResolvedBatchLimitAndCapsIt(
+        string? batchAttempts, string? requestedAttempts, int? expectedMaxAttempts)
+    {
+        var parameters = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (batchAttempts is not null)
+        {
+            parameters[GpResourceProfile.BatchRetryAttemptsKey] = batchAttempts;
+        }
+
+        if (requestedAttempts is not null)
+        {
+            parameters[GpResourceProfile.RetryAttemptsRequestKey] = requestedAttempts;
+        }
+
+        (GpResourceProfile.ResolveRetryPolicy(parameters)?.MaxAttempts).Should().Be(expectedMaxAttempts);
+    }
+
     [UnitTest]
     public void ProjectOnto_WritesBatchKeysForSetFields()
     {
