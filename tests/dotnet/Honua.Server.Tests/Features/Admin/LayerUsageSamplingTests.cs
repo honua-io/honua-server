@@ -256,6 +256,120 @@ public sealed class LayerUsageSamplingTests
         record!.LayerIds.Should().Equal("parcels");
     }
 
+    [UnitTest]
+    public void GetRollup_SameLayerIdAcrossServices_KeepsEntriesSeparate()
+    {
+        var now = new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero);
+        var clock = new FixedTimeProvider(now);
+        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 });
+        var store = new InMemoryLayerUsageStore(options, clock);
+
+        store.Record(MakeRecord(now.AddMinutes(-10), "0") with { Service = "svc-parcels", Bytes = 100 });
+        store.Record(MakeRecord(now.AddMinutes(-5), "0") with { Service = "svc-parcels", Bytes = 50 });
+        store.Record(MakeRecord(now.AddMinutes(-1), "0") with { Service = "svc-roads", Bytes = 200, StatusCode = 500 });
+
+        var rollup = store.GetRollup();
+        rollup.TotalSampledRequests.Should().Be(3);
+        rollup.Layers.Select(static l => (l.Service, l.LayerId, l.RequestCount, l.ErrorCount, l.TotalBytes))
+            .Should().Equal(
+                ("svc-parcels", "0", 2L, 0L, 150L),
+                ("svc-roads", "0", 1L, 1L, 200L));
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_GeoServicesServiceLevelOperations_ExtractQueryLayersAndSkipUnscoped()
+    {
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
+        var store = new InMemoryLayerUsageStore(options, clock);
+        var middleware = new LayerUsageSamplingMiddleware(
+            static ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            store,
+            options,
+            clock);
+
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/MapServer/export", "?layers=show:0,1"));
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/query", "?layerDefs=%7B%222%22:%221=1%22%7D"));
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/MapServer/export", "?bbox=-1,0,1,2"));
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/MapServer/export", "?layers=hide:0"));
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/query", ""));
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/3/query", ""));
+
+        var rows = store.ListSince();
+        rows.Should().HaveCount(3);
+        rows.Select(static r => (r.Service, r.Operation, string.Join(",", r.LayerIds)))
+            .Should().Equal(
+                ("city", "export", "0,1"),
+                ("city", "query", "2"),
+                ("city", "query", "3"));
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_WcsGetCoverage_ExtractsCoverageIdAndCoverage()
+    {
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
+        var store = new InMemoryLayerUsageStore(options, clock);
+        var middleware = new LayerUsageSamplingMiddleware(
+            static ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            store,
+            options,
+            clock);
+
+        await middleware.InvokeAsync(CreateHttpContext("/wcs", "?SERVICE=WCS&REQUEST=GetCoverage&COVERAGEID=dem_2026"));
+        await middleware.InvokeAsync(CreateHttpContext("/wcs", "?SERVICE=WCS&REQUEST=GetCoverage&COVERAGE=ortho_a,ortho_b"));
+
+        var rows = store.ListSince();
+        rows.Should().HaveCount(2);
+        rows[0].Protocol.Should().Be("wcs");
+        rows[0].LayerIds.Should().Equal("dem_2026");
+        rows[1].Protocol.Should().Be("wcs");
+        rows[1].LayerIds.Should().Equal("ortho_a", "ortho_b");
+    }
+
+    [UnitTest]
+    public async Task InvokeAsync_ApiKeyAndNamedOidcPrincipals_PreferStableIdentityOverDisplayName()
+    {
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
+        var store = new InMemoryLayerUsageStore(options, clock);
+        var middleware = new LayerUsageSamplingMiddleware(
+            static ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status200OK;
+                return Task.CompletedTask;
+            },
+            store,
+            options,
+            clock);
+
+        var apiKeyContext = CreateHttpContext("/wms", "?SERVICE=WMS&REQUEST=GetMap&LAYERS=parcels");
+        apiKeyContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "admin"),
+            new Claim("api_key_id", "key-42")
+        ], "ApiKey"));
+        var oidcContext = CreateHttpContext("/wms", "?SERVICE=WMS&REQUEST=GetMap&LAYERS=parcels");
+        oidcContext.User = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Name, "Alice Display"),
+            new Claim("sub", "oidc-sub-99")
+        ], "Bearer"));
+
+        await middleware.InvokeAsync(apiKeyContext);
+        await middleware.InvokeAsync(oidcContext);
+
+        store.ListSince().Select(static r => r.CallerId).Should().Equal("key-42", "oidc-sub-99");
+    }
+
     private static LayerUsageRecord MakeRecord(DateTimeOffset timestamp, params string[] layers) => new()
     {
         Timestamp = timestamp,

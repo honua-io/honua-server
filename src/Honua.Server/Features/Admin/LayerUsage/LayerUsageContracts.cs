@@ -43,6 +43,8 @@ public sealed record LayerUsageRecord
 
 public sealed record LayerUsageRollupEntry
 {
+    public string? Service { get; init; }
+
     public required string LayerId { get; init; }
 
     public required long RequestCount { get; init; }

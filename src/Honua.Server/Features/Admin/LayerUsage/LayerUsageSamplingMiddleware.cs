@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using System.Security.Claims;
+using Honua.Infrastructure.Middleware;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
@@ -86,25 +86,8 @@ internal sealed class LayerUsageSamplingMiddleware
         }
     }
 
-    private static string ResolveCallerId(HttpContext context)
-    {
-        var user = context.User;
-        if (user?.Identity?.IsAuthenticated != true)
-        {
-            return "anonymous";
-        }
-
-        var name = user.Identity.Name
-            ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value
-            ?? user.FindFirst("sub")?.Value;
-        if (!string.IsNullOrWhiteSpace(name))
-        {
-            return name;
-        }
-
-        var apiKeyId = user.FindFirst("api_key_id")?.Value;
-        return string.IsNullOrWhiteSpace(apiKeyId) ? "authenticated" : $"api-key:{apiKeyId}";
-    }
+    private static string ResolveCallerId(HttpContext context) =>
+        AuditContextResolver.ResolveActor(context, out _);
 
     private static bool ShouldSample(LayerUsageOptions options)
     {

@@ -49,7 +49,7 @@ internal sealed class InMemoryLayerUsageStore : ILayerUsageStore
     {
         var current = _options.CurrentValue;
         var now = _timeProvider.GetUtcNow();
-        var byLayer = new Dictionary<string, LayerAccumulator>(StringComparer.OrdinalIgnoreCase);
+        var byLayer = new Dictionary<LayerKey, LayerAccumulator>(LayerKeyComparer.Instance);
         long totalRequests = 0;
 
         lock (_gate)
@@ -70,6 +70,7 @@ internal sealed class InMemoryLayerUsageStore : ILayerUsageStore
         var entries = byLayer.Values
             .Select(static acc => acc.ToEntry())
             .OrderByDescending(static entry => entry.RequestCount)
+            .ThenBy(static entry => entry.Service, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static entry => entry.LayerId, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
@@ -109,8 +110,9 @@ internal sealed class InMemoryLayerUsageStore : ILayerUsageStore
         return removed;
     }
 
-    private static void AccumulateRecord(Dictionary<string, LayerAccumulator> byLayer, LayerUsageRecord record)
+    private static void AccumulateRecord(Dictionary<LayerKey, LayerAccumulator> byLayer, LayerUsageRecord record)
     {
+        var service = string.IsNullOrWhiteSpace(record.Service) ? null : record.Service.Trim();
         foreach (var layerId in record.LayerIds)
         {
             if (string.IsNullOrWhiteSpace(layerId))
@@ -118,17 +120,34 @@ internal sealed class InMemoryLayerUsageStore : ILayerUsageStore
                 continue;
             }
 
-            if (!byLayer.TryGetValue(layerId, out var accumulator))
+            var key = new LayerKey(service ?? string.Empty, layerId);
+            if (!byLayer.TryGetValue(key, out var accumulator))
             {
-                accumulator = new LayerAccumulator(layerId);
-                byLayer[layerId] = accumulator;
+                accumulator = new LayerAccumulator(service, layerId);
+                byLayer[key] = accumulator;
             }
 
             accumulator.Add(record);
         }
     }
 
-    private sealed class LayerAccumulator(string layerId)
+    private readonly record struct LayerKey(string Service, string LayerId);
+
+    private sealed class LayerKeyComparer : IEqualityComparer<LayerKey>
+    {
+        public static readonly LayerKeyComparer Instance = new();
+
+        public bool Equals(LayerKey x, LayerKey y) =>
+            StringComparer.OrdinalIgnoreCase.Equals(x.Service, y.Service) &&
+            StringComparer.OrdinalIgnoreCase.Equals(x.LayerId, y.LayerId);
+
+        public int GetHashCode(LayerKey obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Service),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.LayerId));
+    }
+
+    private sealed class LayerAccumulator(string? service, string layerId)
     {
         private long _requestCount;
         private long _errorCount;
@@ -154,6 +173,7 @@ internal sealed class InMemoryLayerUsageStore : ILayerUsageStore
 
         public LayerUsageRollupEntry ToEntry() => new()
         {
+            Service = service,
             LayerId = layerId,
             RequestCount = _requestCount,
             ErrorCount = _errorCount,

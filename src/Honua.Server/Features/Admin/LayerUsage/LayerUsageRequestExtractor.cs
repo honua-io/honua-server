@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Text.Json;
+
 namespace Honua.Server.Features.Admin.LayerUsage;
 
 internal sealed record LayerUsageTarget(
@@ -75,12 +78,30 @@ internal static class LayerUsageRequestExtractor
             return "wfs";
         }
 
+        if (path.Contains("/wcs", StringComparison.OrdinalIgnoreCase))
+        {
+            return "wcs";
+        }
+
         return null;
     }
 
     private static string[] ExtractClassicLayerIds(IQueryCollection query)
     {
-        var raw = FirstNonEmpty(query, "LAYERS", "layers", "TYPENAMES", "typenames", "TYPENAME", "typename", "LAYER", "layer");
+        var raw = FirstNonEmpty(
+            query,
+            "LAYERS",
+            "layers",
+            "TYPENAMES",
+            "typenames",
+            "TYPENAME",
+            "typename",
+            "LAYER",
+            "layer",
+            "COVERAGEID",
+            "coverageid",
+            "COVERAGE",
+            "coverage");
         if (!string.IsNullOrEmpty(raw))
         {
             return SplitDistinct(raw);
@@ -152,14 +173,118 @@ internal static class LayerUsageRequestExtractor
         }
 
         var serviceName = string.Join('/', segments[..serverTypeIndex]);
-        var layerId = segments[serverTypeIndex + 1];
-        var operation = serverTypeIndex + 2 < segments.Length ? segments[serverTypeIndex + 2] : request.Method;
+        var segmentAfterServer = segments[serverTypeIndex + 1];
+        if (IsLayerIdSegment(segmentAfterServer))
+        {
+            var layerOperation = serverTypeIndex + 2 < segments.Length ? segments[serverTypeIndex + 2] : request.Method;
+            return new LayerUsageTarget(
+                "geoservices",
+                layerOperation,
+                serviceName,
+                [segmentAfterServer],
+                FirstNonEmpty(request.Query, "geometry", "bbox"));
+        }
+
+        var serviceLayerIds = ExtractGeoServicesQueryLayerIds(request.Query);
+        if (serviceLayerIds.Length == 0)
+        {
+            return null;
+        }
+
         return new LayerUsageTarget(
             "geoservices",
-            operation,
+            segmentAfterServer,
             serviceName,
-            [layerId],
+            serviceLayerIds,
             FirstNonEmpty(request.Query, "geometry", "bbox"));
+    }
+
+    private static bool IsLayerIdSegment(string segment) =>
+        int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+
+    private static string[] ExtractGeoServicesQueryLayerIds(IQueryCollection query)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ids.UnionWith(ParseLayersParamIds(FirstNonEmpty(query, "layers", "LAYERS")));
+        ids.UnionWith(ParseLayerDefsIds(FirstNonEmpty(query, "layerDefs", "layerdefs")));
+        var singleLayerId = FirstNonEmpty(query, "layerId", "layerid");
+        if (singleLayerId is not null && IsLayerIdSegment(singleLayerId))
+        {
+            ids.Add(singleLayerId);
+        }
+
+        return ids.ToArray();
+    }
+
+    private static string[] ParseLayersParamIds(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith("hide:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("exclude:", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        var body = StripInclusionPrefix(trimmed);
+        return SplitDistinct(body)
+            .Where(IsLayerIdSegment)
+            .ToArray();
+    }
+
+    private static string StripInclusionPrefix(string value)
+    {
+        ReadOnlySpan<string> prefixes = ["show:", "include:", "visible:", "top:", "all:"];
+        foreach (var prefix in prefixes)
+        {
+            if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return value[prefix.Length..];
+            }
+        }
+
+        return value;
+    }
+
+    private static string[] ParseLayerDefsIds(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        var trimmed = raw.Trim();
+        if (!trimmed.StartsWith('{'))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(trimmed);
+            return ExtractObjectLayerIdKeys(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static string[] ExtractObjectLayerIdKeys(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            return [];
+        }
+
+        return root.EnumerateObject()
+            .Select(static property => property.Name)
+            .Where(IsLayerIdSegment)
+            .ToArray();
     }
 
     private static string? FirstNonEmpty(IQueryCollection query, params string[] keys)
