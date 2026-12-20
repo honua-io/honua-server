@@ -1,3 +1,8 @@
+---
+type: reference
+title: "MCP answer provenance contract"
+description: "Versioned JSON schema and offline validator contract for MCP answer provenance envelopes."
+---
 # MCP Answer Provenance Envelope v1
 
 Tracking issue: `#4716`.
