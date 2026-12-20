@@ -252,7 +252,8 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             return null;
         }
 
-        var publicDelivery = await CurrentPublicDeliveryAsync(current, job, cancellationToken).ConfigureAwait(false);
+        var publicDelivery = await CurrentPublicDeliveryAsync(current, PublisherOf(exportJobs, current), cancellationToken)
+            .ConfigureAwait(false);
         return new ExportState
         {
             ExportId = exportId,
@@ -270,11 +271,15 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     private static TileOperationProgress? SourceJob(
         IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current, List<string> versionIds)
     {
-        var publishing = exportJobs.Where(candidate => candidate.PublishedExportVersion is not null).ToList();
-        return publishing.FirstOrDefault(candidate => candidate.PublishedExportVersion!.Version == current?.Version)
-            ?? publishing.MaxBy(candidate => candidate.StartedAt)
+        return PublisherOf(exportJobs, current)
+            ?? exportJobs.Where(candidate => candidate.PublishedExportVersion is not null).MaxBy(candidate => candidate.StartedAt)
             ?? (current is null && versionIds.Count == 0 ? exportJobs.MaxBy(candidate => candidate.StartedAt) : null);
     }
+
+    private static TileOperationProgress? PublisherOf(IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current)
+        => current is null
+            ? null
+            : exportJobs.FirstOrDefault(candidate => candidate.PublishedExportVersion?.Version == current.Version);
 
     private async Task<ExportVersion?> ReadCurrentAsync(
         ExportStore store, string exportId, CancellationToken cancellationToken)
@@ -292,18 +297,16 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     // The job records the public delivery at promotion time; a later revocation deletes the promoted
     // record but leaves the job and pointer, so the job alone would keep advertising a deleted copy.
     private async Task<PublicExportDeliveryStatus?> CurrentPublicDeliveryAsync(
-        ExportVersion? current, TileOperationProgress? job, CancellationToken cancellationToken)
+        ExportVersion? current, TileOperationProgress? publisher, CancellationToken cancellationToken)
     {
-        var delivery = current is not null && job?.PublishedExportVersion?.Version == current.Version
-            ? job.PublishedExportVersion.Public
-            : null;
+        var delivery = publisher?.PublishedExportVersion?.Public;
         if (publicState is null || delivery?.Status is not (PublicExportDeliveryStatus.Promoted or PublicExportDeliveryStatus.PromotedUnreadable))
         {
             return delivery;
         }
 
-        // A delivery is only read from a job that published the current Version, so both are set here.
-        var promoted = await publicState.GetPromotedAsync(job!.ExportId!, cancellationToken).ConfigureAwait(false);
+        // A delivery is only read from the job that published the current Version, so both are set here.
+        var promoted = await publicState.GetPromotedAsync(publisher!.ExportId!, cancellationToken).ConfigureAwait(false);
         return promoted is not null && promoted.Version == current!.Version
             ? delivery
             : new PublicExportDeliveryStatus(PublicExportDeliveryStatus.StaysSignedIn) { Reason = PublicCopyWithdrawnReason };
