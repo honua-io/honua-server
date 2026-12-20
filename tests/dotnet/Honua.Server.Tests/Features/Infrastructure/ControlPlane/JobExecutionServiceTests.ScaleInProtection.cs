@@ -66,6 +66,15 @@ public sealed partial class JobExecutionServiceTests
     }
 
     [UnitTest]
+    public void ScaleInProtection_CreateAgentHandler_DisablesAutoRedirectAndProxy()
+    {
+        using var handler = EcsTaskScaleInProtection.CreateAgentHandler();
+
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseProxy);
+    }
+
+    [UnitTest]
     public async Task ScaleInProtection_OutsideEcs_CallsNothing()
     {
         using var agent = new RecordingAgent();

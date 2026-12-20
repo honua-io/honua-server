@@ -111,7 +111,6 @@ internal static class ProcessEndpoints
             .Produces<OgcProcessError>(StatusCodes.Status408RequestTimeout)
             .Produces(StatusCodes.Status499ClientClosedRequest)
             .Produces<OgcProcessError>(StatusCodes.Status500InternalServerError)
-            .Produces<OgcProcessError>(StatusCodes.Status422UnprocessableEntity)
             .Produces<OgcProcessError>(StatusCodes.Status501NotImplemented)
             .Produces<OgcProcessError>(StatusCodes.Status503ServiceUnavailable)
             .ExcludeFromDescription()

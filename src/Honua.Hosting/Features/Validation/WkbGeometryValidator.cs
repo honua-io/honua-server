@@ -116,6 +116,10 @@ internal sealed partial class WkbGeometryValidator : IGeometryValidator
         {
             return await _topologyValidator.ValidateTopologyAsync(wkb, cts.Token).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (OperationCanceledException)
         {
             return GeometryValidationResult.Failure(
@@ -153,6 +157,10 @@ internal sealed partial class WkbGeometryValidator : IGeometryValidator
             }
 
             return repairResult;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (OperationCanceledException)
         {

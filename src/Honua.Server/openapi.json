@@ -531,6 +531,9 @@
           },
           "409": {
             "description": "Conflict"
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/geo+json or application/json"
           }
         }
       }
@@ -902,6 +905,9 @@
               }
             }
           },
+          "415": {
+            "description": "Unsupported media type - expected application/json"
+          },
           "422": {
             "description": "Nothing was saved: an operation failed validation",
             "content": {
@@ -1238,8 +1244,17 @@
           "404": {
             "description": "Feature not found"
           },
+          "409": {
+            "description": "Concurrent modification conflict"
+          },
           "412": {
             "description": "ETag precondition failed - the feature has been modified since the provided ETag"
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/geo+json or application/json"
+          },
+          "423": {
+            "description": "Feature is locked by another editor"
           }
         }
       },
@@ -1303,16 +1318,6 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/geo+json": {
-              "schema": {
-                "$ref": "#/components/schemas/GeoJsonFeature"
-              }
-            },
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GeoJsonFeature"
-              }
-            },
             "application/merge-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/GeoJsonFeatureMergePatch"
@@ -1355,8 +1360,17 @@
           "404": {
             "description": "Feature not found"
           },
+          "409": {
+            "description": "Concurrent modification conflict"
+          },
           "412": {
             "description": "ETag precondition failed - the feature has been modified since the provided ETag"
+          },
+          "415": {
+            "description": "Unsupported media type - expected application/merge-patch+json"
+          },
+          "423": {
+            "description": "Feature is locked by another editor"
           }
         }
       },
@@ -1382,6 +1396,15 @@
             "in": "path",
             "required": true,
             "description": "Feature identifier",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "Strong ETag from a prior GET item response for optimistic concurrency control.",
             "schema": {
               "type": "string"
             }
@@ -1413,6 +1436,12 @@
           },
           "404": {
             "description": "Feature not found"
+          },
+          "412": {
+            "description": "ETag precondition failed - the feature has been modified since the provided ETag"
+          },
+          "423": {
+            "description": "Feature is locked by another editor"
           }
         }
       }

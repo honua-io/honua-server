@@ -40,8 +40,7 @@ internal sealed class OgcStylesConformanceHandler
                 // Style validation (Prefer: handling=strict / ?validate)
                 ConformanceBase + "style-validation",
 
-                // Manage styles - PARTIAL (PUT only; POST/DELETE need an independent
-                // style catalog).
+                // Manage styles (POST/PUT/DELETE over the independent style catalog)
                 ConformanceBase + "manage-styles"
             ]
         };

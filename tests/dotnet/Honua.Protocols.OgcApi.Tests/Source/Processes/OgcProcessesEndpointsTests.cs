@@ -39,7 +39,9 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
         using var response = await _fixture.Client.GetAsync(path);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        foreach (var link in json.RootElement.GetProperty("links").EnumerateArray())
+        var links = json.RootElement.GetProperty("links").EnumerateArray().ToArray();
+        links.Should().NotBeEmpty();
+        foreach (var link in links)
         {
             Uri.TryCreate(link.GetProperty("href").GetString(), UriKind.Absolute, out var uri).Should().BeTrue();
             uri!.Scheme.Should().BeOneOf("http", "https");
@@ -642,8 +644,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
         request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         var response = await _fixture.Client.SendAsync(request);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.ServiceUnavailable);
-        response.StatusCode.Should().NotBe(HttpStatusCode.NotImplemented);
+        await AssertDurableJobStoreUnavailableAsync(response);
     }
 
     [IntegrationTest]
@@ -762,17 +763,9 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
 
         var response = await _fixture.Client.SendAsync(request);
 
-        if (response.StatusCode == HttpStatusCode.Created)
-        {
-            response.Headers.TryGetValues("Preference-Applied", out var values).Should().BeTrue(
-                "the supplied respond-async preference was honored");
-            values.Should().Contain("respond-async");
-        }
-        else
-        {
-            // 503 when Redis unavailable — skip header assertion
-            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        }
+        await AssertDurableJobStoreUnavailableAsync(response);
+        response.Headers.Contains("Preference-Applied").Should().BeFalse(
+            "a refused respond-async request must not acknowledge Preference-Applied");
     }
 
     [IntegrationTest]
@@ -1057,8 +1050,8 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
 
         var response = await _fixture.Client.SendAsync(request);
 
-        // Either 201 (job created) or 503 (no Redis) â€” not 501
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.ServiceUnavailable);
+        // WebAppFixture has no durable job store composed, so response-mode validation passes and admission refuses with typed 503.
+        await AssertDurableJobStoreUnavailableAsync(response);
     }
 
     [IntegrationTest]
@@ -1164,9 +1157,8 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
 
             var response = await client.SendAsync(request);
 
-            // Either 201 (job created) or 503 (no Redis) â€” never 403 (approval required),
-            // since the plan is non-destructive and the evaluator only gates destructive plans.
-            response.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.ServiceUnavailable);
+            // WebAppFixture has no durable job store composed; the non-destructive plan must bypass the 403 approval gate and reach typed 503.
+            await AssertDurableJobStoreUnavailableAsync(response);
         }
         finally
         {
@@ -1289,21 +1281,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
     {
         var response = await _fixture.Client.GetAsync("/ogc/processes/jobs");
 
-        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
-        {
-            // No Redis â€” 503 with problem document
-            var err = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            err.RootElement.GetProperty("status").GetInt32().Should().Be(503);
-            return;
-        }
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        json.RootElement.ValueKind.Should().Be(JsonValueKind.Object);
-        json.RootElement.TryGetProperty("jobs", out var jobs).Should().BeTrue();
-        jobs.ValueKind.Should().Be(JsonValueKind.Array);
-        json.RootElement.TryGetProperty("links", out _).Should().BeTrue();
+        await AssertDurableJobStoreUnavailableAsync(response);
     }
 
     // -----------------------------------------------------------------------
@@ -1317,17 +1295,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
     {
         var response = await _fixture.Client.GetAsync("/ogc/processes/jobs/nonexistent-job-id");
 
-        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
-        {
-            var err = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            err.RootElement.GetProperty("status").GetInt32().Should().Be(503);
-            return;
-        }
-
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        json.RootElement.GetProperty("type").GetString().Should()
-            .Contain("no-such-job");
+        await AssertDurableJobStoreUnavailableAsync(response);
     }
 
     // -----------------------------------------------------------------------
@@ -1340,7 +1308,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
     public async Task JobResults_NonexistentJob_ReturnsNotFoundOrServiceUnavailable()
     {
         var response = await _fixture.Client.GetAsync("/ogc/processes/jobs/nonexistent-job-id/results");
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable);
+        await AssertDurableJobStoreUnavailableAsync(response);
     }
 
     // -----------------------------------------------------------------------
@@ -1353,7 +1321,7 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
     public async Task DismissJob_NonexistentJob_ReturnsNotFoundOrServiceUnavailable()
     {
         var response = await _fixture.Client.DeleteAsync("/ogc/processes/jobs/nonexistent-job-id");
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable);
+        await AssertDurableJobStoreUnavailableAsync(response);
     }
 
     // -----------------------------------------------------------------------
@@ -1369,18 +1337,17 @@ public sealed class OgcProcessesEndpointsTests : IClassFixture<WebAppFixture>
     {
         var response = await _fixture.Client.GetAsync("/ogc/processes/jobs?limit=5");
 
-        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
-        {
-            // No Redis in this test environment; 503 is expected.
-            var err = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            err.RootElement.GetProperty("status").GetInt32().Should().Be(503);
-            return;
-        }
+        await AssertDurableJobStoreUnavailableAsync(response);
+    }
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        json.RootElement.TryGetProperty("jobs", out var jobs).Should().BeTrue();
-        // With limit=5 and no active jobs in the test store, the array is empty.
-        jobs.GetArrayLength().Should().BeLessOrEqualTo(5, "the effective limit must be honoured");
+    private static async Task AssertDurableJobStoreUnavailableAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "Body: {0}", body);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var problem = JsonDocument.Parse(body);
+        problem.RootElement.GetProperty("status").GetInt32().Should().Be(503);
+        problem.RootElement.GetProperty("type").GetString().Should().Be(CapabilityUnavailableCodes.ProblemType);
+        problem.RootElement.GetProperty("capability").GetString().Should().Be(CapabilityUnavailableCodes.DurableJobsCapability);
     }
 }

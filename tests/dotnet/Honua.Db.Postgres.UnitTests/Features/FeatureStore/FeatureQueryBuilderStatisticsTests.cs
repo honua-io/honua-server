@@ -259,6 +259,8 @@ public sealed class FeatureQueryBuilderStatisticsTests
 
         var result = queryBuilder.BuildStatisticsQuery(layerId: 1, query);
 
+        result.Sql.Should().Contain("COUNT(objectid) AS \"feature_count\"");
+        result.Sql.Should().Contain("GROUP BY attributes->>'category'");
         result.Sql.Should().NotContain("ORDER BY");
     }
 
