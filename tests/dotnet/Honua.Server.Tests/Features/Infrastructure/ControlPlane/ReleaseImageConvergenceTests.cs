@@ -294,6 +294,39 @@ public sealed class ReleaseImageConvergenceTests
         observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_ExposedCandidateReplacingATarget_WaitsInsteadOfRollingBack(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "draining"];
+
+        var observation = await Backend(alb, ecs).ObserveAsync(exposed);
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_ExposedCandidateWithAFailedTarget_RecommendsRollback(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "unhealthy"];
+
+        var observation = await Backend(alb, ecs).ObserveAsync(exposed);
+
+        observation.RollbackRecommended.Should().BeTrue();
+    }
+
     [Fact]
     public async Task EcsActivation_WaitsForHealthyTargetsBeforeTrafficShift()
     {
@@ -544,6 +577,25 @@ public sealed class ReleaseImageConvergenceTests
     private static AmazonECSException TransientEcsError()
         => new("Rate exceeded") { StatusCode = System.Net.HttpStatusCode.ServiceUnavailable, ErrorCode = "ThrottlingException" };
 
+    private static async Task<WorkflowOperationRecord> ExposedCandidateAsync(AwsEcsAlbDeployBackend backend, bool singleService)
+    {
+        var parameters = EcsParameters();
+        if (singleService)
+        {
+            parameters.Remove("aws.ecs.stable_service");
+        }
+
+        var operation = EcsOperation(Digest, parameters);
+        var persisted = Checkpointed(operation, await backend.PrepareCheckpointAsync(operation, CancellationToken.None));
+        await backend.ActivateCheckpointAsync(persisted, CancellationToken.None);
+        await backend.PromoteAsync(persisted);
+        return persisted with
+        {
+            Status = WorkflowOperationStatus.Reconciling,
+            Deploy = persisted.Deploy! with { TrafficExposedAt = DateTimeOffset.UtcNow }
+        };
+    }
+
     private static WorkflowOperationRecord Checkpointed(WorkflowOperationRecord operation, Honua.Core.Features.ControlPlane.Abstractions.DeployCheckpoint checkpoint)
         => operation with
         {
@@ -708,10 +760,15 @@ public sealed class ReleaseImageConvergenceTests
 
         public int HealthyTargets { get; set; } = 2;
 
+        public string[] OtherTargetStates { get; set; } = [];
+
         public Task<AwsAlbTargetHealthState> DescribeTargetHealthAsync(string targetGroupArn, string? region, CancellationToken cancellationToken = default)
             => Task.FromResult(new AwsAlbTargetHealthState
             {
-                Targets = Enumerable.Range(0, HealthyTargets).Select(_ => new AwsAlbTargetHealth { TargetId = "target", State = "healthy" }).ToArray()
+                Targets = Enumerable.Repeat("healthy", HealthyTargets)
+                    .Concat(OtherTargetStates)
+                    .Select(state => new AwsAlbTargetHealth { TargetId = "target", State = state })
+                    .ToArray()
             });
     }
 

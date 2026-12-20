@@ -115,10 +115,19 @@ internal sealed record AwsAlbTargetHealthState
 {
     public IReadOnlyList<AwsAlbTargetHealth> Targets { get; init; } = Array.Empty<AwsAlbTargetHealth>();
 
-    public int HealthyCount => Targets.Count(target =>
-        string.Equals(target.State, "healthy", StringComparison.OrdinalIgnoreCase));
+    public int HealthyCount => Targets.Count(target => HasState(target, "healthy"));
 
     public int RegisteredCount => Targets.Count;
+
+    // A replacement task's target stays "initial" until its first health checks pass, while the task it
+    // replaces drains; neither has failed a check, so the shortfall is not yet evidence for rollback.
+    public bool IsReplacingTargets =>
+        HealthyCount > 0 &&
+        Targets.Any(target => HasState(target, "initial")) &&
+        Targets.All(target => HasState(target, "healthy") || HasState(target, "initial") || HasState(target, "draining"));
+
+    private static bool HasState(AwsAlbTargetHealth target, string state)
+        => string.Equals(target.State, state, StringComparison.OrdinalIgnoreCase);
 }
 
 internal interface IAwsAlbClient
@@ -949,13 +958,15 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
                 if (serviceState.DesiredCount <= 0 || health.HealthyCount < serviceState.DesiredCount)
                 {
-                    return new DeployObservation
-                    {
-                        Status = WorkflowOperationStatus.Reconciling,
-                        ProviderOperationId = operation.ProviderOperationId,
-                        RollbackRecommended = true,
-                        Message = "ECS candidate load balancer targets are unhealthy; rollback is required."
-                    };
+                    return health.IsReplacingTargets
+                        ? ReplacingTargetsObservation(operation, primaryRevision)
+                        : new DeployObservation
+                        {
+                            Status = WorkflowOperationStatus.Reconciling,
+                            ProviderOperationId = operation.ProviderOperationId,
+                            RollbackRecommended = true,
+                            Message = "ECS candidate load balancer targets are unhealthy; rollback is required."
+                        };
                 }
             }
 
@@ -1115,12 +1126,19 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         }
 
         var healthy = serviceState.DesiredCount > 0 && serviceState.RunningCount >= serviceState.DesiredCount;
+        var replacingTargets = false;
         var healthTargetGroupArn = target.CanaryTargetGroupArn ?? target.StableTargetGroupArn;
         if (healthy && !string.IsNullOrWhiteSpace(healthTargetGroupArn))
         {
             var health = await AlbClient.DescribeTargetHealthAsync(healthTargetGroupArn, target.Region, cancellationToken)
                 .ConfigureAwait(false);
             healthy = health.HealthyCount >= serviceState.DesiredCount;
+            replacingTargets = health.IsReplacingTargets;
+        }
+
+        if (!healthy && replacingTargets && operation.Deploy?.TrafficExposedAt is not null)
+        {
+            return ReplacingTargetsObservation(operation, primaryRevision);
         }
 
         if (!healthy)
@@ -1431,6 +1449,15 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         return false;
     }
+
+    private static DeployObservation ReplacingTargetsObservation(WorkflowOperationRecord operation, string? observedRevision)
+        => new()
+        {
+            Status = WorkflowOperationStatus.Reconciling,
+            ProviderOperationId = operation.ProviderOperationId,
+            ObservedRevision = observedRevision,
+            Message = "ECS is replacing load balancer targets; waiting for the new targets' first health checks."
+        };
 
     private static DeployObservation TransientRetryObservation(WorkflowOperationRecord operation, string message)
         => new()
