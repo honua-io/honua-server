@@ -47,6 +47,8 @@ public sealed class RequestLimitDeclarationTests : IDisposable
         "GET /api/v1/tiles/pmtiles/{*artifactId}",
         "GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments/{attachmentId:long}",
         "GET /ogc/processes/jobs/{jobId}/results",
+        "GET /scenes/{sceneId}/copc",
+        "GET /scenes/{sceneId}/{*assetPath}",
         "GET /temp/{fileId}",
     ];
 

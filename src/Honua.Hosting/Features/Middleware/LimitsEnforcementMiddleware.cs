@@ -37,7 +37,9 @@ internal sealed class LimitsEnforcementMiddleware(
         }
 
         // 3. Set up request timeout cancellation token and link it into RequestAborted for non-streamed routes
-        using var timeoutCts = new CancellationTokenSource(ResolveRequestTimeout(context.GetEndpoint()));
+        using var requestTimeout = new TransferAwareRequestTimeout(ResolveRequestTimeout(context.GetEndpoint()));
+        context.Response.OnStarting(TransferAwareRequestTimeout.StopOnceOnlyTransferRemains, (context.Response, requestTimeout));
+        var timeoutCts = requestTimeout.Source;
         var originalRequestAborted = context.RequestAborted;
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(originalRequestAborted, timeoutCts.Token);
 
@@ -235,6 +237,32 @@ internal sealed class LimitsEnforcementMiddleware(
         var errorResponse = new StandardErrorResponse(statusCode, error, details);
         var result = StandardErrorResponseFormatter.FormatError(context, errorResponse);
         return result.ExecuteAsync(context);
+    }
+}
+
+internal sealed class TransferAwareRequestTimeout(TimeSpan timeout) : IDisposable
+{
+    private bool _disposed;
+
+    public CancellationTokenSource Source { get; } = new(timeout);
+
+    // A response whose length is known when it starts is already produced, so the time left is the client's
+    // transfer, which the request timeout does not bound.
+    public static Task StopOnceOnlyTransferRemains(object state)
+    {
+        var (response, requestTimeout) = ((HttpResponse, TransferAwareRequestTimeout))state;
+        if (response.ContentLength is > 0 && !requestTimeout._disposed)
+        {
+            requestTimeout.Source.CancelAfter(Timeout.InfiniteTimeSpan);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Source.Dispose();
     }
 }
 

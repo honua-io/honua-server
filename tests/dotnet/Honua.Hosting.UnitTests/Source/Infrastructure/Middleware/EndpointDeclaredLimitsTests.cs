@@ -43,6 +43,28 @@ public sealed class EndpointDeclaredLimitsTests
     public async Task RequestTimeout_OnUnaryGrpcCall_CancelsTheRequest()
         => (await RunPastRequestTimeoutAsync(GrpcMethod(MethodType.Unary))).Should().BeTrue();
 
+    [UnitTheory]
+    [InlineData(4096L, false)]
+    [InlineData(null, true)]
+    public async Task RequestTimeout_AfterTheResponseStarts_StopsOnlyWhenTheLengthIsKnown(long? contentLength, bool cancelsTheTransfer)
+    {
+        var limits = new LimitsOptions { Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) } };
+        var context = Request(HttpMethods.Get);
+        var response = new StartableResponseFeature();
+        context.Features.Set<IHttpResponseFeature>(response);
+        var cancelled = false;
+
+        await Limits(limits, async current =>
+        {
+            current.Response.ContentLength = contentLength;
+            await response.StartAsync();
+            await Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None);
+            cancelled = current.RequestAborted.IsCancellationRequested;
+        }).InvokeAsync(context);
+
+        cancelled.Should().Be(cancelsTheTransfer);
+    }
+
     [UnitTest]
     public async Task ClientDisconnect_OnUntimedEndpoint_StillCancelsTheRequest()
     {
@@ -132,6 +154,25 @@ public sealed class EndpointDeclaredLimitsTests
         return new GrpcMethodMetadata(
             typeof(EndpointDeclaredLimitsTests),
             new Method<byte[], byte[]>(type, "test.v1.TestService", "Call", marshaller, marshaller));
+    }
+
+    private sealed class StartableResponseFeature : HttpResponseFeature
+    {
+        private readonly List<(Func<object, Task> Callback, object State)> _onStarting = [];
+        private bool _started;
+
+        public override bool HasStarted => _started;
+
+        public override void OnStarting(Func<object, Task> callback, object state) => _onStarting.Add((callback, state));
+
+        public async Task StartAsync()
+        {
+            _started = true;
+            foreach (var (callback, state) in _onStarting)
+            {
+                await callback(state);
+            }
+        }
     }
 
     private sealed class BodyLimitFeature : IHttpMaxRequestBodySizeFeature

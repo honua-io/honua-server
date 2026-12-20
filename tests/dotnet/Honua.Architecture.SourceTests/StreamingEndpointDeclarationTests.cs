@@ -17,11 +17,30 @@ public sealed partial class StreamingEndpointDeclarationTests
         ["BackpressureResponseWriter.cs"] = "Writes one refusal event, not a live stream.",
     };
 
+    private const string KnownLengthResult =
+        "Bytes already in memory: the response length is known, so the request timeout stops when the response starts.";
+
     private static readonly Dictionary<string, string> FileWritersWithoutDownloadRoute = new(StringComparer.Ordinal)
     {
         ["ArtifactHttpResponse.cs"] = "Shared writer; each artifact endpoint declares its own route.",
+        ["AttachmentHandler.cs"] = "AttachmentEndpoints declares the route.",
+        ["WorkTaskRequestPhotoService.cs"] = "WorkTaskEndpoints declares the route.",
         ["ODataQueryHandler.cs"] = "A query page that is already in memory.",
         ["QueryFormatters.cs"] = "A query page that is already in memory.",
+        ["HeadRequestMiddleware.cs"] = "Mentions file results in a comment only.",
+        ["EncodedRasterResults.cs"] = KnownLengthResult,
+        ["BasemapTileProxyEndpoints.cs"] = KnownLengthResult,
+        ["ComplianceAdminEndpoints.cs"] = KnownLengthResult,
+        ["FormXlsFormService.cs"] = KnownLengthResult,
+        ["WorkTaskAttachmentService.cs"] = KnownLengthResult,
+        ["ImageServerTileHandler.cs"] = KnownLengthResult,
+        ["ImageServerExportHandler.cs"] = KnownLengthResult,
+        ["ImageServerExportHandler.Helpers.cs"] = KnownLengthResult,
+        ["OgcCoveragesHandler.cs"] = KnownLengthResult,
+        ["OgcMapsRenderingHandler.cs"] = KnownLengthResult,
+        ["Wcs10Responder.cs"] = KnownLengthResult,
+        ["Wcs20Handler.cs"] = KnownLengthResult,
+        ["Wcs20Handler.Resolution.cs"] = KnownLengthResult,
     };
 
     [ArchitectureTest]
@@ -59,7 +78,7 @@ public sealed partial class StreamingEndpointDeclarationTests
     [GeneratedRegex(@"LongLivedStreamEndpointMetadata\.Instance|contentType: ""text/event-stream""")]
     private static partial Regex LiveStreamDeclaration();
 
-    [GeneratedRegex(@"Results\.Stream\(|CopyToAsync\((context\.|httpContext\.)?[Rr]esponse\.Body")]
+    [GeneratedRegex(@"Results\.(Stream|File)\(|CopyToAsync\((context\.|httpContext\.)?[Rr]esponse\.Body")]
     private static partial Regex FileWriter();
 
     [GeneratedRegex(@"StreamedDownloadEndpointMetadata\.Instance")]
