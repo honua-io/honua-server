@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
+
 namespace Honua.Infrastructure.Rendering;
 
 internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
@@ -36,7 +38,10 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
             var deferHeavy = limiter is not null && gate is { CurrentOptions: { Enabled: true, AcquireTimeoutMs: 0 } };
             if (!deferHeavy && gate is not null)
             {
+                var trace = new RasterRenderTrace(Activity.Current);
+                var started = trace.Start();
                 var decision = await gate.TryAcquireAsync(work.Operation, cancellationToken).ConfigureAwait(false);
+                trace.Record(RasterRenderTrace.Admission, started);
                 if (!decision.IsAdmitted)
                 {
                     return (null, decision.RetryAfterSeconds);
@@ -73,11 +78,14 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
             return (true, null);
         }
 
+        var trace = new RasterRenderTrace(Activity.Current);
+        var started = trace.Start();
         var result = await limiter.TryAcquireForRenderAsync(
             (Math.Max(1, work.Width), Math.Max(1, work.Height)),
             immediate is null ? null : () => immediate.TryReserveWait(work.Operation),
             cancellationToken).ConfigureAwait(false);
         _renderLease = result.Lease;
+        trace.Record(RasterRenderTrace.RendererWait, started);
         if (_renderLease is null)
         {
             return (false, result.HeavyRetryAfter);
@@ -85,7 +93,9 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
 
         if (immediate is not null)
         {
+            started = trace.Start();
             var decision = await immediate.TryAcquireImmediatelyAsync(work.Operation, cancellationToken).ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Admission, started);
             if (!decision.IsAdmitted)
             {
                 return (false, decision.RetryAfterSeconds);

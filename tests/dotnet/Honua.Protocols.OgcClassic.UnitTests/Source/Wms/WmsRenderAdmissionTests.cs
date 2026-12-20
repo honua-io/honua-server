@@ -192,7 +192,7 @@ public sealed class WmsRenderAdmissionTests
 
         result.Status.Should().Be(200);
         render.Should().NotBeNull();
-        foreach (var phase in new[] { "admission", "renderer_wait", "style", "read", "draw", "encode" })
+        foreach (var phase in new[] { "admission", "renderer_wait", "style", "metadata", "read", "draw", "encode" })
         {
             render!.GetTagItem($"honua.render.{phase}_ms").Should().BeOfType<double>()
                 .Which.Should().BeGreaterThanOrEqualTo(0);

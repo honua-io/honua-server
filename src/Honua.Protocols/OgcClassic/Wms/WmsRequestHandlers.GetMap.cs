@@ -369,9 +369,11 @@ internal static partial class WmsRequestHandlers
                 stableOrderField?.Name,
                 stableOrderField?.Type);
 
+            started = trace.Start();
             var layerReader = prepared is null
                 ? await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken).ConfigureAwait(false)
                 : await ResolvePreparedLayerReaderAsync(prepared, featureReader, cancellationToken).ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Metadata, started);
             totalFeatureCount += await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {

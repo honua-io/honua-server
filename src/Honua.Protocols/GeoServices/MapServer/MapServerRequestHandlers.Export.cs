@@ -252,12 +252,15 @@ internal static partial class MapServerEndpoints
             activity?.SetTag("honua.mapserver.height", imageHeight);
             activity?.SetTag("honua.mapserver.format", imageFormat);
 
+            var trace = new RasterRenderTrace(activity);
+            var started = trace.Start();
             var access = await AccessPolicyHelpers.EvaluateResourceAccessSetAsync(
                 context,
                 publishedLayers.Select(static layer => layer.Resource),
                 service,
                 AuthorizationOperation.Query,
                 cancellationToken).ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Metadata, started);
             var accessError = access.RequireAny(publishedLayers.Select(static layer => layer.Resource));
             if (accessError != null)
             {
@@ -278,15 +281,12 @@ internal static partial class MapServerEndpoints
                 BackgroundColor = backgroundColorValue
             };
 
-            var trace = new RasterRenderTrace(activity);
-            var started = trace.Start();
             var (renderLease, renderError) = await HeavyWorkAdmissionHttpResults
                 .TryAcquireCombinedRenderLeaseAsync(
                     context,
                     ("mapserver.export", imageWidth, imageHeight),
                     (null, cancellationToken))
                 .ConfigureAwait(false);
-            trace.Record(RasterRenderTrace.Admission, started);
             if (renderError is not null)
             {
                 return renderError;
@@ -398,6 +398,7 @@ internal static partial class MapServerEndpoints
                     continue;
                 }
 
+                started = trace.Start();
                 var filterResult = await ResolveCallerLayerFilterAsync(
                     new CallerLayerFilterRequest
                     {
@@ -413,6 +414,7 @@ internal static partial class MapServerEndpoints
                         LayerTimeOptions = layerTimeOptions
                     },
                     cancellationToken).ConfigureAwait(false);
+                trace.Record(RasterRenderTrace.Metadata, started);
                 if (filterResult.Error is { } layerFilterError)
                 {
                     return CreateExportBadRequest(context, responseFormat, layerFilterError);
@@ -468,9 +470,11 @@ internal static partial class MapServerEndpoints
                     sqlFilter,
                     stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                     stableOrderFieldType: stableOrderField?.Type);
+                started = trace.Start();
                 var layerReader = prepared is null
                     ? await LayerFeatureReaders.ResolveAsync(context.RequestServices, boundLayer, cancellationToken).ConfigureAwait(false)
                     : await prepared.ResolveReaderAsync(cancellationToken).ConfigureAwait(false);
+                trace.Record(RasterRenderTrace.Metadata, started);
                 totalFeatureCount += await DrawAllLayerFeaturesAsync(
                     new RasterLayerDraw
                     {

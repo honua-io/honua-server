@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Infrastructure.Rendering;
@@ -18,6 +19,31 @@ public sealed class RasterTileAdmissionTests
     private const int TileSize = RasterMapRenderingPipeline.TileSize;
     private const int TileBytes = TileSize * TileSize * 4;
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(30);
+
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(50)]
+    public async Task TryAcquireCombinedRenderLeaseAsync_SampledExport_SeparatesRendererWaitAndAdmission(int timeout)
+    {
+        using var gate = CreateGate(new HeavyWorkAdmissionOptions
+        {
+            MaxConcurrentOperations = 1,
+            AcquireTimeoutMs = timeout
+        });
+        using var limiter = new RasterRenderCapacityLimiter(1, TileBytes, WaitTimeout);
+        using var services = CreateServices(gate, limiter);
+        using var span = new Activity("map").Start();
+        span.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+        span.IsAllDataRequested = true;
+
+        var (lease, error) = await AcquireExportAsync(services);
+        using var acquired = lease;
+
+        error.Should().BeNull();
+        acquired.Should().NotBeNull();
+        span.GetTagItem(RasterRenderTrace.Admission).Should().BeOfType<double>();
+        span.GetTagItem(RasterRenderTrace.RendererWait).Should().BeOfType<double>();
+    }
 
     [UnitTest]
     public async Task TryAcquireCombinedRenderLeaseAsync_TenExports_WaitForRendererWithoutUsingActiveSlots()
