@@ -151,3 +151,52 @@ internal sealed record ConsoleJobDiagnosticEvidence
     public required string[] Truncated { get; init; }
     public required string[] Notes { get; init; }
 }
+
+/// <summary>
+/// Explicit request contract for exporting a GP diagnostic bundle for a job.
+/// </summary>
+internal sealed record ConsoleJobDiagnosticBundleRequest
+{
+    /// <summary>
+    /// Explicit choice of whether to include authorized input bytes. Required; there is no silent default.
+    /// </summary>
+    public bool? IncludeInputData { get; init; }
+
+    /// <summary>
+    /// Specific input identifiers to export when <see cref="IncludeInputData"/> is <see langword="true"/>.
+    /// Must be omitted or empty when <see cref="IncludeInputData"/> is <see langword="false"/>.
+    /// </summary>
+    public string[]? InputIds { get; init; }
+
+    /// <summary>
+    /// Optional existing <c>schemaVersion: "1.0"</c> diagnostic bundle envelope JSON to attach
+    /// <c>gpEvidence</c> to. When omitted, the server constructs a sanitized default envelope.
+    /// </summary>
+    public string? BundleJson { get; init; }
+
+    /// <summary>
+    /// Content classification used when the server constructs the default envelope (defaults to <c>"internal"</c>).
+    /// </summary>
+    public string? ContentClassification { get; init; }
+
+    /// <summary>
+    /// Whether the caller acknowledged redaction on a server-constructed envelope.
+    /// </summary>
+    public bool RedactionAcknowledged { get; init; }
+
+    /// <summary>
+    /// Whether the caller authorized sharing a server-constructed envelope with support.
+    /// </summary>
+    public bool ShareWithSupport { get; init; }
+}
+
+/// <summary>
+/// Result of exporting a sanitized GP diagnostic bundle for a job.
+/// </summary>
+internal sealed record ConsoleJobDiagnosticBundleExportResult
+{
+    public required string BundleJson { get; init; }
+    public string? CorrelationId { get; init; }
+    public required bool InputDataIncluded { get; init; }
+    public required int IncludedInputCount { get; init; }
+}

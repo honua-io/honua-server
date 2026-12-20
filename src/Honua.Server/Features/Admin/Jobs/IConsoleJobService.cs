@@ -54,6 +54,12 @@ internal interface IConsoleJobService
         string? eventCursor,
         CancellationToken cancellationToken);
 
+    Task<ConsoleJobDiagnosticBundleExportResult?> ExportDiagnosticBundleAsync(
+        HttpContext context,
+        string jobId,
+        ConsoleJobDiagnosticBundleRequest request,
+        CancellationToken cancellationToken);
+
     Task<ConsoleJobControlResponse?> CancelAsync(
         HttpContext context,
         string jobId,
