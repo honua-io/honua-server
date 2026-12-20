@@ -1,0 +1,113 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Rasters.Warp;
+
+namespace Honua.Core.Features.Raster.Warp;
+
+public sealed record SourceRasterPlane(
+    int Width,
+    int Height,
+    double[] Samples,
+    double? NoData = null,
+    byte[]? ValidityMask = null);
+
+public readonly record struct RasterSample(bool IsValid, double Value);
+
+public sealed record SampleCoordinateGrid(int OutputWidth, int OutputHeight, double[] SourceX, double[] SourceY);
+
+public sealed record ResampledPlane(double[] Values, byte[] Mask);
+
+public static class RasterWarpResampler
+{
+    public static RasterSample SampleNearest(SourceRasterPlane plane, double sourceX, double sourceY)
+    {
+        ArgumentNullException.ThrowIfNull(plane);
+        var x = (int)Math.Floor(sourceX);
+        var y = (int)Math.Floor(sourceY);
+        return ReadPixel(plane, x, y);
+    }
+
+    public static RasterSample SampleBilinear(SourceRasterPlane plane, double sourceX, double sourceY)
+    {
+        ArgumentNullException.ThrowIfNull(plane);
+        var shiftedX = sourceX - 0.5;
+        var shiftedY = sourceY - 0.5;
+        var x0 = (int)Math.Floor(shiftedX);
+        var y0 = (int)Math.Floor(shiftedY);
+
+        var p00 = ReadPixel(plane, x0, y0);
+        var p10 = ReadPixel(plane, x0 + 1, y0);
+        var p01 = ReadPixel(plane, x0, y0 + 1);
+        var p11 = ReadPixel(plane, x0 + 1, y0 + 1);
+
+        // Any masked or nodata neighbour falls back to nearest so nodata never bleeds.
+        if (!p00.IsValid || !p10.IsValid || !p01.IsValid || !p11.IsValid)
+        {
+            return SampleNearest(plane, sourceX, sourceY);
+        }
+
+        var fx = shiftedX - x0;
+        var fy = shiftedY - y0;
+        var top = p00.Value + ((p10.Value - p00.Value) * fx);
+        var bottom = p01.Value + ((p11.Value - p01.Value) * fx);
+        return new RasterSample(true, top + ((bottom - top) * fy));
+    }
+
+    public static ResampledPlane ResamplePlane(
+        SourceRasterPlane source,
+        SampleCoordinateGrid grid,
+        RasterResampling resampling)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(grid);
+
+        var count = grid.OutputWidth * grid.OutputHeight;
+        var values = new double[count];
+        var mask = new byte[count];
+        for (var i = 0; i < count; i++)
+        {
+            var sample = resampling == RasterResampling.Bilinear
+                ? SampleBilinear(source, grid.SourceX[i], grid.SourceY[i])
+                : SampleNearest(source, grid.SourceX[i], grid.SourceY[i]);
+            if (sample.IsValid)
+            {
+                values[i] = sample.Value;
+                mask[i] = byte.MaxValue;
+            }
+            else if (source.NoData is { } noData)
+            {
+                values[i] = noData;
+            }
+        }
+
+        return new ResampledPlane(values, mask);
+    }
+
+    private static RasterSample ReadPixel(SourceRasterPlane plane, int x, int y)
+    {
+        if (x < 0 || y < 0 || x >= plane.Width || y >= plane.Height)
+        {
+            return default;
+        }
+
+        var index = (y * plane.Width) + x;
+        if (plane.ValidityMask is not null && plane.ValidityMask[index] == 0)
+        {
+            return default;
+        }
+
+        var value = plane.Samples[index];
+        if (double.IsNaN(value))
+        {
+            return default;
+        }
+
+        if (plane.NoData is { } noData && value.CompareTo(noData) == 0)
+        {
+            return default;
+        }
+
+        return new RasterSample(true, value);
+    }
+}
