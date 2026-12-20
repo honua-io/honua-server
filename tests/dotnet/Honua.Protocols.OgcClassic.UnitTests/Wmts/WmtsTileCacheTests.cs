@@ -33,6 +33,7 @@ public sealed class WmtsTileCacheTests
         WmtsTileCache.BuildObjectKey(baseKey with { Format = "image/jpeg" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { RlsFingerprint = "rls-b" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { FieldMaskFingerprint = "mask-b" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { StyleFingerprint = "s:different" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { Generation = 2 }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { ScopeKey = "t:1:a|s:0:" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { TileCol = 3 }).Should().NotBe(defaultKey);
@@ -52,14 +53,14 @@ public sealed class WmtsTileCacheTests
     }
 
     [UnitTest]
-    public void BuildObjectKey_DefaultStyleContentChanges_ProducesDistinctKeys()
+    public void BuildObjectKey_SavedStyleContentChanges_ProducesDistinctKeys()
     {
         const string red = """{"type":"fill","paint":{"fill-color":"#ff0000"}}""";
         const string blue = """{"type":"fill","paint":{"fill-color":"#0000ff"}}""";
         var request = CreateRequest();
         string KeyFor(string json) => WmtsTileCache.BuildObjectKey(request with
         {
-            StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(json)
+            StyleFingerprint = WmtsTileCache.EncodeSavedStyle(RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(json))
         });
 
         var redKey = KeyFor(red);

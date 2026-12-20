@@ -34,10 +34,9 @@ internal static partial class RasterMapRenderingPipeline
         int storageLayerId,
         CancellationToken cancellationToken)
     {
-        if (styleSources.Converter is { } styleConverter
-            && ResolveSavedDrawingInfoStyle(resource, storageLayerId, styleConverter) is { } saved)
+        if (ResolveSavedStylePlan(resource, storageLayerId, styleSources.Converter) is { } saved)
         {
-            return saved.Plan;
+            return saved;
         }
 
         if (styleSources.Catalog is not { } styleCatalog)
@@ -48,6 +47,10 @@ internal static partial class RasterMapRenderingPipeline
         return await GetRasterStylePlanAsync(styleCatalog, storageLayerId, cancellationToken)
             .ConfigureAwait(false);
     }
+
+    internal static RasterStylePlan? ResolveSavedStylePlan(
+        MetadataV2Object resource, int storageLayerId, IGeoServicesStyleConverter? converter)
+        => converter is null ? null : ResolveSavedDrawingInfoStyle(resource, storageLayerId, converter)?.Plan;
 
     internal static bool IsSavedDrawingInfoKey(string key)
         => key is SavedDrawingInfoExtensionKey or LegacyDrawingInfoExtensionKey;

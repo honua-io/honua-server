@@ -619,7 +619,7 @@ internal static partial class RasterMapRenderingPipeline
         return GetRasterStylePlan(style, layerId);
     }
 
-    private static RasterStylePlan GetRasterStylePlan(LayerStyleDefinition? style, int layerId)
+    internal static RasterStylePlan GetRasterStylePlan(LayerStyleDefinition? style, int layerId)
     {
         if (_rasterStylePlanCache.TryGetValue(layerId, out var cached) &&
             cached.Matches(style))
