@@ -19,6 +19,8 @@ internal readonly record struct OgcFeaturesQueryParameters
 {
     public required HttpRequest Request { get; init; }
 
+    public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
+
     public string? Filter { get; init; }
 
     public int? Limit { get; init; }
@@ -72,6 +74,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         MetadataV2Object resource,
         CancellationToken cancellationToken = default)
     {
+        var fieldAliases = parameters.FieldAliases;
         // Fields the caller's masks withhold are left out like hidden fields, so a filter naming one reads as unknown.
         // Resolved outside the validation boundary so a refused layer answers 403, not a malformed-query 400.
         var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
@@ -91,6 +94,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 parameters.Bbox,
                 parameters.Datetime,
                 parameters.Crs,
+                fieldAliases,
                 cancellationToken);
             if (!filterResult.IsSuccess)
             {
@@ -128,12 +132,12 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return QueryAdapterResult.Failure(idsError ?? "Invalid ids parameter.");
             }
 
-            if (!TryParseProperties(parameters.Properties, visibleResource, out var selectedProperties, out var propertiesError))
+            if (!TryParseProperties(parameters.Properties, visibleResource, fieldAliases, out var selectedProperties, out var propertiesError))
             {
                 return QueryAdapterResult.Failure(propertiesError ?? "Invalid properties parameter.");
             }
 
-            if (!TryParseSortBy(parameters.Sortby, visibleResource, allowedCoreFields, out var orderBy, out var sortByError))
+            if (!TryParseSortBy(parameters.Sortby, visibleResource, allowedCoreFields, fieldAliases, out var orderBy, out var sortByError))
             {
                 return QueryAdapterResult.Failure(sortByError ?? "Invalid sortby parameter.");
             }
@@ -190,6 +194,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
     private static bool TryParseProperties(
         string? rawProperties,
         MetadataV2Object resource,
+        IReadOnlyDictionary<string, string>? fieldAliases,
         out ImmutableArray<string>? properties,
         out string? error)
     {
@@ -215,8 +220,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             return false;
         }
 
-        var fieldsByName = resource.SchemaFields
-            .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
+        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         var selected = ImmutableArray.CreateBuilder<string>(tokens.Length);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -228,7 +232,8 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return false;
             }
 
-            if (!fieldsByName.TryGetValue(token, out var field))
+            var field = exposed.FindField(token);
+            if (field is null)
             {
                 error = $"Unknown properties field '{token}'.";
                 return false;
@@ -248,6 +253,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         string? rawSortBy,
         MetadataV2Object resource,
         IReadOnlySet<string> allowedCoreFields,
+        IReadOnlyDictionary<string, string>? fieldAliases,
         out ImmutableArray<OrderByClause>? orderBy,
         out string? error)
     {
@@ -301,7 +307,8 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return false;
             }
 
-            normalized.Add(ascending ? token : $@"{token} DESC");
+            var physical = OgcExposedFieldMapping.For(resource, fieldAliases).ResolvePhysicalName(token) ?? token;
+            normalized.Add(ascending ? physical : $@"{physical} DESC");
         }
 
         try

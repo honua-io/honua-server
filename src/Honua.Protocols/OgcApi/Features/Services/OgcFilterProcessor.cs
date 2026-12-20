@@ -80,7 +80,7 @@ internal sealed partial class OgcFilterProcessor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<FilterProcessingResult> ProcessFiltersAsync(
+    public Task<FilterProcessingResult> ProcessFiltersAsync(
         HttpRequest request,
         MetadataV2Object resource,
         string? filter,
@@ -88,7 +88,19 @@ internal sealed partial class OgcFilterProcessor
         string? datetime,
         string? crs,
         CancellationToken cancellationToken)
+        => ProcessFiltersAsync(request, resource, filter, bbox, datetime, crs, fieldAliases: null, cancellationToken);
+
+    public async Task<FilterProcessingResult> ProcessFiltersAsync(
+        HttpRequest request,
+        MetadataV2Object resource,
+        string? filter,
+        string? bbox,
+        string? datetime,
+        string? crs,
+        IReadOnlyDictionary<string, string>? fieldAliases,
+        CancellationToken cancellationToken)
     {
+        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         try
         {
             var filterLang = OgcCommonUtilities.GetQueryValue(request, "filter-lang");
@@ -170,7 +182,7 @@ internal sealed partial class OgcFilterProcessor
 
             if (string.Equals(filterLangResult.ResolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase))
             {
-                var jsonResult = ProcessCql2JsonFilter(filter, request, resource);
+                var jsonResult = ProcessCql2JsonFilter(filter, request, resource, fieldAliases);
                 if (!jsonResult.IsSuccess)
                 {
                     return FilterProcessingResult.Failure(jsonResult.ErrorMessage!);
@@ -180,7 +192,7 @@ internal sealed partial class OgcFilterProcessor
             }
             else
             {
-                var textResult = ProcessCql2TextFilter(filter, request, resource);
+                var textResult = ProcessCql2TextFilter(filter, request, resource, fieldAliases);
                 if (!textResult.IsSuccess)
                 {
                     return FilterProcessingResult.Failure(textResult.ErrorMessage!);
@@ -191,6 +203,7 @@ internal sealed partial class OgcFilterProcessor
 
             if (filterExpression != null)
             {
+                filterExpression = exposed.RewriteFilter(filterExpression);
                 var supportedSrids = supportedCrs.Values
                     .Select(static definition => definition.Srid)
                     .ToHashSet();
@@ -268,7 +281,8 @@ internal sealed partial class OgcFilterProcessor
     private CqlFilterResult ProcessCql2JsonFilter(
         string? filter,
         HttpRequest request,
-        MetadataV2Object resource)
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
         FilterExpression? jsonFilterExpression = null;
         var jsonParseResult = _filterExpressionService.Parse(FilterLanguage.Cql2Json, filter);
@@ -279,7 +293,7 @@ internal sealed partial class OgcFilterProcessor
 
         jsonFilterExpression = jsonParseResult.Expression;
 
-        var queryableResult = TryBuildCombinedFilter(null, request, resource);
+        var queryableResult = TryBuildCombinedFilter(null, request, resource, fieldAliases);
         if (!queryableResult.IsSuccess)
         {
             return CqlFilterResult.Failure(queryableResult.ErrorMessage!);
@@ -303,9 +317,10 @@ internal sealed partial class OgcFilterProcessor
     private CqlFilterResult ProcessCql2TextFilter(
         string? filter,
         HttpRequest request,
-        MetadataV2Object resource)
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
-        var combinedResult = TryBuildCombinedFilter(filter, request, resource);
+        var combinedResult = TryBuildCombinedFilter(filter, request, resource, fieldAliases);
         if (!combinedResult.IsSuccess)
         {
             return CqlFilterResult.Failure(combinedResult.ErrorMessage!);
@@ -354,7 +369,8 @@ internal sealed partial class OgcFilterProcessor
     private static CombinedFilterResult TryBuildCombinedFilter(
         string? filter,
         HttpRequest request,
-        MetadataV2Object resource)
+        MetadataV2Object resource,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
         var fragments = new List<string>();
 
@@ -380,7 +396,7 @@ internal sealed partial class OgcFilterProcessor
                 continue;
             }
 
-            var field = resource.SchemaFields.FirstOrDefault(f => f.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
+            var field = OgcExposedFieldMapping.For(resource, fieldAliases).FindField(key);
             if (field == null)
             {
                 return CombinedFilterResult.Failure($"Unknown query parameter: {key}");

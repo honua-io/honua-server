@@ -69,8 +69,9 @@ internal sealed partial class Wfs20Handler
 
     private static XElement[] CreateFeatureTypeDefinitions(WfsFeatureTypeDescriptor descriptor, FeatureSchemaProfile profile)
     {
+        var exposed = OgcExposedFieldMapping.For(descriptor.Resource, descriptor.Publication.FieldAliases);
         var properties = new XElement(FeatureSchemaNamespace + "sequence");
-        var geometryName = ResolveGeometryPropertyName(descriptor.Resource);
+        var geometryName = exposed.ExposedGeometryName(descriptor.Resource, ResolveGeometryPropertyName(descriptor.Resource));
         var geometry = geometryName is null ? null : new XElement(FeatureSchemaNamespace + "element",
                 new XAttribute("name", XmlConvert.EncodeLocalName(geometryName)),
                 new XAttribute("type", profile.GeometryPropertyType(descriptor.Resource)),
@@ -83,7 +84,7 @@ internal sealed partial class Wfs20Handler
         }
         properties.Add(GetVisibleAttributeFields(descriptor.Resource)
             .Where(field => !legacy || !descriptor.Declared.IsHidden(field.Name))
-            .Select(CreateFeatureSchemaField));
+            .Select(field => CreateFeatureSchemaField(field, exposed.ExposedNameOf(field))));
         if (geometryAfterAttributes)
         {
             properties.Add(geometry);
@@ -100,10 +101,10 @@ internal sealed partial class Wfs20Handler
         ];
     }
 
-    private static XElement CreateFeatureSchemaField(MetadataV2Field field)
+    private static XElement CreateFeatureSchemaField(MetadataV2Field field, string exposedName)
     {
         var element = new XElement(FeatureSchemaNamespace + "element",
-            new XAttribute("name", XmlConvert.EncodeLocalName(field.Name)),
+            new XAttribute("name", XmlConvert.EncodeLocalName(exposedName)),
             new XAttribute("type", MapXsdType(field.Type)));
         if (field.Nullable)
         {

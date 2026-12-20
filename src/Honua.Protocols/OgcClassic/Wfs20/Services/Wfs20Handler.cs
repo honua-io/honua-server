@@ -219,14 +219,19 @@ internal sealed partial class Wfs20Handler
         string? wfsVersion = null)
     {
         var resource = descriptor.Resource;
-        var projectedFields = ResolveProjectedFields(resource, propertyName);
+        var fieldAliases = descriptor.Publication.FieldAliases;
+        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
+        var projectedFields = ResolveProjectedFields(resource, propertyName, fieldAliases);
+        var sqlOutFields = projectedFields is { } requested && requested.Any(name => exposed.IsComputedName(name))
+            ? null
+            : projectedFields;
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(filter, resourceId);
         var cqlFilter = WfsCqlFilterHelper.Current;
         var sqlFilter = !string.IsNullOrWhiteSpace(cqlFilter)
             ? WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), resource, (cqlFilter, normalizedFilter))
             : await TranslateFesFilterAsync(
                 resource,
-                new FesFilterInput(normalizedFilter) { LegacyXyOrdinates = IsWfs10(wfsVersion) },
+                new FesFilterInput(normalizedFilter) { LegacyXyOrdinates = IsWfs10(wfsVersion), FieldAliases = fieldAliases },
                 cancellationToken).ConfigureAwait(false);
         var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, resource, wfsVersion), cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
@@ -238,7 +243,7 @@ internal sealed partial class Wfs20Handler
         sqlFilter = resourceIds.MatchesNothing
             ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
             : sqlFilter;
-        var orderBy = ParseSortBy(resource, sortBy);
+        var orderBy = ParseSortBy(resource, sortBy, fieldAliases);
         var outputSrid = await ResolveRequestedOutputSridAsync(resource, srsName, cancellationToken).ConfigureAwait(false);
         var outputAxisOrder = await ResolveOutputAxisOrderAsync(srsName, outputSrid, cancellationToken).ConfigureAwait(false);
         var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
@@ -246,7 +251,7 @@ internal sealed partial class Wfs20Handler
             {
                 SqlFilter = sqlFilter,
                 ObjectIds = resourceIds.ObjectIds,
-                OutFields = projectedFields,
+                OutFields = sqlOutFields,
                 SpatialFilter = spatialFilter,
                 OutputCrs = QueryCrs.Create(outputSrid, outputAxisOrder),
                 OrderBy = orderBy
@@ -291,6 +296,7 @@ internal sealed partial class Wfs20Handler
     private readonly record struct FesFilterInput(string? Xml)
     {
         public bool LegacyXyOrdinates { get; init; }
+        public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
     }
 
     private async ValueTask<SqlFragment?> TranslateFesFilterAsync(
@@ -318,7 +324,7 @@ internal sealed partial class Wfs20Handler
         expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
             expression,
             resource,
-            propertyName => WfsPropertyNameResolver.Resolve(resource, propertyName, allowGeometryAlias: true));
+            propertyName => WfsPropertyNameResolver.Resolve(resource, propertyName, allowGeometryAlias: true, fieldAliases: filter.FieldAliases));
 
         if (!FilterExpressionHelpers.IsBooleanFilterExpression(expression))
         {
@@ -438,7 +444,10 @@ internal sealed partial class Wfs20Handler
         });
     }
 
-    private static ImmutableArray<string>? ResolveProjectedFields(MetadataV2Object resource, string? propertyName)
+    private static ImmutableArray<string>? ResolveProjectedFields(
+        MetadataV2Object resource,
+        string? propertyName,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
         var requestedProperties = ParseQualifiedList(propertyName);
         if (requestedProperties.Length == 0)
@@ -460,7 +469,7 @@ internal sealed partial class Wfs20Handler
         var geometryField = resource.FindPrimaryGeometryField();
         foreach (var requestedProperty in requestedProperties)
         {
-            var fieldName = WfsPropertyNameResolver.Resolve(resource, requestedProperty, allowGeometryAlias: true);
+            var fieldName = WfsPropertyNameResolver.Resolve(resource, requestedProperty, allowGeometryAlias: true, fieldAliases: fieldAliases);
             if (fieldName is null)
             {
                 // A spatial resource with no geometry schema field still advertises a geometry
@@ -499,7 +508,10 @@ internal sealed partial class Wfs20Handler
         return resolved.ToImmutable();
     }
 
-    private static ImmutableArray<OrderByClause>? ParseSortBy(MetadataV2Object resource, string? sortBy)
+    private static ImmutableArray<OrderByClause>? ParseSortBy(
+        MetadataV2Object resource,
+        string? sortBy,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
         if (string.IsNullOrWhiteSpace(sortBy))
         {
@@ -516,7 +528,7 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var fieldName = WfsPropertyNameResolver.Resolve(resource, tokens[0], allowGeometryAlias: false)
+            var fieldName = WfsPropertyNameResolver.Resolve(resource, tokens[0], allowGeometryAlias: false, fieldAliases: fieldAliases)
                 ?? throw new ArgumentException($"Unknown sort field '{tokens[0]}' for feature type '{resource.Metadata.Name}'.");
 
             var fieldDefinition = resource.SchemaFields.FirstOrDefault(field =>
@@ -1341,9 +1353,13 @@ internal sealed partial class Wfs20Handler
             var fields = version == Wfs20Utilities.Version
                 ? GetProjectedAttributeFields(descriptor.Resource, plan.Query)
                 : GetLegacyProjectedAttributeFields(descriptor, plan.Query);
-            var geometryName = plan.IncludeGeometry ? ResolveGeometryPropertyName(descriptor.Resource) : null;
+            var exposed = OgcExposedFieldMapping.For(descriptor.Resource, descriptor.Publication.FieldAliases);
+            ExposedFields = exposed;
+            var geometryName = plan.IncludeGeometry
+                ? exposed.ExposedGeometryName(descriptor.Resource, ResolveGeometryPropertyName(descriptor.Resource))
+                : null;
             GeometryName = geometryName is null ? null : EncodeFieldLocalName(geometryName);
-            Attributes = fields.Select(static field => (field, EncodeFieldLocalName(field.Name))).ToArray();
+            Attributes = fields.Select(field => (field, EncodeFieldLocalName(exposed.ExposedNameOf(field)))).ToArray();
         }
 
         private Gml3Format? _sourceFormat;
@@ -1352,6 +1368,7 @@ internal sealed partial class Wfs20Handler
         public string Version { get; }
         public string? GeometryName { get; }
         public (MetadataV2Field Field, string LocalName)[] Attributes { get; }
+        public OgcExposedFieldMapping ExposedFields { get; }
         public bool Standalone { get; init; }
 
         public GmlMember CreateMember(GmlFeature feature, Geometry? geometry)
@@ -1437,7 +1454,10 @@ internal sealed partial class Wfs20Handler
 
         foreach (var (field, localName) in projection.Attributes)
         {
-            if (!feature.Attributes.TryGetValue(field.Name, out var value) || IsNullValue(value))
+            var value = OgcExposedFieldMapping.IsComputed(field)
+                ? projection.ExposedFields.EvaluateComputed(field, feature.Attributes)
+                : feature.Attributes.TryGetValue(field.Name, out var rawValue) ? rawValue : null;
+            if (IsNullValue(value))
             {
                 if (field.Nullable)
                 {

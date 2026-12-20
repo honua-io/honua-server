@@ -32,6 +32,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public FeatureIdFormat IdFormat { get; init; }
         public OgcFeatureLinkTemplate? LinkTemplate { get; init; }
         public GeoJsonFeatureBaseBuilder.PreparedSchema? Schema { get; init; }
+        internal OgcExposedFieldMapping? ExposedFields { get; init; }
     }
 
     private sealed class DirectFeatureWritePlan
@@ -64,7 +65,8 @@ internal sealed partial class OgcFeaturesQueryHandler
                 context.GeometryServices,
                 context.ProjectedProperties,
                 featureLinks,
-                context.Schema);
+                context.Schema,
+                context.ExposedFields);
         }
 
         return result;

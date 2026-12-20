@@ -4,6 +4,7 @@
 using System.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Helpers;
+using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -13,7 +14,8 @@ internal static class WfsPropertyNameResolver
         MetadataV2Object resource,
         string requestedName,
         bool allowGeometryAlias,
-        bool includeHiddenFields = false)
+        bool includeHiddenFields = false,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(requestedName);
@@ -32,6 +34,14 @@ internal static class WfsPropertyNameResolver
         }
 
         var localName = ExtractLocalName(requested);
+        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
+        if (exposed.HasAliases && exposed.FindField(localName) is { } aliasedField)
+        {
+            if (allowGeometryAlias || aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
+            {
+                return aliasedField.Name;
+            }
+        }
 
         // Prefer the schema-advertised spelling. A canonical field can itself look like an
         // XML escape, but EncodeLocalName escapes its underscore and therefore advertises a
