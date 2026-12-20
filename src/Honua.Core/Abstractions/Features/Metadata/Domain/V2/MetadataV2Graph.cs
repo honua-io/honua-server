@@ -730,6 +730,9 @@ public sealed record MetadataV2Layer : ExtensibleJsonRecord, IJsonOnDeserializin
     [JsonPropertyName("disabledProtocols")]
     public IReadOnlyList<string> DisabledProtocols { get; init; } = Array.Empty<string>();
 
+    [JsonPropertyName("permanentFilter")]
+    public MetadataV2PermanentFilter? PermanentFilter { get; init; }
+
     [JsonPropertyName("options")]
     public IReadOnlyDictionary<string, JsonElement> Options { get; init; } = new Dictionary<string, JsonElement>();
 

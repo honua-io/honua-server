@@ -164,6 +164,7 @@ internal static class AdminMutationInventory
         new("unregisterMultidimCoverage", Classification.MigrationBacklog, "Pending ADR 0089 migration (Multidimensional Coverages family)."),
         new("unregisterZarrStore", Classification.MigrationBacklog, "Pending ADR 0089 migration (Zarr Stores family)."),
         new("updateAdminMetadataSchemas", Classification.MigrationBacklog, "Pending ADR 0089 migration (Metadata family)."),
+        new("updateAdminPublishedLayerFilter", Classification.MigrationBacklog, "Pending ADR 0089 migration (Metadata family)."),
         new("updateAlertRule", Classification.MigrationBacklog, "Pending ADR 0089 migration (Alerts family)."),
         new("updateAlertZone", Classification.MigrationBacklog, "Pending ADR 0089 migration (Alerts family)."),
         new("updateClientCertificatePrincipalMapping", Classification.MigrationBacklog, "Pending ADR 0089 migration (Security family)."),

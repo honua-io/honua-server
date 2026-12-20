@@ -9,6 +9,8 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Rendering;
@@ -37,6 +39,7 @@ internal sealed record WmtsTileCacheKeyRequest
     public required int TileRow { get; init; }
     public required string RlsFingerprint { get; init; }
     public required string FieldMaskFingerprint { get; init; }
+    public string StyleFingerprint { get; init; } = "s:none";
     public required string ScopeKey { get; init; }
     public TemporalFilter? TemporalFilter { get; init; }
     public VerticalSelection? VerticalSelection { get; init; }
@@ -201,6 +204,10 @@ internal static class WmtsTileCache
         var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
             target.Context.RequestServices.GetService<IFieldMaskSource>(), targets, cancellationToken)
             .ConfigureAwait(false);
+        var styleCatalog = target.Context.RequestServices.GetService<ILayerStyleCatalog>();
+        var activeStyle = styleCatalog is null
+            ? null
+            : await styleCatalog.GetLayerStyleAsync(target.Input.StorageLayerId, cancellationToken).ConfigureAwait(false);
         var (tenantId, activeSchema) = CloudTileGenerationCache.ResolveScope(target.Context);
         var scopeKey = CloudTileCache.FormatScopeKey(tenantId, activeSchema);
         var generation = await CloudTileGenerationCache.ResolveAsync(
@@ -216,6 +223,7 @@ internal static class WmtsTileCache
             Generation = generation,
             RlsFingerprint = rlsFingerprint,
             FieldMaskFingerprint = maskSnapshot.Fingerprint,
+            StyleFingerprint = EncodeStyle(activeStyle),
             ScopeKey = scopeKey
         }, maskSnapshot.MaskedFields[0]);
     }
@@ -242,6 +250,7 @@ internal static class WmtsTileCache
             EncodeVertical(request.VerticalSelection),
             request.RlsFingerprint,
             request.FieldMaskFingerprint,
+            request.StyleFingerprint,
             request.Generation.ToString(CultureInfo.InvariantCulture),
             DrawingRevision.ToString(CultureInfo.InvariantCulture),
             request.ScopeKey));
@@ -265,6 +274,7 @@ internal static class WmtsTileCache
         public required long Generation { get; init; }
         public required string RlsFingerprint { get; init; }
         public required string FieldMaskFingerprint { get; init; }
+        public required string StyleFingerprint { get; init; }
         public required string ScopeKey { get; init; }
     }
 
@@ -289,6 +299,7 @@ internal static class WmtsTileCache
             TileRow = input.TileRow,
             RlsFingerprint = keyContext.RlsFingerprint,
             FieldMaskFingerprint = keyContext.FieldMaskFingerprint,
+            StyleFingerprint = keyContext.StyleFingerprint,
             ScopeKey = keyContext.ScopeKey,
             TemporalFilter = input.TemporalFilter,
             VerticalSelection = input.VerticalSelection,
@@ -307,6 +318,21 @@ internal static class WmtsTileCache
             .Add("x", request.TileCol.ToString(CultureInfo.InvariantCulture))
             .Add("y", request.TileRow.ToString(CultureInfo.InvariantCulture))
             .Add("metadataEtag", request.SnapshotEtag);
+
+    private static string EncodeStyle(LayerStyleDefinition? style)
+    {
+        if (style is null)
+        {
+            return "s:none";
+        }
+
+        var raw = string.Join(
+            '|',
+            style.StyleVersion.ToString(CultureInfo.InvariantCulture),
+            LengthPrefix(style.MapLibreStyleJson ?? string.Empty),
+            LengthPrefix(style.DrawingInfoJson ?? string.Empty));
+        return $"s:{CloudTileCache.Hash(raw)}";
+    }
 
     private static string EncodeCustomGrid(GridGeometry? grid)
     {

@@ -139,6 +139,38 @@ public static class CogSupportMatrix
             ?? EvaluateFormatCompatibility(metadata, format);
     }
 
+    public static CogSupportEvaluation EvaluateForWarpedServe(CogMetadata metadata, CogTileOutputFormat format)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        if (metadata.TileWidth <= 0 || metadata.TileHeight <= 0 || metadata.OverviewLevels.Length == 0)
+        {
+            return Unsupported(
+                CogSupportDisposition.UntiledSource,
+                "COG_UNTILED_SOURCE",
+                "Managed COG tile serving requires an internally tiled GeoTIFF with at least one IFD.");
+        }
+
+        if (metadata.Srid <= 0)
+        {
+            return Unsupported(
+                CogSupportDisposition.UnsupportedCrs,
+                "COG_UNSUPPORTED_CRS",
+                "Warped COG tile serving requires a positive source SRID.");
+        }
+
+        if (format != CogTileOutputFormat.Png)
+        {
+            return Unsupported(
+                CogSupportDisposition.UnsupportedOutputFormat,
+                "COG_UNSUPPORTED_OUTPUT_FORMAT",
+                $"Warped COG tile serving supports PNG output only (requested {format}).");
+        }
+
+        return EvaluateCodecAndLayout(metadata)
+            ?? EvaluateJpegLayout(metadata)
+            ?? Supported();
+    }
+
     // Whether any tile of the source can be served directly, whatever format a request asks for.
     public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
     {
