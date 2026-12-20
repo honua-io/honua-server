@@ -28,15 +28,6 @@ SERVER_PORT_VAR="${WFS_ENV_PREFIX}_SERVER_PORT"
 POSTGRES_PORT_VAR="${WFS_ENV_PREFIX}_POSTGRES_PORT"
 TEAMENGINE_PORT_VAR="${WFS_ENV_PREFIX}_TEAMENGINE_PORT"
 
-SERVER_PORT="${!SERVER_PORT_VAR:-$WFS_SERVER_PORT_DEFAULT}"
-POSTGRES_PORT="${!POSTGRES_PORT_VAR:-$WFS_POSTGRES_PORT_DEFAULT}"
-printf -v "$SERVER_PORT_VAR" '%s' "$SERVER_PORT"
-printf -v "$POSTGRES_PORT_VAR" '%s' "$POSTGRES_PORT"
-export "$SERVER_PORT_VAR" "$POSTGRES_PORT_VAR"
-
-HONUA_BASE_URL="http://localhost:${SERVER_PORT}"
-HONUA_WFS_URL="${HONUA_BASE_URL}/wfs?service=WFS&version=${WFS_VERSION}&request=GetCapabilities"
-
 CLEANUP=true
 INTERACTIVE=false
 VERBOSE=false
@@ -91,6 +82,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$DRY_RUN_CONFIG" == "true" ]]; then
+    SERVER_PORT="${!SERVER_PORT_VAR:-$WFS_SERVER_PORT_DEFAULT}"
+    POSTGRES_PORT="${!POSTGRES_PORT_VAR:-$WFS_POSTGRES_PORT_DEFAULT}"
+    HONUA_WFS_URL="http://localhost:${SERVER_PORT}/wfs?service=WFS&version=${WFS_VERSION}&request=GetCapabilities"
     printf 'suite=%s\ncompose=%s\nresults=%s\nserver_port=%s\npostgres_port=%s\nwfs_url=%s\nprofile=%s\n' \
         "$WFS_SUITE_LABEL" "$CITE_COMPOSE_FILE" "$CITE_RESULTS_DIR" \
         "$SERVER_PORT" "$POSTGRES_PORT" "$HONUA_WFS_URL" "$PROFILE"
@@ -99,9 +93,12 @@ fi
 
 source "${SCRIPT_DIR}/../../../ci/lib/isolate-test-compose.sh"
 honua_isolate_test_compose "$CITE_COMPOSE_FILE"
-# Re-read allocated ports in case compose isolation assigned ephemeral values.
-SERVER_PORT="${!SERVER_PORT_VAR:-$SERVER_PORT}"
-POSTGRES_PORT="${!POSTGRES_PORT_VAR:-$POSTGRES_PORT}"
+# Apply defaults only after isolation so ephemeral ports can be allocated when unset.
+SERVER_PORT="${!SERVER_PORT_VAR:-$WFS_SERVER_PORT_DEFAULT}"
+POSTGRES_PORT="${!POSTGRES_PORT_VAR:-$WFS_POSTGRES_PORT_DEFAULT}"
+printf -v "$SERVER_PORT_VAR" '%s' "$SERVER_PORT"
+printf -v "$POSTGRES_PORT_VAR" '%s' "$POSTGRES_PORT"
+export "$SERVER_PORT_VAR" "$POSTGRES_PORT_VAR"
 HONUA_BASE_URL="http://localhost:${SERVER_PORT}"
 HONUA_WFS_URL="${HONUA_BASE_URL}/wfs?service=WFS&version=${WFS_VERSION}&request=GetCapabilities"
 
