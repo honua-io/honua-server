@@ -120,8 +120,11 @@ public sealed class McpAgentUsageTrackerTests
 
         for (var i = 0; i < 600; i++)
         {
-            tracker.Record(Usage("parcels", "query_features", 10)
-                with { ErrorCode = i == 0 ? "capability_undeclared" : null });
+            var usage = Usage("parcels", "query_features", 10) with
+            {
+                ErrorCode = i == 0 ? "capability_undeclared" : null
+            };
+            tracker.Record(usage);
         }
 
         var item = tracker.Snapshot(TimeSpan.FromMinutes(30)).TopByRequests.Single();
