@@ -128,7 +128,7 @@ internal sealed partial class TileOperationExecutionCore
         }
         else
         {
-            await _cacheInvalidationService.InvalidateOgcMetadataAsync(cancellationToken).ConfigureAwait(false);
+            await _cacheInvalidationService.InvalidateEverythingAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return progress with
