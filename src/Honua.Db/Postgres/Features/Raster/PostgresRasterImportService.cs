@@ -436,7 +436,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         return fileBytes;
     }
 
-    private readonly record struct WorldFileGeoReference
+    internal readonly record struct WorldFileGeoReference
     {
         public required double CornerX { get; init; }
         public required double CornerY { get; init; }
@@ -690,7 +690,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                $"upload has SRID={newSrid}, BandCount={newBandCount}.";
     }
 
-    private static WorldFileGeoReference? ParseWorldFileGeoReference(string? worldFileContent)
+    internal static WorldFileGeoReference? ParseWorldFileGeoReference(string? worldFileContent)
     {
         if (string.IsNullOrWhiteSpace(worldFileContent))
         {
@@ -712,18 +712,34 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             }
         }
 
+        return BuildWorldFileGeoReference(values);
+    }
+
+    private static WorldFileGeoReference BuildWorldFileGeoReference(double[] values)
+    {
         const double MinPixelScaleMagnitude = 1e-9;
         double scaleX = values[0], skewY = values[1], skewX = values[2], scaleY = values[3], upperLeftX = values[4], upperLeftY = values[5];
-        if (Math.Abs(scaleX) < MinPixelScaleMagnitude || Math.Abs(scaleY) < MinPixelScaleMagnitude ||
-            !double.IsFinite(scaleX) || !double.IsFinite(scaleY))
+        if (!values.All(double.IsFinite))
+        {
+            throw new RasterImportRequestException("World file values must be finite.");
+        }
+
+        if (Math.Abs(scaleX) < MinPixelScaleMagnitude || Math.Abs(scaleY) < MinPixelScaleMagnitude)
         {
             throw new RasterImportRequestException("World file pixel scale (lines 1 and 4) must be non-zero and finite.");
         }
 
+        var cornerX = upperLeftX - scaleX / 2.0 - skewX / 2.0;
+        var cornerY = upperLeftY - skewY / 2.0 - scaleY / 2.0;
+        if (!double.IsFinite(cornerX) || !double.IsFinite(cornerY))
+        {
+            throw new RasterImportRequestException("World file computed corner coordinates must be finite.");
+        }
+
         return new WorldFileGeoReference
         {
-            CornerX = upperLeftX - scaleX / 2.0 - skewX / 2.0,
-            CornerY = upperLeftY - skewY / 2.0 - scaleY / 2.0,
+            CornerX = cornerX,
+            CornerY = cornerY,
             ScaleX = scaleX,
             ScaleY = scaleY,
             SkewX = skewX,

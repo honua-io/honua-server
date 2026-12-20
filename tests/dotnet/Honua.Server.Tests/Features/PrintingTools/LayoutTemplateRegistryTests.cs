@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Server.Features.PrintingTools;
 using Honua.Server.Features.PrintingTools.Layout;
 using Honua.Server.Features.PrintingTools.Models;
+using Honua.TestKit.Attributes;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.PrintingTools;
@@ -444,6 +445,67 @@ public sealed class LayoutTemplateRegistryTests
 
         error.Should().NotBeNull();
         error.Should().Contain("4096");
+    }
+
+    [UnitTest]
+    public void ValidateWebMapExtent_NonFiniteCoordinate_ReturnsError()
+    {
+        var webMap = new WebMapDefinition
+        {
+            MapOptions = new WebMapExtent
+            {
+                Extent = new WebMapBbox { Xmin = double.NaN, Ymin = 37, Xmax = -121, Ymax = 38 }
+            }
+        };
+
+        var error = PrintingToolsRequestHandlers.ValidateWebMapExtent(webMap);
+
+        error.Should().NotBeNull();
+        error.Should().Contain("finite");
+    }
+
+    [UnitTest]
+    public void ValidateWebMapExtent_InvertedExtent_ReturnsError()
+    {
+        var webMap = new WebMapDefinition
+        {
+            MapOptions = new WebMapExtent
+            {
+                Extent = new WebMapBbox { Xmin = -121, Ymin = 37, Xmax = -122, Ymax = 38 }
+            }
+        };
+
+        var error = PrintingToolsRequestHandlers.ValidateWebMapExtent(webMap);
+
+        error.Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public void ValidateWebMapExtent_NonFiniteScale_ReturnsError()
+    {
+        var webMap = new WebMapDefinition
+        {
+            MapOptions = new WebMapExtent
+            {
+                Extent = new WebMapBbox { Xmin = -122, Ymin = 37, Xmax = -121, Ymax = 38 },
+                Scale = double.PositiveInfinity
+            }
+        };
+
+        var error = PrintingToolsRequestHandlers.ValidateWebMapExtent(webMap);
+
+        error.Should().NotBeNull();
+        error.Should().Contain("scale");
+    }
+
+    [UnitTest]
+    public void ClampOpacityAlpha_NegativeOrOutOfRange_ClampsToByteRange()
+    {
+        PrintingToolsRequestHandlers.ResolveLayerOpacityAlpha(-0.5).Should().Be((byte)0);
+        PrintingToolsRequestHandlers.ResolveLayerOpacityAlpha(0.5).Should().Be((byte)127);
+        PrintingToolsRequestHandlers.ResolveLayerOpacityAlpha(1.0).Should().BeNull();
+        PrintingToolsRequestHandlers.ResolveLayerOpacityAlpha(double.NaN).Should().BeNull();
+        PrintingToolsRequestHandlers.ResolveLayerOpacityAlpha(null).Should().BeNull();
     }
 
     private static void AssertSlotWithinPage(LayoutSlot slot, float pageWidth, float pageHeight)

@@ -85,7 +85,7 @@ internal sealed partial class Wfs20Handler
         return result;
     }
 
-    private async Task<(IResult Result, int ReturnedCount)> BuildBinaryExportResultAsync(
+    private async Task<FormattedPlanResult> BuildBinaryExportResultAsync(
         LayerQueryPlanSet planSet,
         PlanFormatOptions options,
         CancellationToken cancellationToken)
@@ -116,9 +116,10 @@ internal sealed partial class Wfs20Handler
                 Ordering = options.Ordering
             },
             cancellationToken).ConfigureAwait(false);
-        return await WriteBinaryExportResultAsync(
+        var written = await WriteBinaryExportResultAsync(
             new BinaryExportWriteInput(descriptor.LocalName, request, exporter),
             cancellationToken).ConfigureAwait(false);
+        return written with { SingleFeature = rows.Length == 1 ? rows[0] : (Feature?)null };
     }
 
     private static IFeatureBinaryExporter ResolveBinaryExporter(HttpContext context, string normalizedFormat)
@@ -151,7 +152,7 @@ internal sealed partial class Wfs20Handler
         };
     }
 
-    private static async Task<(IResult Result, int ReturnedCount)> WriteBinaryExportResultAsync(
+    private static async Task<FormattedPlanResult> WriteBinaryExportResultAsync(
         BinaryExportWriteInput input,
         CancellationToken cancellationToken)
     {
@@ -161,7 +162,7 @@ internal sealed partial class Wfs20Handler
             var result = await input.Exporter.WriteAsync(input.Request, stream, cancellationToken).ConfigureAwait(false);
             stream.Position = 0;
             var fileName = $"{SanitizeBinaryFileName(input.LayerName)}{result.FileExtension}";
-            return (Results.Stream(stream, result.ContentType, fileName), checked((int)result.WrittenCount));
+            return new FormattedPlanResult(Results.Stream(stream, result.ContentType, fileName), checked((int)result.WrittenCount));
         }
         catch (InvalidOperationException ex)
         {

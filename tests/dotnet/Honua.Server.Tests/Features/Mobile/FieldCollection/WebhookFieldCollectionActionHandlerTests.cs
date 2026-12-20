@@ -161,6 +161,19 @@ public sealed class WebhookFieldCollectionActionHandlerTests
         Assert.Equal("delete", doc.RootElement.GetProperty("operation").GetString());
     }
 
+    [UnitTest]
+    public async Task ExecuteAsync_MalformedFeatureJson_ReturnsNonRetryableFailureWithoutSending()
+    {
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        var sut = new WebhookFieldCollectionActionHandler(httpClientFactory);
+
+        var result = await sut.ExecuteAsync(CreateInvocation(feature: "{not-valid-json"));
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+        httpClientFactory.DidNotReceive().CreateClient(Arg.Any<string>());
+    }
+
     private sealed class CapturingHandler : HttpMessageHandler
     {
         public string? SignatureHeader { get; private set; }

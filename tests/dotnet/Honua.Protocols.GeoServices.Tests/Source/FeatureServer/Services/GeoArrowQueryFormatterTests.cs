@@ -1112,6 +1112,29 @@ public sealed class GeoArrowQueryFormatterTests
             .Select(element => element.GetString()).Should().Equal("Point", "Point Z");
     }
 
+    [UnitTest]
+    public async Task FormatAsGeoArrowAsync_WithOutOfRangeEpochTimestamps_WritesNulls()
+    {
+        using var jsonDoc = JsonDocument.Parse("99999999999999999");
+        var features = new[]
+        {
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("ts", long.MaxValue)),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("ts", 1e20)),
+            Feature.Create(3, null, ImmutableDictionary<string, object?>.Empty.Add("ts", double.NaN)),
+            Feature.Create(4, null, ImmutableDictionary<string, object?>.Empty.Add("ts", jsonDoc.RootElement.Clone())),
+        };
+        var resource = CreateResource(new MetadataV2Field { Name = "ts", Type = MetadataV2FieldType.DateTime });
+
+        var (payload, _) = await GeoArrowQueryFormatter.FormatAsGeoArrowAsync(
+            QueryResult<Feature>.Create(features.Length, [.. features]), resource, returnGeometry: false, 4326,
+            returnZ: false, returnM: false, new GeometryLimits());
+
+        using var reader = new ArrowStreamReader(new MemoryStream(payload));
+        using var batch = await reader.ReadNextRecordBatchAsync();
+        var column = batch!.Column("ts").Should().BeOfType<TimestampArray>().Which;
+        column.NullCount.Should().Be(4);
+    }
+
     private static MetadataV2Object CreateLayer(params MetadataV2Field[] fields)
         => CreateResource(fields);
 

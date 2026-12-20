@@ -1201,7 +1201,9 @@ public class ImportEndpointTests : IAsyncLifetime
     {
         var response = await _client.GetAsync("/api/v1/admin/import/uploads");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.TryGetProperty("uploads", out _).Should().BeTrue();
     }
 
     [IntegrationTest]
@@ -1210,7 +1212,7 @@ public class ImportEndpointTests : IAsyncLifetime
     {
         var response = await _client.GetAsync("/api/v1/admin/import/uploads/nonexistent-upload/progress");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]
@@ -1219,7 +1221,7 @@ public class ImportEndpointTests : IAsyncLifetime
     {
         var response = await _client.PostAsync("/api/v1/admin/import/uploads/nonexistent-upload/cancel", null);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.ServiceUnavailable);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     private static async Task<bool> TableExistsAsync(NpgsqlConnection connection, string schemaName, string tableName)

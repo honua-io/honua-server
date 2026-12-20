@@ -165,7 +165,7 @@ public sealed class StagedOutputS3UploadTests : IAsyncLifetime
         }
     }
 
-    private sealed class DiscardedUploadProgress : IUploadProgressStore
+    internal sealed class DiscardedUploadProgress : IUploadProgressStore
     {
         public Task SetProgressAsync(string uploadId, UploadProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
             => Task.CompletedTask;

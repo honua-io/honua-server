@@ -100,7 +100,8 @@ public sealed class OpsHealthRollupSamplerTests
                     MaxMs = p.MaxMs,
                 })
                 .ToList();
-            latency.Should().NotBeNull();
+            latency.Should().NotBeEmpty();
+            latency.Should().Contain(point => point.Protocol == HonuaTelemetry.Protocols.FeatureServer && point.RequestCount >= 4096 && point.ErrorCount > 0);
         }
 
         stopwatch.Stop();

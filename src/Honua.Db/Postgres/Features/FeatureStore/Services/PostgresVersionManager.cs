@@ -12,6 +12,13 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
+internal sealed record PostgresVersionManagerOptions
+{
+    public string? SchemaName { get; init; }
+    public IVersionLock? VersionLock { get; init; }
+    public LayerReadSecurityResolver? ReadSecurity { get; init; }
+}
+
 internal sealed partial class PostgresVersionManager : IVersionManager
 {
     private const string DefaultVersionSentinel = "sde.default";
@@ -25,18 +32,28 @@ internal sealed partial class PostgresVersionManager : IVersionManager
     private readonly string? _schemaName;
     private readonly IVersionLock _versionLock;
     private readonly string _lockScope;
+    private readonly LayerReadSecurityResolver? _readSecurity;
 
     public PostgresVersionManager(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string? schemaName = null,
         IVersionLock? versionLock = null)
+        : this(connectionProvider, new PostgresVersionManagerOptions { SchemaName = schemaName, VersionLock = versionLock })
     {
+    }
+
+    public PostgresVersionManager(
+        IAdoNetDatabaseConnectionProvider connectionProvider,
+        PostgresVersionManagerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
-        _schemaName = schemaName;
-        _versionLock = versionLock ?? new InProcessVersionLock();
+        _schemaName = options.SchemaName;
+        _versionLock = options.VersionLock ?? new InProcessVersionLock();
+        _readSecurity = options.ReadSecurity;
         // The version registry is scoped to the schema, so the schema name is the natural lock service
         // scope; the version id makes the key globally unique within it.
-        _lockScope = string.IsNullOrWhiteSpace(schemaName) ? "honua.versioning" : schemaName!;
+        _lockScope = string.IsNullOrWhiteSpace(options.SchemaName) ? "honua.versioning" : options.SchemaName!;
     }
 
     public bool SupportsVersioning => true;
@@ -58,10 +75,10 @@ internal sealed partial class PostgresVersionManager : IVersionManager
             WITH committed_generation AS (
                 SELECT honua.feature_change_read_horizon() AS generation
             )
-            INSERT INTO honua.gdb_versions (version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description)
-            SELECT @name, @owner, @parent, @access, 0, generation, generation, @description
+            INSERT INTO honua.gdb_versions (version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, service_id)
+            SELECT @name, @owner, @parent, @access, 0, generation, generation, @description, @service_id
             FROM committed_generation
-            RETURNING version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
+            RETURNING version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at, service_id
             """;
 
         await using var command = new NpgsqlCommand(sql, connection);
@@ -70,6 +87,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         command.Parameters.AddWithValue("parent", (object?)request.ParentVersion ?? DBNull.Value);
         command.Parameters.AddWithValue("access", (short)request.Access);
         command.Parameters.AddWithValue("description", (object?)request.Description ?? DBNull.Value);
+        command.Parameters.AddWithValue("service_id", (object?)request.ServiceId ?? DBNull.Value);
 
         try
         {
@@ -118,7 +136,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
                 description = CASE WHEN @description_set THEN @description ELSE description END,
                 modified_at = now()
             WHERE version_id = @id
-            RETURNING version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
+            RETURNING version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at, service_id
             """;
 
         await using var command = new NpgsqlCommand(sql, connection);
@@ -148,7 +166,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         const string sql = """
-            SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
+            SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at, service_id
             FROM honua.gdb_versions
             WHERE state <> 3
             ORDER BY created_at
@@ -213,7 +231,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         if (Guid.TryParse(gdbVersion, out var versionId))
         {
             const string byIdSql = """
-                SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
+                SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at, service_id
                 FROM honua.gdb_versions
                 WHERE version_id = @id AND state <> 3
                   AND (@include_private OR access <> @private_access OR (@caller IS NOT NULL AND LOWER(owner) = LOWER(@caller)))
@@ -229,10 +247,10 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         // matches version_name across owners; the caller's own row wins, then the oldest.
         // position() is used instead of LIKE so an owner that contains '_' or '%' is not a pattern.
         const string byNameSql = """
-            SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
+            SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at, service_id
             FROM (
                 SELECT version_id, version_name, owner, parent_version, access, state,
-                       common_ancestor_gen, branch_gen, description, created_at, modified_at,
+                       common_ancestor_gen, branch_gen, description, created_at, modified_at, service_id,
                        CASE
                            WHEN position(LOWER(owner) || '.' IN LOWER(version_name)) = 1
                            THEN version_name
@@ -300,5 +318,6 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         Description = reader.IsDBNull(8) ? null : reader.GetString(8),
         CreatedAt = reader.GetFieldValue<DateTimeOffset>(9),
         ModifiedAt = reader.GetFieldValue<DateTimeOffset>(10),
+        ServiceId = reader.FieldCount > 11 && !reader.IsDBNull(11) ? reader.GetString(11) : null,
     };
 }

@@ -8,7 +8,10 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Exports;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -224,6 +227,7 @@ internal sealed partial class Wfs20Handler
                         pagedResult.ReturnedCount,
                         pagedResult.NumberMatchedSummary);
 
+                    TryApplyPagedSingleFeatureETag(context, new PagedETagTarget(descriptor.Resource, query, resourceId), pagedResult);
                     return pagedResult.Result;
                 }
             }
@@ -310,7 +314,7 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (normalizedFormat, responseMetadata, selectedTypes, sortBy)), cancellationToken);
+            return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (normalizedFormat, responseMetadata, selectedTypes, sortBy, resourceId)), cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -480,7 +484,7 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], request.SortBy)), cancellationToken);
+        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], request.SortBy, request.ResourceId)), cancellationToken);
     }
 
     private sealed class PlanFormatOptions
@@ -490,18 +494,20 @@ internal sealed partial class Wfs20Handler
         public required HttpContext Context { get; init; }
         public required ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes { get; init; }
         public FeatureBinaryExportOrder Ordering { get; init; } = FeatureBinaryExportOrder.SpatialIndex;
+        public HttpContext? SingleResourceContext { get; init; }
     }
 
     private static PlanFormatOptions CreatePlanOptions(
         HttpContext context,
-        (string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, string? SortBy) args)
+        (string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, string? SortBy, string? ResourceId) args)
         => new()
         {
             NormalizedFormat = args.NormalizedFormat,
             ResponseMetadata = args.ResponseMetadata,
             Context = context,
             SelectedTypes = args.SelectedTypes,
-            Ordering = ResolveBinaryExportOrder(args.SortBy)
+            Ordering = ResolveBinaryExportOrder(args.SortBy),
+            SingleResourceContext = !string.IsNullOrWhiteSpace(args.ResourceId) ? context : null
         };
 
     private async Task<IResult> CreateEmptyCollectionOrBinaryAsync(
@@ -529,7 +535,7 @@ internal sealed partial class Wfs20Handler
         PlanFormatOptions options,
         CancellationToken cancellationToken)
     {
-        var (result, returnedCount) = options.NormalizedFormat switch
+        var formatted = options.NormalizedFormat switch
         {
             Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
             Wfs20Utilities.OutputFormats.Shapefile
@@ -547,13 +553,25 @@ internal sealed partial class Wfs20Handler
                 cancellationToken)
         };
 
+        if (options.SingleResourceContext is { } responseContext &&
+            formatted.ReturnedCount == 1 &&
+            planSet.Plans.Length == 1 &&
+            planSet.TotalMatched == 1 &&
+            formatted.SingleFeature is { } singleFeature)
+        {
+            var plan = planSet.Plans[0];
+            TrySetSingleFeatureETag(
+                responseContext,
+                new SingleFeatureETagSource(plan.Descriptor.Resource, plan.Query, singleFeature));
+        }
+
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
-            Wfs20Log.GetFeatureReturned(_logger, returnedCount, matchedSummary);
+            Wfs20Log.GetFeatureReturned(_logger, formatted.ReturnedCount, matchedSummary);
         }
 
-        return result;
+        return formatted.Result;
     }
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all

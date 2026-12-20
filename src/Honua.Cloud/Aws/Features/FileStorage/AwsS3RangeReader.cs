@@ -6,6 +6,7 @@ using Amazon.S3.Model;
 using System.Net;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Infrastructure.IO;
 
 namespace Honua.FileStorage;
 
@@ -48,11 +49,12 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         string? expectedETag,
         CancellationToken cancellationToken)
     {
+        var byteRange = ValidateByteRange(offset, length);
         var request = new GetObjectRequest
         {
             BucketName = bucket,
             Key = key,
-            ByteRange = new ByteRange(offset, offset + length - 1),
+            ByteRange = byteRange,
             EtagToMatch = expectedETag,
         };
 
@@ -72,22 +74,22 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         using (response)
         {
-            var initialCapacity = response.ContentLength is > 0 and <= int.MaxValue
-                ? (int)Math.Min(response.ContentLength, length)
-                : Math.Min(length, 65536);
-            using var ms = new MemoryStream(initialCapacity);
-            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            var options = new BoundedRangeReadOptions(length, response.ContentLength, "S3");
+            using var ms = await CloudRangeReadHelper
+                .ReadBoundedAsync(response.ResponseStream, options, cancellationToken)
+                .ConfigureAwait(false);
             return ms.ToArray();
         }
     }
 
     public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
     {
+        var byteRange = ValidateByteRange(offset, length);
         var request = new GetObjectRequest
         {
             BucketName = bucket,
             Key = key,
-            ByteRange = new ByteRange(offset, offset + length - 1)
+            ByteRange = byteRange
         };
 
         GetObjectResponse response;
@@ -102,12 +104,17 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         using (response)
         {
-            var ms = new MemoryStream(length);
-            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            var options = new BoundedRangeReadOptions(length, response.ContentLength, "S3");
+            var ms = await CloudRangeReadHelper
+                .ReadBoundedAsync(response.ResponseStream, options, cancellationToken)
+                .ConfigureAwait(false);
             ms.Position = 0;
             return ms;
         }
     }
+
+    private static ByteRange ValidateByteRange(long offset, int length)
+        => new(offset, CloudRangeReadHelper.ValidateRange(offset, length));
 
     public async Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
     {
@@ -158,7 +165,7 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
 
         var trimmed = sha256.Trim();
         Span<byte> decoded = stackalloc byte[64];
-        if (Convert.TryFromBase64String(trimmed, decoded, out var bytesWritten))
+        if (Convert.TryFromBase64String(trimmed, decoded, out var bytesWritten) && bytesWritten == 32)
         {
             return Convert.ToHexString(decoded[..bytesWritten]);
         }

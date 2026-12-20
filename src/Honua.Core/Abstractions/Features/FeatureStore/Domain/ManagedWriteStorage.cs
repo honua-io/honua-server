@@ -29,7 +29,7 @@ public static class ManagedWriteStorage
         ArgumentNullException.ThrowIfNull(publication);
 
         var binding = snapshot.ResolveStorageBinding(publication);
-        if (binding is not { StorageType: MetadataV2StorageType.RelationalTable }
+        if (binding is not { StorageType: MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView }
             || !snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
         {
             return null;
@@ -38,6 +38,10 @@ public static class ManagedWriteStorage
         try
         {
             var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
+            if (binding.StorageType == MetadataV2StorageType.SqlView)
+            {
+                return mapping.QualifiedName;
+            }
             var isManagedConnection = string.IsNullOrWhiteSpace(binding.ConnectionId)
                 || string.Equals(binding.ConnectionId, "managed", StringComparison.OrdinalIgnoreCase);
             return isManagedConnection && mapping.SupportsManagedWrites

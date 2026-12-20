@@ -573,8 +573,8 @@ internal sealed partial class EdrHandler
 
             builder[name] = new EdrParameter
             {
-                Description = $"Coverage band {(index + 1).ToString(CultureInfo.InvariantCulture)}",
-                ObservedProperty = new EdrObservedProperty { Label = name }
+                Description = LocalizedText($"Coverage band {(index + 1).ToString(CultureInfo.InvariantCulture)}"),
+                ObservedProperty = new EdrObservedProperty { Label = LocalizedText(name) }
             };
         }
 
@@ -585,6 +585,9 @@ internal sealed partial class EdrHandler
         // than the client asked for.
         return builder.ToImmutable();
     }
+
+    private static ImmutableDictionary<string, string> LocalizedText(string value) =>
+        ImmutableDictionary.CreateRange([KeyValuePair.Create("en", value)]);
 
     private static ImmutableArray<string> AvailableParameterNames(RasterInfo raster)
     {
@@ -721,7 +724,12 @@ internal sealed partial class EdrHandler
             new CoverageJsonReferencing
             {
                 Coordinates = ImmutableArray.Create("t"),
-                System = new CoverageJsonReferenceSystem { Type = "TemporalRS", Id = "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian" }
+                System = new CoverageJsonReferenceSystem
+                {
+                    Type = "TemporalRS",
+                    Id = "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian",
+                    Calendar = "Gregorian"
+                }
             });
 
     // ---- parsing helpers ----
