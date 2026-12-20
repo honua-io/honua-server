@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Collections.Immutable;
+using System.IO.Pipelines;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FluentAssertions;
@@ -16,6 +18,7 @@ using Honua.Protocols.Ogc.Api.Features;
 using Honua.Protocols.Ogc.Common;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -109,6 +112,44 @@ public sealed class OgcFeatureStreamWriterTests
         body.LastYieldedId.Should().Be(128);
         body.Length.Should().BePositive();
         System.Text.Encoding.UTF8.GetString(body.ToArray()).Should().NotContain("\"numberReturned\"");
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_CompletedResponsePipe_ReleasesCountedPageWithoutReadingAheadOrWritingTrailer()
+    {
+        using var services = CreateServices();
+        using var body = new TrackingBody();
+        var context = CreateContext(body, services);
+        var writer = SetResponseWriter(context, new FlushResult(isCanceled: false, isCompleted: true));
+        var page = new StreamPage(body, 256);
+        var source = new CountedSource(page);
+
+        await CreateResult(page with { Counted = source }, "application/geo+json", FeatureLinks.Omit).ExecuteAsync(context);
+
+        context.RequestAborted.IsCancellationRequested.Should().BeFalse();
+        body.LastYieldedId.Should().Be(128);
+        body.Released.Should().BeTrue();
+        source.DisposeCount.Should().Be(1);
+        writer.FlushCount.Should().Be(1);
+        System.Text.Encoding.UTF8.GetString(writer.Written.Span).Should().NotContain("\"numberReturned\"");
+    }
+
+    [UnitTest]
+    public async Task ExecuteAsync_CanceledFlushWithOpenPipe_PreservesPageAndProbe()
+    {
+        using var services = CreateServices();
+        using var body = new TrackingBody();
+        var context = CreateContext(body, services);
+        var writer = SetResponseWriter(context, new FlushResult(isCanceled: true, isCompleted: false));
+
+        await CreateResult(new StreamPage(body, 256), "application/geo+json", FeatureLinks.Omit).ExecuteAsync(context);
+
+        body.LastYieldedId.Should().Be(257);
+        body.Released.Should().BeTrue();
+        using var document = JsonDocument.Parse(writer.Written);
+        document.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(256);
+        document.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(256);
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(256);
     }
 
     [UnitTest]
@@ -226,13 +267,14 @@ public sealed class OgcFeatureStreamWriterTests
     private sealed class CountedSource(StreamPage page) : ICountedFeaturePage
     {
         public long TotalCount => page.Limit;
-        public bool Disposed { get; private set; }
+        public bool Disposed => DisposeCount != 0;
+        public int DisposeCount { get; private set; }
         public IAsyncEnumerable<Feature> StreamWithProbeAsync(CancellationToken cancellationToken = default) =>
             Rows(page, cancellationToken);
 
         public ValueTask DisposeAsync()
         {
-            Disposed = true;
+            DisposeCount++;
             return ValueTask.CompletedTask;
         }
     }
@@ -308,6 +350,29 @@ public sealed class OgcFeatureStreamWriterTests
         {
             body.Released = true;
         }
+    }
+
+    private static TrackingWriter SetResponseWriter(HttpContext context, FlushResult firstFlush)
+    {
+        var writer = new TrackingWriter(firstFlush);
+        var feature = Substitute.For<IHttpResponseBodyFeature>();
+        feature.Writer.Returns(writer);
+        context.Features.Set(feature);
+        return writer;
+    }
+
+    private sealed class TrackingWriter(FlushResult firstFlush) : PipeWriter
+    {
+        private readonly ArrayBufferWriter<byte> _buffer = new();
+        public ReadOnlyMemory<byte> Written => _buffer.WrittenMemory;
+        public int FlushCount { get; private set; }
+        public override Memory<byte> GetMemory(int sizeHint = 0) => _buffer.GetMemory(sizeHint);
+        public override Span<byte> GetSpan(int sizeHint = 0) => _buffer.GetSpan(sizeHint);
+        public override void Advance(int bytes) => _buffer.Advance(bytes);
+        public override void CancelPendingFlush() => throw new NotSupportedException();
+        public override void Complete(Exception? exception = null) => throw new NotSupportedException();
+        public override ValueTask<FlushResult> FlushAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(++FlushCount == 1 ? firstFlush : default);
     }
 
     private sealed class TrackingBody : MemoryStream

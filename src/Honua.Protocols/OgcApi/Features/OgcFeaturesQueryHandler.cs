@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Buffers;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -1496,7 +1497,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var cancellationToken = linkedCts.Token;
 
             using var writer = new Utf8JsonWriter(httpContext.Response.BodyWriter, new JsonWriterOptions { SkipValidation = true });
-            var page = await WriteFeaturesAsync(httpContext, writer, cancellationToken).ConfigureAwait(false);
+            if (await WriteFeaturesAsync(httpContext, writer, cancellationToken).ConfigureAwait(false) is not { } page)
+            {
+                return;
+            }
 
             // The limit+1 probe can leave the source reader open. Release it before building
             // links and waiting for the client to drain the final response bytes.
@@ -1512,7 +1516,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             await FlushAsync(httpContext, writer, cancellationToken).ConfigureAwait(false);
         }
 
-        private async Task<(int NumberReturned, bool HasMoreResults)> WriteFeaturesAsync(
+        private async Task<(int NumberReturned, bool HasMoreResults)?> WriteFeaturesAsync(
             HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
         {
             await using var page = CountedPage;
@@ -1544,9 +1548,10 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
                 numberReturned++;
                 // At the page limit, probe for a next row and release the reader before the final flush.
-                if (numberReturned < _effectiveLimit && numberReturned % StreamingFlushInterval == 0)
+                if (numberReturned < _effectiveLimit && numberReturned % StreamingFlushInterval == 0 &&
+                    (await FlushAsync(context, writer, cancellationToken).ConfigureAwait(false)).IsCompleted)
                 {
-                    await FlushAsync(context, writer, cancellationToken).ConfigureAwait(false);
+                    return null;
                 }
                 hasFeature = await enumerator.MoveNextAsync().ConfigureAwait(false);
             }
@@ -1591,10 +1596,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
             Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(_resource, includeAdditionalAttributes: false)
         };
 
-        private static async Task FlushAsync(HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
+        private static async ValueTask<FlushResult> FlushAsync(
+            HttpContext context, Utf8JsonWriter writer, CancellationToken cancellationToken)
         {
             await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
-            await context.Response.BodyWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
+            var result = await context.Response.BodyWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
         }
     }
 
