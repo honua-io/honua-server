@@ -7,6 +7,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -24,6 +25,8 @@ internal sealed record CogStandaloneTileRequest
     public string? TenantId { get; init; }
 
     public bool AsyncRequested { get; init; }
+
+    public RasterRenderSpec? RenderSpec { get; init; }
 }
 
 internal sealed record CogStandaloneTileOutcome
@@ -287,6 +290,8 @@ internal sealed partial class CogTileResolver
         public string? TenantId { get; init; }
 
         public bool AsyncRequested { get; init; }
+
+        public RasterRenderSpec? RenderSpec { get; init; }
     }
 
     private sealed record MetadataLoadRequest(string CacheKey, CogRegistration Registration);
