@@ -1052,6 +1052,7 @@ builder.Services.AddEnterpriseIdentity(builder.Configuration);
 builder.Services.AddSecurityHeaders(builder.Configuration);
 // Configure security audit log sink
 builder.Services.AddHonuaAuditLog();
+Honua.Server.Features.Admin.LayerUsage.LayerUsageServiceCollectionExtensions.AddHonuaLayerUsage(builder.Services, builder.Configuration);
 // Operator switches that widen the audit trail (AuditLog:Policy); both off by default.
 builder.Services.AddHonuaAuditPolicy(builder.Configuration);
 // SIEM export connectors (Splunk HEC / Microsoft Sentinel / S3 / syslog) + audit retention and
@@ -1610,6 +1611,7 @@ app.UseRateLimiting();
 // Required-authentication routes must see every validated credential type and run after
 // rate limiting so 401/403 challenges cannot bypass configured rate-limit buckets.
 app.UseAuthorization();
+Honua.Server.Features.Admin.LayerUsage.LayerUsageServiceCollectionExtensions.UseHonuaLayerUsageSampling(app);
 Honua.Infrastructure.Authentication.AgentPrincipal.UseAgentFeatureWriteGuardSync(app);
 
 // Validate query, form, geometry-body, and header inputs after authentication, rate limiting,
