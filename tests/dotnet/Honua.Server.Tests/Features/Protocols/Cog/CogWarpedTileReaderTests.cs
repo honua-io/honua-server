@@ -15,7 +15,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Server.Tests.Features.Protocols.Cog;
 
 [Protocol(TestProtocols.Cog)]
-public sealed class CogWarpedTileReaderTests
+public sealed partial class CogWarpedTileReaderTests
 {
     [UnitTest]
     public async Task BuildGridAsync_IdentityAnd4326To3857_ShortCircuitsAndCaches()
@@ -128,10 +128,15 @@ public sealed class CogWarpedTileReaderTests
 
     private sealed class InMemoryRangeReader(byte[] data) : ICloudRangeReader
     {
+        public int ReadCount { get; private set; }
+
         public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
 
         public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => Task.FromResult(data.AsSpan((int)offset, length).ToArray());
+        {
+            ReadCount++;
+            return Task.FromResult(data.AsSpan((int)offset, length).ToArray());
+        }
 
         public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, string etag, CancellationToken cancellationToken = default)
             => ReadRangeAsync(bucket, key, offset, length, cancellationToken);

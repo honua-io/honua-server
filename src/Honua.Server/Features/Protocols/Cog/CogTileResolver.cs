@@ -313,6 +313,11 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         var support = CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
         if (!support.IsSupported)
         {
+            if (CanFallbackToWarped(serve, support))
+            {
+                return await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
+            }
+
             if (support.Disposition == CogSupportDisposition.UnsupportedCompression)
             {
                 CogLog.UnsupportedCompression(_logger, metadata.Compression, serve.Request.Registration.Id);
@@ -323,13 +328,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
 
         if (ResolveTileSource(metadata, serve.Request.Tile) is not { } source)
         {
-            var warped = await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
-            if (warped is null)
-            {
-                CogLog.CogTileNotFound(_logger, serve.Request.Registration.Id, serve.Request.Tile.Z, serve.Request.Tile.Y, serve.Request.Tile.X);
-            }
-
-            return new CogStandaloneTileOutcome { Tile = warped, ObjectETag = serve.Pinned.ETag };
+            return await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
         }
 
         var spec = new TileReadSpec(serve.Request, serve.Pinned, source);
