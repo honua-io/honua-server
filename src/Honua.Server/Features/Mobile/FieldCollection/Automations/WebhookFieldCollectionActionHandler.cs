@@ -55,7 +55,11 @@ internal sealed class WebhookFieldCollectionActionHandler : IFieldCollectionActi
                 retryable: false);
         }
 
-        var payload = BuildPayload(invocation.Event);
+        var payload = TryBuildPayload(invocation.Event);
+        if (payload is null)
+        {
+            return FieldCollectionActionResult.Failure("Webhook feature payload is not valid JSON.", retryable: false);
+        }
 
         try
         {
@@ -96,6 +100,18 @@ internal sealed class WebhookFieldCollectionActionHandler : IFieldCollectionActi
             return FieldCollectionActionResult.Failure(
                 ex is HttpRequestException ? "Webhook delivery failed." : "Webhook delivery could not be completed.",
                 retryable: true);
+        }
+    }
+
+    private static string? TryBuildPayload(FieldCollectionAutomationEvent automationEvent)
+    {
+        try
+        {
+            return BuildPayload(automationEvent);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 

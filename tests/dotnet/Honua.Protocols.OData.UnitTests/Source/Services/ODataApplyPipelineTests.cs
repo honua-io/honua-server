@@ -1,8 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
+using Honua.Core.Queries.Filters;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
+using NSubstitute;
 using Xunit;
 
 namespace Honua.Protocols.OData.Tests.Services;
@@ -72,5 +79,33 @@ public sealed class ODataApplyPipelineTests
 
         Assert.Throws<System.ArgumentException>(() => ODataAggregationHandler.SplitApplyTransforms(oversized));
         Assert.Throws<System.ArgumentException>(() => ODataAggregationHandler.ParseApplyExpression(oversized));
+    }
+
+    [Theory]
+    [InlineData("sum")]
+    [InlineData("avg")]
+    public async Task ProcessAggregationAsync_SumOrAvgOverflow_ReturnsNullInsteadOfInfinity(string function)
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        var items = ImmutableArray.Create(
+            Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("val", 1e308d)),
+            Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("val", 1e308d)));
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(2, items));
+        var queryService = new ODataQueryService(
+            new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>()),
+            Substitute.For<IQueryParameterAdapter<ODataQueryParameters>>(),
+            Substitute.For<IQueryProcessor>());
+        var handler = new ODataAggregationHandler(reader, streamingFeatureStore: null, queryService);
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "val", Type = MetadataV2FieldType.Double }]
+        };
+
+        var result = await handler.ProcessAggregationAsync(
+            1, resource, $"aggregate(val with {function} as Total)", null, "https://example.test", 1, CancellationToken.None);
+
+        var row = Assert.IsType<Dictionary<string, object?>>(Assert.Single(result.Value));
+        Assert.Null(row["Total"]);
     }
 }

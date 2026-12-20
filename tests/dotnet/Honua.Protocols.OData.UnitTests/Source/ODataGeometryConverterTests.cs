@@ -3,11 +3,14 @@
 
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.OData;
 
@@ -67,5 +70,31 @@ public sealed class ODataGeometryConverterTests
 
         result.IsSuccess.Should().BeFalse();
         result.ErrorMessage.Should().Be("Geometry has 50,001 vertices, exceeds maximum allowed (50,000)");
+    }
+
+    [UnitTest]
+    public void ConvertGeometryToWkb_WithQuotesInGeometryType_EscapesTypeStringInGeoJson()
+    {
+        string? capturedGeoJson = null;
+        var stubService = Substitute.For<IGeometryService>();
+        stubService.ConvertGeoJsonToWkb(Arg.Do<string>(json => capturedGeoJson = json), Arg.Any<int>())
+            .Returns([]);
+
+        var geometry = new ODataSpatialGeometry
+        {
+            Type = "Point\",\"coordinates\":[0,0],\"injected\":\"",
+            CoordinatesJson = "[1, 2]"
+        };
+
+        ODataGeometryConverter.ConvertGeometryToWkb(
+            stubService,
+            geometry,
+            defaultSrid: 4326,
+            crsDefinition: null);
+
+        capturedGeoJson.Should().NotBeNull();
+        using var document = System.Text.Json.JsonDocument.Parse(capturedGeoJson!);
+        document.RootElement.TryGetProperty("injected", out _).Should().BeFalse();
+        document.RootElement.GetProperty("type").GetString().Should().Be(geometry.Type);
     }
 }

@@ -310,7 +310,7 @@ internal static class LayoutComposer
 
     private static double FloorToNiceNumber(double value)
     {
-        if (value <= 0) return 1;
+        if (!double.IsFinite(value) || value <= 0) return 1;
         var exponent = Math.Floor(Math.Log10(value));
         var mantissa = value / Math.Pow(10, exponent);
         double nice = mantissa switch
