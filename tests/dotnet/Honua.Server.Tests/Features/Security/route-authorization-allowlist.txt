@@ -552,6 +552,8 @@ none GET /ogc/records/openapi.json
 none GET /ogc/services/{serviceId}/wcs
 none GET /ogc/services/{serviceId}/wms
 none GET /ogc/services/{serviceId}/wmts
+none GET /ogc/wms
+none GET /ogc/wmts
 none GET /ogc/styles/
 none GET /ogc/styles/conformance
 none GET /ogc/styles/openapi.json
