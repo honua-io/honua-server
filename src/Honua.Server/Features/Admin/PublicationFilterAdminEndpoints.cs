@@ -34,11 +34,16 @@ internal static class PublicationFilterAdminEndpoints
 {
     private const int MaxLayerIdLength = 256;
 
-    private readonly record struct PersistTarget(
-        IMetadataV2GraphStore Store,
-        MetadataV2GraphSnapshot Snapshot,
-        string LayerId,
-        MetadataV2PermanentFilter? Filter);
+    private sealed record PersistTarget
+    {
+        public required IMetadataV2GraphStore Store { get; init; }
+
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public required string LayerId { get; init; }
+
+        public MetadataV2PermanentFilter? Filter { get; init; }
+    }
 
     public static void MapPublicationFilterAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -93,7 +98,7 @@ internal static class PublicationFilterAdminEndpoints
         var prepared = await PrepareUpdateAsync(layerId, request, context).ConfigureAwait(false);
         return prepared.Error is not null
             ? prepared.Error
-            : await PersistAndRespondAsync(context, prepared.Target!.Value).ConfigureAwait(false);
+            : await PersistAndRespondAsync(context, prepared.Target!).ConfigureAwait(false);
     }
 
     private static async Task<(PersistTarget? Target, IResult? Error)> PrepareUpdateAsync(
@@ -120,7 +125,13 @@ internal static class PublicationFilterAdminEndpoints
                 context, StatusCodes.Status400BadRequest, "Invalid layer filter", validation.Error));
         }
 
-        return (new PersistTarget(graphStore, snapshot, layerId, validation.Filter), null);
+        return (new PersistTarget
+        {
+            Store = graphStore,
+            Snapshot = snapshot,
+            LayerId = layerId,
+            Filter = validation.Filter,
+        }, null);
     }
 
     private static async Task<IResult> PersistAndRespondAsync(HttpContext context, PersistTarget target)
