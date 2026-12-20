@@ -216,6 +216,8 @@ public sealed class AdminConsoleSecurityProbeTests
                 services.AddSingleton(entitlementService);
                 services.AddSingleton(Options.Create(new Honua.Infrastructure.Scene.SceneGenerationServerOptions()));
                 services.AddSingleton<Honua.Infrastructure.Scene.CityGmlScenePublishExecutor>();
+                services.AddSingleton(new Honua.Infrastructure.Scene.SceneJobBudget(
+                    Honua.Server.Tests.Features.Infrastructure.Scene.SceneJobTestSupport.CreateControl()));
             },
             mapEndpoints: static endpoints => endpoints.MapSceneBimIngestEndpoints());
 

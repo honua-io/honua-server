@@ -310,16 +310,17 @@ public sealed class SceneTilesetArchiveImporterTests : IDisposable
         Directory.CreateDirectory(_outputRoot);
         await File.WriteAllTextAsync(Path.Join(_outputRoot, "tileset.json"), "{}");
         var storage = new InMemoryCloudFileStorage();
-        var first = Guid.NewGuid();
-        var second = Guid.NewGuid();
+        var upload = new SceneAssetUpload(storage, _outputRoot, OutputDirectory: _outputRoot, "publish-race");
+        var first = await SceneJobTestSupport.AdmitAsync();
+        var second = await SceneJobTestSupport.AdmitAsync();
 
         var prefixes = await Task.WhenAll(
-            SceneAssetStorageUploader.UploadTreeAsync(storage, _outputRoot, "publish-race", CancellationToken.None, first),
-            SceneAssetStorageUploader.UploadTreeAsync(storage, _outputRoot, "publish-race", CancellationToken.None, second));
+            SceneAssetStorageUploader.UploadTreeAsync(upload, first, CancellationToken.None),
+            SceneAssetStorageUploader.UploadTreeAsync(upload, second, CancellationToken.None));
 
-        prefixes.Should().Equal($"scenes/publish-race/{first:N}", $"scenes/publish-race/{second:N}");
-        storage.Keys.Should().Contain($"scenes/publish-race/{first:N}/tileset.json");
-        storage.Keys.Should().Contain($"scenes/publish-race/{second:N}/tileset.json");
+        prefixes.Should().Equal($"scenes/publish-race/{first.DatasetId:N}", $"scenes/publish-race/{second.DatasetId:N}");
+        storage.Keys.Should().Contain($"scenes/publish-race/{first.DatasetId:N}/tileset.json");
+        storage.Keys.Should().Contain($"scenes/publish-race/{second.DatasetId:N}/tileset.json");
     }
 
     private static byte[] BuildSampleGlb()

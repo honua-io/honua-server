@@ -17,131 +17,48 @@ namespace Honua.Server.Features.Admin.Scene;
 
 internal sealed partial class SceneJobCoordinator : IDisposable
 {
-    private const int MaxConcurrentJobs = 4;
-    private const int MaxAdmittedJobs = 8;
-    private const long MaxAdmittedUploadBytes = 512L * 1024 * 1024;
     private const int MaxRetainedJobs = 500;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly ILogger<SceneJobCoordinator> _logger;
-    private readonly SemaphoreSlim _concurrencyGate = new(MaxConcurrentJobs, MaxConcurrentJobs);
+    private readonly SemaphoreSlim _concurrencyGate;
     private readonly ConcurrentDictionary<string, SceneJobEntry> _jobs = new(StringComparer.Ordinal);
-
-    private readonly object _admissionLock = new();
-    private int _admittedJobs;
-    private long _admittedUploadBytes;
 
     public SceneJobCoordinator(
         IServiceScopeFactory scopeFactory,
         IHostApplicationLifetime lifetime,
+        SceneJobAdmissionControl admission,
         ILogger<SceneJobCoordinator> logger)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        ArgumentNullException.ThrowIfNull(admission);
+        var maxRunningJobs = admission.Budgets.MaxRunningJobs;
+        _concurrencyGate = new SemaphoreSlim(maxRunningJobs, maxRunningJobs);
     }
 
-    public Admission? TryReserve(long uploadBytes = 0)
-    {
-        lock (_admissionLock)
-        {
-            if (_admittedJobs >= MaxAdmittedJobs ||
-                uploadBytes > MaxAdmittedUploadBytes - _admittedUploadBytes)
-            {
-                return null;
-            }
-
-            _admittedJobs++;
-            _admittedUploadBytes += uploadBytes;
-            return new Admission(this, uploadBytes);
-        }
-    }
-
-    private SceneJobSnapshot Submit(
-        long uploadBytes,
-        string sourceKind,
-        string? requestedSceneId,
-        string? displayName,
-        string baseUrl,
+    // Takes over the lease and closes it when the job ends, whether or not the job ever ran.
+    public SceneJobSnapshot Submit(
+        SceneJobLease lease,
+        SceneJobSubmission submission,
         Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sourceKind);
+        ArgumentNullException.ThrowIfNull(lease);
+        ArgumentNullException.ThrowIfNull(submission);
         ArgumentNullException.ThrowIfNull(work);
 
-        var jobId = Guid.NewGuid().ToString("N");
-        var entry = new SceneJobEntry(
-            jobId,
-            sourceKind,
-            requestedSceneId,
-            displayName,
-            baseUrl.TrimEnd('/'),
-            DateTimeOffset.UtcNow);
+        var entry = new SceneJobEntry(lease.JobId.ToString("N"), submission, DateTimeOffset.UtcNow);
 
-        _jobs[jobId] = entry;
+        _jobs[entry.JobId] = entry;
         TrimOldTerminalJobs();
 
-        SceneJobCoordinatorLog.JobQueued(_logger, jobId, sourceKind, requestedSceneId ?? "<auto>");
+        SceneJobCoordinatorLog.JobQueued(_logger, entry.JobId, entry.SourceKind, submission.RequestedSceneId ?? "<auto>");
 
         var snapshot = entry.ToSnapshot();
-        _ = Task.Run(() => ExecuteJobAsync(entry, work, uploadBytes), CancellationToken.None);
+        _ = Task.Run(() => ExecuteJobAsync(entry, work, lease), CancellationToken.None);
         return snapshot;
-    }
-
-    private void ReleaseAdmission(long uploadBytes)
-    {
-        lock (_admissionLock)
-        {
-            _admittedJobs--;
-            _admittedUploadBytes -= uploadBytes;
-        }
-    }
-
-    internal sealed class Admission(SceneJobCoordinator coordinator, long uploadBytes) : IDisposable
-    {
-        private SceneJobCoordinator? _owner = coordinator;
-
-        internal long UploadBytes { get; private set; } = uploadBytes;
-
-        public bool TryUpdateUploadBytes(long bytes)
-        {
-            var owner = _owner
-                ?? throw new InvalidOperationException("Scene job admission has already been used.");
-            lock (owner._admissionLock)
-            {
-                var increase = bytes - UploadBytes;
-                if (increase > MaxAdmittedUploadBytes - owner._admittedUploadBytes)
-                {
-                    return false;
-                }
-
-                owner._admittedUploadBytes += increase;
-                UploadBytes = bytes;
-                return true;
-            }
-        }
-
-        public SceneJobSnapshot Submit(
-            string sourceKind,
-            string? requestedSceneId,
-            string? displayName,
-            string baseUrl,
-            Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work)
-        {
-            var owner = Interlocked.Exchange(ref _owner, null)
-                ?? throw new InvalidOperationException("Scene job admission has already been used.");
-            try
-            {
-                return owner.Submit(UploadBytes, sourceKind, requestedSceneId, displayName, baseUrl, work);
-            }
-            catch
-            {
-                owner.ReleaseAdmission(UploadBytes);
-                throw;
-            }
-        }
-
-        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.ReleaseAdmission(UploadBytes);
     }
 
     public SceneJobSnapshot? GetJob(string jobId)
@@ -241,7 +158,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     private async Task ExecuteJobAsync(
         SceneJobEntry entry,
         Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work,
-        long uploadBytes)
+        SceneJobLease lease)
     {
         var token = _lifetime.ApplicationStopping;
         var acquired = false;
@@ -254,7 +171,9 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             SceneJobCoordinatorLog.JobStarted(_logger, entry.JobId, entry.SourceKind);
 
             await using var scope = _scopeFactory.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(lease);
             var result = await work(scope.ServiceProvider, token).ConfigureAwait(false);
+            result = result with { ByteSize = result.ByteSize ?? lease.OutputBytes };
 
             var invalidator = scope.ServiceProvider.GetService<OutputCacheInvalidationService>();
             if (invalidator is not null)
@@ -277,6 +196,11 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         {
             entry.MarkCancelled();
             SceneJobCoordinatorLog.JobCancelled(_logger, entry.JobId, entry.SourceKind);
+        }
+        catch (SceneLimitExceededException lex)
+        {
+            entry.MarkLimitExceeded(lex.Diagnostic);
+            SceneJobCoordinatorLog.JobRejected(_logger, entry.JobId, entry.SourceKind, lex.Diagnostic.Code, lex.Message);
         }
         catch (ValidationException vex)
         {
@@ -316,7 +240,8 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             }
             finally
             {
-                ReleaseAdmission(uploadBytes);
+                await lease.CloseAsync(token.IsCancellationRequested ? SceneJobOutcome.Cancelled : SceneJobOutcome.Failed)
+                    .ConfigureAwait(false);
             }
         }
     }
@@ -371,20 +296,18 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         private string[] _warnings = [];
         private string? _errorCode;
         private string? _errorMessage;
+        private SceneLimitDiagnostic? _limit;
 
         public SceneJobEntry(
             string jobId,
-            string sourceKind,
-            string? requestedSceneId,
-            string? displayName,
-            string baseUrl,
+            SceneJobSubmission submission,
             DateTimeOffset createdAt)
         {
             JobId = jobId;
-            SourceKind = sourceKind;
-            _sceneId = requestedSceneId;
-            DisplayName = displayName;
-            BaseUrl = baseUrl;
+            SourceKind = submission.SourceKind.ToWireValue();
+            _sceneId = submission.RequestedSceneId;
+            DisplayName = submission.DisplayName;
+            BaseUrl = submission.BaseUrl.TrimEnd('/');
             CreatedAt = createdAt;
         }
 
@@ -428,6 +351,15 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             }
         }
 
+        public void MarkLimitExceeded(SceneLimitDiagnostic limit)
+        {
+            lock (_gate)
+            {
+                _limit = limit;
+                MarkFailed(limit.Code, limit.Message);
+            }
+        }
+
         public void MarkCancelled()
         {
             lock (_gate)
@@ -464,6 +396,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
                     Warnings: _warnings,
                     ErrorCode: _errorCode,
                     ErrorMessage: _errorMessage,
+                    Limit: _limit,
                     CreatedAt: CreatedAt,
                     StartedAt: _startedAt,
                     CompletedAt: _completedAt);
@@ -503,6 +436,12 @@ internal sealed partial class SceneJobCoordinator : IDisposable
     }
 }
 
+internal sealed record SceneJobSubmission(
+    SceneSourceKind SourceKind,
+    string? RequestedSceneId,
+    string? DisplayName,
+    string BaseUrl);
+
 internal sealed record SceneJobExecutionResult(
     string SceneId,
     int? TileCount,
@@ -525,6 +464,7 @@ internal sealed record SceneJobSnapshot(
     string[] Warnings,
     string? ErrorCode,
     string? ErrorMessage,
+    SceneLimitDiagnostic? Limit,
     DateTimeOffset CreatedAt,
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt);

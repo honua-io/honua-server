@@ -134,6 +134,7 @@ reported as `503` and can be retried.
 
 - **Bare `404` with an empty body on `/api/v1/admin/scenes`, `/api/v1/admin/scenes/generate` or `/scenes/{sceneId}/tileset.json`** — the experimental scene capabilities are off; set both variables listed above **Steps** and restart the server.
 - **`SCENE_FEATURE_LIMIT_EXCEEDED` (400)** — the layer exceeds `SceneGeneration:MaxFeatureCount`; raise the cap or pass a smaller `maxFeatureCount` with a filtered source layer.
+- **`413`, `422`, `429` or `507` with a `SCENE_` code** — a [scene limit](../../reference/protocols/3d-tiles-and-scenes.md#scene-limits-and-usage) stopped the job; the `limit` field names the limit and its value. Retry a `429` after the `Retry-After` delay; for the others use a smaller source or raise the limit.
 - **`SCENE_REGISTRATION_CONFLICT` (409)** — the `sceneId` or display name collides with an existing (active or inactive) registration; pick a new id and name. `DELETE /api/v1/admin/scenes/{datasetId}` only deactivates a record, so it keeps its id and name.
 - **Output is flat at Z=0** — the layer has no Z values and no `extrusion` block; configure step 2 and regenerate.
 - **`401` on protected scene assets** — the access-envelope token is missing, expired, or bound to another scene; re-issue the envelope and refresh before `expiresAt`.

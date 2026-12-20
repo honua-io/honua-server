@@ -133,7 +133,7 @@ These routes import an already-built 3D asset as a hosted 3D Tiles scene, regist
 | POST | `/api/v1/admin/scenes/ingest/archive` | Pre-tiled 3D Tiles ZIP or 3TZ archive → hosted 3D Tiles tileset | 256 MiB |
 | POST | `/api/v1/admin/scenes/ingest/model` | Georeferenced GLB, embedded glTF or OBJ model → 3D Tiles 1.1 tileset | 128 MiB |
 
-Common form fields: `file` (required), `sceneId` (optional URL slug; derived when omitted), `displayName`, `description`, `editionGate`, `cacheMaxAgeSeconds`, `requiresAuth`. The archive route also takes `tilesetFileName` (default `tileset.json`). By default an archive is rejected with `400` above 10,000 entries, 512 MiB uncompressed, 128 MiB for one entry, path depth 32 or relative paths over 512 characters.
+Common form fields: `file` (required), `sceneId` (optional URL slug; derived when omitted), `displayName`, `description`, `editionGate`, `cacheMaxAgeSeconds`, `requiresAuth`. The archive route also takes `tilesetFileName` (default `tileset.json`). An archive is rejected with `400` above 10,000 entries, 128 MiB for one entry, path depth 32 or relative paths over 512 characters. An archive that declares more content than the [scene output limit](#scene-limits-and-usage) is rejected with `413` before any file is written.
 
 The model route places the model with `longitude` and `latitude` (required, degrees), and optional `height` (metres, default `0`), `headingDegrees`, `pitchDegrees`, `rollDegrees` (default `0`), and `scale` or per-axis `scaleX`/`scaleY`/`scaleZ` (default `1`).
 
@@ -154,7 +154,7 @@ Decodes a LAS point cloud into a quadtree of `.pnts` tiles plus `tileset.json`, 
 
 - **Supported formats:** uncompressed ASPRS **LAS** 1.1–1.4, point data record formats 0, 1, 2, 3, 6, 7, 8. Compressed **LAZ** and **COPC**, plus projected-CRS LAS, dispatch through the configured `pcloud.translate` geoprocessing worker and then enter the managed tiler. When no decompressor/worker is registered, the request fails explicitly with `400`; Honua never treats compressed bytes as LAS.
 - **CRS:** geographic source coordinates (EPSG:4326 / 4979 / OGC CRS84) enter the managed tiler directly. Axis order is selected by the optional `sourceCrsAxisOrder` field (`lonlat` default, or `latlon`). Provide projected input's EPSG identifier in `sourceEpsg`; Honua dispatches it through `pcloud.translate` for reprojection before managed tiling, or returns `400` when no worker is available.
-- **Limits:** upload capped at 256 MiB; total point count capped (default 250 M) to bound worst-case memory. Per-tile point budget and LOD depth follow the shared `SceneGeneration` tiling options.
+- **Limits:** upload capped at 256 MiB; the point count in the file header is checked against the [point limit](#scene-limits-and-usage) before any point is read. Per-tile point budget and LOD depth follow the shared `SceneGeneration` tiling options.
 
 Run `POST /api/v1/admin/scenes/ingest/pointcloud` with form values `file=cloud.las`, `sceneId=lidar-survey`, and `sourceCrsAxisOrder=lonlat`. Success returns `201` with the scene id and tileset URL.
 
@@ -170,8 +170,9 @@ async with `async=true` (query string or form field) or a
 `Location` header naming its status URL. With the setting disabled, explicit
 async requests and the job status routes return HTTP 503.
 
-The experimental queue is bounded per server instance. A full queue returns
-HTTP 429 with `Retry-After: 5`. Poll the instance that accepted the job. Restarting
+The experimental queue is bounded by the [scene limits](#scene-limits-and-usage). A
+full queue returns HTTP 429 with `Retry-After: 5`. A queued job that a limit stops
+ends as `failed`, with the limit's code in `errorCode` and its values in `limit`. Poll the instance that accepted the job. Restarting
 that instance loses accepted jobs and their status. Durable staging, shared job
 status across replicas, and idempotent async submission remain future work.
 
@@ -183,8 +184,64 @@ status across replicas, and idempotent async submission remain future work.
 | GET | `/api/v1/admin/scenes/jobs/{jobId}` | One job's status (`404` when this instance does not know it). |
 | GET | `/api/v1/admin/scenes/assets` | Lifecycle view of each scene, combining registry state with its latest job. |
 | GET | `/api/v1/admin/scenes/assets/{sceneId}` | One scene's lifecycle view (`404` when unknown). |
+| GET | `/api/v1/admin/scenes/usage` | Scene limits, capacity in use and stored scene bytes for the deployment. |
 
 A lifecycle view reports the scene id and dataset id, source kind, lifecycle and job status, latest job id, published revision, tileset and I3S URLs, byte size and file count, warnings, access flags, CRS, extent and timestamps.
+
+## Scene limits and usage
+
+Every scene generation, import and ingest passes the same limits, whether it runs
+synchronously or as a job. Each setting below goes under `SceneGeneration__Budgets__`,
+for example `SceneGeneration__Budgets__MaxStoredBytes=107374182400`. The server does
+not start with a limit that is zero or negative.
+
+| Setting | Default | Applies to | Response when reached |
+| --- | --- | --- | --- |
+| `MaxOutputBytes` | 512 MiB | Files one job stores | `413` `SCENE_OUTPUT_LIMIT_EXCEEDED` |
+| `MaxOutputObjects` | 10,000 | Files one job stores | `413` `SCENE_OUTPUT_LIMIT_EXCEEDED` |
+| `MaxPointCount` | 250,000,000 | Points in one point cloud | `413` `SCENE_POINT_LIMIT_EXCEEDED` |
+| `MaxJobDuration` | `00:30:00` | Run time of one job, one second to one day | `422` `SCENE_DURATION_LIMIT_EXCEEDED` |
+| `MaxRunningJobs` | 4 | Queued jobs running at once on one instance | The job waits |
+| `MaxAdmittedJobs` | 8 | Jobs queued and running on one instance | `429` `SCENE_CAPACITY_EXHAUSTED` |
+| `MaxAdmittedBytes` | 512 MiB | Source bytes of those jobs | `429` `SCENE_CAPACITY_EXHAUSTED` |
+| `MaxDeploymentJobs` | 32 | Jobs queued and running on all instances | `429` `SCENE_CAPACITY_EXHAUSTED` |
+| `MaxDeploymentInFlightBytes` | 2 GiB | Source bytes of those jobs | `429` `SCENE_CAPACITY_EXHAUSTED` |
+| `MaxStoredBytes` | No limit | Stored scene bytes for the deployment | `507` `SCENE_STORAGE_EXHAUSTED` |
+
+A file over its route's upload limit returns `413` with `SCENE_SOURCE_TOO_LARGE`.
+A request that declares a body far above the limit is refused earlier, by the
+server's general request size check, with a plain `413`.
+
+A limit response is a problem document with `code`, `retryable` and `limit`, where
+`limit` holds `name`, `scope` (`request`, `job`, `instance` or `deployment`), `maximum`
+and, when it is known, `requested`. Only `429` is retryable; it carries `Retry-After`.
+Capacity is checked against the declared upload size before the body is read. An
+upload without a `Content-Length` reserves its route's full upload limit.
+
+A time limit takes effect when the job next checks for cancellation, so a job can run
+a little past it. If the database that records scene jobs is unavailable, new scene
+jobs return `503`.
+
+The usage route reports `limits`, `inFlight` and `storage`. Stored bytes fall into four
+groups, and a retried, cancelled or crashed job is never counted twice:
+
+| Group | Meaning | Counts towards `MaxStoredBytes` |
+| --- | --- | --- |
+| `active` | Output of scenes that are being served | Yes |
+| `superseded` | Output of scenes that were deactivated or moved to other assets | Yes |
+| `abandoned` | Output that a job reserved and may have left behind when it stopped | Yes |
+| `reclaimed` | Output that is no longer in storage, or was never written | No |
+
+`unmeteredScenes` counts registered scenes whose size the server does not know, such
+as scenes registered from an existing asset root. Honua does not delete superseded or
+abandoned output automatically, so a deployment that reaches `MaxStoredBytes` needs a
+higher limit before it can publish again.
+
+Scene metrics use only the fixed labels `source_kind`, `outcome` and `limit`:
+`honua_scene_limit_rejections_total`, `honua_scene_jobs_finished_total`,
+`honua_scene_job_duration_ms`, `honua_scene_job_staged_bytes`,
+`honua_scene_source_bytes_total`, `honua_scene_published_bytes_total` and
+`honua_scene_published_objects_total`. These are operating measurements, not billing records.
 
 ## gRPC scene access
 

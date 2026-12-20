@@ -141,6 +141,8 @@ public sealed class SecurityHardeningMiddlewareTests
     [UnitTheory]
     [InlineData("/api/v1/admin/scenes/ingest/archive")]
     [InlineData("/api/v1/admin/scenes/ingest/model")]
+    [InlineData("/api/v1/admin/scenes/ingest/citygml")]
+    [InlineData("/api/v1/admin/scenes/ingest/pointcloud")]
     [InlineData("/api/v1/admin/geocoding/reference-data/import")]
     [InlineData("/api/v1/admin/forms/import")]
     [InlineData("/rest/services/test/FeatureServer/0/1/addAttachment")]

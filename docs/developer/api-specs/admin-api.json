@@ -17866,7 +17866,7 @@
           "Scenes"
         ],
         "summary": "Generate Scene From Feature Layer",
-        "description": "Generates a 3D Tiles tileset from a published feature layer and registers the resulting scene dataset. Runs synchronously by default; the response carries the routable tileset URL plus feature/tile counts. Request experimental async execution in the query or JSON body, or send Prefer: respond-async. Returns 404 when the source layer does not exist, 409 when the derived scene id collides with an existing registration, and 503 when the generation pipeline is temporarily unavailable or experimental async is disabled. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. If capacity is exhausted, the server returns 429 with Retry-After.",
+        "description": "Generates a 3D Tiles tileset from a published feature layer and registers the resulting scene dataset. Runs synchronously by default; the response carries the routable tileset URL plus feature/tile counts. Request experimental async execution in the query or JSON body, or send Prefer: respond-async. Returns 404 when the source layer does not exist, 409 when the derived scene id collides with an existing registration, and 503 when the generation pipeline is temporarily unavailable or experimental async is disabled. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "generateScene",
         "parameters": [
           {
@@ -17940,10 +17940,40 @@
             "$ref": "#/components/responses/Conflict"
           },
           "503": {
-            "description": "Scene generation is temporarily unavailable; retry later (problem+json)."
+            "description": "Scene processing is temporarily unavailable, or experimental asynchronous scene jobs are disabled on this server."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "413": {
+            "description": "The source, the output or the point count is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The scene job ran past its time limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Stored scene bytes have reached the deployment limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -18133,6 +18163,40 @@
         }
       }
     },
+    "/scenes/usage": {
+      "get": {
+        "tags": [
+          "Scenes"
+        ],
+        "summary": "Get scene usage",
+        "description": "Returns the configured scene job limits, the capacity held by jobs in flight, and the scene bytes stored for the deployment. Superseded bytes belong to scenes that were deactivated or moved to other assets. Abandoned bytes belong to jobs that stopped after they started to store output.",
+        "operationId": "getSceneUsage",
+        "responses": {
+          "200": {
+            "description": "Scene limits and usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneUsageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Scene usage is temporarily unavailable; retry later (problem+json)."
+          }
+        }
+      }
+    },
     "/scenes/ingest/archive": {
       "post": {
         "tags": [
@@ -18140,7 +18204,7 @@
         ],
         "summary": "Import a pre-tiled 3D Tiles ZIP or 3TZ archive",
         "operationId": "ingestArchiveScene",
-        "description": "Runs synchronously by default. Request experimental async execution with async=true or Prefer: respond-async. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. If capacity is exhausted, the server returns 429 with Retry-After.",
+        "description": "Runs synchronously by default. Request experimental async execution with async=true or Prefer: respond-async. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "parameters": [
           {
             "name": "async",
@@ -18248,7 +18312,37 @@
             "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
-            "description": "Experimental asynchronous scene jobs are disabled on this server."
+            "description": "Scene processing is temporarily unavailable, or experimental asynchronous scene jobs are disabled on this server."
+          },
+          "413": {
+            "description": "The source, the output or the point count is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The scene job ran past its time limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Stored scene bytes have reached the deployment limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -18260,7 +18354,7 @@
         ],
         "summary": "Import a georeferenced GLB, embedded glTF, or OBJ model",
         "operationId": "ingestModelScene",
-        "description": "Runs synchronously by default. Request experimental async execution with async=true or Prefer: respond-async. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. If capacity is exhausted, the server returns 429 with Retry-After.",
+        "description": "Runs synchronously by default. Request experimental async execution with async=true or Prefer: respond-async. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "parameters": [
           {
             "name": "async",
@@ -18407,7 +18501,37 @@
             "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
-            "description": "Experimental asynchronous scene jobs are disabled on this server."
+            "description": "Scene processing is temporarily unavailable, or experimental asynchronous scene jobs are disabled on this server."
+          },
+          "413": {
+            "description": "The source, the output or the point count is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The scene job ran past its time limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Stored scene bytes have reached the deployment limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -18418,7 +18542,7 @@
           "Scenes"
         ],
         "summary": "Ingest CityGML Scene",
-        "description": "Uploads a CityGML document (multipart/form-data, `file` field, 64 MiB maximum) and converts it into a Building Scene Layer 3D Tiles tileset, registering the result as a servable scene. Enterprise-gated: an authenticated operator without the `scene.bim-ingest` entitlement receives 402. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. If capacity is exhausted, the server returns 429 with Retry-After.",
+        "description": "Uploads a CityGML document (multipart/form-data, `file` field, 64 MiB maximum) and converts it into a Building Scene Layer 3D Tiles tileset, registering the result as a servable scene. Enterprise-gated: an authenticated operator without the `scene.bim-ingest` entitlement receives 402. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "ingestCityGmlScene",
         "parameters": [
           {
@@ -18534,7 +18658,37 @@
             "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
-            "description": "Experimental asynchronous scene jobs are disabled on this server."
+            "description": "Scene processing is temporarily unavailable, or experimental asynchronous scene jobs are disabled on this server."
+          },
+          "413": {
+            "description": "The source, the output or the point count is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The scene job ran past its time limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Stored scene bytes have reached the deployment limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -18545,7 +18699,7 @@
           "Scenes"
         ],
         "summary": "Ingest Point Cloud Scene",
-        "description": "Uploads a LAS/LAZ/COPC point cloud (multipart/form-data, `file` field, 256 MiB maximum) and converts it into a 3D Tiles point tileset (`.pnts` quadtree), registering the result as a servable scene. Compressed input and projected source CRSs are dispatched to the out-of-tree point-cloud translate worker when one is configured; without a compatible worker the request fails explicitly with 400. Enterprise-gated: an operator without the `scene.pointcloud-ingest` entitlement receives 402. Set servingFormat to copc to register a validated COPC upload directly for HTTP range reads. This mode requires a COPC source and returns 409 for LAS/LAZ requiring conversion. Direct COPC ingest is synchronous. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. If capacity is exhausted, the server returns 429 with Retry-After.",
+        "description": "Uploads a LAS/LAZ/COPC point cloud (multipart/form-data, `file` field, 256 MiB maximum) and converts it into a 3D Tiles point tileset (`.pnts` quadtree), registering the result as a servable scene. Compressed input and projected source CRSs are dispatched to the out-of-tree point-cloud translate worker when one is configured; without a compatible worker the request fails explicitly with 400. Enterprise-gated: an operator without the `scene.pointcloud-ingest` entitlement receives 402. Set servingFormat to copc to register a validated COPC upload directly for HTTP range reads. This mode requires a COPC source and returns 409 for LAS/LAZ requiring conversion. Direct COPC ingest is synchronous. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "ingestPointCloudScene",
         "parameters": [
           {
@@ -18688,7 +18842,37 @@
             "$ref": "#/components/responses/TooManyRequests"
           },
           "503": {
-            "description": "Experimental asynchronous scene jobs are disabled on this server."
+            "description": "Scene processing is temporarily unavailable, or experimental asynchronous scene jobs are disabled on this server."
+          },
+          "413": {
+            "description": "The source, the output or the point count is over its limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The scene job ran past its time limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Stored scene bytes have reached the deployment limit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneLimitProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -27342,6 +27526,15 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "limit": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SceneJobLimit"
+              }
+            ],
+            "nullable": true,
+            "description": "The limit that stopped the job."
           }
         }
       },
@@ -27451,6 +27644,251 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          }
+        }
+      },
+      "SceneJobLimit": {
+        "type": "object",
+        "required": [
+          "name",
+          "scope",
+          "maximum"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "source_bytes",
+              "output_bytes",
+              "output_objects",
+              "point_count",
+              "job_duration_seconds",
+              "admitted_jobs",
+              "admitted_bytes",
+              "deployment_jobs",
+              "deployment_in_flight_bytes",
+              "stored_bytes"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "request",
+              "job",
+              "instance",
+              "deployment"
+            ]
+          },
+          "maximum": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The configured limit."
+          },
+          "requested": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "The amount that was refused, when it is known."
+          }
+        }
+      },
+      "SceneLimitProblem": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "instance": {
+            "type": "string",
+            "nullable": true
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "SCENE_SOURCE_TOO_LARGE",
+              "SCENE_OUTPUT_LIMIT_EXCEEDED",
+              "SCENE_POINT_LIMIT_EXCEEDED",
+              "SCENE_DURATION_LIMIT_EXCEEDED",
+              "SCENE_CAPACITY_EXHAUSTED",
+              "SCENE_STORAGE_EXHAUSTED"
+            ]
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "limit": {
+            "$ref": "#/components/schemas/SceneJobLimit"
+          }
+        }
+      },
+      "SceneUsageResponse": {
+        "type": "object",
+        "required": [
+          "limits",
+          "inFlight",
+          "storage",
+          "unmeteredScenes"
+        ],
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/SceneBudgetLimits"
+          },
+          "inFlight": {
+            "$ref": "#/components/schemas/SceneInFlightUsage"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/SceneStorageUsage"
+          },
+          "unmeteredScenes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Registered scenes whose stored size is unknown because no metered job published them."
+          }
+        }
+      },
+      "SceneBudgetLimits": {
+        "type": "object",
+        "required": [
+          "maxOutputBytes",
+          "maxOutputObjects",
+          "maxPointCount",
+          "maxJobDurationSeconds",
+          "maxRunningJobs",
+          "maxAdmittedJobs",
+          "maxAdmittedBytes",
+          "maxDeploymentJobs",
+          "maxDeploymentInFlightBytes"
+        ],
+        "properties": {
+          "maxOutputBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxOutputObjects": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxPointCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxJobDurationSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxRunningJobs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxAdmittedJobs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxAdmittedBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxDeploymentJobs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxDeploymentInFlightBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "maxStoredBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true,
+            "description": "Null when stored scene bytes are not limited."
+          }
+        }
+      },
+      "SceneInFlightUsage": {
+        "type": "object",
+        "required": [
+          "jobs",
+          "sourceBytes",
+          "outputBytes"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sourceBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "outputBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output reserved by jobs that have not finished."
+          }
+        }
+      },
+      "SceneStorageUsage": {
+        "type": "object",
+        "required": [
+          "storedBytes",
+          "active",
+          "superseded",
+          "abandoned",
+          "reclaimed"
+        ],
+        "properties": {
+          "storedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active, superseded and abandoned bytes plus the output reserved by jobs in flight."
+          },
+          "active": {
+            "$ref": "#/components/schemas/SceneStorageTotal"
+          },
+          "superseded": {
+            "$ref": "#/components/schemas/SceneStorageTotal"
+          },
+          "abandoned": {
+            "$ref": "#/components/schemas/SceneStorageTotal"
+          },
+          "reclaimed": {
+            "$ref": "#/components/schemas/SceneStorageTotal"
+          }
+        }
+      },
+      "SceneStorageTotal": {
+        "type": "object",
+        "required": [
+          "jobs",
+          "bytes"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

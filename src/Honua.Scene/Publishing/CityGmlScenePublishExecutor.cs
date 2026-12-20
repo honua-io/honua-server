@@ -23,28 +23,42 @@ internal sealed partial class CityGmlScenePublishExecutor
     private readonly ILogger<CityGmlScenePublishExecutor> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public CityGmlScenePublishExecutor(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<CityGmlScenePublishExecutor> logger,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null)
+        ICloudFileStorage? storage = null,
+        SceneJobBudget? budget = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
     }
 
-    public async Task<CityGmlSceneIngestOutcome> IngestAsync(
+    public Task<CityGmlSceneIngestOutcome> IngestAsync(
         CityGmlSceneIngestRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Document);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.CityGml, request.Document.LongLength),
+            (job, token) => IngestAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<CityGmlSceneIngestOutcome> IngestAdmittedAsync(
+        CityGmlSceneIngestRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         var serverOptions = _options.Value;
         var intentId = Guid.NewGuid().ToString("N");
 
@@ -101,6 +115,7 @@ internal sealed partial class CityGmlScenePublishExecutor
                 CreatedBy = request.CreatedBy ?? "publisher",
                 Registration = _registration,
                 Storage = _storage,
+                Job = job,
                 Activity = activity,
                 OnOverwroteStaleFinalDir = stale => CityGmlIngestLog.PromotionOverwroteStaleFinalDir(_logger, stale),
                 OnStagingCleanupFailed = (dir, ex) => CityGmlIngestLog.StagingCleanupFailed(_logger, dir, ex),

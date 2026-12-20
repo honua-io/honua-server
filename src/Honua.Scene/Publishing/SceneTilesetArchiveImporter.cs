@@ -62,28 +62,42 @@ internal sealed partial class SceneTilesetArchiveImporter
     private readonly ILogger<SceneTilesetArchiveImporter> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public SceneTilesetArchiveImporter(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesetArchiveImporter> logger,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null)
+        ICloudFileStorage? storage = null,
+        SceneJobBudget? budget = null)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
     }
 
-    public async Task<SceneTilesetArchiveImportOutcome> ImportAsync(
+    public Task<SceneTilesetArchiveImportOutcome> ImportAsync(
         SceneTilesetArchiveImportRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.ArchiveBytes);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.Archive, request.ArchiveBytes.LongLength),
+            (job, token) => ImportAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<SceneTilesetArchiveImportOutcome> ImportAdmittedAsync(
+        SceneTilesetArchiveImportRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         if (request.ArchiveBytes.Length == 0)
         {
             throw new ValidationException(
@@ -133,6 +147,7 @@ internal sealed partial class SceneTilesetArchiveImporter
                 stagingDirectory,
                 tilesetFileName,
                 limits,
+                job,
                 cancellationToken).ConfigureAwait(false);
 
             var inspection = ValidateExtractedTileset(
@@ -151,6 +166,7 @@ internal sealed partial class SceneTilesetArchiveImporter
             var commit = new ScenePublishCommitContext(
                 Registration: _registration,
                 Storage: _storage,
+                Job: job,
                 SceneId: sceneId,
                 DisplayName: displayName,
                 Description: request.Description,
@@ -212,6 +228,7 @@ internal sealed partial class SceneTilesetArchiveImporter
         string stagingDirectory,
         string tilesetFileName,
         SceneTilesetArchiveImportOptions limits,
+        SceneJobLease job,
         CancellationToken cancellationToken)
     {
         using var memory = new MemoryStream(archiveBytes, writable: false);
@@ -230,6 +247,7 @@ internal sealed partial class SceneTilesetArchiveImporter
         using (archive)
         {
             var candidates = CollectAndValidateEntries(archive, limits);
+            EnsureDeclaredSizeFits(candidates, limits, job);
             var wrapperPrefix = ResolveCommonRootWrapper(candidates, tilesetFileName);
 
             var canonicalStagingRoot = Path.GetFullPath(stagingDirectory);
@@ -269,12 +287,6 @@ internal sealed partial class SceneTilesetArchiveImporter
 
                 SceneTilesetArchiveEntryCopier.ValidateEntryHeader(candidate.Entry, relativePath, limits);
 
-                if (candidate.Entry.Length > limits.MaxUncompressedBytes - totalBytes)
-                {
-                    throw new ValidationException(
-                        $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {limits.MaxUncompressedBytes}-byte uncompressed budget.");
-                }
-
                 var parentDir = Path.GetDirectoryName(destinationPath);
                 if (!string.IsNullOrEmpty(parentDir))
                 {
@@ -303,6 +315,29 @@ internal sealed partial class SceneTilesetArchiveImporter
             }
 
             return new ExtractedArchiveResult(extractedPaths, extractedPaths.Count, totalBytes);
+        }
+    }
+
+    // Refuses an archive by the sizes its directory declares, before any entry is written. The copier
+    // still enforces the limits on the bytes each entry really expands to.
+    private static void EnsureDeclaredSizeFits(
+        List<ValidatedZipEntry> entries,
+        SceneTilesetArchiveImportOptions limits,
+        SceneJobLease job)
+    {
+        long declaredBytes = 0;
+        foreach (var (entry, _) in entries)
+        {
+            declaredBytes = entry.Length > long.MaxValue - declaredBytes
+                ? long.MaxValue
+                : declaredBytes + entry.Length;
+        }
+
+        job.EnsureOutputFits(new SceneOutputSize(declaredBytes, entries.Count));
+        if (declaredBytes > limits.MaxUncompressedBytes)
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {limits.MaxUncompressedBytes}-byte uncompressed budget.");
         }
     }
 

@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 546,
+    "operationCount": 547,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 475,
+      "admin-api": 476,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -39,7 +39,7 @@
       "scene.bim-ingest": 1,
       "scene.catalog": 6,
       "scene.pointcloud-ingest": 1,
-      "serve.3d-tiles-scene": 7,
+      "serve.3d-tiles-scene": 8,
       "serve.ogc-api-coverages": 8,
       "serve.ogc-api-features": 19,
       "serve.ogc-api-maps": 10,
@@ -3997,6 +3997,16 @@
       "family": "Admin API",
       "maturity": "experimental",
       "catalogEntryId": "get-api-v1-admin-scenes-jobs-jobid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/scenes/usage",
+      "operationId": "getSceneUsage",
+      "capability": "serve.3d-tiles-scene",
+      "family": "Admin API",
+      "maturity": "experimental",
+      "catalogEntryId": "get-api-v1-admin-scenes-usage"
     },
     {
       "spec": "admin-api",

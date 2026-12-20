@@ -88,12 +88,16 @@ public sealed class SceneJobStatusResponse
 
     public string? ErrorMessage { get; set; }
 
+    public SceneJobLimit? Limit { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset? StartedAt { get; set; }
 
     public DateTimeOffset? CompletedAt { get; set; }
 }
+
+public sealed record SceneJobLimit(string Name, string Scope, long Maximum, long? Requested);
 
 public sealed class SceneAssetLifecycleResponse
 {

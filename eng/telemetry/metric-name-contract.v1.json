@@ -30,6 +30,73 @@
   ],
   "instruments": [
     {
+      "instrument": "honua_scene_limit_rejections_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_limit_rejections_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_jobs_finished_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_jobs_finished_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_job_duration_ms",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_job_duration_ms_bucket",
+        "honua_scene_job_duration_ms_count",
+        "honua_scene_job_duration_ms_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_job_staged_bytes",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_scene_job_staged_bytes_bucket",
+        "honua_scene_job_staged_bytes_count",
+        "honua_scene_job_staged_bytes_sum"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_source_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_source_bytes_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_published_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_published_bytes_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
+      "instrument": "honua_scene_published_objects_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_scene_published_objects_total"
+      ],
+      "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
+    },
+    {
       "instrument": "honua_authentication_failed_attempts_total",
       "kind": "Counter",
       "unit": null,

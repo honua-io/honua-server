@@ -77,7 +77,7 @@ public sealed class SceneAssetHydratorTests : IDisposable
         var storage = new InMemoryCloudFileStorage(objectKeyPrefix: "honua/");
         var (prefix, files) = await SeedSceneAsync(storage, "prefixed-scene");
 
-        prefix.Should().Be("honua/scenes/prefixed-scene");
+        prefix.Should().StartWith("honua/scenes/prefixed-scene/");
         storage.Keys.Should().NotBeEmpty().And.OnlyContain(
             key => key.StartsWith("honua/scenes/prefixed-scene/", StringComparison.Ordinal),
             "a task role scoped to the provider key prefix must be able to write every scene object.");
@@ -269,9 +269,10 @@ public sealed class SceneAssetHydratorTests : IDisposable
             await File.WriteAllBytesAsync(Path.Join(stagingDir, relative), bytes);
         }
 
+        var job = await SceneJobTestSupport.AdmitAsync();
         var prefix = await SceneAssetStorageUploader.UploadTreeAsync(
-            storage, stagingDir, sceneId, CancellationToken.None);
-        prefix.Should().Be(storage.ObjectKeyPrefix + SceneAssetHydration.BuildPrefix(sceneId));
+            new SceneAssetUpload(storage, stagingDir, OutputDirectory: stagingDir, sceneId), job, CancellationToken.None);
+        prefix.Should().Be($"{storage.ObjectKeyPrefix}{SceneAssetHydration.BuildPrefix(sceneId)}/{job.DatasetId:N}");
         return (prefix!, files);
     }
 

@@ -9,80 +9,58 @@ using Honua.Scene.Assets;
 
 namespace Honua.Infrastructure.Scene;
 
+internal sealed record SceneAssetUpload(
+    ICloudFileStorage? Storage,
+    string StagingDirectory,
+    string OutputDirectory,
+    string SceneId);
+
 internal static class SceneAssetStorageUploader
 {
     private const string AssetContentType = "application/octet-stream";
 
+    private static readonly TimeSpan RollbackTimeout = TimeSpan.FromSeconds(30);
+
+    // Reserves the staged tree against the job's budget before the first object is sent. Returns the
+    // object-store prefix, or null when the scene stays on local disk.
     internal static async Task<string?> UploadTreeAsync(
-        ICloudFileStorage? storage,
-        string sourceDirectory,
-        string sceneId,
-        CancellationToken cancellationToken,
-        Guid? publicationId = null)
+        SceneAssetUpload upload,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
     {
-        if (storage is null)
+        var storage = upload.Storage;
+
+        // The returned prefix is recorded on the scene and read back verbatim, so it carries the
+        // provider key prefix: a task role scoped to "<prefix>/*" can then write and read the assets.
+        var prefix = storage is null
+            ? null
+            : $"{storage.ObjectKeyPrefix}{SceneAssetHydration.BuildPrefix(upload.SceneId)}/{job.DatasetId:N}";
+
+        var files = EnumerateFiles(upload.StagingDirectory);
+        var output = new SceneOutputSize(files.Sum(file => file.Bytes), files.Count);
+        await job.ReserveOutputAsync(output, new SceneAssetDestination(upload.OutputDirectory, prefix), cancellationToken)
+            .ConfigureAwait(false);
+        if (storage is null || prefix is null)
         {
             return null;
         }
 
-        // The returned prefix is recorded on the scene and read back verbatim, so it carries the
-        // provider key prefix: a task role scoped to "<prefix>/*" can then write and read the assets.
-        var prefix = storage.ObjectKeyPrefix + SceneAssetHydration.BuildPrefix(sceneId);
-        if (publicationId is { } id)
+        var writer = new SceneObjectWriter(storage, prefix);
+        try
         {
-            prefix = $"{prefix}/{id:N}";
+            await writer.SendTreeAsync(upload.StagingDirectory, files, cancellationToken).ConfigureAwait(false);
+            return prefix;
         }
-
-        var relativePaths = EnumerateRelativePaths(sourceDirectory);
-
-        foreach (var relativePath in relativePaths)
+        catch
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            // Safe: relativePath comes from EnumerateRelativePaths below, which derives
-            // it via Path.GetRelativePath from files Directory.EnumerateFiles already
-            // found under sourceDirectory — it can never be rooted or escape the tree.
-            var absolute = Path.Join(sourceDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
-            await using var content = new FileStream(
-                absolute, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-            var result = await storage.UploadAsync(
-                new FileUploadRequest
-                {
-                    Content = content,
-                    FileName = Path.GetFileName(relativePath),
-                    ContentType = AssetContentType,
-                    ObjectKeyOverride = SceneAssetHydration.BuildObjectKey(prefix, relativePath)
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            if (!result.Success)
+            // Nothing has registered this prefix yet, so no reader can depend on the objects.
+            if (await writer.TryDeleteSentAsync().ConfigureAwait(false))
             {
-                throw UploadFailure(result, $"Failed to upload scene asset '{relativePath}' to the object store.");
+                job.MarkUploadRolledBack();
             }
+
+            throw;
         }
-
-        // Manifest last: only a complete tree yields a manifest, so a hydrating
-        // node that reads the manifest is guaranteed every listed object exists.
-        var manifestBytes = Encoding.UTF8.GetBytes(string.Join('\n', relativePaths));
-        await using (var manifestStream = new MemoryStream(manifestBytes, writable: false))
-        {
-            var manifestResult = await storage.UploadAsync(
-                new FileUploadRequest
-                {
-                    Content = manifestStream,
-                    FileName = SceneAssetHydration.ManifestObjectName,
-                    ContentType = "text/plain",
-                    ObjectKeyOverride = SceneAssetHydration.BuildObjectKey(
-                        prefix, SceneAssetHydration.ManifestObjectName)
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            if (!manifestResult.Success)
-            {
-                throw UploadFailure(manifestResult, "Failed to upload the scene asset manifest to the object store.");
-            }
-        }
-
-        return prefix;
     }
 
     // A permission refusal is a configuration fault that retrying cannot fix; anything else may be transient.
@@ -92,19 +70,95 @@ internal static class SceneAssetStorageUploader
         return result.IsAccessDenied ? SceneOutputUnwritableException.ForObjectStore(failure) : failure;
     }
 
-    private static List<string> EnumerateRelativePaths(string sourceDirectory)
+    private static List<StagedFile> EnumerateFiles(string stagingDirectory)
     {
-        var results = new List<string>();
-        foreach (var file in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.AllDirectories))
+        var files = new List<StagedFile>();
+        foreach (var file in new DirectoryInfo(stagingDirectory).EnumerateFiles("*", SearchOption.AllDirectories))
         {
-            var relative = Path.GetRelativePath(sourceDirectory, file).Replace('\\', '/');
-            if (string.Equals(relative, SceneAssetHydration.MarkerFileName, StringComparison.Ordinal))
+            var relative = Path.GetRelativePath(stagingDirectory, file.FullName).Replace('\\', '/');
+            if (!string.Equals(relative, SceneAssetHydration.MarkerFileName, StringComparison.Ordinal))
             {
-                continue;
+                files.Add(new StagedFile(relative, file.Length));
             }
-            results.Add(relative);
         }
-        results.Sort(StringComparer.Ordinal);
-        return results;
+
+        files.Sort((left, right) => string.CompareOrdinal(left.RelativePath, right.RelativePath));
+        return files;
+    }
+
+    private readonly record struct StagedFile(string RelativePath, long Bytes);
+
+    private sealed class SceneObjectWriter(ICloudFileStorage storage, string prefix)
+    {
+        private readonly List<string> _sent = [];
+
+        public async Task SendTreeAsync(string stagingDirectory, List<StagedFile> files, CancellationToken cancellationToken)
+        {
+            foreach (var (relativePath, _) in files)
+            {
+                // Safe: relativePath comes from EnumerateFiles above, which derives it via
+                // Path.GetRelativePath from files found under the staging directory, so it can
+                // never be rooted or escape the tree.
+                var absolute = Path.Join(stagingDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
+                await using var content = new FileStream(
+                    absolute, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                await SendAsync(relativePath, content, AssetContentType, cancellationToken).ConfigureAwait(false);
+            }
+
+            // Manifest last: only a complete tree yields a manifest, so a hydrating
+            // node that reads the manifest is guaranteed every listed object exists.
+            var manifestBytes = Encoding.UTF8.GetBytes(string.Join('\n', files.Select(file => file.RelativePath)));
+            await using var manifest = new MemoryStream(manifestBytes, writable: false);
+            await SendAsync(SceneAssetHydration.ManifestObjectName, manifest, "text/plain", cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        public async Task<bool> TryDeleteSentAsync()
+        {
+            using var timeout = new CancellationTokenSource(RollbackTimeout);
+            try
+            {
+                foreach (var fileId in _sent)
+                {
+                    if (!await storage.DeleteAsync(fileId, timeout.Token).ConfigureAwait(false)
+                        && await storage.ExistsAsync(fileId, timeout.Token).ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+            // The upload failure is the error to report; objects left behind are counted as abandoned.
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return false;
+            }
+        }
+
+        private async Task SendAsync(string relativePath, Stream content, string contentType, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var objectKey = SceneAssetHydration.BuildObjectKey(prefix, relativePath);
+
+            // Recorded before the attempt, because a failed or cancelled write may still have stored the object.
+            _sent.Add(objectKey);
+            var result = await storage.UploadAsync(
+                new FileUploadRequest
+                {
+                    Content = content,
+                    FileName = Path.GetFileName(relativePath),
+                    ContentType = contentType,
+                    ObjectKeyOverride = objectKey
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (!result.Success)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw UploadFailure(result, $"Failed to upload scene asset '{relativePath}' to the object store.");
+            }
+
+            _sent[^1] = result.File?.FileId ?? objectKey;
+        }
     }
 }

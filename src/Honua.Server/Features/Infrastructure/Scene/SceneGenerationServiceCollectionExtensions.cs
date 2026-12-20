@@ -9,6 +9,7 @@ using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Scene;
 using Honua.Server.Features.Admin.Scene;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Scene;
 
@@ -34,10 +35,20 @@ internal static class SceneGenerationServiceCollectionExtensions
             return services;
         }
 
-        services.Configure<SceneGenerationServerOptions>(
-            configuration.GetSection(SceneGenerationServerOptions.SectionName));
+        services.AddOptions<SceneGenerationServerOptions>()
+            .Bind(configuration.GetSection(SceneGenerationServerOptions.SectionName))
+            .Validate(
+                options => options.Budgets.IsValid(),
+                $"{SceneBudgetOptions.SectionName} limits must be positive, {nameof(SceneBudgetOptions.MaxJobDuration)} from one second to one day, "
+                + $"and {nameof(SceneBudgetOptions.MaxAdmittedJobs)} at least {nameof(SceneBudgetOptions.MaxRunningJobs)}.")
+            .ValidateOnStart();
 
         services.TryAddScoped<ISceneFeatureSource>(sp => CreateSceneFeatureSource(sp, configuration));
+        services.TryAddSingleton(sp => new SceneJobAdmissionControl(
+            sp.GetRequiredService<IOptions<SceneGenerationServerOptions>>(),
+            sp.GetRequiredService<ILogger<SceneJobAdmissionControl>>(),
+            sp.GetRequiredService<ISceneJobLedger>()));
+        services.TryAddScoped<SceneJobBudget>();
         services.TryAddSingleton<SceneJobCoordinator>();
         if (scene3dTilesEnabled)
         {

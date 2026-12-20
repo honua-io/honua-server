@@ -41,6 +41,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private readonly IOptions<SceneGenerationServerOptions> _options;
     private readonly ILogger<SceneTilesPublishExecutor> _logger;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public SceneTilesPublishExecutor(
         ISceneFeatureSource featureSource,
@@ -49,7 +50,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesPublishExecutor> logger,
         ISceneRegistrationService? registration = null,
-        ICloudFileStorage? storage = null)
+        ICloudFileStorage? storage = null,
+        SceneJobBudget? budget = null)
     {
         _featureSource = featureSource ?? throw new ArgumentNullException(nameof(featureSource));
         _metadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
@@ -58,13 +60,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? SceneJobBudget.WithoutLedger(_options);
     }
 
     public async Task<PublishedServiceRecord> ExecuteAsync(
         PublishIntent intent,
         CancellationToken cancellationToken = default)
     {
-        var outcome = await GenerateAsync(intent, cancellationToken).ConfigureAwait(false);
+        var outcome = await RunDirectAsync(intent, cancellationToken).ConfigureAwait(false);
         var record = PublishedServiceRecord.CreateFromIntent(
             serviceId: $"scene:{outcome.Result.SceneId}",
             intent: intent,
@@ -72,16 +75,22 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         return record with { Warnings = outcome.Result.Warnings };
     }
 
-    internal async Task<SceneGenerationOutcome> RunDirectAsync(
-        PublishIntent intent,
-        CancellationToken cancellationToken)
-        => await GenerateAsync(intent, cancellationToken).ConfigureAwait(false);
-
-    private async Task<SceneGenerationOutcome> GenerateAsync(
+    internal Task<SceneGenerationOutcome> RunDirectAsync(
         PublishIntent intent,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(intent);
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.FeatureLayer, Bytes: 0),
+            (job, token) => GenerateAsync(intent, job, token),
+            cancellationToken);
+    }
+
+    private async Task<SceneGenerationOutcome> GenerateAsync(
+        PublishIntent intent,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         if (intent.SourceKind != PublishSourceKind.FeatureLayer)
         {
             throw new ValidationException(
@@ -217,7 +226,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             // registry record is durable.
             var outputDirectory = ResolveOutputDirectory(serverOptions, sceneId);
             var stagingDirectory = ResolveStagingDirectory(serverOptions, intent.IntentId);
-            string? stagingToCleanup = stagingDirectory;
             try
             {
                 SceneOutputGuard.Run(() => Directory.CreateDirectory(stagingDirectory));
@@ -272,6 +280,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                         styleReference,
                         stagingDirectory,
                         collected.Warnings,
+                        job,
                         cancellationToken).ConfigureAwait(false);
                 }
                 else
@@ -311,23 +320,22 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // Replicate the fully-staged tileset tree to the shared object
                 // store BEFORE registering so the recorded storage prefix always
                 // implies the bytes exist (ADR-0060). The dataset id is
-                // minted up front so the local hydration marker and the durable
-                // registry row agree on the content version. When no object store
+                // minted at admission so the local hydration marker, the job ledger
+                // and the durable registry row agree on the content version. When no object store
                 // is available the prefix is null and the scene stays node-local
                 // (legacy behaviour).
-                var newDatasetId = Guid.NewGuid();
                 var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-                    _storage, stagingDirectory, sceneId, cancellationToken, publicationId: newDatasetId).ConfigureAwait(false);
+                    new SceneAssetUpload(_storage, stagingDirectory, outputDirectory, sceneId), job, cancellationToken).ConfigureAwait(false);
                 if (storagePrefix is not null)
                 {
                     await SceneOutputGuard.RunAsync(() => SceneAssetHydration.WriteMarkerAsync(
                         stagingDirectory,
-                        SceneAssetHydration.BuildToken(newDatasetId, storagePrefix),
+                        SceneAssetHydration.BuildToken(job.DatasetId, storagePrefix),
                         cancellationToken)).ConfigureAwait(false);
                 }
 
                 var registeredDatasetId = await TryRegisterSceneAsync(
-                    newDatasetId,
+                    job.DatasetId,
                     sceneId,
                     displayName,
                     description,
@@ -363,7 +371,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     }
                     throw;
                 }
-                stagingToCleanup = null;
 
                 stopwatch.Stop();
                 activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, collected.Features.Count);
@@ -398,10 +405,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             }
             finally
             {
-                if (stagingToCleanup is not null)
-                {
-                    TryDeleteStaging(stagingToCleanup);
-                }
+                // A promoted scene has already moved out of this directory.
+                TryDeleteStaging(stagingDirectory);
             }
         }
         catch (ValidationException vex)
@@ -410,7 +415,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             SceneGenerationLog.Failed(_logger, intent.IntentId, intent.SourceId, vex.Message);
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or SceneLimitExceededException)
         {
             throw;
         }
@@ -452,6 +457,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         TilesetStyleReference? styleReference,
         string stagingDirectory,
         List<string> warnings,
+        SceneJobLease job,
         CancellationToken cancellationToken)
     {
         var lodOptions = new SceneLodOptions
@@ -469,8 +475,10 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         CollectContentNodes(tree.Root, contentNodes);
 
         var content = new Dictionary<SceneTileNode, SceneTileContent>(contentNodes.Count);
+        var stagedBytes = 0L;
         for (var i = 0; i < contentNodes.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var node = contentNodes[i];
             var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, node.Features);
             var glb = GeometryTileBuilder.BuildGlb(
@@ -480,6 +488,9 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 serverOptions.GeneratorTag,
                 warnings,
                 perFeatureSymbology);
+
+            stagedBytes += glb.LongLength;
+            job.EnsureOutputFits(new SceneOutputSize(stagedBytes, i + 1));
 
             var uri = string.Create(
                 CultureInfo.InvariantCulture,

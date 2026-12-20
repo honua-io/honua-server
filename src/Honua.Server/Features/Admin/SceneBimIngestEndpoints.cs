@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
@@ -21,8 +22,6 @@ internal static partial class SceneBimIngestEndpoints
 {
     private const string TagAdmin = "Admin";
     private const string TagScenes = "Scene Ingest";
-
-    private const long MaxUploadBytes = 64L * 1024 * 1024;
 
     public static IEndpointRouteBuilder MapSceneBimIngestEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -48,11 +47,11 @@ internal static partial class SceneBimIngestEndpoints
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<CityGmlIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .EnforceSceneJobBudget()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status402PaymentRequired)
             .ProducesProblem(StatusCodes.Status409Conflict)
+            .WithMetadata(StreamedUploadEndpointMetadata.Instance)
             .DisableAntiforgery();
 
         return endpoints;
@@ -73,7 +72,14 @@ internal static partial class SceneBimIngestEndpoints
             return gateError;
         }
 
-        var (form, formError) = await TryReadMultipartFormAsync(context, cancellationToken).ConfigureAwait(false);
+        if (!context.Request.HasFormContentType)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
+                "Request must be multipart/form-data with a 'file' field carrying the CityGML document.");
+        }
+
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
+            context, new SceneUploadLimit(SceneSourceKind.CityGml, ImportPayloadSize.MaxSceneCityGmlBytes), cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
@@ -83,11 +89,6 @@ internal static partial class SceneBimIngestEndpoints
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
                 "A non-empty 'file' field carrying the CityGML document is required.");
-        }
-        if (file.Length > MaxUploadBytes)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                $"CityGML document exceeds the {MaxUploadBytes}-byte upload limit.");
         }
 
         var cacheMaxAgeResult = SceneIngestFormHelpers.ParseOptionalInt(form, "cacheMaxAgeSeconds");
@@ -111,15 +112,6 @@ internal static partial class SceneBimIngestEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var coordinator = asyncRequested
-            ? context.RequestServices.GetService<SceneJobCoordinator>()
-            : null;
-        using var admission = coordinator?.TryReserve(file.Length);
-        if (coordinator is not null && admission is null)
-        {
-            return SceneIngestRequestHelpers.CreateBusyJobResult(context);
-        }
-
         var document = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
 
         var request = new CityGmlSceneIngestRequest(
@@ -132,14 +124,12 @@ internal static partial class SceneBimIngestEndpoints
             RequiresAuth: requiresAuth ?? false,
             CreatedBy: context.User.Identity?.Name);
 
-        if (admission is not null)
+        if (asyncRequested)
         {
             var asyncBaseUrl = BaseUrlResolver.GetBaseUrl(context);
-            var job = admission.Submit(
-                sourceKind: "citygml",
-                requestedSceneId: request.SceneId,
-                displayName: request.DisplayName,
-                baseUrl: asyncBaseUrl,
+            var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
+                context,
+                new SceneJobSubmission(SceneSourceKind.CityGml, request.SceneId, request.DisplayName, asyncBaseUrl),
                 work: async (services, ct) =>
                 {
                     var scopedExecutor = services.GetRequiredService<CityGmlScenePublishExecutor>();
@@ -206,7 +196,7 @@ internal static partial class SceneBimIngestEndpoints
         // Intentional catch-all request-handling boundary: this is the CityGML/BIM
         // ingest endpoint; the failure is logged and mapped to a generic error
         // response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
             SceneBimIngestLog.IngestFailed(logger, ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -247,37 +237,6 @@ internal static partial class SceneBimIngestEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             SceneBimIngestLog.CacheInvalidationFailed(logger, sceneId, ex);
-        }
-    }
-
-    private static async Task<(IFormCollection? Form, IResult? Error)> TryReadMultipartFormAsync(
-        HttpContext context,
-        CancellationToken cancellationToken)
-    {
-        if (!context.Request.HasFormContentType)
-        {
-            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "Request must be multipart/form-data with a 'file' field carrying the CityGML document."));
-        }
-
-        try
-        {
-            var form = await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false);
-            return (form, null);
-        }
-        catch (BadHttpRequestException ex)
-        {
-            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, ex.StatusCode,
-                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits."));
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException)
-        {
-            var status = ex is InvalidDataException &&
-                ex.Message.Contains("length limit", StringComparison.OrdinalIgnoreCase)
-                ? StatusCodes.Status413PayloadTooLarge
-                : StatusCodes.Status400BadRequest;
-            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, status,
-                "The multipart form data could not be parsed. Check the multipart boundary and that the upload is within the documented size limits."));
         }
     }
 

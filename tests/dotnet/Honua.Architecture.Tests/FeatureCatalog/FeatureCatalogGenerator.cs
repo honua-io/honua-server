@@ -285,7 +285,8 @@ internal static class FeatureCatalogGenerator
             || route.StartsWith("/api/v1/admin/scenes/ingest/archive", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/api/v1/admin/scenes/ingest/model", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/api/v1/admin/scenes/jobs", StringComparison.OrdinalIgnoreCase)
-            || route.StartsWith("/api/v1/admin/scenes/assets", StringComparison.OrdinalIgnoreCase))
+            || route.StartsWith("/api/v1/admin/scenes/assets", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/v1/admin/scenes/usage", StringComparison.OrdinalIgnoreCase))
         {
             return "serve.3d-tiles-scene";
         }

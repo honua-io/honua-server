@@ -12,7 +12,6 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Scene;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Scene;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -47,8 +46,7 @@ internal static partial class SceneWorkflowEndpoints
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<SceneArchiveIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .EnforceSceneJobBudget()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .WithMetadata(StreamedUploadEndpointMetadata.Instance)
@@ -61,8 +59,7 @@ internal static partial class SceneWorkflowEndpoints
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<SceneModelIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
+            .EnforceSceneJobBudget()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .WithMetadata(StreamedUploadEndpointMetadata.Instance)
@@ -119,7 +116,7 @@ internal static partial class SceneWorkflowEndpoints
             .Produces<SceneAssetLifecycleResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        return endpoints;
+        return endpoints.MapSceneUsageEndpoints();
     }
 
     private static async Task<IResult> HandleIngestArchive(
@@ -133,7 +130,8 @@ internal static partial class SceneWorkflowEndpoints
                 "Request must be multipart/form-data with a 'file' field carrying the ZIP/3TZ archive.");
         }
 
-        var (form, formError) = await ReadUploadFormAsync(context, ImportPayloadSize.MaxSceneArchiveBytes, cancellationToken).ConfigureAwait(false);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
+            context, new SceneUploadLimit(SceneSourceKind.Archive, ImportPayloadSize.MaxSceneArchiveBytes), cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
@@ -145,16 +143,7 @@ internal static partial class SceneWorkflowEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var coordinator = asyncRequested
-            ? context.RequestServices.GetRequiredService<SceneJobCoordinator>()
-            : null;
-        using var admission = coordinator?.TryReserve(file is not null && file.Length <= ImportPayloadSize.MaxSceneArchiveBytes ? file.Length : 0);
-        if (coordinator is not null && admission is null)
-        {
-            return SceneIngestRequestHelpers.CreateBusyJobResult(context);
-        }
-
-        var (fileBytes, fileError) = await ReadUploadedBytesAsync(file, ImportPayloadSize.MaxSceneArchiveBytes, "3D Tiles archive", cancellationToken).ConfigureAwait(false);
+        var (fileBytes, fileError) = await ReadUploadedBytesAsync(file, "3D Tiles archive", cancellationToken).ConfigureAwait(false);
         if (fileError is not null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, fileError);
@@ -182,13 +171,11 @@ internal static partial class SceneWorkflowEndpoints
             CreatedBy: context.User.Identity?.Name);
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        if (admission is not null)
+        if (asyncRequested)
         {
-            var job = admission.Submit(
-                sourceKind: "archive",
-                requestedSceneId: request.SceneId,
-                displayName: request.DisplayName,
-                baseUrl: baseUrl,
+            var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
+                context,
+                new SceneJobSubmission(SceneSourceKind.Archive, request.SceneId, request.DisplayName, baseUrl),
                 work: async (services, ct) =>
                 {
                     var importer = services.GetRequiredService<SceneTilesetArchiveImporter>();
@@ -246,7 +233,7 @@ internal static partial class SceneWorkflowEndpoints
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         // Top-level endpoint boundary: log and return a sanitized problem response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
             SceneWorkflowLog.RequestFailed(logger, "archive", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -265,7 +252,8 @@ internal static partial class SceneWorkflowEndpoints
                 "Request must be multipart/form-data with a 'file' field carrying the GLB, embedded glTF, or OBJ model.");
         }
 
-        var (form, formError) = await ReadUploadFormAsync(context, ImportPayloadSize.MaxSceneModelBytes, cancellationToken).ConfigureAwait(false);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
+            context, new SceneUploadLimit(SceneSourceKind.Model, ImportPayloadSize.MaxSceneModelBytes), cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
@@ -277,16 +265,7 @@ internal static partial class SceneWorkflowEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var coordinator = asyncRequested
-            ? context.RequestServices.GetRequiredService<SceneJobCoordinator>()
-            : null;
-        using var admission = coordinator?.TryReserve(file is not null && file.Length <= ImportPayloadSize.MaxSceneModelBytes ? file.Length : 0);
-        if (coordinator is not null && admission is null)
-        {
-            return SceneIngestRequestHelpers.CreateBusyJobResult(context);
-        }
-
-        var (fileBytes, fileName, fileError) = await ReadUploadedModelAsync(file, ImportPayloadSize.MaxSceneModelBytes, cancellationToken).ConfigureAwait(false);
+        var (fileBytes, fileName, fileError) = await ReadUploadedModelAsync(file, cancellationToken).ConfigureAwait(false);
         if (fileError is not null)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, fileError);
@@ -320,13 +299,11 @@ internal static partial class SceneWorkflowEndpoints
             CreatedBy: context.User.Identity?.Name);
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        if (admission is not null)
+        if (asyncRequested)
         {
-            var job = admission.Submit(
-                sourceKind: "model",
-                requestedSceneId: request.SceneId,
-                displayName: request.DisplayName,
-                baseUrl: baseUrl,
+            var job = SceneIngestRequestHelpers.SubmitAdmittedJob(
+                context,
+                new SceneJobSubmission(SceneSourceKind.Model, request.SceneId, request.DisplayName, baseUrl),
                 work: async (services, ct) =>
                 {
                     var executor = services.GetRequiredService<ModelScenePublishExecutor>();
@@ -384,7 +361,7 @@ internal static partial class SceneWorkflowEndpoints
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
         // Top-level endpoint boundary: log and return a sanitized problem response.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !SceneJobBudgetFilter.HasOwnResponse(ex))
         {
             SceneWorkflowLog.RequestFailed(logger, "model", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -520,33 +497,8 @@ internal static partial class SceneWorkflowEndpoints
         }
     }
 
-    private static async Task<(IFormCollection? Form, IResult? Error)> ReadUploadFormAsync(
-        HttpContext context,
-        long maxFileBytes,
-        CancellationToken cancellationToken)
-    {
-        context.Features.Set<IFormFeature>(new FormFeature(context.Request, new FormOptions
-        {
-            MultipartBodyLengthLimit = maxFileBytes + ImportPayloadSize.MultipartOverheadBytes,
-        }));
-
-        try
-        {
-            return (await context.Request.ReadFormAsync(cancellationToken).ConfigureAwait(false), null);
-        }
-        catch (Exception ex) when (ex is BadHttpRequestException or InvalidDataException or IOException)
-        {
-            var status = ex is BadHttpRequestException requestError
-                ? requestError.StatusCode
-                : StatusCodes.Status400BadRequest;
-            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, status,
-                "The multipart form data could not be parsed. Check the boundary and upload size."));
-        }
-    }
-
     private static async Task<(byte[]? Bytes, string? Error)> ReadUploadedBytesAsync(
         IFormFile? file,
-        long maxBytes,
         string label,
         CancellationToken cancellationToken)
     {
@@ -555,28 +507,17 @@ internal static partial class SceneWorkflowEndpoints
             return (null, $"A non-empty 'file' field carrying the {label} is required.");
         }
 
-        if (file.Length > maxBytes)
-        {
-            return (null, $"{label} exceeds the {maxBytes}-byte upload limit.");
-        }
-
         var bytes = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
         return (bytes, null);
     }
 
     private static async Task<(byte[]? Bytes, string? FileName, string? Error)> ReadUploadedModelAsync(
         IFormFile? file,
-        long maxBytes,
         CancellationToken cancellationToken)
     {
         if (file is null || file.Length == 0)
         {
             return (null, null, "A non-empty 'file' field carrying the 3D model is required.");
-        }
-
-        if (file.Length > maxBytes)
-        {
-            return (null, null, $"3D model exceeds the {maxBytes}-byte upload limit.");
         }
 
         var bytes = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);

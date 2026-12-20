@@ -1,0 +1,114 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Diagnostics;
+using Honua.Core.Features.Scene.Domain;
+
+namespace Honua.Infrastructure.Scene;
+
+// The capacity one admitted scene job holds, from admission until its outcome is recorded.
+internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSource source)
+{
+    private SceneJobSource _source = source;
+    private SceneOutputSize? _reservedOutput;
+    private long? _startedAt;
+    private bool _outputMayRemain;
+    private int _closed;
+
+    public Guid JobId { get; } = Guid.NewGuid();
+
+    public Guid DatasetId { get; } = Guid.NewGuid();
+
+    public long? OutputBytes => _reservedOutput?.Bytes;
+
+    public TimeSpan MaxDuration => control.Budgets.MaxJobDuration;
+
+    public long MaxPointCount => control.Budgets.MaxPointCount;
+
+    // Replaces the size declared at admission with the size of the source the job really runs on, and
+    // takes the capacity again if the lease ran out while the job waited.
+    public async Task RenewAsync(SceneJobSource source, CancellationToken cancellationToken)
+    {
+        control.ReplaceInstanceCapacity(source, _source.Bytes);
+        _source = source;
+        await control.ReserveDeploymentCapacityAsync(this, source, cancellationToken).ConfigureAwait(false);
+    }
+
+    public void Start()
+    {
+        _startedAt = Stopwatch.GetTimestamp();
+        SceneJobMetrics.RecordStarted(_source.Kind, _source.Bytes);
+    }
+
+    public void EnsurePointCount(ulong points)
+    {
+        if (points > (ulong)MaxPointCount)
+        {
+            throw Refuse(SceneLimit.PointCount, MaxPointCount, (long)Math.Min(points, long.MaxValue));
+        }
+    }
+
+    public void EnsureOutputFits(SceneOutputSize output)
+    {
+        var budgets = control.Budgets;
+        if (output.Bytes > budgets.MaxOutputBytes)
+        {
+            throw Refuse(SceneLimit.OutputBytes, budgets.MaxOutputBytes, output.Bytes);
+        }
+
+        if (output.Objects > budgets.MaxOutputObjects)
+        {
+            throw Refuse(SceneLimit.OutputObjects, budgets.MaxOutputObjects, output.Objects);
+        }
+    }
+
+    public async Task ReserveOutputAsync(
+        SceneOutputSize output,
+        SceneAssetDestination destination,
+        CancellationToken cancellationToken)
+    {
+        SceneJobMetrics.RecordStaged(_source.Kind, output);
+        EnsureOutputFits(output);
+        await control.ReserveOutputAsync(
+            _source.Kind,
+            new SceneOutputReservation(JobId, output.Bytes, output.Objects)
+            {
+                AssetRoot = destination.AssetRoot,
+                StoragePrefix = destination.StoragePrefix,
+            },
+            cancellationToken).ConfigureAwait(false);
+        _reservedOutput = output;
+        _outputMayRemain = destination.StoragePrefix is not null;
+    }
+
+    public void MarkUploadRolledBack() => _outputMayRemain = false;
+
+    public SceneLimitExceededException RefuseDuration()
+        => Refuse(SceneLimit.JobDuration, (long)MaxDuration.TotalSeconds, requested: null);
+
+    public async Task CloseAsync(SceneJobOutcome outcome)
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        {
+            return;
+        }
+
+        control.ReleaseInstanceCapacity(_source.Bytes);
+        TimeSpan? runTime = _startedAt is { } startedAt ? Stopwatch.GetElapsedTime(startedAt) : null;
+        SceneJobMetrics.RecordFinished(_source.Kind, outcome, runTime);
+        if (outcome == SceneJobOutcome.Published && _reservedOutput is { } output)
+        {
+            SceneJobMetrics.RecordPublished(_source.Kind, output);
+        }
+
+        await control.CloseInLedgerAsync(new SceneJobClosure(JobId, outcome, runTime)
+        {
+            OutputReclaimed = outcome != SceneJobOutcome.Published && !_outputMayRemain,
+        }).ConfigureAwait(false);
+    }
+
+    private SceneLimitExceededException Refuse(SceneLimit limit, long maximum, long? requested)
+        => control.Refuse(_source.Kind, new SceneLimitDiagnostic(limit, maximum, requested));
+}
+
+internal readonly record struct SceneAssetDestination(string AssetRoot, string? StoragePrefix);
