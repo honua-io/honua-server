@@ -9,7 +9,6 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
@@ -44,9 +43,9 @@ internal static class LayerProtocolEndpoints
     private static async Task<IResult> HandleGet(
         string serviceName,
         int serviceLayerIndex,
-        HttpContext context,
-        [FromServices] IMetadataV2GraphProvider graphProvider)
+        HttpContext context)
     {
+        var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
         var (target, error) = ResolveTarget(context, snapshot, new(serviceName, serviceLayerIndex));
         if (error is not null)
@@ -64,8 +63,7 @@ internal static class LayerProtocolEndpoints
     private static async Task<IResult> HandleUpdate(
         string serviceName,
         int serviceLayerIndex,
-        HttpContext context,
-        [FromServices] IMetadataV2GraphStore graphStore)
+        HttpContext context)
     {
         var (request, parseError) = await ReadRequestAsync(context).ConfigureAwait(false);
         if (parseError is not null)
@@ -73,14 +71,16 @@ internal static class LayerProtocolEndpoints
             return parseError;
         }
 
-        if (!TryNormalizeProtocols(request!.DisabledProtocols!, out var normalized, out var invalidName))
+        var normalization = NormalizeProtocols(request!.DisabledProtocols!);
+        if (normalization.InvalidName is not null)
         {
             return TypedResults.BadRequest(
-                ApiResponse<object>.Failure($"Unknown protocol '{invalidName}'."));
+                ApiResponse<object>.Failure($"Unknown protocol '{normalization.InvalidName}'."));
         }
 
+        var graphStore = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
         var address = new LayerAddress(serviceName, serviceLayerIndex);
-        var (saved, target, error) = await SaveOverrideAsync(context, graphStore, (address, normalized))
+        var (saved, target, error) = await SaveOverrideAsync(context, graphStore, (address, normalization.Normalized))
             .ConfigureAwait(false);
         if (error is not null)
         {
@@ -113,10 +113,7 @@ internal static class LayerProtocolEndpoints
         }
     }
 
-    private static bool TryNormalizeProtocols(
-        IReadOnlyList<string> requested,
-        out string[] normalized,
-        out string? invalidName)
+    private static ProtocolNormalizationResult NormalizeProtocols(IReadOnlyList<string> requested)
     {
         var result = new List<string>(requested.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -126,9 +123,7 @@ internal static class LayerProtocolEndpoints
                 item => string.Equals(item, raw?.Trim(), StringComparison.OrdinalIgnoreCase));
             if (canonical is null)
             {
-                normalized = [];
-                invalidName = raw ?? string.Empty;
-                return false;
+                return new ProtocolNormalizationResult([], raw ?? string.Empty);
             }
 
             if (seen.Add(canonical))
@@ -137,9 +132,7 @@ internal static class LayerProtocolEndpoints
             }
         }
 
-        normalized = result.ToArray();
-        invalidName = null;
-        return true;
+        return new ProtocolNormalizationResult(result.ToArray(), null);
     }
 
     private static async Task<(MetadataV2GraphSnapshot? Saved, ResolvedTarget? Target, IResult? Error)> SaveOverrideAsync(
@@ -168,6 +161,13 @@ internal static class LayerProtocolEndpoints
             {
                 // Concurrent metadata write; re-read and retry against the fresh snapshot.
             }
+            catch (MetadataV2GraphConcurrencyException)
+            {
+                return (null, null, TypedResults.Problem(
+                    title: "Metadata conflict",
+                    detail: "Layer metadata changed concurrently. Reload and retry.",
+                    statusCode: StatusCodes.Status409Conflict));
+            }
         }
     }
 
@@ -179,11 +179,9 @@ internal static class LayerProtocolEndpoints
         var publications = graph.Publications.ToArray();
         for (var i = 0; i < publications.Length; i++)
         {
-            var pub = publications[i];
-            if (target.ServiceIds.Contains(pub.ServiceId)
-                && string.Equals(pub.ResourceId, target.ResourceId, StringComparison.Ordinal))
+            if (target.PublicationIds.Contains(publications[i].Metadata.Id))
             {
-                publications[i] = pub with { DisabledProtocols = disabled };
+                publications[i] = publications[i] with { DisabledProtocols = disabled };
             }
         }
 
@@ -211,11 +209,10 @@ internal static class LayerProtocolEndpoints
                 && pub.LayerIndex == address.LayerIndex
                 && IsTenantVisible(context, snapshot, pub.ResourceId))
             .ToArray();
-        return BuildResolvedTarget(snapshot, (services, serviceIds, matching), address);
+        return BuildResolvedTarget((services, serviceIds, matching), address);
     }
 
     private static (ResolvedTarget? Target, IResult? Error) BuildResolvedTarget(
-        MetadataV2GraphSnapshot snapshot,
         (MetadataV2Service[] Services, HashSet<string> ServiceIds, MetadataV2Layer[] Matching) match,
         LayerAddress address)
     {
@@ -234,20 +231,23 @@ internal static class LayerProtocolEndpoints
                 statusCode: StatusCodes.Status409Conflict));
         }
 
-        var resourceId = resourceIds[0];
-        var related = snapshot.Graph.Publications
-            .Where(pub => match.ServiceIds.Contains(pub.ServiceId)
-                && string.Equals(pub.ResourceId, resourceId, StringComparison.Ordinal))
-            .ToArray();
+        var publicationIds = match.Matching.Select(static p => p.Metadata.Id).ToHashSet(StringComparer.Ordinal);
         var serviceProtocols = match.Services
             .SelectMany(static s => s.Protocols)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var disabled = related
+        var disabled = match.Matching
             .SelectMany(static p => p.DisabledProtocols)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        return (new ResolvedTarget(match.Services, match.ServiceIds, resourceId, serviceProtocols, disabled), null);
+        return (new ResolvedTarget
+        {
+            Services = match.Services,
+            ServiceIds = match.ServiceIds,
+            PublicationIds = publicationIds,
+            ServiceProtocols = serviceProtocols,
+            DisabledProtocols = disabled,
+        }, null);
     }
 
     private static bool IsTenantVisible(HttpContext context, MetadataV2GraphSnapshot snapshot, string resourceId)
@@ -291,12 +291,16 @@ internal static class LayerProtocolEndpoints
 
     private readonly record struct LayerAddress(string ServiceName, int LayerIndex);
 
-    private sealed record ResolvedTarget(
-        MetadataV2Service[] Services,
-        HashSet<string> ServiceIds,
-        string ResourceId,
-        string[] ServiceProtocols,
-        string[] DisabledProtocols);
+    private readonly record struct ProtocolNormalizationResult(string[] Normalized, string? InvalidName);
+
+    private sealed record ResolvedTarget
+    {
+        public required MetadataV2Service[] Services { get; init; }
+        public required HashSet<string> ServiceIds { get; init; }
+        public required HashSet<string> PublicationIds { get; init; }
+        public required string[] ServiceProtocols { get; init; }
+        public required string[] DisabledProtocols { get; init; }
+    }
 }
 
 internal sealed record UpdateLayerProtocolsRequest
@@ -307,13 +311,9 @@ internal sealed record UpdateLayerProtocolsRequest
 internal sealed record LayerProtocolsResponse
 {
     public required string ServiceName { get; init; }
-
     public required int ServiceLayerIndex { get; init; }
-
     public required string[] ServiceProtocols { get; init; }
-
     public required string[] DisabledProtocols { get; init; }
-
     public required string[] EffectiveProtocols { get; init; }
 }
 

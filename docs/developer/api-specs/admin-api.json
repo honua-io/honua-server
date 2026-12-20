@@ -4322,7 +4322,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LayerProtocolsResponse"
+                  "$ref": "#/components/schemas/ApiResponseLayerProtocolsResponse"
                 }
               }
             }
@@ -4383,7 +4383,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LayerProtocolsResponse"
+                  "$ref": "#/components/schemas/ApiResponseLayerProtocolsResponse"
                 }
               }
             }
@@ -56330,6 +56330,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "ApiResponseLayerProtocolsResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerProtocolsResponse"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "LayerProtocolsResponse": {
         "type": "object",

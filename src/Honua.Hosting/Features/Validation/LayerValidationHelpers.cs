@@ -772,8 +772,8 @@ internal static partial class LayerValidationHelpers
             //   2. publication.IsPrimary
             //   3. lexicographically earliest service name
             var hasProtocolGate = !string.IsNullOrWhiteSpace(requiredProtocol);
-            var existingMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(existing.Service, requiredProtocol!);
-            var candidateMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol!);
+            var existingMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(existing.Service, existing.Publication, requiredProtocol!);
+            var candidateMatches = hasProtocolGate && MetadataV2ServiceProtocols.IsProtocolEnabled(service, pub, requiredProtocol!);
             if (candidateMatches && !existingMatches)
             {
                 byLayer[pub.LayerIndex.Value] = (pub, service);

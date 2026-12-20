@@ -53,13 +53,13 @@ public sealed class LayerProtocolEndpointsTests
                 new { disabledProtocols = new[] { "wfs20" } });
             var putBody = await putResponse.Content.ReadAsStringAsync();
             putResponse.StatusCode.Should().Be(HttpStatusCode.OK, putBody);
-            AssertProtocolState(putBody, ["Wfs20"], shouldIncludeWfs: false);
+            AssertWfsDisabledState(putBody);
 
             var layer0 = await admin.GetStringAsync($"/api/v1/admin/services/{ServiceName}/layers/0/protocols");
-            AssertProtocolState(layer0, ["Wfs20"], shouldIncludeWfs: false);
+            AssertWfsDisabledState(layer0);
 
             var layer1 = await admin.GetStringAsync($"/api/v1/admin/services/{ServiceName}/layers/1/protocols");
-            AssertProtocolState(layer1, [], shouldIncludeWfs: true);
+            AssertWfsEnabledState(layer1);
 
             await AssertWfsCapabilitiesAndFeatureAsync(fixture.Client);
             await AssertWmsCapabilitiesIncludeBothLayersAsync(fixture.Client);
@@ -103,6 +103,28 @@ public sealed class LayerProtocolEndpointsTests
         });
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols")]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols")]
+    public async Task UpdateLayerProtocols_SameResourceAtTwoIndices_UpdatesOnlyAddressedLayer()
+    {
+        var provider = BuildTwoIndexSameResourceProvider();
+        await WithFixtureAsync(provider, async fixture =>
+        {
+            using var admin = fixture.CreateClient(
+                client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+
+            using var putResponse = await admin.PutAsJsonAsync(
+                $"/api/v1/admin/services/{ServiceName}/layers/0/protocols",
+                new { disabledProtocols = new[] { "Wfs20" } });
+            putResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            AssertWfsDisabledState(await putResponse.Content.ReadAsStringAsync());
+
+            var otherIndex = await admin.GetStringAsync($"/api/v1/admin/services/{ServiceName}/layers/2/protocols");
+            AssertWfsEnabledState(otherIndex);
+        });
+    }
+
     private static async Task AssertWfsCapabilitiesAndFeatureAsync(HttpClient client)
     {
         using var capsResponse = await client.GetAsync("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0");
@@ -139,23 +161,29 @@ public sealed class LayerProtocolEndpointsTests
         layerNames.Should().Contain(name => name!.Contains("streams", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static void AssertProtocolState(string json, string[] expectedDisabled, bool shouldIncludeWfs)
+    private static void AssertWfsDisabledState(string json)
+    {
+        var (disabled, effective) = ReadProtocolLists(json);
+        disabled.Should().BeEquivalentTo(["Wfs20"]);
+        effective.Should().Contain(ServiceProtocols.Wms);
+        effective.Should().NotContain(ServiceProtocols.Wfs20);
+    }
+
+    private static void AssertWfsEnabledState(string json)
+    {
+        var (disabled, effective) = ReadProtocolLists(json);
+        disabled.Should().BeEmpty();
+        effective.Should().Contain(ServiceProtocols.Wms);
+        effective.Should().Contain(ServiceProtocols.Wfs20);
+    }
+
+    private static (string[] Disabled, string[] Effective) ReadProtocolLists(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var data = doc.RootElement.GetProperty("data");
         var disabled = data.GetProperty("disabledProtocols").EnumerateArray().Select(static e => e.GetString()!).ToArray();
         var effective = data.GetProperty("effectiveProtocols").EnumerateArray().Select(static e => e.GetString()!).ToArray();
-
-        disabled.Should().BeEquivalentTo(expectedDisabled);
-        effective.Should().Contain(ServiceProtocols.Wms);
-        if (shouldIncludeWfs)
-        {
-            effective.Should().Contain(ServiceProtocols.Wfs20);
-        }
-        else
-        {
-            effective.Should().NotContain(ServiceProtocols.Wfs20);
-        }
+        return (disabled, effective);
     }
 
     private static async Task WithFixtureAsync(TestMetadataV2GraphProvider provider, Func<WebAppFixture, Task> body)
@@ -202,7 +230,7 @@ public sealed class LayerProtocolEndpointsTests
                 layerIndex: 0,
                 storageBindingId: "binding-parcels",
                 serviceLocalId: "parcels",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer,
+                publicationType: MetadataV2LayerType.WfsFeatureType,
                 isPrimary: true)
             .AddPublication(
                 "pub-streams",
@@ -211,8 +239,28 @@ public sealed class LayerProtocolEndpointsTests
                 layerIndex: 1,
                 storageBindingId: "binding-streams",
                 serviceLocalId: "streams",
-                publicationType: MetadataV2LayerType.EsriFeatureLayer,
+                publicationType: MetadataV2LayerType.WfsFeatureType,
                 isPrimary: true);
+        return new TestMetadataV2GraphProvider(builder.Build());
+    }
+
+    private static TestMetadataV2GraphProvider BuildTwoIndexSameResourceProvider()
+    {
+        var spatial = new MetadataV2ObjectSpatial
+        {
+            SpatialReference = MetadataV2SpatialReference.Wgs84,
+            GeometryType = MetadataV2GeometryType.Point,
+        };
+        var builder = new TestMetadataV2GraphBuilder()
+            .AddResource("res-parcels", "parcels", MetadataV2ObjectType.FeatureDataset, accessPolicy: Anonymous, fields: Fields, spatial: spatial)
+            .AddStorageBinding("binding-parcels", "res-parcels", "features", storageLayerId: WebAppFixture.TestLayerId)
+            .AddService(
+                "svc-layer-proto",
+                ServiceName,
+                protocols: [ServiceProtocols.Wfs20, ServiceProtocols.Wms],
+                accessPolicy: Anonymous)
+            .AddPublication("pub-parcels-0", "svc-layer-proto", "res-parcels", layerIndex: 0, storageBindingId: "binding-parcels", serviceLocalId: "parcels", publicationType: MetadataV2LayerType.WfsFeatureType, isPrimary: true)
+            .AddPublication("pub-parcels-2", "svc-layer-proto", "res-parcels", layerIndex: 2, storageBindingId: "binding-parcels", serviceLocalId: "parcels_alt", publicationType: MetadataV2LayerType.WfsFeatureType, isPrimary: false);
         return new TestMetadataV2GraphProvider(builder.Build());
     }
 }
