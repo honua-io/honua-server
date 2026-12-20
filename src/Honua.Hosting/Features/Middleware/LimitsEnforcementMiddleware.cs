@@ -36,7 +36,7 @@ internal sealed class LimitsEnforcementMiddleware(
         }
 
         // 3. Set up request timeout cancellation token and link it into RequestAborted for non-streamed routes
-        using var timeoutCts = new CancellationTokenSource(_limits.Connections.RequestTimeout);
+        using var timeoutCts = new CancellationTokenSource(ResolveRequestTimeout(context.GetEndpoint()));
         var originalRequestAborted = context.RequestAborted;
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(originalRequestAborted, timeoutCts.Token);
 
@@ -77,6 +77,13 @@ internal sealed class LimitsEnforcementMiddleware(
             context.RequestAborted = originalRequestAborted;
         }
     }
+
+    // A live stream runs until the client leaves, and a download runs as long as the client's connection needs.
+    private TimeSpan ResolveRequestTimeout(Endpoint? endpoint)
+        => HeadRequestSupport.IsLongLivedStreamEndpoint(endpoint)
+           || endpoint?.Metadata.GetMetadata<StreamedDownloadEndpointMetadata>() is not null
+            ? Timeout.InfiniteTimeSpan
+            : _limits.Connections.RequestTimeout;
 
     private async Task HandleRequestTimeoutAsync(HttpContext context, string requestPath)
     {
