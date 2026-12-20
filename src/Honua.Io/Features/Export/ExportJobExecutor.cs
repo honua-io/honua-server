@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Configuration;
@@ -10,6 +11,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Services;
 using Honua.Io.Export.Writers;
@@ -24,6 +26,8 @@ internal sealed class ExportJobExecutor(
     ILogger<ExportJobExecutor> logger) : IJobExecutor
 {
     internal const string ExportFailureMessage = "Export failed.";
+    internal const string GeoJsonCrsUnsupportedMessage =
+        "Background GeoJSON exports support WGS 84 (EPSG:4326) only. Omit outSR, request outSR=4326, or use gpkg or geoparquet for projected exports.";
     private const string ExportingPhase = "Exporting features";
     private static readonly TimeSpan AdmissionRetryDelay = TimeSpan.FromMilliseconds(10);
 
@@ -197,7 +201,8 @@ internal sealed class ExportJobExecutor(
                 FileName = Path.GetFileName(output.Path),
                 ContentType = GetContentType(run.Request.Format),
                 Folder = "exports",
-                TimeToLive = ExportJobService.Retention
+                TimeToLive = ExportJobService.Retention,
+                Metadata = BuildArtifactMetadata(run.Request)
             }, cancellationToken).ConfigureAwait(false);
             if (!uploadResult.Success || uploadResult.File is null || string.IsNullOrWhiteSpace(uploadResult.File.FileId))
             {
@@ -246,8 +251,18 @@ internal sealed class ExportJobExecutor(
             $"({breach.Bytes.ToString(CultureInfo.InvariantCulture)} bytes). Narrow the export or raise the limit.",
         GeoParquetLimitExceededException => GeoParquetLimitExceededException.ClientMessage,
         ShapefileExportRefusedException refused => refused.Message,
+        GeoJsonCrsUnsupportedException unsupported => unsupported.Message,
         _ => ExportFailureMessage
     };
+
+    private sealed class GeoJsonCrsUnsupportedException(string message) : InvalidOperationException(message);
+
+    private static ImmutableDictionary<string, string> BuildArtifactMetadata(ExportJob request)
+        => BuiltInExportFormats.Resolve(request.Format) == BuiltInExportFormat.GeoJson
+            ? ImmutableDictionary<string, string>.Empty.Add(
+                "content-crs",
+                GeoParquetFeatureWriter.FormatContentCrsHeader(request.OutputSrid))
+            : ImmutableDictionary<string, string>.Empty;
 
     private static TimeSpan ReadBudget(ExecutionJobRecord job)
         => (job.TimeoutPolicy ?? JobTimeoutPolicy.Default).MaxDuration;
@@ -279,6 +294,19 @@ internal sealed class ExportJobExecutor(
                     await using var stream = File.Create($"{basePath}.csv");
                     var writtenCount = await CsvExportWriter.WriteAsync(stream, features, job.Fields, cancellationToken).ConfigureAwait(false);
                     return new ExportFileResult($"{basePath}.csv", writtenCount, []);
+                }
+            case BuiltInExportFormat.GeoJson:
+                {
+                    if (job.OutputSrid != SpatialReference.WGS84.Wkid)
+                    {
+                        throw new GeoJsonCrsUnsupportedException(GeoJsonCrsUnsupportedMessage);
+                    }
+
+                    await using var stream = File.Create($"{basePath}.geojson");
+                    var writtenCount = await GeoJsonExportWriter.WriteAsync(
+                        new GeoJsonExportWriteRequest(stream, features, job.Fields),
+                        cancellationToken).ConfigureAwait(false);
+                    return new ExportFileResult($"{basePath}.geojson", writtenCount, []);
                 }
             case BuiltInExportFormat.Shapefile:
                 {
@@ -343,6 +371,7 @@ internal sealed class ExportJobExecutor(
     private static string GetContentType(string format) => format.ToLowerInvariant() switch
     {
         "csv" => "text/csv",
+        "geojson" => GeoJsonOutputFormat.Instance.MediaType,
         "shapefile" => "application/zip",
         "gpkg" => "application/geopackage+sqlite3",
         "geoparquet" or "parquet" or BuiltInExportFormats.GeoParquet11Token => GeoParquetFeatureWriter.ContentType,

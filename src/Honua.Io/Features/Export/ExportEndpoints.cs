@@ -45,7 +45,7 @@ internal static partial class ExportEndpoints
 
         _ = group.MapGet("", HandleExport)
             .WithName("ExportLayerData")
-            .WithSummary("Export layer data as Shapefile, GeoPackage, GeoParquet, or CSV");
+            .WithSummary("Export layer data as GeoJSON, Shapefile, GeoPackage, GeoParquet, or CSV");
     }
 
     private static async Task<IResult> HandleExport(
@@ -66,7 +66,7 @@ internal static partial class ExportEndpoints
     {
         var logger = httpContext.RequestServices.GetRequiredService<ILogger<ExportEndpointsLog>>();
 
-        // Validate format. Built-in formats (csv/shapefile/gpkg/geoparquet/parquet) plus any
+        // Validate format. Built-in formats (csv/geojson/shapefile/gpkg/geoparquet/parquet) plus any
         // active, licensed plugin-contributed output format (ADR-0067) are accepted.
         var builtInFormat = BuiltInExportFormats.Resolve(format);
         var isBuiltInFormat = builtInFormat.HasValue;
@@ -153,9 +153,12 @@ internal static partial class ExportEndpoints
 
         var selectedFields = ResolveOutputFields(visibleResource, outFields);
         var objectIdFieldName = ExportObjectIds.ResolveExportedFieldName(visibleResource, selectedFields);
-        var outputSrid = outSR ?? (builtInFormat == BuiltInExportFormat.GeoParquet
-            ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(layerSrid)
-            : layerSrid);
+        var outputSrid = outSR ?? builtInFormat switch
+        {
+            BuiltInExportFormat.GeoParquet => GeoParquetFeatureWriter.ResolveDefaultOutputSrid(layerSrid),
+            BuiltInExportFormat.GeoJson => SpatialReference.WGS84.Wkid,
+            _ => layerSrid
+        };
         var requestedOutputSrid = outputSrid == layerSrid ? outSR : outputSrid;
         if (!TryBuildQuery(where, bbox, requestedOutputSrid, layerSrid, out var countQuery, out var queryError))
         {
@@ -198,6 +201,14 @@ internal static partial class ExportEndpoints
         // streaming (O(1) memory) like the built-ins, so this stays bounded.
         if (count > AsyncThreshold && isBuiltInFormat)
         {
+            if (builtInFormat == BuiltInExportFormat.GeoJson && outputSrid != SpatialReference.WGS84.Wkid)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(
+                    StatusCodes.Status400BadRequest,
+                    ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                    ExportJobExecutor.GeoJsonCrsUnsupportedMessage);
+            }
+
             var exportJobService = httpContext.RequestServices.GetService<IExportJobService>();
             if (exportJobService is null)
             {
@@ -280,10 +291,10 @@ internal static partial class ExportEndpoints
                 ExportObjectIds.Fill(streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken), objectIdFieldName),
                 cancellationToken).ConfigureAwait(false);
 
-            // CSV is dispatched through the IFeatureOutputFormat contract: the built-in
-            // CsvOutputFormat implements the same seam a plugin format does, keeping the extension
-            // point load-bearing. Shapefile/GeoPackage keep their bespoke (CRS/.prj, temp-file)
-            // handling. A non-built-in token resolves to a licensed plugin format.
+            // CSV and GeoJSON are dispatched through the IFeatureOutputFormat contract: the built-in
+            // writers implement the same seam a plugin format does, keeping the extension point
+            // load-bearing. Shapefile/GeoPackage keep their bespoke (CRS/.prj, temp-file) handling.
+            // A non-built-in token resolves to a licensed plugin format.
             if (!isBuiltInFormat && pluginFormats.TryGetFormat(format, out var pluginFormat) && pluginFormat is not null)
             {
                 return await WriteFeatureFormatResponseAsync(
@@ -294,6 +305,8 @@ internal static partial class ExportEndpoints
             return builtInFormat switch
             {
                 BuiltInExportFormat.Csv => await WriteFeatureFormatResponseAsync(httpContext, CsvOutputFormat.Instance, features, selectedFields,
+                    serviceName, serviceLayerIndex, layerName, outputSrid, logger, sw, activity),
+                BuiltInExportFormat.GeoJson => await WriteFeatureFormatResponseAsync(httpContext, GeoJsonOutputFormat.Instance, features, selectedFields,
                     serviceName, serviceLayerIndex, layerName, outputSrid, logger, sw, activity),
                 BuiltInExportFormat.Shapefile => await WriteShapefileResponseAsync(httpContext, features, selectedFields, serviceLayerIndex, layerName, geometryType, outputSrid,
                     crsRegistry, serviceName, logger, sw, activity, cancellationToken),
@@ -347,7 +360,7 @@ internal static partial class ExportEndpoints
         var advertised = pluginFormats.AdvertisedFormats.Count > 0
             ? ", " + string.Join(", ", pluginFormats.AdvertisedFormats.Select(f => f.FormatId))
             : string.Empty;
-        return $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet, {BuiltInExportFormats.GeoParquet11Token}{advertised}";
+        return $"Invalid export format '{format}'. Valid formats: csv, geojson, shapefile, gpkg, geoparquet, {BuiltInExportFormats.GeoParquet11Token}{advertised}";
     }
 
     private static async Task<IResult> WriteFeatureFormatResponseAsync(
@@ -364,7 +377,7 @@ internal static partial class ExportEndpoints
         Activity? activity)
     {
         var response = httpContext.Response;
-        response.ContentType = format.MediaType;
+        ApplyFeatureFormatHeaders(response, format, outputSrid);
         response.Headers.ContentDisposition = AttachmentContentDisposition.Create(
             $"{SanitizeExportFilename(serviceName, layerName)}.{format.FileExtension}");
         response.StatusCode = StatusCodes.Status200OK;
@@ -385,6 +398,15 @@ internal static partial class ExportEndpoints
         HonuaTelemetry.SetSuccess(activity, ToTelemetryFeatureCount(rowCount));
         HonuaTelemetry.CategorizeLatency(activity, sw.Elapsed.TotalMilliseconds);
         return Results.Empty;
+    }
+
+    private static void ApplyFeatureFormatHeaders(HttpResponse response, IFeatureOutputFormat format, int outputSrid)
+    {
+        response.ContentType = format.MediaType;
+        if (string.Equals(format.FormatId, GeoJsonOutputFormat.Instance.FormatId, StringComparison.OrdinalIgnoreCase))
+        {
+            response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(outputSrid);
+        }
     }
 
     private static async Task<IResult> WriteShapefileResponseAsync(
@@ -755,7 +777,7 @@ internal static partial class ExportEndpoints
         _ => ExportGeometryType.None
     };
 
-    private static ExportFieldType MapFieldType(MetadataV2FieldType fieldType) => fieldType switch
+    internal static ExportFieldType MapFieldType(MetadataV2FieldType fieldType) => fieldType switch
     {
         MetadataV2FieldType.String => ExportFieldType.String,
         MetadataV2FieldType.Integer => ExportFieldType.Integer,
