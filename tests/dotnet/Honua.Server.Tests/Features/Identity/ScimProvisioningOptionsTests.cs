@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Identity;
 using Honua.Server.Features.Identity.Scim;
 using Honua.TestKit.Attributes;
@@ -57,13 +58,60 @@ public sealed class ScimProvisioningOptionsTests
             .Which.Message.Should().Contain("Scim:BearerToken");
     }
 
-    private static ServiceProvider BuildProvider(Dictionary<string, string?> settings)
+    [UnitTheory]
+    [InlineData("saml:https://idp.example.com/metadata", false, true)]
+    [InlineData("saml:https://other.example.com/metadata", false, false)]
+    [InlineData("https://issuer.example.com", false, false)]
+    [InlineData("https://issuer.example.com", true, true)]
+    public void EnabledProvisioning_WithSamlSignIn_RequiresAnIssuerThatSignsUsersIn(string issuer, bool oidcEnabled, bool accepted)
+    {
+        using var provider = BuildProvider(
+            new Dictionary<string, string?>
+            {
+                ["Scim:BearerToken"] = "provisioning-secret-at-least-32-characters",
+                ["Scim:OidcIssuer"] = issuer,
+                ["Saml:Enabled"] = "true",
+                ["Saml:EntityId"] = "https://honua.example.com/sp",
+                ["Saml:IdpEntityId"] = "https://idp.example.com/metadata",
+                ["Saml:AssertionConsumerServiceUrl"] = "https://honua.example.com/sp/saml/acs",
+            },
+            services => services.Configure<OidcAuthenticationOptions>(options => options.Enabled = oidcEnabled));
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        if (accepted)
+        {
+            act.Should().NotThrow();
+        }
+        else
+        {
+            act.Should().Throw<OptionsValidationException>().Which.Message.Should().Contain("Saml:IdpEntityId");
+        }
+    }
+
+    [UnitTest]
+    public void EnabledProvisioning_WithSamlIssuerWhileSamlIsDisabled_FailsValidation()
+    {
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            ["Scim:BearerToken"] = "provisioning-secret-at-least-32-characters",
+            ["Scim:OidcIssuer"] = "saml:https://idp.example.com/metadata",
+        });
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        act.Should().Throw<OptionsValidationException>();
+    }
+
+    private static ServiceProvider BuildProvider(
+        Dictionary<string, string?> settings, Action<IServiceCollection>? configure = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(settings)
             .Build();
         var services = new ServiceCollection();
         services.AddEnterpriseIdentity(configuration);
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 }
