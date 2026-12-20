@@ -283,25 +283,27 @@ public static class GdalInfoCoverageEnricher
                 continue;
             }
 
-            if (ReadBandStat(band, "minimum", "STATISTICS_MINIMUM") is double bandMin)
+            // gdalinfo computes statistics over stored values and reports the band's packing beside them.
+            var scale = ReadBandNumber(band, "scale") ?? 1;
+            var offset = ReadBandNumber(band, "offset") ?? 0;
+            if (ReadBandStat(band, "minimum", "STATISTICS_MINIMUM") is double storedMin &&
+                ReadBandStat(band, "maximum", "STATISTICS_MAXIMUM") is double storedMax)
             {
+                var bandMin = Math.Min(storedMin * scale, storedMax * scale) + offset;
+                var bandMax = Math.Max(storedMin * scale, storedMax * scale) + offset;
                 minimum = minimum is null ? bandMin : Math.Min(minimum.Value, bandMin);
-            }
-
-            if (ReadBandStat(band, "maximum", "STATISTICS_MAXIMUM") is double bandMax)
-            {
                 maximum = maximum is null ? bandMax : Math.Max(maximum.Value, bandMax);
             }
 
-            if (ReadBandStat(band, "mean", "STATISTICS_MEAN") is double bandMean)
+            if (ReadBandStat(band, "mean", "STATISTICS_MEAN") is double storedMean)
             {
-                meanSum += bandMean;
+                meanSum += (storedMean * scale) + offset;
                 meanCount++;
             }
 
-            if (ReadBandStat(band, "stdDev", "STATISTICS_STDDEV") is double bandStd)
+            if (ReadBandStat(band, "stdDev", "STATISTICS_STDDEV") is double storedStandardDeviation)
             {
-                onlyStandardDeviation = bandStd;
+                onlyStandardDeviation = storedStandardDeviation * Math.Abs(scale);
                 standardDeviationCount++;
             }
         }
@@ -317,6 +319,9 @@ public static class GdalInfoCoverageEnricher
             meanCount > 0 ? meanSum / meanCount : null,
             standardDeviationCount == 1 ? onlyStandardDeviation : null);
     }
+
+    private static double? ReadBandNumber(JsonElement band, string property)
+        => band.TryGetProperty(property, out var value) && TryReadDouble(value, out var number) ? number : null;
 
     private static double? ReadBandStat(JsonElement band, string property, string metadataKey)
     {

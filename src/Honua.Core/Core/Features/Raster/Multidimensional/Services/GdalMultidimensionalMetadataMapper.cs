@@ -185,13 +185,14 @@ public static class GdalMultidimensionalMetadataMapper
             standardName = GetString(attrs, "standard_name");
         }
 
-        double? noData = element.TryGetProperty("nodata_value", out var noDataEl) && noDataEl.ValueKind == JsonValueKind.Number
+        var isPacked = IsPacked(element);
+        double? noData = !isPacked && element.TryGetProperty("nodata_value", out var noDataEl) && noDataEl.ValueKind == JsonValueKind.Number
             ? noDataEl.GetDouble()
             : null;
 
         return new MultidimensionalCoverageVariable(
             name,
-            dataType,
+            isPacked ? "Float64" : dataType,
             variableDimensions,
             chunkLayout,
             units,
@@ -199,6 +200,13 @@ public static class GdalMultidimensionalMetadataMapper
             standardName,
             noData);
     }
+
+    // Packed variables are served as unpacked floating point, where the stored nodata sentinel has no meaning.
+    // Drivers that do not interpret CF packing leave it in the attributes.
+    private static bool IsPacked(JsonElement element)
+        => element.TryGetProperty("scale", out _) || element.TryGetProperty("offset", out _) ||
+           (element.TryGetProperty("attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Object &&
+            (attributes.TryGetProperty("scale_factor", out _) || attributes.TryGetProperty("add_offset", out _)));
 
     private static MultidimensionalChunkLayout? ReadChunkLayout(JsonElement element)
     {

@@ -59,11 +59,14 @@ public sealed class ZarrSubsetReader
             (chunkIndex, ct) => new ValueTask(CopyChunkIntoSubsetAsync(plan.CopyContext, chunkIndex, ct)))
             .ConfigureAwait(false);
 
+        var array = plan.CopyContext.Array;
         return new ZarrSubsetResult(
-            Variable: plan.CopyContext.Array.Name,
+            Variable: array.Name,
             Shape: plan.CopyContext.SubsetShape,
-            DataType: plan.CopyContext.Array.DataType,
-            Data: plan.CopyContext.Output);
+            DataType: array.ServedDataType,
+            Data: array.Packing is { } packing
+                ? ZarrCfPacking.Unpack(plan.CopyContext.Output, array, packing)
+                : plan.CopyContext.Output);
     }
 
     private static SubsetReadPlan PrepareReadPlan(ZarrSubsetReadParameters parameters)
@@ -112,10 +115,11 @@ public sealed class ZarrSubsetReader
         var (subsetShape, totalElements) = ComputeSubsetShape(array.Shape.Length, request);
         var elementSize = ResolveElementSize(array.DataType);
         var totalBytes = checked(totalElements * elementSize);
-        if (totalBytes > maxOutputBytes)
+        var servedBytes = checked(totalElements * ResolveElementSize(array.ServedDataType));
+        if (servedBytes > maxOutputBytes)
         {
             throw new ZarrSubsetValidationException(
-                $"Zarr subset would require {totalBytes:N0} bytes, exceeding the {maxOutputBytes:N0} byte cap.");
+                $"Zarr subset would require {servedBytes:N0} bytes, exceeding the {maxOutputBytes:N0} byte cap.");
         }
 
         var chunkBytes = ComputeChunkBytes(array, elementSize);
