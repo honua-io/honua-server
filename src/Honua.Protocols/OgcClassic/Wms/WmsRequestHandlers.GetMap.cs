@@ -86,11 +86,7 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", "Invalid BBOX parameter. Expected format: xmin,ymin,xmax,ymax.");
         }
 
-        // Only short-circuit to a blank image when the requested bbox does NOT
-        // intersect the CRS bounds at all. A partial overlap (e.g. a longitude
-        // range that extends past ±180) still renders: the feature query filters
-        // to in-bounds geometry and the canvas is georeferenced to the full
-        // requested bbox, so the out-of-bounds margin simply paints as background.
+        // Partial overlaps render at the full requested extent with the outside margin left blank.
         var bboxOutsideCrsBounds = !DoesExtentIntersectCrsBounds(requestedExtent, normalizedCrs);
 
         var (imageWidth, imageHeight, sizeError) = ReadWmsImageSize(context);
@@ -223,15 +219,8 @@ internal static partial class WmsRequestHandlers
 
         if (bboxOutsideCrsBounds)
         {
-            using var outsideSurface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
-            if (outsideSurface is null)
-            {
-                return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
-            }
-
-            outsideSurface.Canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
-            var outsideBytes = SkiaMapRenderer.EncodeInteractiveSurface(outsideSurface, imageFormat);
-            return Results.Bytes(outsideBytes, contentType);
+            return RenderOutsideWmsBounds(context, new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul),
+                (effectiveTransparent ? SKColors.Transparent : backgroundColor, imageFormat, contentType));
         }
 
         var singleTransparentPng = renderLayers.Length == 1 && effectiveTransparent
@@ -240,31 +229,10 @@ internal static partial class WmsRequestHandlers
         {
             cancellationToken.ThrowIfCancellationRequested();
             var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight), rasterBudget);
-            var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
-                context, input, cancellationToken).ConfigureAwait(false);
-            if (result.ErrorResult is not null)
-            {
-                return result.ErrorResult;
-            }
-
-            var png = RenderSingleRasterPng(result.ImageBytes, imageWidth, imageHeight);
-            if (png is null)
-            {
-                return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
-            }
-
-            stopwatch.Stop();
-            HonuaTelemetry.SetSuccess(activity, result.ImageBytes is { Length: > 0 } ? 1 : 0);
-            HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
-            return Results.Bytes(png, contentType);
+            return await RenderSingleWmsRasterAsync(context, input, (contentType, stopwatch, activity, cancellationToken))
+                .ConfigureAwait(false);
         }
 
-        // Resolve the source SRID per requested layer: the V2 graph carries spatial
-        // metadata on the service and on each resource, and they can diverge for
-        // services that aggregate resources from heterogeneous CRSes. Walk the
-        // request once and group layers by their effective rendering SRID so the
-        // single canvas can apply per-group reprojection of the request bbox into
-        // the storage CRS the feature reader expects.
         using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (surface is null)
         {
@@ -411,6 +379,47 @@ internal static partial class WmsRequestHandlers
         HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
 
         return Results.Bytes(imageBytes, contentType);
+    }
+
+    private static IResult RenderOutsideWmsBounds(
+        HttpContext context,
+        SKImageInfo info,
+        (SKColor Background, string Format, string ContentType) image)
+    {
+        using var outsideSurface = SKSurface.Create(info);
+        if (outsideSurface is null)
+        {
+            return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
+        }
+
+        outsideSurface.Canvas.Clear(image.Background);
+        var outsideBytes = SkiaMapRenderer.EncodeInteractiveSurface(outsideSurface, image.Format);
+        return Results.Bytes(outsideBytes, image.ContentType);
+    }
+
+    private static async Task<IResult> RenderSingleWmsRasterAsync(
+        HttpContext context,
+        OgcClassicRasterSupport.RasterMapRenderInput input,
+        (string ContentType, Stopwatch Stopwatch, Activity? Activity, CancellationToken CancellationToken) request)
+    {
+        var (contentType, stopwatch, activity, cancellationToken) = request;
+        var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
+            context, input, cancellationToken).ConfigureAwait(false);
+        if (result.ErrorResult is not null)
+        {
+            return result.ErrorResult;
+        }
+
+        var png = RenderSingleRasterPng(result.ImageBytes, input.Width, input.Height);
+        if (png is null)
+        {
+            return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
+        }
+
+        stopwatch.Stop();
+        HonuaTelemetry.SetSuccess(activity, result.ImageBytes is { Length: > 0 } ? 1 : 0);
+        HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
+        return Results.Bytes(png, contentType);
     }
 
     private static (int Width, int Height, IResult? Error) ReadWmsImageSize(HttpContext context)

@@ -18,6 +18,25 @@ internal static partial class RasterMapRenderingPipeline
         internal Task<ImmutableArray<ProjectedPoint>> ReadAsync(int layerId, int offset, CancellationToken token)
             => Reader.QueryProjectedPointsAsync(layerId, Query with { Limit = PageSize, Offset = offset }, token);
 
+        internal async ValueTask DrawPageAsync(
+            RasterLayerDraw draw,
+            (ImmutableArray<ProjectedPoint> Points, CancellationToken Token) page,
+            (Task Read, CancellationTokenSource Abort)? pending)
+        {
+            try
+            {
+                RenderProjectedCirclePoints(draw, page.Points, Style);
+                page.Token.ThrowIfCancellationRequested();
+            }
+            catch when (pending.HasValue)
+            {
+                // The provider must finish returning its connection even if cancellation also faults.
+                await pending.Value.Abort.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await pending.Value.Read.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                throw;
+            }
+        }
+
         internal IDisposable? TryReserveBuffer(RasterRenderCapacityLimiter.Lease? lease, ImmutableArray<ProjectedPoint> first)
         {
             // Only independent, explicitly ordered pages can overlap. Streaming readers reuse a buffer.
@@ -73,14 +92,9 @@ internal static partial class RasterMapRenderingPipeline
         using var buffer = source.TryReserveBuffer(draw.RenderLease, points);
         using var abort = buffer is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var total = 0;
-        while (true)
+        cancellationToken.ThrowIfCancellationRequested();
+        while (!points.IsDefaultOrEmpty)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (points.IsDefaultOrEmpty)
-            {
-                break;
-            }
-
             var full = points.Length == source.PageSize;
             total += points.Length;
             if (full)
@@ -90,19 +104,8 @@ internal static partial class RasterMapRenderingPipeline
 
             var next = full && abort is not null
                 ? source.ReadAsync(draw.LayerId, offset, abort.Token) : null;
-            try
-            {
-                RenderProjectedCirclePoints(draw, points, source.Style);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            catch when (next is not null)
-            {
-                // Let the provider finish returning its connection, even if cancellation also faults.
-                await abort!.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                throw;
-            }
-
+            await source.DrawPageAsync(draw, (points, cancellationToken), next is null ? null : (next, abort!))
+                .ConfigureAwait(false);
             if (!full)
             {
                 break;
@@ -112,6 +115,7 @@ internal static partial class RasterMapRenderingPipeline
             started = draw.Trace.Start();
             points = await (next ?? source.ReadAsync(draw.LayerId, offset, cancellationToken)).ConfigureAwait(false);
             draw.Trace.Record(RasterRenderTrace.Read, started);
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
         return total;

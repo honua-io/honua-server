@@ -70,8 +70,7 @@ public sealed class RasterPointReadAheadTests
         serial.Should().Equal("read 0", "paint 0", "read 1024", "paint 1024", "read 2048", "paint 2048");
         actual.Bytes.Should().Equal(expected.Bytes);
         actual.GetPixel(95, 5).Alpha.Should().BePositive();
-        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
-        probe.Should().NotBeNull();
+        await AssertSpareCapacityAsync(limiter);
     }
 
     private static async Task<List<string>> DrawPagesAsync(SKBitmap bitmap, RasterRenderCapacityLimiter.Lease? lease)
@@ -126,12 +125,7 @@ public sealed class RasterPointReadAheadTests
                 await firstPainted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
             }
 
-            return offset switch
-            {
-                initial or initial + PageSize => Full,
-                initial + 2 * PageSize => ImmutableArray<ProjectedPoint>.Empty,
-                _ => throw new InvalidOperationException("Unexpected read offset")
-            };
+            return ReadTwoPages(offset - initial);
         });
         var draw = CreateDraw(reader, canvas, lease);
         var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw with
@@ -211,8 +205,7 @@ public sealed class RasterPointReadAheadTests
         var act = () => RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Paint failed");
         drained.Should().BeTrue();
-        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
-        probe.Should().NotBeNull();
+        await AssertSpareCapacityAsync(limiter);
     }
 
     [UnitTest]
@@ -228,8 +221,7 @@ public sealed class RasterPointReadAheadTests
         var act = () => RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
 
         await act.Should().ThrowAsync<IOException>().WithMessage("Read failed");
-        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
-        probe.Should().NotBeNull();
+        await AssertSpareCapacityAsync(limiter);
     }
 
     [UnitTheory]
@@ -313,8 +305,7 @@ public sealed class RasterPointReadAheadTests
 
         Func<Task> act = () => render;
         await act.Should().ThrowAsync<OperationCanceledException>();
-        using var capacity = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
-        capacity.Should().NotBeNull();
+        await AssertSpareCapacityAsync(limiter);
     }
 
     [UnitTest]
@@ -335,10 +326,7 @@ public sealed class RasterPointReadAheadTests
             }
             try
             {
-                using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, token);
-                memoryReserved = probe is null;
-                await Task.Delay(TimeSpan.FromSeconds(3), token);
-                return Full;
+                return await WaitForCancellationAsync(limiter, token, reserved => memoryReserved = reserved);
             }
             finally
             {
@@ -358,8 +346,29 @@ public sealed class RasterPointReadAheadTests
         await act.Should().ThrowAsync<OperationCanceledException>();
         drained.Should().BeTrue();
         memoryReserved.Should().BeTrue();
-        using var capacity = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
-        capacity.Should().NotBeNull();
+        await AssertSpareCapacityAsync(limiter);
+    }
+
+    private static ImmutableArray<ProjectedPoint> ReadTwoPages(int offset) => offset switch
+    {
+        0 or PageSize => Full,
+        2 * PageSize => ImmutableArray<ProjectedPoint>.Empty,
+        _ => throw new InvalidOperationException("Unexpected read offset")
+    };
+
+    private static async Task<ImmutableArray<ProjectedPoint>> WaitForCancellationAsync(
+        RasterRenderCapacityLimiter limiter, CancellationToken token, Action<bool> recordReservation)
+    {
+        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, token);
+        recordReservation(probe is null);
+        await Task.Delay(TimeSpan.FromSeconds(3), token);
+        return Full;
+    }
+
+    private static async Task AssertSpareCapacityAsync(RasterRenderCapacityLimiter limiter)
+    {
+        using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
+        probe.Should().NotBeNull();
     }
 
     private static IFeatureReader Reader(Func<int, CancellationToken, Task<ImmutableArray<ProjectedPoint>>> read)

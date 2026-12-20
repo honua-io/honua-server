@@ -38,10 +38,7 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
             var deferHeavy = limiter is not null && gate is { CurrentOptions: { Enabled: true, AcquireTimeoutMs: 0 } };
             if (!deferHeavy && gate is not null)
             {
-                var trace = new RasterRenderTrace(Activity.Current);
-                var started = trace.Start();
-                var decision = await gate.TryAcquireAsync(work.Operation, cancellationToken).ConfigureAwait(false);
-                trace.Record(RasterRenderTrace.Admission, started);
+                var decision = await AcquireTimedAsync(gate, work.Operation, cancellationToken).ConfigureAwait(false);
                 if (!decision.IsAdmitted)
                 {
                     return (null, decision.RetryAfterSeconds);
@@ -65,6 +62,18 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
         {
             scope?.Dispose();
         }
+    }
+
+    private static async ValueTask<HeavyWorkAdmissionDecision> AcquireTimedAsync(
+        HeavyWorkAdmissionGate gate,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        var trace = new RasterRenderTrace(Activity.Current);
+        var started = trace.Start();
+        var decision = await gate.TryAcquireAsync(operation, cancellationToken).ConfigureAwait(false);
+        trace.Record(RasterRenderTrace.Admission, started);
+        return decision;
     }
 
     private async ValueTask<(bool Acquired, int? HeavyRetryAfter)> AcquireRendererAsync(
