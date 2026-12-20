@@ -493,9 +493,8 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         }
 
         var target = bandsElement.EnumerateArray().FirstOrDefault(entry =>
-            entry.TryGetProperty("band", out var bandIndex)
-            && bandIndex.ValueKind == JsonValueKind.Number
-            && bandIndex.GetInt32() == band);
+            entry.TryGetProperty("band", out var bandIndex) && bandIndex.ValueKind == JsonValueKind.Number
+            && bandIndex.TryGetInt32(out var parsedBand) && parsedBand == band);
 
         if (target.ValueKind == JsonValueKind.Undefined)
         {
@@ -534,11 +533,11 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
             count = validCount;
         }
         else if (target.TryGetProperty("validPercent", out var validPercentElement)
-            && validPercentElement.ValueKind == JsonValueKind.Number)
+            && validPercentElement.ValueKind == JsonValueKind.Number
+            && validPercentElement.TryGetDouble(out var validPercent) && double.IsFinite(validPercent))
         {
-            // Cannot compute count without total pixel count; leave null but
-            // record the percentage so callers can reconstitute it if needed.
-            stats["validPercent"] = validPercentElement.GetDouble();
+            // Cannot compute count without total pixel count; record percentage so callers can reconstitute it.
+            stats["validPercent"] = validPercent;
         }
         if (requested.Contains("count"))
         {
@@ -613,9 +612,9 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 {
                     foreach (var stat in orderedStatistics)
                     {
-                        if (row.Statistics.TryGetValue(stat, out var value) && value.HasValue)
+                        if (row.Statistics.TryGetValue(stat, out var value) && value is { } num && double.IsFinite(num))
                         {
-                            writer.WriteNumber(stat, value.Value);
+                            writer.WriteNumber(stat, num);
                         }
                         else
                         {

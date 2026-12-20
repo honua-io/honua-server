@@ -24,6 +24,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
     private static readonly TimeSpan VersionLocalCacheTtl = TimeSpan.FromSeconds(30);
     private readonly ConcurrentDictionary<string, (string Version, DateTimeOffset Expiry)> _localVersionCache
         = new(StringComparer.Ordinal);
+    private long _invalidationEpoch;
     private static readonly Regex FeatureServerKeyPattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex FeatureServerLayerPattern = new("^(?:response:)?query:featureserver:service:\\*:layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex FeatureServerServiceLayerPattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -183,6 +184,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
 
         if (missIndices is { Count: > 0 })
         {
+            var epoch = Volatile.Read(ref _invalidationEpoch);
             // Fetch missing namespace versions concurrently rather than sequentially.
             var fetchTasks = new Task<string?>[missIndices.Count];
             for (var j = 0; j < missIndices.Count; j++)
@@ -191,13 +193,17 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
             }
 
             var versions = await Task.WhenAll(fetchTasks).ConfigureAwait(false);
+            var canCacheLocally = Volatile.Read(ref _invalidationEpoch) == epoch;
 
             for (var j = 0; j < missIndices.Count; j++)
             {
                 var i = missIndices[j];
                 var version = string.IsNullOrWhiteSpace(versions[j]) ? "0" : versions[j]!;
                 resolved[i] = version;
-                _localVersionCache[scopePrefix + namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
+                if (canCacheLocally)
+                {
+                    _localVersionCache[scopePrefix + namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
+                }
             }
         }
 
@@ -215,6 +221,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
         var obsolete = BeginReclamation(namespaces);
         try
         {
+            Interlocked.Increment(ref _invalidationEpoch);
             await Task.WhenAll(namespaces.Select(ns => _cacheService.SetAsync(
                     VersionPrefix + ns,
                     Guid.NewGuid().ToString("N"),
@@ -222,6 +229,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
                     cancellationToken)))
                 .ConfigureAwait(false);
 
+            Interlocked.Increment(ref _invalidationEpoch);
             var scopePrefix = CurrentScopePrefix();
             foreach (var ns in namespaces)
             {

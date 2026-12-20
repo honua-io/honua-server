@@ -246,7 +246,7 @@ internal sealed partial class GdalRasterClipJobExecutor(
 
             const string MaskScript = "gdal_cutline_mask.py";
             var scriptPath = Path.Join(workspace, MaskScript);
-            File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", MaskScript), scriptPath);
+            File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", MaskScript), scriptPath, overwrite: true);
             using var maskScope = GdalDriverAllowlistScope.Allow("GTiff");
             return await GdalToolExecution.RunAndPublishAsync(
                 runner, context, opts, logger, job.OperationId, "python3", [scriptPath, warpedPath, outputPath],
