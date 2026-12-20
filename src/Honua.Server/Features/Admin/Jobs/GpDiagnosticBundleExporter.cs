@@ -7,9 +7,7 @@ using Honua.Geoprocessing.Diagnostics;
 
 namespace Honua.Server.Features.Admin.Jobs;
 
-/// <summary>
-/// Options controlling envelope wrapping and optional authorized input export for a diagnostic bundle.
-/// </summary>
+// Options controlling envelope wrapping and optional authorized input export for a diagnostic bundle.
 internal sealed record GpDiagnosticBundleExportOptions
 {
     public string? BundleJson { get; init; }
@@ -27,19 +25,11 @@ internal sealed record GpDiagnosticBundleExportOptions
     public IReadOnlyList<GpDiagnosticInputDraft>? Inputs { get; init; }
 }
 
-/// <summary>
-/// Exports a versioned <c>honua.gp-diagnostic-evidence/v1</c> attachment wrapped in a
-/// <c>schemaVersion: "1.0"</c> diagnostic bundle envelope from a sanitized job diagnostics projection.
-/// </summary>
 internal static class GpDiagnosticBundleExporter
 {
     private const string DefaultContentClassification = "internal";
     private const string DefaultEnvelopePath = "/api/v1/admin/jobs/{jobId}/diagnostics";
 
-    /// <summary>
-    /// Attaches sanitized GP diagnostic evidence to an existing bundle envelope or a default
-    /// sanitized envelope constructed by the server.
-    /// </summary>
     public static GpDiagnosticBundleDocument Export(
         ConsoleJobDiagnostics projection,
         GpDiagnosticBundleExportOptions? options = null)

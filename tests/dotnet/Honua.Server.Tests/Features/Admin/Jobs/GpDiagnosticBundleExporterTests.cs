@@ -9,10 +9,6 @@ using Honua.Server.Features.Admin.Jobs;
 
 namespace Honua.Server.Tests.Features.Admin.Jobs;
 
-/// <summary>
-/// Verifies <see cref="GpDiagnosticBundleExporter"/> attaches sanitized <c>honua.gp-diagnostic-evidence/v1</c>
-/// metadata to diagnostic bundles and enforces explicit authorization before including input bytes.
-/// </summary>
 [Trait("Tier", "Fast")]
 public sealed class GpDiagnosticBundleExporterTests
 {
