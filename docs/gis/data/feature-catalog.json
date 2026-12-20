@@ -9762,6 +9762,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_MappedImplicitObjectId_PreservesStorageKeyAliases",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_MappedPublishedFields_TakePrecedenceOverCoreAliases",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_MaskedPrimaryKey_RejectsSortThroughEveryAlias",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_PublicIdNamedLikeDocumentColumn_IgnoresMaskedSiblingWhenSorting",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_UnpublishedTimestamps_AllowedOnlyOnManagedStorage",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesNumberMatchedPolicyTests.GetItems_WithFeatureLinksDisabled_OmitsPerFeatureLinks",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesNumberMatchedPolicyTests.GetItems_WithOmittedNumberMatchedPolicy_DoesNotDuplicateTopLevelIdInProperties",
