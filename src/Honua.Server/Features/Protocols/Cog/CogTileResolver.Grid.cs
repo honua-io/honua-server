@@ -8,6 +8,7 @@ using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
+using Honua.Core.Features.Rasters.Warp;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -59,10 +60,55 @@ internal sealed record CogTileResolverDependencies
     public IRasterAdmissionPolicy? AdmissionPolicy { get; init; }
 
     public NativeGeoprocessingWorkers? NativeWorkers { get; init; }
+
+    public ICogWarpedReader? WarpedReader { get; init; }
 }
 
 internal sealed partial class CogTileResolver
 {
+    private (long Offset, int Length)? TryGetValidatedTileRange(TileReadSpec spec)
+    {
+        var offset = spec.Source.Overview.TileOffsets[spec.Source.TileIndex];
+        var length = spec.Source.Overview.TileByteCounts[spec.Source.TileIndex];
+        return IsTileByteRangeInObject(spec, offset, length) ? (offset, length) : null;
+    }
+
+    private async ValueTask<RasterResult?> TryServeWarpedTileAsync(
+        PinnedServeRequest serve,
+        CancellationToken cancellationToken)
+    {
+        if (_warpedReader is null
+            || serve.Request.RenderSpec is { IsDefault: false }
+            || serve.Request.OutputFormat != CogTileOutputFormat.Png)
+        {
+            return null;
+        }
+
+        var registration = serve.Request.Registration with
+        {
+            Metadata = serve.Pinned.Metadata,
+            ObjectETag = serve.Pinned.ETag,
+        };
+        var warpRequest = new RasterWindowRequest
+        {
+            Target = new RasterWindowTileTarget
+            {
+                TileMatrixSetId = "WebMercatorQuad",
+                TileMatrix = serve.Request.Tile.Z,
+                TileRow = serve.Request.Tile.Y,
+                TileCol = serve.Request.Tile.X,
+            },
+            TileSize = serve.Pinned.Metadata.TileWidth == 512 ? 512 : 256,
+            Resampling = Honua.Core.Features.Rasters.Warp.RasterResampling.Bilinear,
+        };
+        var block = await _warpedReader.ReadTileAsync(registration, warpRequest, cancellationToken).ConfigureAwait(false);
+        if (block is null || CogWarpedTileReader.EncodeBlockPng(block) is not { } png)
+        {
+            return null;
+        }
+
+        return new RasterResult { Data = png, ContentType = "image/png", Width = block.Width, Height = block.Height, Srid = 3857 };
+    }
     private static bool ExtentIntersectsTile(CogMetadata metadata, TileBounds tileBounds)
     {
         if (metadata.Srid != 3857)
