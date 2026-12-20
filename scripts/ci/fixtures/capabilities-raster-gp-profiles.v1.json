@@ -141,7 +141,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "reasonCode": "disabled-by-configuration",
+        "reasonCode": "dependency-unavailable",
         "dependency": "system-database"
       },
       "maturity": "Implemented",
@@ -162,7 +162,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "reasonCode": "disabled-by-configuration",
+        "reasonCode": "dependency-unavailable",
         "dependency": "job-queue"
       },
       "maturity": "Implemented",

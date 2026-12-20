@@ -31,6 +31,8 @@ def load_live_references() -> dict[str, set[str]]:
     manifest_ids = {e["manifestId"] for e in json.loads(MANIFEST_CW_PATH.read_text(encoding="utf-8"))["entries"]}
     reason_codes = set(dict(CONST_STR_RE.findall(REASON_CODES_CS.read_text(encoding="utf-8"))).values())
     unavailable_consts = dict(CONST_STR_RE.findall(UNAVAILABLE_CODES_CS.read_text(encoding="utf-8")))
+    if "ErrorCode" in unavailable_consts:
+        reason_codes.add(unavailable_consts["ErrorCode"])
     dependencies = {val for name, val in unavailable_consts.items() if name.endswith("Dependency")}
     maturities = set(ENUM_MEMBER_RE.findall(MATURITY_CS.read_text(encoding="utf-8")))
     return {
@@ -100,33 +102,27 @@ def validate_sdk_crosswalk(doc: dict, refs: dict[str, set[str]]) -> list[str]:
     return errors
 
 
-def _validate_profile(profile: dict, refs: dict[str, set[str]], seen_ids: set[str]) -> list[str]:
-    pid = profile.get("profileId", "")
-    errors: list[str] = []
-    if not pid or pid in seen_ids:
-        return [f"invalid or duplicate profileId: {pid!r}"]
-    seen_ids.add(pid)
-    for axis in ("definition", "availability", "maturity", "certification"):
-        if axis not in profile:
-            errors.append(f"{pid}: missing axis {axis!r}")
-    if errors:
-        return errors
-    errors.extend(_check_ref_pair(f"{pid}.definition", profile["definition"], refs))
-    if profile["maturity"] not in refs["maturities"]:
-        errors.append(f"{pid}: unknown maturity {profile['maturity']!r}")
-    cert = profile["certification"]
-    if cert.get("evidenceStatus") not in VALID_EVIDENCE_STATUSES:
-        errors.append(f"{pid}: invalid certification.evidenceStatus {cert.get('evidenceStatus')!r}")
-    avail = profile["availability"]
+def _validate_availability(pid: str, avail: dict, refs: dict[str, set[str]]) -> list[str]:
     state = avail.get("state")
     reason = avail.get("reasonCode")
-    if state == "available" and reason is not None:
-        errors.append(f"{pid}: available profile must not declare reasonCode {reason!r}")
-    elif state == "unavailable":
-        if reason not in refs["reasonCodes"]:
-            errors.append(f"{pid}: unavailable profile has unknown reasonCode {reason!r}")
-    elif state not in {"available", "unavailable"}:
-        errors.append(f"{pid}: invalid availability.state {state!r}")
+    if state == "available":
+        return [f"{pid}: available profile must not declare reasonCode {reason!r}"] if reason is not None else []
+    if state == "unavailable":
+        return [f"{pid}: unavailable profile has unknown reasonCode {reason!r}"] if reason not in refs["reasonCodes"] else []
+    return [f"{pid}: invalid availability.state {state!r}"]
+
+
+def _validate_profile(profile: dict, refs: dict[str, set[str]]) -> list[str]:
+    pid = profile.get("profileId", "")
+    missing = [axis for axis in ("definition", "availability", "maturity", "certification") if axis not in profile]
+    if missing:
+        return [f"{pid}: missing axis {axis!r}" for axis in missing]
+    errors = _check_ref_pair(f"{pid}.definition", profile["definition"], refs)
+    if profile["maturity"] not in refs["maturities"]:
+        errors.append(f"{pid}: unknown maturity {profile['maturity']!r}")
+    if profile["certification"].get("evidenceStatus") not in VALID_EVIDENCE_STATUSES:
+        errors.append(f"{pid}: invalid certification.evidenceStatus {profile['certification'].get('evidenceStatus')!r}")
+    errors.extend(_validate_availability(pid, profile["availability"], refs))
     if SECRET_HINT_RE.search(json.dumps(profile)):
         errors.append(f"{pid}: potential secret/connection-string leak detected")
     return errors
@@ -142,7 +138,12 @@ def validate_profiles(doc: dict, refs: dict[str, set[str]]) -> list[str]:
     seen_ids: set[str] = set()
     states_by_domain: dict[str, set[str]] = {}
     for profile in profiles:
-        errors.extend(_validate_profile(profile, refs, seen_ids))
+        pid = profile.get("profileId", "")
+        if not pid or pid in seen_ids:
+            errors.append(f"invalid or duplicate profileId: {pid!r}")
+            continue
+        seen_ids.add(pid)
+        errors.extend(_validate_profile(profile, refs))
         domain = profile.get("domain")
         state = (profile.get("availability") or {}).get("state")
         if domain and state:
