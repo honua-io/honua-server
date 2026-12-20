@@ -158,7 +158,7 @@ public sealed partial class CapabilityManifestEndpointTests
         var implemented = anonymousDocument.RootElement.GetProperty("capabilities").EnumerateArray()
             .Where(row => row.GetProperty("category").GetString() is "format-read" or "format-write")
             .Where(row => row.GetProperty("supported").GetBoolean()).ToArray();
-        implemented.Should().HaveCount(17);
+        implemented.Should().HaveCount(18);
         foreach (var capability in implemented)
         {
             capability.GetProperty("available").GetBoolean().Should().BeFalse();
@@ -175,7 +175,7 @@ public sealed partial class CapabilityManifestEndpointTests
                 new CapabilityManifestRequest(principal, null, TenantContextSource.Anonymous, null, null, true));
             var formats = manifest.Capabilities.Where(row => row.Category is "format-read" or "format-write")
                 .Where(row => row.Supported).ToArray();
-            formats.Should().HaveCount(17);
+            formats.Should().HaveCount(18);
             foreach (var capability in formats)
             {
                 capability.Available.Should().Be(adminRead && capability.Category == "format-write",
