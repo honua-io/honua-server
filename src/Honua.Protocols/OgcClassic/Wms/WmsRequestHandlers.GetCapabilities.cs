@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
@@ -363,13 +364,23 @@ internal static partial class WmsRequestHandlers
         var serviceAbstract = string.IsNullOrWhiteSpace(service.Metadata.Description) ? null : service.Metadata.Description;
         var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
             .CreateLogger(LoggerCategory);
+        var omissionStore = context.RequestServices.GetService<ICapabilitiesOmissionStore>();
+        var timeProvider = context.RequestServices.GetService<TimeProvider>();
+        var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         var preparedLayers = (await RequestFanOut.SelectAsync(
             accessibleLayers,
             (layer, _) => CapabilitiesLayerBuilder.TryBuildAsync(
                 () => PrepareWmsCapabilitiesLayerAsync(context, layer),
-                layer.Publication.Metadata.Id,
-                logger),
-            TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context)).ConfigureAwait(false))
+                new CapabilitiesLayerOmissionContext(
+                    layer.Publication.Metadata.Id,
+                    layer.Resource.Metadata.Id,
+                    "wms",
+                    service.Metadata.Id,
+                    logger,
+                    omissionStore,
+                    timeProvider,
+                    cancellationToken)),
+            cancellationToken).ConfigureAwait(false))
             .OfType<PreparedWmsCapabilitiesLayer>().ToArray();
 
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");

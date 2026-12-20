@@ -11,6 +11,10 @@ internal static partial class OgcClassicLog
         Message = "OGC capabilities omitted layer {PublicationId}: {ErrorClass}")]
     public static partial void LayerOmitted(ILogger logger, string publicationId, string errorClass);
 
+    [LoggerMessage(EventId = 5647, Level = LogLevel.Warning,
+        Message = "OGC capabilities failed to record omission for protocol {Protocol}: {ErrorClass}")]
+    public static partial void LayerOmissionRecordFailed(ILogger logger, string protocol, string errorClass);
+
     [LoggerMessage(
         EventId = 5640,
         Level = LogLevel.Information,

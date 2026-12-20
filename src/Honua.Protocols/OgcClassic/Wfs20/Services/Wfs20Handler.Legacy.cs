@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Metadata.Services;
 using System.Collections.Immutable;
 using System.Diagnostics;
@@ -52,7 +53,10 @@ internal sealed partial class Wfs20Handler
 
         var descriptors = await WithoutRefusedTypesAsync(context, SelectAdvertisedFeatureTypes(
             await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false)), cancellationToken).ConfigureAwait(false);
-        var featureTypes = await BuildFeatureTypesAsync(descriptors, cancellationToken).ConfigureAwait(false);
+        var omissionRecorder = new CapabilitiesOmissionRecorder(
+            context.RequestServices.GetService<ICapabilitiesOmissionStore>(),
+            context.RequestServices.GetService<TimeProvider>());
+        var featureTypes = await BuildFeatureTypesAsync(descriptors, omissionRecorder, cancellationToken).ConfigureAwait(false);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl.TrimEnd('/')}/wfs");
 
         var snapshot = await _metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);

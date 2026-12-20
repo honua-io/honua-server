@@ -151,6 +151,7 @@ internal static class ServerSurfacePlaneEndpoints
     {
         app.MapAdminEndpoints();
         app.MapAdminInfoEndpoints();
+        app.MapCapabilitiesOmissionsAdminEndpoints();
         app.MapExternalServiceDiscoveryEndpoints();
         app.MapConfigurationDiscoveryEndpoints();
         app.MapLayerPublishingEndpoints();

@@ -3,7 +3,9 @@
 
 using Honua.Core.Features.Edit.Receipts;
 using System.Diagnostics.CodeAnalysis;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Collaboration.FeatureLocks;
+using Honua.Server.Features.Capabilities;
 using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.ControlPlane;
 using Honua.Ai.Protocols.Mcp;
@@ -45,6 +47,9 @@ internal static class PostgresSharedStateRegistration
         services.AddOptions<ControlPlaneRetentionOptions>()
             .Bind(configuration.GetSection(ControlPlaneRetentionOptions.SectionName));
         services.AddSingleton<IValidateOptions<ControlPlaneRetentionOptions>, ControlPlaneRetentionOptionsValidator>();
+        services.AddOptions<CapabilitiesOmissionStoreOptions>()
+            .Bind(configuration.GetSection(CapabilitiesOmissionStoreOptions.SectionName));
+        services.AddSingleton<IValidateOptions<CapabilitiesOmissionStoreOptions>, CapabilitiesOmissionStoreOptionsValidator>();
         services.AddOptions<JobStoreOptions>();
         services.AddPostgresConfigurationStores();
         services.TryAddSingleton(provider => new JobStoreDatabase(
@@ -87,6 +92,8 @@ internal static class PostgresSharedStateRegistration
         services.AddSharedOrLocal<IVersionJobStore, PostgresVersionJobStore>(static () => new InMemoryVersionJobStore());
         services.AddSharedOrLocal<ITileCacheGenerationCheckpointStore, PostgresTileCacheGenerationCheckpointStore>(
             static () => new InMemoryTileCacheGenerationCheckpointStore());
+        services.AddSharedOrLocal<ICapabilitiesOmissionStore, PostgresCapabilitiesOmissionStore>(
+            static () => new InMemoryCapabilitiesOmissionStore());
         services.TryAddSingleton<PostgresMcpSessionStore>();
         // Without a system database there is no shared session store (deliberately null), and the
         // MCP session manager keeps sessions in process.
@@ -196,6 +203,7 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweep<PostgresUniversalProgressStore>();
         services.AddRetentionSweep<PostgresVersionJobStore>();
         services.AddRetentionSweep<PostgresTileCacheGenerationCheckpointStore>();
+        services.AddRetentionSweep<PostgresCapabilitiesOmissionStore>();
         services.AddRetentionSweep<PostgresSecurityTokenStore>();
         services.AddRetentionSweep<PostgresAuthenticationFailureLedger>();
         services.AddRetentionSweep<PostgresTokenReplayStore>();

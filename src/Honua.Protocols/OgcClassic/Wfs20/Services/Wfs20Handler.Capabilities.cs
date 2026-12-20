@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -97,8 +98,11 @@ internal sealed partial class Wfs20Handler
     {
         var metadata = PublishedMetadataProjection.ForCapabilities(input.Snapshot.Graph, service: null);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{input.BaseUrl}/wfs");
+        var omissionRecorder = new CapabilitiesOmissionRecorder(
+            context.RequestServices.GetService<ICapabilitiesOmissionStore>(),
+            context.RequestServices.GetService<TimeProvider>());
         var builtTypes = ShouldIncludeCapabilitiesSection(input.RequestedSections, "FeatureTypeList")
-            ? await BuildFeatureTypesAsync(input.FeatureTypes, cancellationToken).ConfigureAwait(false)
+            ? await BuildFeatureTypesAsync(input.FeatureTypes, omissionRecorder, cancellationToken).ConfigureAwait(false)
             : [];
 
         var capabilities = new WfsCapabilities
@@ -586,14 +590,22 @@ internal sealed partial class Wfs20Handler
 
     private async Task<FeatureType[]> BuildFeatureTypesAsync(
         IReadOnlyList<WfsFeatureTypeDescriptor> featureTypes,
+        CapabilitiesOmissionRecorder omissionRecorder,
         CancellationToken cancellationToken)
     {
         var built = await RequestFanOut.SelectAsync(
             featureTypes,
             (featureType, typeCancellation) => CapabilitiesLayerBuilder.TryBuildAsync(
                 () => BuildFeatureTypeAsync(featureType, typeCancellation),
-                featureType.Publication.Metadata.Id,
-                _logger),
+                new CapabilitiesLayerOmissionContext(
+                    featureType.Publication.Metadata.Id,
+                    featureType.Resource.Metadata.Id,
+                    "wfs",
+                    featureType.Service?.Metadata.Id ?? featureType.NamespacePrefix,
+                    _logger,
+                    omissionRecorder.Store,
+                    omissionRecorder.TimeProvider,
+                    typeCancellation)),
             cancellationToken).ConfigureAwait(false);
         return built.OfType<FeatureType>().ToArray();
     }
