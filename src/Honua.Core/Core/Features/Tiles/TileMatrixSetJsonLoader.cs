@@ -49,8 +49,8 @@ public static class TileMatrixSetJsonLoader
     internal static bool IsCatalogId(string id)
         => !string.IsNullOrWhiteSpace(id) && _catalog.Value.Definitions.ContainsKey(id);
 
-    internal static bool TryGetCatalogEntry(string id, out CustomTileMatrixSet? definition)
-        => _catalog.Value.Definitions.TryGetValue(id, out definition);
+    internal static CustomTileMatrixSet? GetCatalogEntry(string id)
+        => _catalog.Value.Definitions.GetValueOrDefault(id);
 
     private static CustomTileMatrixSet ConvertDocument(OgcTileMatrixSetDocument doc, string sourceName)
     {
@@ -61,7 +61,6 @@ public static class TileMatrixSetJsonLoader
 
         RejectVariableMatrixWidths(doc, sourceName);
         ValidateUniformMatrixGeometry(doc, sourceName);
-        var swapAxes = ShouldSwapAxes(doc.OrderedAxes);
         var first = doc.TileMatrices[0];
         var levels = BuildLevels(doc.TileMatrices, sourceName);
 
@@ -72,7 +71,9 @@ public static class TileMatrixSetJsonLoader
             Uri = doc.Uri,
             Crs = doc.Crs,
             Srid = ParseSridFromCrs(doc.Crs, sourceName),
-            TopLeftCorner = ResolveTopLeftCorner(first.PointOfOrigin, swapAxes),
+            TopLeftCorner = ShouldSwapAxes(doc.OrderedAxes)
+                ? ResolveTopLeftCornerSwapped(first.PointOfOrigin)
+                : ResolveTopLeftCornerDirect(first.PointOfOrigin),
             OrderedAxes = doc.OrderedAxes,
             TileWidth = first.TileWidth,
             TileHeight = first.TileHeight,
@@ -158,17 +159,11 @@ public static class TileMatrixSetJsonLoader
             || string.Equals(first, "N", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static double[] ResolveTopLeftCorner(double[]? pointOfOrigin, bool swapAxes)
-    {
-        if (pointOfOrigin is null || pointOfOrigin.Length != 2)
-        {
-            return [];
-        }
+    private static double[] ResolveTopLeftCornerDirect(double[]? pointOfOrigin)
+        => pointOfOrigin is { Length: 2 } ? [pointOfOrigin[0], pointOfOrigin[1]] : [];
 
-        return swapAxes
-            ? [pointOfOrigin[1], pointOfOrigin[0]]
-            : [pointOfOrigin[0], pointOfOrigin[1]];
-    }
+    private static double[] ResolveTopLeftCornerSwapped(double[]? pointOfOrigin)
+        => pointOfOrigin is { Length: 2 } ? [pointOfOrigin[1], pointOfOrigin[0]] : [];
 
     private static int ParseSridFromCrs(string crs, string sourceName)
     {

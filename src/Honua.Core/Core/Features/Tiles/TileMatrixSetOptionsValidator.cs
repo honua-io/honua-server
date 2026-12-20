@@ -141,7 +141,7 @@ public sealed class TileMatrixSetOptionsValidator : OptionsValidator<TileMatrixS
             .Where(reserved => string.Equals(reserved, id, StringComparison.OrdinalIgnoreCase))
             .Select(reserved => $"{label} collides with the reserved built-in tile matrix set '{reserved}'."));
 
-        if (TileMatrixSetJsonLoader.TryGetCatalogEntry(id, out var catalogEntry) && catalogEntry is not null)
+        if (TileMatrixSetJsonLoader.GetCatalogEntry(id) is { } catalogEntry)
         {
             context.Failures.Add($"{label} collides with the built-in catalogue tile matrix set '{catalogEntry.Id}'.");
         }

@@ -95,7 +95,7 @@ public sealed class TileMatrixSetRegistry : ITileMatrixSetRegistry
         var requested = includeAll ? (IEnumerable<string>)TileMatrixSetJsonLoader.CatalogIds : catalogIds;
         foreach (var rawId in requested)
         {
-            if (string.IsNullOrWhiteSpace(rawId) || !TileMatrixSetJsonLoader.TryGetCatalogEntry(rawId.Trim(), out var definition) || definition is null)
+            if (string.IsNullOrWhiteSpace(rawId) || TileMatrixSetJsonLoader.GetCatalogEntry(rawId.Trim()) is not { } definition)
             {
                 continue;
             }
