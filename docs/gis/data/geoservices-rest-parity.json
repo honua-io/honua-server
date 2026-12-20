@@ -4064,6 +4064,20 @@
             "notes": "Lists and resolves real versions from the version manager, filtered by the access policy (private versions are visible to owner/admin only). versionInfos (GET or POST) lists DEFAULT first, and version info (GET or POST) answers DEFAULT at its fixed GUID; the Honua-named versions route omits DEFAULT. A non-visible version returns 404 rather than 403, so existence is not leaked; an invalid GUID returns 400. Providers without versioning return an empty list rather than an error."
           },
           {
+            "name": "Differences",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/VersionManagementServer/versions/{versionGuid}/differences"
+            ],
+            "honuaEndpoints": [
+              "POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/differences"
+            ],
+            "capabilityMaturity": [
+              "experimental"
+            ],
+            "notes": "Lists inserts, updates, and deletes in a branch version over PostgresVersionManager with differenceType, layer, fromMoment, and pagination filters. Enforces version visibility and field withholding on returned attributes."
+          },
+          {
             "name": "Reconcile; post; resolveConflicts; inspectConflicts",
             "status": "implemented",
             "geoServicesPaths": [
@@ -4096,6 +4110,34 @@
               "experimental"
             ],
             "notes": "Polls the durable job runner for an async reconcile/post; a job GUID belonging to another service or version returns 404."
+          },
+          {
+            "name": "Purge lock",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/VersionManagementServer/versions/{versionGuid}/purgeLock"
+            ],
+            "honuaEndpoints": [
+              "POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/purgeLock"
+            ],
+            "capabilityMaturity": [
+              "experimental"
+            ],
+            "notes": "Force-releases active read/edit session locks for a branch version (owner-or-admin gated) and records an audit event."
+          },
+          {
+            "name": "Restore rows",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/VersionManagementServer/versions/{versionGuid}/restoreRows"
+            ],
+            "honuaEndpoints": [
+              "POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/restoreRows"
+            ],
+            "capabilityMaturity": [
+              "experimental"
+            ],
+            "notes": "Restores modified, deleted, or inserted rows in a branch version (owner-or-admin gated)."
           }
         ],
         "partial": [

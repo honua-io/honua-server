@@ -652,7 +652,9 @@ public sealed class DeployControlEndpointsTests : IAsyncLifetime
         {
             reason = "Duplicate submission"
         });
-        secondSubmit.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.Conflict, HttpStatusCode.BadRequest);
+        secondSubmit.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var secondDocument = JsonDocument.Parse(await secondSubmit.Content.ReadAsStringAsync());
+        secondDocument.RootElement.GetProperty("operationId").GetString().Should().Be(operationId);
     }
 
     [IntegrationTest]

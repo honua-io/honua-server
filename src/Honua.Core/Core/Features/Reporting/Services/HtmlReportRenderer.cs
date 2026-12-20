@@ -141,11 +141,7 @@ internal sealed class HtmlReportRenderer : IAnalysisReportRenderer
                 break;
 
             case MapEmbedSection map:
-                sb.Append("<p class=\"report-map\">Map: <a href=\"")
-                    .Append(WebUtility.HtmlEncode(map.MapUri))
-                    .Append("\">")
-                    .Append(WebUtility.HtmlEncode(map.Caption))
-                    .AppendLine("</a></p>");
+                RenderMapEmbed(sb, map);
                 break;
 
             case NarrativeSection narrative:
@@ -181,6 +177,47 @@ internal sealed class HtmlReportRenderer : IAnalysisReportRenderer
                 sb.AppendLine("</footer>");
                 break;
         }
+    }
+
+    private static void RenderMapEmbed(StringBuilder sb, MapEmbedSection map)
+    {
+        if (IsSafeHref(map.MapUri))
+        {
+            sb.Append("<p class=\"report-map\">Map: <a href=\"")
+                .Append(WebUtility.HtmlEncode(map.MapUri))
+                .Append("\">")
+                .Append(WebUtility.HtmlEncode(map.Caption))
+                .AppendLine("</a></p>");
+            return;
+        }
+
+        sb.Append("<p class=\"report-map\">Map: ")
+            .Append(WebUtility.HtmlEncode(map.Caption))
+            .AppendLine("</p>");
+    }
+
+    private static bool IsSafeHref(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            trimmed.Any(static c => c < 0x20 || c == 0x7f))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.RelativeOrAbsolute, out var uri))
+        {
+            return false;
+        }
+
+        return !uri.IsAbsoluteUri ||
+               uri.Scheme == Uri.UriSchemeHttp ||
+               uri.Scheme == Uri.UriSchemeHttps;
     }
 
     private static void AppendDefinition(StringBuilder sb, string term, string value)

@@ -316,7 +316,8 @@ internal sealed partial class SpecMutationApplier
             return new LiteralNode(SourceSpan.Synthetic, SpecTypeKind.Integer, Number: integer, Integer: integer);
         }
 
-        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+            && double.IsFinite(number))
         {
             return new LiteralNode(SourceSpan.Synthetic, SpecTypeKind.Number, Number: number);
         }
@@ -366,7 +367,12 @@ internal sealed partial class SpecMutationApplier
             return false;
         }
 
-        var numeric = double.Parse(match.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (!double.TryParse(match.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var numeric)
+            || !double.IsFinite(numeric))
+        {
+            literal = null!;
+            return false;
+        }
         var unit = match.Groups["unit"].Value.ToLowerInvariant();
         var kind = unit switch
         {

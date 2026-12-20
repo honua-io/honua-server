@@ -743,6 +743,7 @@ public static partial class MetadataV2GraphValidator
         ValidateGovernanceFields(errors, string.Empty, metadata);
         MetadataV2DescriptiveValidation.RequireStatement(errors, "accessConstraints", metadata.AccessConstraints);
         MetadataV2DescriptiveValidation.RequireStatement(errors, "fees", metadata.Fees);
+        ValidateLinks(errors, string.Empty, metadata.Links);
         return new MetadataV2GraphValidationResult(errors.Count == 0, errors);
     }
 
@@ -759,16 +760,21 @@ public static partial class MetadataV2GraphValidator
                 owner.Schemas);
         }
 
-        for (var i = 0; i < metadata.Links.Count; i++)
+        ValidateLinks(errors, $"{ownerLabel} metadata.", metadata.Links);
+    }
+
+    private static void ValidateLinks(List<string> errors, string prefix, IReadOnlyList<MetadataV2Link> links)
+    {
+        for (var i = 0; i < links.Count; i++)
         {
-            var link = metadata.Links[i];
+            var link = links[i];
             if (string.IsNullOrWhiteSpace(link.Href))
             {
-                errors.Add($"{ownerLabel} metadata.links[{i}].href is required.");
+                errors.Add($"{prefix}links[{i}].href is required.");
             }
             if (string.IsNullOrWhiteSpace(link.Rel))
             {
-                errors.Add($"{ownerLabel} metadata.links[{i}].rel is required.");
+                errors.Add($"{prefix}links[{i}].rel is required.");
             }
             if (string.IsNullOrWhiteSpace(link.Href) ||
                 (!string.Equals(link.Rel, "license", StringComparison.OrdinalIgnoreCase) &&
@@ -780,12 +786,12 @@ public static partial class MetadataV2GraphValidator
             if (link.Href.Length > MetadataV2Link.MaxGovernanceHrefLength)
             {
                 errors.Add(
-                    $"{ownerLabel} metadata.links[{i}].href must not exceed {MetadataV2Link.MaxGovernanceHrefLength} characters for relation '{link.Rel}'.");
+                    $"{prefix}links[{i}].href must not exceed {MetadataV2Link.MaxGovernanceHrefLength} characters for relation '{link.Rel}'.");
             }
             else if (!IsSafePublicHttpUrl(link.Href))
             {
                 errors.Add(
-                    $"{ownerLabel} metadata.links[{i}].href must be an absolute HTTP(S) URL without credentials for relation '{link.Rel}'.");
+                    $"{prefix}links[{i}].href must be an absolute HTTP(S) URL without credentials for relation '{link.Rel}'.");
             }
         }
     }

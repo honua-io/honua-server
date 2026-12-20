@@ -13,6 +13,7 @@ using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
@@ -258,10 +259,18 @@ internal static partial class ProposalEndpoints
                 },
                 context.RequestAborted)
                 .ConfigureAwait(false);
-            return resolved == null
-                ? Results.NotFound()
-                : Results.Json(await NamedDetailAsync(resolved, context).ConfigureAwait(false),
-                    ProposalJsonContext.Default.ProposalDetailResponse);
+            if (resolved == null)
+            {
+                return Results.NotFound();
+            }
+
+            if (TryGetRestoreRefusalProblem(resolved) is { } refusalProblem)
+            {
+                return refusalProblem;
+            }
+
+            return Results.Json(await NamedDetailAsync(resolved, context).ConfigureAwait(false),
+                ProposalJsonContext.Default.ProposalDetailResponse);
         }
         catch (HumanApprovalRequiredException exception)
         {
@@ -271,6 +280,28 @@ internal static partial class ProposalEndpoints
         {
             return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
+    }
+
+    private static IResult? TryGetRestoreRefusalProblem(OperationProposal resolved)
+    {
+        if (resolved.Status != OperationProposalStatus.Failed
+            || resolved.Kind != OperationClass.Deploy
+            || PreMigrationRestoreCodes.ReadRefusalCode(resolved.ResolutionReason) is not { } code)
+        {
+            return null;
+        }
+
+        return Results.Problem(
+            title: "Rollback blocked by restore readiness",
+            detail: resolved.ResolutionReason,
+            statusCode: StatusCodes.Status409Conflict,
+            extensions: new Dictionary<string, object?>
+            {
+                ["code"] = code,
+                ["proposalId"] = resolved.ProposalId,
+                ["proposalStatus"] = resolved.Status.ToString(),
+                ["blockingReasons"] = resolved.Plan.BlockingReasons,
+            });
     }
 
     private static async Task<IResult?> DenyNonHumanApprovalAsync(

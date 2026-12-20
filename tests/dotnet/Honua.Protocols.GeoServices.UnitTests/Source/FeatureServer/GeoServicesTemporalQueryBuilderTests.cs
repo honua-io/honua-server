@@ -52,19 +52,24 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         var expression = GeoServicesTemporalQueryBuilder.BuildTemporalExpression(
             "0,86400000", timeRelation: null, resource);
 
-        expression.Should().NotBeNull();
+        var negated = expression.Should().BeOfType<Honua.Core.Queries.Filters.UnaryExpression>().Subject;
+        negated.Operator.Should().Be(Honua.Core.Queries.Filters.UnaryOperator.Not);
+        var disjoint = negated.Operand.Should().BeOfType<Honua.Core.Queries.Filters.BinaryExpression>().Subject;
+        disjoint.Operator.Should().Be(Honua.Core.Queries.Filters.BinaryOperator.Or);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("esriTimeRelationAfterStartTime")]
-    [InlineData("esriTimeRelationBeforeStartTime")]
-    [InlineData("esriTimeRelationAfterEndTime")]
-    [InlineData("esriTimeRelationBeforeEndTime")]
-    [InlineData("esriTimeRelationOverlaps")]
-    [InlineData("esriTimeRelationOverlapsStartWithinEnd")]
+    [InlineData("esriTimeRelationAfterStartTime", Honua.Core.Queries.Filters.BinaryOperator.GreaterThan)]
+    [InlineData("esriTimeRelationBeforeStartTime", Honua.Core.Queries.Filters.BinaryOperator.LessThan)]
+    [InlineData("esriTimeRelationAfterEndTime", Honua.Core.Queries.Filters.BinaryOperator.GreaterThan)]
+    [InlineData("esriTimeRelationBeforeEndTime", Honua.Core.Queries.Filters.BinaryOperator.LessThan)]
+    [InlineData("esriTimeRelationOverlaps", Honua.Core.Queries.Filters.BinaryOperator.Or)]
+    [InlineData("esriTimeRelationOverlapsStartWithinEnd", Honua.Core.Queries.Filters.BinaryOperator.And)]
     [Operation(Operations.Query)]
-    public void BuildTemporalExpression_StandardGsrTimeRelations_ProduceAPredicate(string timeRelation)
+    public void BuildTemporalExpression_StandardGsrTimeRelations_ProduceAPredicate(
+        string timeRelation,
+        Honua.Core.Queries.Filters.BinaryOperator expectedOperator)
     {
         // All six standard GSR start/end-relative timeRelation spellings must map onto the
         // interval engine and produce a real predicate (not throw ArgumentException -> 400).
@@ -73,26 +78,35 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         var expression = GeoServicesTemporalQueryBuilder.BuildTemporalExpression(
             "0,86400000", timeRelation, resource);
 
-        expression.Should().NotBeNull();
+        expression.Should().BeOfType<Honua.Core.Queries.Filters.BinaryExpression>()
+            .Which.Operator.Should().Be(expectedOperator);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("afterStartTime")]
-    [InlineData("beforeStartTime")]
-    [InlineData("afterEndTime")]
-    [InlineData("beforeEndTime")]
+    [InlineData("afterStartTime", Honua.Core.Queries.Filters.BinaryOperator.GreaterThan, 0L)]
+    [InlineData("beforeStartTime", Honua.Core.Queries.Filters.BinaryOperator.LessThan, 0L)]
+    [InlineData("afterEndTime", Honua.Core.Queries.Filters.BinaryOperator.GreaterThan, 86400000L)]
+    [InlineData("beforeEndTime", Honua.Core.Queries.Filters.BinaryOperator.LessThan, 86400000L)]
     [Operation(Operations.Query)]
-    public void BuildTemporalExpression_StartEndRelativeShortSpellings_AreAccepted(string timeRelation)
+    public void BuildTemporalExpression_StartEndRelativeShortSpellings_AreAccepted(
+        string timeRelation,
+        Honua.Core.Queries.Filters.BinaryOperator expectedOperator,
+        long expectedBoundMs)
     {
         // The short (non-"esriTimeRelation"-prefixed) spellings are also accepted, mirroring
         // the existing case-insensitive vocabulary; none should throw ArgumentException.
         var resource = BuildTemporalResource();
 
-        var act = () => GeoServicesTemporalQueryBuilder.BuildTemporalExpression(
+        var expression = GeoServicesTemporalQueryBuilder.BuildTemporalExpression(
             "0,86400000", timeRelation, resource);
 
-        act.Should().NotThrow();
+        var binary = expression.Should().BeOfType<Honua.Core.Queries.Filters.BinaryExpression>().Subject;
+        binary.Operator.Should().Be(expectedOperator);
+        binary.Left.Should().BeOfType<Honua.Core.Queries.Filters.PropertyReference>()
+            .Which.PropertyName.Should().Be("start_time");
+        binary.Right.Should().BeOfType<Honua.Core.Queries.Filters.Literal>()
+            .Which.Value.Should().Be(DateTimeOffset.FromUnixTimeMilliseconds(expectedBoundMs));
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

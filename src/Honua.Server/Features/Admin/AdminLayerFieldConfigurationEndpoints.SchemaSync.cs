@@ -50,7 +50,7 @@ internal static partial class AdminLayerFieldConfigurationEndpoints
     {
         var binding = AdminLayerTableTargetResolver.FindStorageBinding(snapshot, resource, storageLayerId);
         return binding is null
-               || binding.StorageType != MetadataV2StorageType.RelationalTable
+               || binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView)
                || AdminLayerTableTargetResolver.IsServerDatabase(AdminLayerTableTargetResolver.FindConnection(snapshot, binding), binding)
             ? null
             : binding.ConnectionId;

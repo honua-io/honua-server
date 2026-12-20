@@ -1306,7 +1306,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             },
             ResourceId = resourceId,
             ConnectionId = connectionId,
-            StorageType = MetadataV2StorageType.RelationalTable,
+            StorageType = storage.IsManagedStore ? MetadataV2StorageType.RelationalTable : storage.StorageType,
             Locator = storage.BindingSchemaName is null ? table : $"{storage.BindingSchemaName}.{table}",
             StorageLayerId = layerId,
             Capabilities = storage.IsManagedStore
