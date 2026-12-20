@@ -3,9 +3,17 @@
 
 using System.Security.Claims;
 using FluentAssertions;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Scene;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
@@ -45,6 +53,71 @@ public sealed partial class SceneTilesPublishExecutorTests
         isPublic.Should().BeFalse();
         requiresAuth.Should().BeTrue();
     }
+
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData("Buildings")]
+    [InlineData("*")]
+    public async Task Execute_LayerNamedByRowFilterPolicy_IsRefusedBeforeReadingFeatures(string policyLayer)
+    {
+        var rowPolicies = Substitute.For<IRlsPolicyStore>();
+        rowPolicies.ListPoliciesAsync(Arg.Any<CancellationToken>()).Returns(
+            [new RlsPolicy { Role = "viewer", Service = "*", Layer = policyLayer, Attribute = "name", ClaimType = "region" }]);
+
+        await AssertSourceLayerRefusedAsync(new ServiceCollection().AddSingleton(rowPolicies));
+    }
+
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData("buildings")]
+    [InlineData("*")]
+    public async Task Execute_LayerNamedByFieldMaskPolicy_IsRefusedBeforeReadingFeatures(string policyLayer)
+    {
+        var fieldMasks = Substitute.For<IFieldMaskPolicyStore>();
+        fieldMasks.ListPoliciesAsync(Arg.Any<CancellationToken>()).Returns(
+            [new FieldMaskPolicy { Role = "viewer", Service = "*", Layer = policyLayer, Attribute = "name" }]);
+
+        await AssertSourceLayerRefusedAsync(new ServiceCollection().AddSingleton(fieldMasks));
+    }
+
+    [UnitTest]
+    public async Task Execute_PolicyNamesAnotherLayer_GeneratesScene()
+    {
+        BuildLayer();
+        _featureSource.Features = SamplePolygons();
+        var fieldMasks = Substitute.For<IFieldMaskPolicyStore>();
+        fieldMasks.ListPoliciesAsync(Arg.Any<CancellationToken>()).Returns(
+            [new FieldMaskPolicy { Role = "viewer", Service = "*", Layer = "Parcels", Attribute = "owner" }]);
+        await using var services = new ServiceCollection().AddSingleton(fieldMasks).BuildServiceProvider();
+
+        await BuildExecutor(services).RunDirectAsync(BuildIntent(sceneId: "unrestricted"), CancellationToken.None);
+
+        _registration.Records.Should().ContainSingle(record => record.Id == "unrestricted");
+    }
+
+    private async Task AssertSourceLayerRefusedAsync(IServiceCollection policyServices)
+    {
+        BuildLayer();
+        _featureSource.Features = SamplePolygons();
+        await using var services = policyServices.BuildServiceProvider();
+
+        var act = () => BuildExecutor(services).RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ValidationException>())
+            .Which.Message.Should().StartWith(SceneGenerationErrorCodes.SourceLayerRestricted);
+        _featureSource.StreamInvocationCount.Should().Be(0);
+        _registration.Records.Should().BeEmpty();
+    }
+
+    private SceneTilesPublishExecutor BuildExecutor(IServiceProvider services)
+        => new(
+            _featureSource,
+            _metadataProvider,
+            new TestHostEnvironment(),
+            Options.Create(new SceneGenerationServerOptions { OutputRoot = _outputRoot }),
+            NullLogger<SceneTilesPublishExecutor>.Instance,
+            services,
+            _registration);
 
     private static AccessPolicy? AnonymousPolicy(bool? allowAnonymous)
         => allowAnonymous is { } allowed ? new AccessPolicy { AllowAnonymous = allowed } : null;

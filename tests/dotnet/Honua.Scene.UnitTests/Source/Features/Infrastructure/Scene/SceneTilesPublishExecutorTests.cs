@@ -52,6 +52,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             environment,
             options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            EmptyServices.Instance,
             _registration);
     }
 
@@ -1221,6 +1222,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             Options.Create(serverOptions),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            EmptyServices.Instance,
             _registration);
 
     private SceneTilesPublishExecutor BuildExecutor(ICloudFileStorage storage)
@@ -1235,6 +1237,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
                 GeneratorTag = "honua-test-generator/1.0"
             }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            EmptyServices.Instance,
             _registration,
             storage);
 

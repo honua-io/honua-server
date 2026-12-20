@@ -153,6 +153,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             new TestHostEnvironment(),
             _options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            EmptyServices.Instance,
             _registration);
 
         var intent = PublishIntent.CreateDraft(

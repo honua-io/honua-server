@@ -75,6 +75,13 @@ internal sealed class StubRegistrationService : ISceneRegistrationService
     }
 }
 
+internal sealed class EmptyServices : IServiceProvider
+{
+    public static EmptyServices Instance { get; } = new();
+
+    public object? GetService(Type serviceType) => null;
+}
+
 internal sealed class TestHostEnvironment : IHostEnvironment
 {
     public string ApplicationName { get; set; } = "Honua.Tests";

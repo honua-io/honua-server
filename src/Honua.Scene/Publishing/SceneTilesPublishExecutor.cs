@@ -40,6 +40,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private readonly IHostEnvironment _environment;
     private readonly IOptions<SceneGenerationServerOptions> _options;
     private readonly ILogger<SceneTilesPublishExecutor> _logger;
+    private readonly IServiceProvider _services;
     private readonly ICloudFileStorage? _storage;
 
     public SceneTilesPublishExecutor(
@@ -48,6 +49,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesPublishExecutor> logger,
+        IServiceProvider services,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -56,6 +58,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _services = services ?? throw new ArgumentNullException(nameof(services));
         _registration = registration;
         _storage = storage;
     }
@@ -127,6 +130,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var (source, parentServicePolicies) = await ResolveSourceLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
             var resource = source.Resource;
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, source.StorageLayerId);
+
+            await RefuseReaderSpecificPoliciesAsync(resource, cancellationToken).ConfigureAwait(false);
 
             if (resource.ReadSrid() is not > 0)
             {

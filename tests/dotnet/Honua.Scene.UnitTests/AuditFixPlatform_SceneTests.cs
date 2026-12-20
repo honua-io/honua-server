@@ -230,6 +230,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            EmptyServices.Instance,
             registration);
 
         var intent = PublishIntent.CreateDraft(
@@ -399,6 +400,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            EmptyServices.Instance,
             new StubRegistrationService());
 
         var intent = PublishIntent.CreateDraft(
