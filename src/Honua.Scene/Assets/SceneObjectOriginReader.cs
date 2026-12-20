@@ -183,18 +183,8 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
 
         if (metadata is not null && TryResolveRangeReader(out var reader, out var bucket))
         {
-            return await ReadRangeStreamResultAsync(
-                reader!,
-                new RangeReadTarget
-                {
-                    SceneId = sceneId,
-                    RelativeAssetPath = relativeAssetPath,
-                    ObjectKey = objectKey,
-                    Bucket = bucket!,
-                    Metadata = metadata,
-                    Range = range
-                },
-                cancellationToken).ConfigureAwait(false);
+            var target = new RangeReadTarget { SceneId = sceneId, RelativeAssetPath = relativeAssetPath, ObjectKey = objectKey, Bucket = bucket!, Metadata = metadata, Range = range };
+            return await ReadRangeStreamResultAsync(reader!, target, cancellationToken).ConfigureAwait(false);
         }
 
         var fullStream = await _storage!.DownloadAsync(objectKey, cancellationToken).ConfigureAwait(false);
