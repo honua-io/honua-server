@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Console.Models;
 using Honua.Server.Features.Console.Services;
 using Honua.Infrastructure.Authentication;
@@ -20,7 +21,8 @@ internal static class CatalogDiscoveryEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Console")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         group.MapGet("/{environmentId}", HandleGetRegistry)
             .WithDisplayName("Get Catalog Discovery Registry")
