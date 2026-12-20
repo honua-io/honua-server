@@ -92,18 +92,30 @@ public sealed class RegisteredRasterStyleTests
         var connection = new MetadataV2Connection { Metadata = Named("db"), Provider = "postgis" };
         var binding = new MetadataV2StorageBinding
         {
-            Metadata = Named("source"), ResourceId = "trees", ConnectionId = "db",
-            StorageLayerId = LayerId, StorageType = MetadataV2StorageType.RelationalTable, Locator = "public.trees"
+            Metadata = Named("source"),
+            ResourceId = "trees",
+            ConnectionId = "db",
+            StorageLayerId = LayerId,
+            StorageType = MetadataV2StorageType.RelationalTable,
+            Locator = "public.trees"
         };
         var publication = new MetadataV2Layer
         {
-            Metadata = Named("layer"), ServiceId = "maps", ResourceId = "trees", StorageBindingId = "source",
+            Metadata = Named("layer"),
+            ServiceId = "maps",
+            ResourceId = "trees",
+            StorageBindingId = "source",
             Identifier = new MetadataV2LayerIdentifier { Value = "trees" }
         };
         var graph = new MetadataV2Graph
         {
-            Environment = "test", Revision = 1, Services = [service], Resources = [resource],
-            Connections = [connection], Publications = [publication], StorageBindings = [binding]
+            Environment = "test",
+            Revision = 1,
+            Services = [service],
+            Resources = [resource],
+            Connections = [connection],
+            Publications = [publication],
+            StorageBindings = [binding]
         };
         return new MetadataV2ServiceLayerTriple(service, publication, resource)
         {
