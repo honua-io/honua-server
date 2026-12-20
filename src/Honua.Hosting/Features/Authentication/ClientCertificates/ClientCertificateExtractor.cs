@@ -39,20 +39,49 @@ internal sealed class ClientCertificateExtractor(
         }
 
         var forwarded = options.ForwardedCertificate;
-        if (!forwarded.Enabled ||
-            string.IsNullOrWhiteSpace(forwarded.HeaderName) ||
-            !context.Request.Headers.TryGetValue(forwarded.HeaderName, out var values) ||
-            string.IsNullOrWhiteSpace(values.FirstOrDefault()))
+        var values = GetForwardedHeaderValues(context, forwarded);
+        if (values is null)
         {
             return ClientCertificateExtractionResult.NotPresent();
         }
 
+        return ExtractForwardedCertificate(context, forwarded, values.Value);
+    }
+
+    private static Microsoft.Extensions.Primitives.StringValues? GetForwardedHeaderValues(
+        HttpContext context,
+        ForwardedClientCertificateOptions forwarded)
+    {
+        if (!forwarded.Enabled ||
+            string.IsNullOrWhiteSpace(forwarded.HeaderName) ||
+            !context.Request.Headers.TryGetValue(forwarded.HeaderName, out var values) ||
+            values.Count == 0 ||
+            values.All(static value => string.IsNullOrWhiteSpace(value)))
+        {
+            return null;
+        }
+
+        return values;
+    }
+
+    private static ClientCertificateExtractionResult ExtractForwardedCertificate(
+        HttpContext context,
+        ForwardedClientCertificateOptions forwarded,
+        Microsoft.Extensions.Primitives.StringValues values)
+    {
         var remoteIp = ResolveProxyPeerIpAddress(context);
         if (remoteIp is null || !IsTrustedProxy(remoteIp, forwarded.TrustedProxyNetworks))
         {
             return ClientCertificateExtractionResult.Failure(
                 ClientCertificateValidationErrorCode.ForwardedCertificateUntrusted,
                 "Forwarded client certificate headers are only accepted from configured trusted proxies.");
+        }
+
+        if (values.Count > 1)
+        {
+            return ClientCertificateExtractionResult.Failure(
+                ClientCertificateValidationErrorCode.ForwardedCertificateInvalid,
+                "Multiple forwarded client certificate headers are not allowed.");
         }
 
         try
@@ -114,10 +143,9 @@ internal sealed class ClientCertificateExtractor(
 
     private static IPAddress? ResolveProxyPeerIpAddress(HttpContext context)
     {
-        if (context.Items.TryGetValue(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress, out var value) &&
-            value is IPAddress originalProxyPeerIpAddress)
+        if (context.Items.TryGetValue(ClientCertificateHttpContextItems.OriginalProxyPeerIpAddress, out var value))
         {
-            return originalProxyPeerIpAddress;
+            return value as IPAddress;
         }
 
         return context.Connection.RemoteIpAddress;

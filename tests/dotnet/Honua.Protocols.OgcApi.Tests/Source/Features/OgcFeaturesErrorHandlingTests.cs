@@ -301,24 +301,25 @@ public class OgcFeaturesErrorHandlingTests : IClassFixture<OgcFeaturesErrorHandl
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task OgcFeaturesErrors_NoSensitiveInformationExposed_InErrorMessages()
     {
-        // Act - Trigger an internal server error scenario if possible
-        var response = await _fixture.Client.GetAsync("/ogc/features/collections/0/items?limit=999999999");
-
-        // Assert
-        if (response.StatusCode == HttpStatusCode.InternalServerError)
+        var clampedResponse = await _fixture.Client.GetAsync("/ogc/features/collections/0/items?limit=999999999");
+        clampedResponse.StatusCode.Should().Be(HttpStatusCode.OK, "over-maximum limit is clamped per OGC API Features Part 1");
+        using (var clampedDoc = JsonDocument.Parse(await clampedResponse.Content.ReadAsStringAsync()))
         {
-            var content = await response.Content.ReadAsStringAsync();
-            var problem = JsonSerializer.Deserialize<JsonElement>(content);
-
-            // Should not contain sensitive information like stack traces, connection strings, etc.
-            content.Should().NotContain("Exception");
-            content.Should().NotContain("StackTrace");
-            content.Should().NotContain("ConnectionString");
-            content.Should().NotContain("Database");
-            content.Should().NotContain("Server=");
-
-            // Should have generic error message
-            problem.GetProperty("title").GetString().Should().NotBeNullOrEmpty();
+            clampedDoc.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
         }
+
+        var errorResponse = await _fixture.Client.GetAsync("/ogc/features/collections/0/items?filter=INVALID%20(((");
+        errorResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        errorResponse.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+
+        var content = await errorResponse.Content.ReadAsStringAsync();
+        var problem = JsonSerializer.Deserialize<JsonElement>(content);
+        content.Should().NotContain("Exception");
+        content.Should().NotContain("StackTrace");
+        content.Should().NotContain("ConnectionString");
+        content.Should().NotContain("Database");
+        content.Should().NotContain("Server=");
+        problem.GetProperty("title").GetString().Should().NotBeNullOrEmpty();
+        problem.GetProperty("detail").GetString().Should().NotBeNullOrEmpty();
     }
 }

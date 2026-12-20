@@ -55,7 +55,7 @@ internal sealed record ClientCertificateTrustProfile
                 ? options.ProfileId.Trim()
                 : options.DisplayName.Trim(),
             Enabled = options.Enabled,
-            AcceptedIssuerThumbprints = NormalizeMany(options.AcceptedIssuerThumbprints),
+            AcceptedIssuerThumbprints = NormalizeThumbprints(options.AcceptedIssuerThumbprints),
             AcceptedIssuerSubjects = NormalizeMany(options.AcceptedIssuerSubjects),
             CustomTrustAnchorCertificates = options.CustomTrustAnchorCertificates
                 .Where(static value => !string.IsNullOrWhiteSpace(value))
@@ -80,6 +80,12 @@ internal sealed record ClientCertificateTrustProfile
                 .ToArray(),
         };
     }
+
+    private static string[] NormalizeThumbprints(IEnumerable<string> values)
+        => values
+            .Where(static value => !string.IsNullOrWhiteSpace(value))
+            .Select(static value => ClientCertificateNormalization.NormalizeHexIdentifier(value))
+            .ToArray();
 
     private static string[] NormalizeMany(IEnumerable<string> values)
         => values
@@ -178,13 +184,13 @@ internal sealed record ClientCertificateRevocationEntry
                 : options.RevocationId.Trim(),
             FingerprintSha256 = string.IsNullOrWhiteSpace(options.FingerprintSha256)
                 ? null
-                : ClientCertificateNormalization.NormalizeThumbprintOrName(options.FingerprintSha256),
+                : ClientCertificateNormalization.NormalizeHexIdentifier(options.FingerprintSha256),
             Issuer = string.IsNullOrWhiteSpace(options.Issuer)
                 ? null
                 : ClientCertificateNormalization.NormalizeThumbprintOrName(options.Issuer),
             SerialNumber = string.IsNullOrWhiteSpace(options.SerialNumber)
                 ? null
-                : ClientCertificateNormalization.NormalizeSerialNumber(options.SerialNumber),
+                : ClientCertificateNormalization.NormalizeHexIdentifier(options.SerialNumber),
             Reason = string.IsNullOrWhiteSpace(options.Reason) ? "unspecified" : options.Reason.Trim(),
             RevokedAt = options.RevokedAt,
             Actor = string.IsNullOrWhiteSpace(options.Actor) ? "system" : options.Actor.Trim(),
@@ -200,7 +206,7 @@ internal static class ClientCertificateNormalization
         var trimmed = value.Trim();
         return matchType switch
         {
-            ClientCertificateIdentityType.FingerprintSha256 => NormalizeThumbprintOrName(trimmed),
+            ClientCertificateIdentityType.FingerprintSha256 => NormalizeHexIdentifier(trimmed),
             ClientCertificateIdentityType.SanEmail => trimmed.ToUpperInvariant(),
             ClientCertificateIdentityType.SanDns => trimmed.ToUpperInvariant(),
             ClientCertificateIdentityType.SanUri => trimmed,
@@ -213,5 +219,12 @@ internal static class ClientCertificateNormalization
         => value.Replace(" ", string.Empty, StringComparison.Ordinal).Trim().ToUpperInvariant();
 
     public static string NormalizeSerialNumber(string value)
-        => value.Replace(" ", string.Empty, StringComparison.Ordinal).Trim().ToUpperInvariant();
+        => NormalizeHexIdentifier(value);
+
+    public static string NormalizeHexIdentifier(string value)
+        => value
+            .Replace(" ", string.Empty, StringComparison.Ordinal)
+            .Replace(":", string.Empty, StringComparison.Ordinal)
+            .Trim()
+            .ToUpperInvariant();
 }

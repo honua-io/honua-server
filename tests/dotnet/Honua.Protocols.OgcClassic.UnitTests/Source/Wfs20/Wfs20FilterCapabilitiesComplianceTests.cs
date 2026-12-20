@@ -118,7 +118,10 @@ public class Wfs20FilterCapabilitiesComplianceTests
     public void FilterCapabilities_EveryAdvertisedTemporalOperator_IsEvaluatedByTheFilterParser()
     {
         var advertised = Wfs20FilterCapabilitiesFactory.Build().TemporalCapabilities!.TemporalOperators!.Operators
-            .Select(op => op.Name);
+            .Select(op => op.Name)
+            .ToArray();
+
+        advertised.Should().NotBeEmpty("Temporal_Capabilities must advertise at least one temporal operator");
 
         foreach (var name in advertised)
         {

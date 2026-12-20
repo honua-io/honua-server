@@ -77,6 +77,8 @@ public sealed class AuditCefFormatterTests
     {
         var record = SampleRecord(details: null);
         var line = AuditCefFormatter.Format(record);
+        line.Should().StartWith("CEF:0|Honua|Honua Server|1|layer.delete|Authorization|7|");
+        line.Should().Contain("externalId=42");
         line.Should().NotContain("msg=");
     }
 }

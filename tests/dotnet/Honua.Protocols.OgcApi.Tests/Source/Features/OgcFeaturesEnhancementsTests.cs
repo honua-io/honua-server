@@ -838,6 +838,7 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
             .BeTrue();
         postOperation.GetProperty("responses").TryGetProperty("401", out _).Should().BeTrue();
         postOperation.GetProperty("responses").TryGetProperty("403", out _).Should().BeTrue();
+        postOperation.GetProperty("responses").TryGetProperty("415", out _).Should().BeTrue();
         var postCreatedResponse = postOperation.GetProperty("responses").GetProperty("201");
         postCreatedResponse.GetProperty("headers").TryGetProperty("Location", out _).Should().BeTrue();
         postCreatedResponse.GetProperty("headers").TryGetProperty("ETag", out _).Should().BeTrue();
@@ -856,7 +857,10 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
             .BeTrue();
         putOperation.GetProperty("responses").TryGetProperty("401", out _).Should().BeTrue();
         putOperation.GetProperty("responses").TryGetProperty("403", out _).Should().BeTrue();
+        putOperation.GetProperty("responses").TryGetProperty("409", out _).Should().BeTrue();
         putOperation.GetProperty("responses").TryGetProperty("412", out _).Should().BeTrue();
+        putOperation.GetProperty("responses").TryGetProperty("415", out _).Should().BeTrue();
+        putOperation.GetProperty("responses").TryGetProperty("423", out _).Should().BeTrue();
         var putOkResponse = putOperation.GetProperty("responses").GetProperty("200");
         putOkResponse.GetProperty("headers").TryGetProperty("ETag", out _).Should().BeTrue();
         putOkResponse.GetProperty("headers").TryGetProperty("Content-Crs", out _).Should().BeTrue();
@@ -872,12 +876,15 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
             .Should()
             .BeTrue();
         var patchContent = patchOperation.GetProperty("requestBody").GetProperty("content");
-        patchContent.TryGetProperty("application/geo+json", out _).Should().BeTrue();
-        patchContent.TryGetProperty("application/json", out _).Should().BeTrue();
+        patchContent.TryGetProperty("application/geo+json", out _).Should().BeFalse();
+        patchContent.TryGetProperty("application/json", out _).Should().BeFalse();
         patchContent.TryGetProperty("application/merge-patch+json", out _).Should().BeTrue();
         patchOperation.GetProperty("responses").TryGetProperty("401", out _).Should().BeTrue();
         patchOperation.GetProperty("responses").TryGetProperty("403", out _).Should().BeTrue();
+        patchOperation.GetProperty("responses").TryGetProperty("409", out _).Should().BeTrue();
         patchOperation.GetProperty("responses").TryGetProperty("412", out _).Should().BeTrue();
+        patchOperation.GetProperty("responses").TryGetProperty("415", out _).Should().BeTrue();
+        patchOperation.GetProperty("responses").TryGetProperty("423", out _).Should().BeTrue();
         var patchOkResponse = patchOperation.GetProperty("responses").GetProperty("200");
         patchOkResponse.GetProperty("headers").TryGetProperty("ETag", out _).Should().BeTrue();
         patchOkResponse.GetProperty("headers").TryGetProperty("Content-Crs", out _).Should().BeTrue();
@@ -886,6 +893,8 @@ public sealed class OgcFeaturesEnhancementsTests : IAsyncLifetime, IClassFixture
         deleteOperation.GetProperty("security").EnumerateArray().Should().NotBeEmpty();
         deleteOperation.GetProperty("responses").TryGetProperty("401", out _).Should().BeTrue();
         deleteOperation.GetProperty("responses").TryGetProperty("403", out _).Should().BeTrue();
+        deleteOperation.GetProperty("responses").TryGetProperty("412", out _).Should().BeTrue();
+        deleteOperation.GetProperty("responses").TryGetProperty("423", out _).Should().BeTrue();
     }
 
     [IntegrationTest]

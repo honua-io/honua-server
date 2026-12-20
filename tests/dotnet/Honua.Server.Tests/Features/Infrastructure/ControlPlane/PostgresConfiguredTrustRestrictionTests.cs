@@ -81,6 +81,39 @@ public sealed class PostgresConfiguredTrustRestrictionTests(DatabaseFixtureAdapt
         seen.Enabled.Should().BeFalse();
     }
 
+    [IntegrationTest]
+    public async Task Bootstrap_DisjointAcceptedIssuerSubjects_PersistsDisabledProfileAndRejectsCert()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var (caCert, certificate) = ClientCertificateValidationTests.CreateChainedCertificate(
+            "CN=Alpha CA",
+            "CN=Partner",
+            "spiffe://partner/reader");
+        using var caScope = caCert;
+        using var certScope = certificate;
+        var original = TrustOptions();
+        original.Value.TrustProfiles[0].AcceptedIssuerSubjects = [certificate.Issuer];
+        original.Value.TrustProfiles[0].AcceptedIssuerThumbprints = [caCert.Thumbprint];
+        original.Value.TrustProfiles[0].CustomTrustAnchorCertificates = [caCert.ExportCertificatePem()];
+        var store = new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), original);
+        await store.ListProfilesAsync();
+        var validator = CreateValidator(store);
+        var baseline = await validator.ValidateAsync(certificate);
+        baseline.Succeeded.Should().BeTrue(baseline.Detail);
+
+        var changed = TrustOptions();
+        changed.Value.TrustProfilesRevision = 2;
+        changed.Value.TrustProfiles[0].AcceptedIssuerSubjects = ["CN=Beta CA"];
+        changed.Value.TrustProfiles[0].AcceptedIssuerThumbprints = [caCert.Thumbprint];
+        changed.Value.TrustProfiles[0].CustomTrustAnchorCertificates = [caCert.ExportCertificatePem()];
+        await new PostgresClientCertificateTrustStore(harness.CreateConfigurationDocuments(), changed).ListProfilesAsync();
+
+        var seen = (await store.GetProfileAsync("partner"))!;
+        seen.Enabled.Should().BeFalse();
+        seen.AcceptedIssuerSubjects.Should().BeEmpty();
+        (await validator.ValidateAsync(certificate)).Succeeded.Should().BeFalse();
+    }
+
     private static ClientCertificateValidator CreateValidator(PostgresClientCertificateTrustStore store)
         => new(new ClientCertificateValidationTests.TestOptionsMonitor<ClientCertificateAuthenticationOptions>(new()
         {

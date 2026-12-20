@@ -134,7 +134,7 @@ internal static partial class WmsRequestHandlers
         CancellationToken cancellationToken)
     {
         var services = snapshot.Index.ServicesById.Values
-            .Where(static service => IsProtocolEnabled(service, "Wms"))
+            .Where(static service => ServiceProtocols.IsProtocolEnabled(service, WmsProtocolName))
             .OrderBy(static service => service.EffectivePublicName, StringComparer.Ordinal)
             .ThenBy(static service => service.Metadata.Id, StringComparer.Ordinal)
             .ToArray();
@@ -146,14 +146,21 @@ internal static partial class WmsRequestHandlers
             var prefix = prefixes[service.Metadata.Id];
             foreach (var layer in ResolveWmsLayers(snapshot, service, context))
             {
-                if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                        context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
-                    && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
-                        context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } visibleResource)
+                if (!await AccessPolicyHelpers.IsResourceAccessibleAsync(
+                        context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
                 {
-                    var qualified = RequalifyOgcLayerName(prefix, layer.Identifier);
-                    result.Add(new CatalogWmsLayer(service, layer with { Resource = visibleResource }, qualified));
+                    continue;
                 }
+
+                var visibleResource = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, layer.Resource, cancellationToken).ConfigureAwait(false);
+                if (visibleResource is null)
+                {
+                    continue;
+                }
+
+                var qualified = RequalifyOgcLayerName(prefix, layer.Identifier);
+                result.Add(new CatalogWmsLayer(service, layer with { Resource = visibleResource }, qualified));
             }
         }
 

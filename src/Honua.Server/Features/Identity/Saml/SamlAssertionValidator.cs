@@ -172,15 +172,20 @@ internal sealed class SamlAssertionValidator(
         }
 
         var statusCode = root.Element(XName.Get("Status", SamlProtocolNs))?.Element(XName.Get("StatusCode", SamlProtocolNs))?.Attribute("Value")?.Value;
-        if (statusCode is not null && !statusCode.EndsWith(":status:Success", StringComparison.Ordinal))
+        if (statusCode is not null && !string.Equals(statusCode, "urn:oasis:names:tc:SAML:2.0:status:Success", StringComparison.Ordinal))
         {
             return (default, SamlValidationResult.Failure("SAML Response status is not Success."));
         }
 
-        var assertion = root.Element(XName.Get("Assertion", SamlAssertionNs));
-        return assertion is null
-            ? (default, SamlValidationResult.Failure("No SAML Assertion element present."))
-            : (new ResponseEnvelope(responseId, root.Attribute("InResponseTo")?.Value?.Trim(), assertion), null);
+        var assertions = root.Elements(XName.Get("Assertion", SamlAssertionNs)).Take(2).ToArray();
+        if (assertions.Length == 0)
+        {
+            return (default, SamlValidationResult.Failure("No SAML Assertion element present."));
+        }
+
+        return assertions.Length > 1
+            ? (default, SamlValidationResult.Failure("SAML Response must contain a single Assertion element."))
+            : (new ResponseEnvelope(responseId, root.Attribute("InResponseTo")?.Value?.Trim(), assertions[0]), null);
     }
 
     private SamlValidationResult? VerifyAssertionSignature(XElement assertion)
@@ -219,9 +224,9 @@ internal sealed class SamlAssertionValidator(
             return (default, SamlValidationResult.Failure("SAML assertion has no Conditions."));
         }
 
-        if (TryParseInstant(conditions.Attribute("NotBefore")?.Value, out var notBefore) && now + skew < notBefore)
+        if (ValidateNotBefore(conditions, now, skew) is { } notBeforeFailure)
         {
-            return (default, SamlValidationResult.Failure("SAML assertion is not yet valid (NotBefore)."));
+            return (default, notBeforeFailure);
         }
 
         if (!TryParseInstant(conditions.Attribute("NotOnOrAfter")?.Value, out var notOnOrAfter))
@@ -243,6 +248,23 @@ internal sealed class SamlAssertionValidator(
         }
 
         return (notOnOrAfter, null);
+    }
+
+    private static SamlValidationResult? ValidateNotBefore(XElement conditions, DateTimeOffset now, TimeSpan skew)
+    {
+        if (conditions.Attribute("NotBefore") is not { } attribute)
+        {
+            return null;
+        }
+
+        if (!TryParseInstant(attribute.Value, out var notBefore))
+        {
+            return SamlValidationResult.Failure("SAML assertion NotBefore attribute is invalid.");
+        }
+
+        return now + skew < notBefore
+            ? SamlValidationResult.Failure("SAML assertion is not yet valid (NotBefore).")
+            : null;
     }
 
     private (string NameId, DateTimeOffset SubjectExpiry, SamlValidationResult? Failure) ValidateSubjectAndConfirmation(

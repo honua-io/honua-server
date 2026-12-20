@@ -92,7 +92,8 @@ internal sealed partial class Wfs20Handler
         {
             foreach (var publication in _snapshot.Graph.Publications.OrderBy(static publication => publication.Metadata.Id, StringComparer.Ordinal))
             {
-                if (!_snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) || !IsWfsService(service)
+                if (!_snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service)
+                    || !MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, MetadataV2ServiceProtocols.Wfs20)
                     || _snapshot.ResolveResource(publication) is not { } dataset
                     || WfsDeclaredEncoding.Read(dataset) is not { NamespacePrefix: { } prefix, NamespaceUri: { } uri })
                 {

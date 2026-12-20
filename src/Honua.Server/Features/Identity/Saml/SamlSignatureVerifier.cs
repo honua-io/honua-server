@@ -21,53 +21,104 @@ internal static class SamlSignatureVerifier
         public static VerificationResult Fail(string reason) => new(false, reason);
     }
 
+    private readonly record struct SignedElements(XElement Signature, XElement SignedInfo, XElement Reference);
+
     public static VerificationResult Verify(XElement assertion, X509Certificate2 certificate)
     {
-        var signature = assertion.Element(XName.Get("Signature", DsigNs));
+        var (elements, structureError) = ResolveSignedElements(assertion);
+        if (structureError is not null || elements is null)
+        {
+            return VerificationResult.Fail(structureError ?? "SAML assertion is not signed.");
+        }
+
+        var signed = elements.Value;
+        var referenceError = ValidateReferenceTarget(assertion, signed.Reference);
+        if (referenceError is not null)
+        {
+            return VerificationResult.Fail(referenceError);
+        }
+
+        var digestError = VerifyAssertionDigest(assertion, signed.Reference);
+        if (digestError is not null)
+        {
+            return VerificationResult.Fail(digestError);
+        }
+
+        var signatureError = VerifySignedInfoSignature(signed, certificate);
+        return signatureError is null
+            ? VerificationResult.Ok()
+            : VerificationResult.Fail(signatureError);
+    }
+
+    private static (SignedElements? Elements, string? Error) ResolveSignedElements(XElement assertion)
+    {
+        var (signature, signatureError) = FindSingleChild(assertion, "Signature");
+        if (signatureError is not null)
+        {
+            return (null, signatureError);
+        }
+
         if (signature is null)
         {
             // No enveloped signature on the assertion => treat as unsigned and reject.
-            return VerificationResult.Fail("SAML assertion is not signed.");
+            return (null, "SAML assertion is not signed.");
         }
 
-        var signedInfo = signature.Element(XName.Get("SignedInfo", DsigNs));
+        var (signedInfo, signedInfoError) = FindSingleChild(signature, "SignedInfo");
+        if (signedInfoError is not null)
+        {
+            return (null, signedInfoError);
+        }
+
         if (signedInfo is null)
         {
-            return VerificationResult.Fail("Signature is missing SignedInfo.");
+            return (null, "Signature is missing SignedInfo.");
         }
 
-        var reference = signedInfo.Element(XName.Get("Reference", DsigNs));
+        var (reference, referenceError) = FindSingleChild(signedInfo, "Reference");
+        if (referenceError is not null)
+        {
+            return (null, referenceError);
+        }
+
         if (reference is null)
         {
-            return VerificationResult.Fail("SignedInfo is missing a Reference.");
+            return (null, "SignedInfo is missing a Reference.");
         }
 
-        // ---- 1. Bind the reference URI to the assertion element by ID.
+        return (new SignedElements(signature, signedInfo, reference), null);
+    }
+
+    private static string? ValidateReferenceTarget(XElement assertion, XElement reference)
+    {
+        // Bind the reference URI to the assertion element by ID.
         var referenceUri = reference.Attribute("URI")?.Value ?? string.Empty;
         var assertionId = assertion.Attribute("ID")?.Value;
         if (string.IsNullOrEmpty(assertionId))
         {
-            return VerificationResult.Fail("Signed assertion has no ID attribute.");
+            return "Signed assertion has no ID attribute.";
         }
 
         // The reference must target the assertion itself (URI="" means the enclosing document
         // root, URI="#id" targets that element). Reject signatures that point elsewhere so a
         // wrapped/foreign signed fragment cannot be substituted.
-        if (referenceUri.Length != 0 &&
-            !string.Equals(referenceUri, "#" + assertionId, StringComparison.Ordinal))
-        {
-            return VerificationResult.Fail("Signature reference does not target the assertion.");
-        }
+        return referenceUri.Length != 0 &&
+               !string.Equals(referenceUri, "#" + assertionId, StringComparison.Ordinal)
+            ? "Signature reference does not target the assertion."
+            : null;
+    }
 
-        // ---- 2. Recompute the digest of the assertion (enveloped-signature transform: the
-        //         Signature element is removed before canonicalization) and compare.
+    private static string? VerifyAssertionDigest(XElement assertion, XElement reference)
+    {
+        // Recompute the digest of the assertion (enveloped-signature transform: the
+        // Signature element is removed before canonicalization) and compare.
         var digestMethod = reference
             .Element(XName.Get("DigestMethod", DsigNs))?
             .Attribute("Algorithm")?.Value;
         var expectedDigest = reference.Element(XName.Get("DigestValue", DsigNs))?.Value?.Trim();
         if (string.IsNullOrEmpty(digestMethod) || string.IsNullOrEmpty(expectedDigest))
         {
-            return VerificationResult.Fail("Reference is missing DigestMethod/DigestValue.");
+            return "Reference is missing DigestMethod/DigestValue.";
         }
 
         var inclusivePrefixesForReference = ReadInclusiveNamespacePrefixes(reference);
@@ -84,22 +135,24 @@ internal static class SamlSignatureVerifier
         var actualDigest = ComputeDigest(digestMethod, canonicalAssertion);
         if (actualDigest is null)
         {
-            return VerificationResult.Fail("Unsupported digest algorithm.");
+            return "Unsupported digest algorithm.";
         }
 
-        if (!FixedTimeEqualsBase64(expectedDigest, actualDigest))
-        {
-            return VerificationResult.Fail("SAML assertion digest mismatch (tampered or wrapped).");
-        }
+        return FixedTimeEqualsBase64(expectedDigest, actualDigest)
+            ? null
+            : "SAML assertion digest mismatch (tampered or wrapped).";
+    }
 
-        // ---- 3. Verify the signature over the canonicalized SignedInfo.
-        var signatureMethod = signedInfo
+    private static string? VerifySignedInfoSignature(SignedElements signed, X509Certificate2 certificate)
+    {
+        // Verify the signature over the canonicalized SignedInfo.
+        var signatureMethod = signed.SignedInfo
             .Element(XName.Get("SignatureMethod", DsigNs))?
             .Attribute("Algorithm")?.Value;
-        var signatureValue = signature.Element(XName.Get("SignatureValue", DsigNs))?.Value;
+        var signatureValue = signed.Signature.Element(XName.Get("SignatureValue", DsigNs))?.Value;
         if (string.IsNullOrEmpty(signatureMethod) || string.IsNullOrWhiteSpace(signatureValue))
         {
-            return VerificationResult.Fail("Signature is missing SignatureMethod/SignatureValue.");
+            return "Signature is missing SignatureMethod/SignatureValue.";
         }
 
         byte[] signatureBytes;
@@ -109,24 +162,23 @@ internal static class SamlSignatureVerifier
         }
         catch (FormatException)
         {
-            return VerificationResult.Fail("SignatureValue is not valid base64.");
+            return "SignatureValue is not valid base64.";
         }
 
         var hashAlgorithm = ResolveSignatureHash(signatureMethod);
         if (hashAlgorithm is null)
         {
-            return VerificationResult.Fail("Unsupported signature algorithm.");
+            return "Unsupported signature algorithm.";
         }
 
-        var inclusivePrefixesForSignedInfo = ReadInclusiveNamespacePrefixes(signedInfo);
+        var inclusivePrefixesForSignedInfo = ReadInclusiveNamespacePrefixes(signed.SignedInfo);
         // SignedInfo must be canonicalized in the context of its ancestors (namespaces in
         // scope), per Exclusive C14N — pass the live node so inherited namespaces resolve.
-        var canonicalSignedInfo = ExclusiveCanonicalizer.Canonicalize(signedInfo, inclusivePrefixesForSignedInfo);
+        var canonicalSignedInfo = ExclusiveCanonicalizer.Canonicalize(signed.SignedInfo, inclusivePrefixesForSignedInfo);
 
-        var verified = VerifySignature(certificate, signatureMethod, hashAlgorithm.Value, canonicalSignedInfo, signatureBytes);
-        return verified
-            ? VerificationResult.Ok()
-            : VerificationResult.Fail("SAML SignedInfo signature is invalid.");
+        return VerifySignature(certificate, signatureMethod, hashAlgorithm.Value, canonicalSignedInfo, signatureBytes)
+            ? null
+            : "SAML SignedInfo signature is invalid.";
     }
 
     // Exclusive canonicalization emits visibly utilized or explicitly inclusive prefixes, so other declarations copied here do not change the digest.
@@ -217,6 +269,17 @@ internal static class SamlSignatureVerifier
         }
 
         return prefixes;
+    }
+
+    private static (XElement? Element, string? Error) FindSingleChild(XElement parent, string localName)
+    {
+        var matches = parent.Elements(XName.Get(localName, DsigNs)).Take(2).ToArray();
+        return matches.Length switch
+        {
+            0 => (null, null),
+            1 => (matches[0], null),
+            _ => (null, $"Signature contains multiple {localName} elements."),
+        };
     }
 
     private static bool FixedTimeEqualsBase64(string expectedBase64, byte[] actual)

@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 556,
+    "operationCount": 558,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 485,
+      "admin-api": 487,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -20,7 +20,7 @@
       "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 319,
+      "admin.control-plane": 321,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -4407,6 +4407,26 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "put-api-v1-admin-services-servicename-layers-servicelayerindex-metadata"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols",
+      "operationId": "getLayerProtocols",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-services-servicename-layers-servicelayerindex-protocols"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols",
+      "operationId": "updateLayerProtocols",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-services-servicename-layers-servicelayerindex-protocols"
     },
     {
       "spec": "admin-api",

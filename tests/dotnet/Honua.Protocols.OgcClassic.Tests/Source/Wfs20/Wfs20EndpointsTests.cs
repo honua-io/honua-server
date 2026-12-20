@@ -2548,17 +2548,14 @@ public sealed partial class Wfs20EndpointsTests
         using var document = JsonDocument.Parse(content);
         document.RootElement.GetProperty("type").GetString().Should().Be("FeatureCollection");
         var features = document.RootElement.GetProperty("features");
-        features.GetArrayLength().Should().BeLessOrEqualTo(1);
+        features.GetArrayLength().Should().Be(1);
 
-        if (features.GetArrayLength() > 0)
-        {
-            var feature = features[0];
-            feature.GetProperty("id").GetString().Should().StartWith("test.Test_Layer.");
-            var properties = feature.GetProperty("properties");
-            properties.GetProperty("name").GetString().Should().NotBeNullOrWhiteSpace();
-            properties.TryGetProperty("id", out _).Should().BeFalse();
-            properties.TryGetProperty("objectid", out _).Should().BeFalse();
-        }
+        var feature = features[0];
+        feature.GetProperty("id").GetString().Should().StartWith("test.Test_Layer.");
+        var properties = feature.GetProperty("properties");
+        properties.GetProperty("name").GetString().Should().NotBeNullOrWhiteSpace();
+        properties.TryGetProperty("id", out _).Should().BeFalse();
+        properties.TryGetProperty("objectid", out _).Should().BeFalse();
     }
 
     [IntegrationTest]

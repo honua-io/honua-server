@@ -150,12 +150,15 @@ public sealed class PostgreSqlTableDiscoveryServiceTests
         var service = new PostgreSqlTableDiscoveryService(
             NullLogger<PostgreSqlTableDiscoveryService>.Instance);
 
+        await using var unwrapped = await _fixture.DataSource.OpenConnectionAsync();
+        var expected = await service.DiscoverPostGisTablesAsync(unwrapped, CancellationToken.None);
+
         var inner = await _fixture.DataSource.OpenConnectionAsync();
         await using var wrapped = new SemaphoreReleasingConnection(inner, static () => { });
 
         var tables = await service.DiscoverPostGisTablesAsync(wrapped, CancellationToken.None);
 
-        tables.Should().NotBeNull();
+        tables.Should().BeEquivalentTo(expected);
     }
 
     [Fact]
@@ -167,7 +170,9 @@ public sealed class PostgreSqlTableDiscoveryServiceTests
             await using var connection = await _fixture.DataSource.OpenConnectionAsync();
             await using (var command = connection.CreateCommand())
             {
-                command.CommandText = $"CREATE TABLE \"{schemaName}\".\"__honua_wfs_stage_cities\" (geom geometry(Point, 4326))";
+                command.CommandText =
+                    $"CREATE TABLE \"{schemaName}\".\"__honua_wfs_stage_cities\" (geom geometry(Point, 4326)); " +
+                    $"CREATE TABLE \"{schemaName}\".\"cities_control\" (geom geometry(Point, 4326))";
                 await command.ExecuteNonQueryAsync();
             }
 
@@ -180,6 +185,7 @@ public sealed class PostgreSqlTableDiscoveryServiceTests
 
             var tables = await service.DiscoverPostGisTablesAsync(connection, CancellationToken.None);
 
+            tables.Should().Contain(table => table.Schema == schemaName && table.Table == "cities_control");
             tables.Should().NotContain(table => table.Schema == schemaName && table.Table == "__honua_wfs_stage_cities");
         }
         finally

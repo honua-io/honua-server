@@ -19,7 +19,7 @@ internal sealed partial class EcsTaskScaleInProtection(
     private static readonly TimeSpan ExpiryMargin = TimeSpan.FromMinutes(5);
 
     private readonly Uri? _stateEndpoint = ResolveStateEndpoint(Environment.GetEnvironmentVariable(AgentUriVariable));
-    private readonly HttpClient _agent = new(agentHandler ?? new HttpClientHandler()) { Timeout = TimeSpan.FromSeconds(5) };
+    private readonly HttpClient _agent = new(agentHandler ?? CreateAgentHandler()) { Timeout = TimeSpan.FromSeconds(5) };
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _activeHolds;
     private DateTimeOffset _protectedUntil = DateTimeOffset.MinValue;
@@ -103,6 +103,12 @@ internal sealed partial class EcsTaskScaleInProtection(
 
         return false;
     }
+
+    internal static HttpClientHandler CreateAgentHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false,
+    };
 
     private static Uri? ResolveStateEndpoint(string? agentUri)
         => Uri.TryCreate(agentUri, UriKind.Absolute, out var root)

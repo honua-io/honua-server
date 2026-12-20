@@ -49,13 +49,13 @@ public class Cql2JsonParserTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("true")]
-    [InlineData("""{"op":"isNull","args":[{"property":"name"}]}""")]
-    public void Parse_RootIsBooleanOrPredicate_IsAccepted(string json)
+    [InlineData("true", typeof(Literal))]
+    [InlineData("""{"op":"isNull","args":[{"property":"name"}]}""", typeof(UnaryExpression))]
+    public void Parse_RootIsBooleanOrPredicate_IsAccepted(string json, Type expectedNodeType)
     {
-        var act = () => _parser.Parse(json);
+        var result = _parser.Parse(json);
 
-        act.Should().NotThrow();
+        result.Should().BeOfType(expectedNodeType);
     }
 
     [Trait("Tier", "Fast")]
