@@ -357,17 +357,16 @@ internal sealed partial class AwsBatchComputeBackend(
         {
             throw new InvalidOperationException("Custom-code artifact capability issuer is unavailable.");
         }
-        var queueWait = options.Value.CustomCodeMaxQueueWaitSeconds;
-        if (queueWait is < 1 or > 86400)
-        {
-            throw new InvalidOperationException("Custom-code queue wait must be between 1 and 86400 seconds.");
-        }
+        var queueWait = CustomCodeRunWindow.RequireSeconds(options.Value.CustomCodeMaxQueueWaitSeconds, "queue wait");
+        var runSeconds = CustomCodeRunWindow.RequireSeconds(
+            TryParseInt(job.Spec.Parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? CustomCodeRunWindow.DefaultRunSeconds,
+            AwsBatchParameterKeys.TimeoutSeconds);
         var startDeadline = DateTimeOffset.UtcNow.AddSeconds(queueWait);
         var attempt = checked(job.AttemptCount + 1);
         var issuance = await scopedTokenIssuer.IssueAsync(new ScopedJobTokenRequest(
             owner.PrincipalId, owner.TenantId, owner.Roles, owner.Grants,
             job.OperationId, owner.DeclaredScope,
-            startDeadline.AddSeconds(TryParseInt(job.Spec.Parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? 3600).AddMinutes(5))
+            startDeadline.AddSeconds(runSeconds).AddMinutes(5))
         { Attempt = attempt }, cancellationToken).ConfigureAwait(false);
         var prepared = new Dictionary<string, string>(StringComparer.Ordinal)
         {
