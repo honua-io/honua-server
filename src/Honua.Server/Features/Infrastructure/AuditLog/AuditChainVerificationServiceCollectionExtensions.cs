@@ -4,6 +4,9 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.ObjectStorage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -30,6 +33,7 @@ internal static class AuditChainVerificationServiceCollectionExtensions
             .Bind(configuration.GetSection(AuditChainVerificationOptions.SectionName));
 
         services.AddHostedService<AuditChainKeyStartupCheck>();
+        AddAnchor(services, configuration);
 
         // Register once; expose as the integrity signal source and the hosted verification loop.
         services.AddSingleton<AuditChainVerificationBackgroundService>();
@@ -44,4 +48,31 @@ internal static class AuditChainVerificationServiceCollectionExtensions
 
         return services;
     }
+
+    private static void AddAnchor(IServiceCollection services, IConfiguration configuration)
+    {
+        var options = new AuditChainVerificationOptions();
+        configuration.GetSection(AuditChainVerificationOptions.SectionName).Bind(options);
+        services.TryAddSingleton(static sp => new AuditChainAnchorPublisher(
+            sp.GetService<IAuditChainAnchorStore>(),
+            sp.GetRequiredService<AuditChainKeySnapshot>(),
+            sp.GetRequiredService<ILogger<AuditChainAnchorPublisher>>()));
+
+        // Local file storage shares the server's disk and may not outlive the container, so it is not an anchor.
+        if (!options.AnchorEnabled || ReadStorageProvider(configuration) == CloudStorageProvider.Local)
+        {
+            return;
+        }
+
+        var folder = options.AnchorFolder;
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder, AuditChainVerificationOptions.SectionName + ":AnchorFolder");
+        services.TryAddSingleton<IAuditChainAnchorStore>(sp =>
+            new StorageAuditChainAnchorStore(sp.GetRequiredService<ICloudFileStorage>(), folder));
+        services.AddSingleton<IObjectStorageServerFolders>(new AuditChainAnchorServerFolders(folder));
+    }
+
+    private static CloudStorageProvider ReadStorageProvider(IConfiguration configuration)
+        => CloudStorageProviderSetting.Parse(
+            configuration[CloudStorageProviderSetting.ConfigurationKey]
+            ?? Environment.GetEnvironmentVariable(CloudStorageProviderSetting.EnvironmentVariable));
 }

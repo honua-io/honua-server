@@ -41536,7 +41536,8 @@
         "required": [
           "verified",
           "rowsChecked",
-          "unhashedRows"
+          "unhashedRows",
+          "anchorStatus"
         ],
         "properties": {
           "verified": {
@@ -41557,6 +41558,17 @@
             "type": "integer",
             "format": "int64",
             "description": "Unhashed rows after the chain started that a keyed downgrade-gap attestation declares. They carry no tamper evidence of their own."
+          },
+          "anchorStatus": {
+            "type": "string",
+            "enum": [
+              "NotConfigured",
+              "NotPublished",
+              "Checked",
+              "Rejected",
+              "Unavailable"
+            ],
+            "description": "Whether the rows were compared with the chain head published outside the database."
           },
           "firstBrokenAuditId": {
             "type": "integer",

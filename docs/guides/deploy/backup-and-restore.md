@@ -38,6 +38,8 @@ Restore these keys with the database; without them the restored records cannot b
 | `AuditLog__ChainVerification__Key` | Signing and verification of the restored audit-log hash chain (required on startup once keyed rows exist) |
 | `AuditLog__ChainVerification__PreviousKey` | Optional retired audit-chain key retained during key rotation so pre-rotation rows continue to verify |
 
+A restored database can end before the audit chain head published to object storage, and audit verification then fails. After you confirm the restore point, move `audit-chain/head.json` aside and keep it with the restore record. The next check publishes a new head.
+
 Startup refuses when it cannot read the restored key ring or a saved connection, and names the check that failed. A server without managed wrapping keys (the repo Compose stack in Development) uses process-local keys that are new on every start and are never stored. Records it protected cannot be recovered by any key, so startup refuses a database that holds them. Configure managed wrapping keys before saving any state that must survive a restart or restore.
 
 Application replicas are replaceable only when their durable bytes live on the

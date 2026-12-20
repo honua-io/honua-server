@@ -10,6 +10,7 @@ namespace Honua.Core.Features.AuditLog;
 internal sealed class AuditChainVerificationCursor
 {
     private readonly IReadOnlyList<AuditChainGapAttestation> _attestations;
+    private readonly AuditChainHeadTracker _head;
     private readonly HashSet<long> _attestationsToConfirm = [];
     private bool _chainStarted;
     private bool _seenKeyed;
@@ -24,14 +25,21 @@ internal sealed class AuditChainVerificationCursor
     private long _openGapRows;
 
     public AuditChainVerificationCursor()
-        : this([])
+        : this(new AuditChainVerificationContext())
     {
     }
 
     // An unhashed or unkeyed gap is accepted only when a declaration names the exact anchor, count, and resume row, and that declaration verifies as a keyed MAC.
     public AuditChainVerificationCursor(IReadOnlyList<AuditChainGapAttestation> attestations)
+        : this(new AuditChainVerificationContext { Attestations = attestations ?? [] })
     {
-        _attestations = attestations ?? [];
+    }
+
+    public AuditChainVerificationCursor(AuditChainVerificationContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _attestations = context.Attestations;
+        _head = new AuditChainHeadTracker(context);
     }
 
     public AuditIntegrityReport? Observe(in AuditChainLink link, ReadOnlyMemory<byte> chainKey)
@@ -80,6 +88,11 @@ internal sealed class AuditChainVerificationCursor
             return Failed(missing, $"gap attestation at audit_id {missing} was not found in the chain.");
         }
 
+        if (_head.Complete() is { } headBreak)
+        {
+            return Incomplete(headBreak.Reason, headBreak.AuditId);
+        }
+
         if (_chainStarted && !keys.HasCurrent)
         {
             return Incomplete("audit chain key is not configured.");
@@ -101,6 +114,7 @@ internal sealed class AuditChainVerificationCursor
             RowsChecked = _rowsChecked,
             UnhashedRows = _unhashedRows,
             AttestedGapRows = _attestedGapRows,
+            Head = _head.Head,
         };
     }
 
@@ -167,6 +181,8 @@ internal sealed class AuditChainVerificationCursor
                 $"gap attestation at audit_id {link.AuditId} is not a keyed row: only the chain key holder can attest a gap.");
         }
 
+        // A later keyed row links to every row accepted before the first keyed one, so those rows count as recorded too.
+        var canRecordRetention = matchedKeyed || !_seenKeyed;
         if (matchedKeyed)
         {
             _seenKeyed = true;
@@ -178,9 +194,11 @@ internal sealed class AuditChainVerificationCursor
             return HashMismatch(link.AuditId);
         }
 
-        _expectedPreviousHash = context.EntryHash;
-        _lastHashedAuditId = link.AuditId;
-        return null;
+        return AdvanceTo(new AuditChainObservedRow(link, context.EntryHash, context.PreviousHash)
+        {
+            CanRecordRetention = canRecordRetention,
+            InOpenGap = _openGap is not null,
+        });
     }
 
     private bool TryAcceptUnkeyedRow(in AuditChainLink link, HashedRowContext context)
@@ -237,8 +255,18 @@ internal sealed class AuditChainVerificationCursor
         }
 
         _openGapRows++;
-        _expectedPreviousHash = entryHash;
-        _lastHashedAuditId = link.AuditId;
+        return AdvanceTo(new AuditChainObservedRow(link, entryHash, previousHash) { InOpenGap = true });
+    }
+
+    private AuditIntegrityReport? AdvanceTo(in AuditChainObservedRow row)
+    {
+        if (_head.Observe(in row) is { } headBreak)
+        {
+            return Incomplete(headBreak.Reason, headBreak.AuditId);
+        }
+
+        _expectedPreviousHash = row.EntryHash;
+        _lastHashedAuditId = row.Link.AuditId;
         return null;
     }
 
@@ -354,6 +382,7 @@ internal sealed class AuditChainVerificationCursor
             UserAgent = link.UserAgent,
             Details = link.Details,
             ActorAgent = link.ActorAgent,
+            ChainSequence = link.ChainSequence,
         };
 
     private static bool HashesMatch(string computed, string stored)

@@ -70,6 +70,28 @@ AuditLog__Policy__RecordSuccessfulReads=true       # successful reads by signed-
 
 Reads add one audit row per authenticated request, tile requests included, so size audit storage and export for that volume. Anonymous reads are not recorded.
 
+## Verify the audit trail
+
+Audit rows form a numbered chain. Set `AuditLog__ChainVerification__Key` to sign it, then check it at `GET /api/v1/admin/observability/audit/verify`; the server also checks it every `AuditLog__ChainVerification__Interval`. Retention pruning records the row the chain resumes at, so a pruned log still verifies. When a signed chain does not verify, pruning removes nothing and logs a warning.
+
+After each check that passes, a server with a chain key and S3 or Azure Blob file storage publishes the signed chain head to `audit-chain/head.json` in that storage, and the next check compares the log with it. `anchorStatus` in the response says what happened:
+
+| `anchorStatus` | Meaning |
+|---|---|
+| `Checked` | The log was compared with the published head. |
+| `NotPublished` | No head is stored yet. Expect this only before the first check. |
+| `NotConfigured` | No external anchor: the check covers only the rows in the database. The server warns about this at startup. |
+| `Unavailable` | Storage could not be read, so only the rows were checked. |
+| `Rejected` | The stored head is not signed with the current or previous chain key. The check fails. |
+
+```bash
+AuditLog__ChainVerification__AnchorEnabled=true        # default
+AuditLog__ChainVerification__AnchorFolder=audit-chain  # default
+AuditLog__ChainVerification__Interval=06:00:00         # default; bounds how long a change to the newest rows can go unseen
+```
+
+Keep the anchor folder on storage with versioning or object lock, or copy `head.json` to an account the server cannot write. Local file storage is not used as an anchor.
+
 ## Limitations (current release)
 
 - The control catalog is curated to controls with automated server evidence; process controls (training, change management) belong in your system security plan.

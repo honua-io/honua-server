@@ -11,7 +11,7 @@ internal static class PostgresAuditLinkReader
 {
     public const string LinkSelectColumns =
         "audit_id, timestamp, event_type, actor, actor_type, resource_type, resource_id, " +
-        "action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash, actor_agent";
+        "action, outcome, correlation_id, remote_ip, user_agent, details, prev_hash, entry_hash, actor_agent, chain_seq";
 
     public static AuditChainLink ReadLink(NpgsqlDataReader reader) => new()
     {
@@ -31,6 +31,7 @@ internal static class PostgresAuditLinkReader
         PreviousHash = Normalize(reader.IsDBNull(13) ? null : reader.GetString(13)),
         EntryHash = Normalize(reader.IsDBNull(14) ? null : reader.GetString(14)),
         ActorAgent = reader.IsDBNull(15) ? null : reader.GetString(15),
+        ChainSequence = reader.IsDBNull(16) ? null : reader.GetInt64(16),
     };
 
     public static AuditEntryHashInput ToHashInput(in AuditChainLink link) => new()
@@ -49,6 +50,7 @@ internal static class PostgresAuditLinkReader
         UserAgent = link.UserAgent,
         Details = link.Details,
         ActorAgent = link.ActorAgent,
+        ChainSequence = link.ChainSequence,
     };
 
     public static bool IsLegacyDigest(in AuditChainLink link)
