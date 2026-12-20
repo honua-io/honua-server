@@ -263,6 +263,24 @@ public sealed class PointCloudTilesetBuilderTests
             .Which.Code.Should().Be(Honua.Core.Features.Scene.Domain.SceneGenerationErrorCodes.ModelAssetInvalid);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(double.NaN, 0.0, 0.0)]
+    [InlineData(0.0, double.PositiveInfinity, 0.0)]
+    [InlineData(0.0, 0.0, double.NegativeInfinity)]
+    public void Build_NonFiniteProjectedCoordinate_ThrowsLasFormatException(double lon, double lat, double height)
+    {
+        var points = new[] { new LasPoint(1.0, 2.0, 3.0, 100, 2, false, 0, 0, 0) };
+
+        var act = () => PointCloudTilesetBuilder.Build(
+            points,
+            (_, _, _) => (lon, lat, height),
+            new PointCloudTilingOptions());
+
+        act.Should().Throw<LasFormatException>()
+            .Which.Code.Should().Be(Honua.Core.Features.Scene.Domain.SceneGenerationErrorCodes.ModelAssetInvalid);
+    }
+
     private static List<(byte R, byte G, byte B)> ExtractRgb(byte[] tile)
     {
         var featureJsonLen = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(tile.AsSpan(12, 4));

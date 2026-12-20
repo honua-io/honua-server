@@ -190,6 +190,14 @@ internal static class SceneAssetResolver
             return false;
         }
 
+        // Never expose internal object-store hydration control files (which carry
+        // dataset ids, storage prefixes, and file manifests) from the asset root.
+        if (string.Equals(assetPath, SceneAssetHydration.ManifestObjectName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(assetPath, SceneAssetHydration.MarkerFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         var span = assetPath.AsSpan();
         while (!span.IsEmpty)
         {

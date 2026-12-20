@@ -95,7 +95,7 @@ internal static class ScenePublishHelper
             }
         }
 
-        if (!SceneDatasetValidator.TryValidateExtent(extent, out var extentError))
+        if (SceneDatasetValidator.ValidateExtent(extent) is { } extentError)
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: extent is invalid: {extentError}");
