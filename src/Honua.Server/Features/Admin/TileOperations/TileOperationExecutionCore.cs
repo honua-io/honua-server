@@ -82,26 +82,11 @@ internal sealed partial class TileOperationExecutionCore
                 ? await ResolveTileSourcesAsync(request, graphProvider, serviceProvider, cancellationToken).ConfigureAwait(false)
                 : new Dictionary<int, TileSource>();
 
+            var opArgs = new TileSeedOperationArgs { Progress = started, Request = request, GraphProvider = graphProvider, TileSources = tileSources, ServiceProvider = serviceProvider };
             return request.Operation switch
             {
-                "seed" => await ExecuteSeedOrWarmAsync(new SeedOrWarmExecutionInput
-                {
-                    Progress = started,
-                    Request = request,
-                    GraphProvider = graphProvider,
-                    TileSources = tileSources,
-                    ServiceProvider = serviceProvider,
-                    WarmMode = false
-                }, cancellationToken).ConfigureAwait(false),
-                "warm" => await ExecuteSeedOrWarmAsync(new SeedOrWarmExecutionInput
-                {
-                    Progress = started,
-                    Request = request,
-                    GraphProvider = graphProvider,
-                    TileSources = tileSources,
-                    ServiceProvider = serviceProvider,
-                    WarmMode = true
-                }, cancellationToken).ConfigureAwait(false),
+                "seed" => await ExecuteSeedOrWarmAsync(CreateSeedInput(opArgs), cancellationToken).ConfigureAwait(false),
+                "warm" => await ExecuteSeedOrWarmAsync(CreateWarmInput(opArgs), cancellationToken).ConfigureAwait(false),
                 "invalidate" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
                 "purge" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
                 "archive" => await ExecuteArchiveAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
@@ -159,16 +144,10 @@ internal sealed partial class TileOperationExecutionCore
         };
     }
 
-    private async Task<TileOperationProgress> ExecuteSeedOrWarmAsync(
-        SeedOrWarmExecutionInput input,
-        CancellationToken cancellationToken)
+    private async Task<TileOperationProgress> ExecuteSeedOrWarmAsync(SeedOrWarmExecutionInput input, CancellationToken cancellationToken)
     {
-        var progress = input.Progress;
-        var request = input.Request;
-        var warmMode = input.WarmMode;
-        var graphProvider = input.GraphProvider;
-        var tileSources = input.TileSources;
-        var serviceProvider = input.ServiceProvider;
+        var (progress, request, warmMode, graphProvider, tileSources) =
+            (input.Progress, input.Request, input.WarmMode, input.GraphProvider, input.TileSources);
         if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
         {
             throw new NotSupportedException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
@@ -189,14 +168,7 @@ internal sealed partial class TileOperationExecutionCore
         var total = (long)layerIds.Count * tileCoordinates.Count;
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
-        var seedCache = await ResolveSeedCacheContextAsync(
-            new SeedCacheResolveInput
-            {
-                Request = request,
-                GraphProvider = graphProvider,
-                ServiceProvider = serviceProvider
-            },
-            cancellationToken).ConfigureAwait(false);
+        var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { Request = request, GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider }, cancellationToken).ConfigureAwait(false);
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block
@@ -276,24 +248,8 @@ internal sealed partial class TileOperationExecutionCore
 
                 try
                 {
-                    var unit = new TileSeedUnit
-                    {
-                        Source = tileSources[layerId],
-                        LayerId = layerId,
-                        Z = member.Z,
-                        X = member.X,
-                        Y = member.Y,
-                        Cache = seedCache
-                    };
-                    if (warmMode)
-                    {
-                        await WarmTileAsync(unit, cancellationToken).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await SeedTileAsync(unit, cancellationToken).ConfigureAwait(false);
-                    }
-
+                    var unit = new TileSeedUnit { Source = tileSources[layerId], LayerId = layerId, Z = member.Z, X = member.X, Y = member.Y, Cache = seedCache };
+                    await (warmMode ? ProcessWarmUnitAsync(unit, cancellationToken) : ProcessSeedUnitAsync(unit, cancellationToken)).ConfigureAwait(false);
                     successful++;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

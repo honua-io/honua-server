@@ -107,11 +107,13 @@ internal sealed partial class TileOperationExecutionCore
         };
     }
 
-    private async Task SeedTileAsync(TileSeedUnit unit, CancellationToken cancellationToken)
-    {
-        var objectKey = unit.Cache is null ? null : BuildSeededTileCacheKey(unit.Cache, unit);
-        await RenderAndWriteTileAsync(unit, objectKey, "seed", cancellationToken).ConfigureAwait(false);
-    }
+    private sealed record TileSeedWriteTarget(string? ObjectKey, string Operation);
+
+    private Task SeedTileAsync(TileSeedUnit unit, CancellationToken cancellationToken)
+        => RenderAndWriteTileAsync(
+            unit,
+            new TileSeedWriteTarget(unit.Cache is null ? null : BuildSeededTileCacheKey(unit.Cache, unit), "seed"),
+            cancellationToken);
 
     private async Task WarmTileAsync(TileSeedUnit unit, CancellationToken cancellationToken)
     {
@@ -133,19 +135,18 @@ internal sealed partial class TileOperationExecutionCore
             }
         }
 
-        await RenderAndWriteTileAsync(unit, objectKey, "warm", cancellationToken).ConfigureAwait(false);
+        await RenderAndWriteTileAsync(unit, new TileSeedWriteTarget(objectKey, "warm"), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task RenderAndWriteTileAsync(
         TileSeedUnit unit,
-        string? objectKey,
-        string operation,
+        TileSeedWriteTarget target,
         CancellationToken cancellationToken)
     {
         var tileBytes = await unit.Source.Provider.GetMvtTileAsync(
             unit.Source.StorageLayerId, unit.X, unit.Y, unit.Z,
             query: null, _tileOptions, _tileLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (unit.Cache is null || objectKey is null || tileBytes is not { Length: > 0 })
+        if (unit.Cache is null || target.ObjectKey is null || tileBytes is not { Length: > 0 })
         {
             return;
         }
@@ -154,13 +155,34 @@ internal sealed partial class TileOperationExecutionCore
         {
             Storage = unit.Cache.Storage,
             StorageOptions = unit.Cache.StorageOptions,
-            ObjectKey = objectKey,
+            ObjectKey = target.ObjectKey,
             Data = tileBytes,
             ContentType = MvtContentType,
             FileName = $"{unit.Z.ToString(CultureInfo.InvariantCulture)}-{unit.X.ToString(CultureInfo.InvariantCulture)}-{unit.Y.ToString(CultureInfo.InvariantCulture)}.mvt",
-            Metadata = BuildSeededTileMetadata(unit.Cache, unit, operation)
+            Metadata = BuildSeededTileMetadata(unit.Cache, unit, target.Operation)
         }, cancellationToken).ConfigureAwait(false);
     }
+
+    private sealed record TileSeedOperationArgs
+    {
+        public required TileOperationProgress Progress { get; init; }
+        public required TileOperationStartRequest Request { get; init; }
+        public required IMetadataV2GraphProvider GraphProvider { get; init; }
+        public required IReadOnlyDictionary<int, TileSource> TileSources { get; init; }
+        public required IServiceProvider ServiceProvider { get; init; }
+    }
+
+    private static SeedOrWarmExecutionInput CreateSeedInput(TileSeedOperationArgs args)
+        => new() { Progress = args.Progress, Request = args.Request, GraphProvider = args.GraphProvider, TileSources = args.TileSources, ServiceProvider = args.ServiceProvider, WarmMode = false };
+
+    private static SeedOrWarmExecutionInput CreateWarmInput(TileSeedOperationArgs args)
+        => new() { Progress = args.Progress, Request = args.Request, GraphProvider = args.GraphProvider, TileSources = args.TileSources, ServiceProvider = args.ServiceProvider, WarmMode = true };
+
+    private Task ProcessSeedUnitAsync(TileSeedUnit unit, CancellationToken cancellationToken)
+        => SeedTileAsync(unit, cancellationToken);
+
+    private Task ProcessWarmUnitAsync(TileSeedUnit unit, CancellationToken cancellationToken)
+        => WarmTileAsync(unit, cancellationToken);
 
     private static string BuildSeededTileCacheKey(TileSeedCacheContext cache, TileSeedUnit unit)
         => BuildSeededMvtObjectKey(cache.StorageOptions, new SeededMvtTileKeyParts

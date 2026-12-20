@@ -41,6 +41,7 @@ internal sealed record WmtsTileCacheKeyRequest
     public TemporalFilter? TemporalFilter { get; init; }
     public VerticalSelection? VerticalSelection { get; init; }
     public GridGeometry? CustomGridGeometry { get; init; }
+    public bool BypassCache { get; init; }
 }
 
 internal sealed record WmtsTileCacheReadRequest
@@ -76,6 +77,7 @@ internal sealed record WmtsTileCachePlanInput
     public TemporalFilter? TemporalFilter { get; init; }
     public VerticalSelection? VerticalSelection { get; init; }
     public GridGeometry? CustomGridGeometry { get; init; }
+    public bool BypassCache { get; init; }
 }
 
 internal sealed record WmtsTileCachePlan
@@ -118,6 +120,43 @@ internal static class WmtsTileCache
             Metadata = BuildMetadata(request.KeyRequest)
         }, cancellationToken);
 
+    internal sealed record WmtsTileGetOrRenderRequest
+    {
+        public required HttpContext Context { get; init; }
+        public required WmtsTileCachePlanInput Input { get; init; }
+        public required Func<ImmutableArray<string>?, Task<RasterMapRenderingPipeline.RasterTileRenderResult>> RenderAsync { get; init; }
+    }
+
+    internal static async Task<IResult> GetOrRenderAsync(
+        WmtsTileGetOrRenderRequest request,
+        CancellationToken cancellationToken)
+    {
+        var cachePlan = request.Input.BypassCache
+            ? null
+            : await BuildPlanAsync(request.Context, request.Input, cancellationToken).ConfigureAwait(false);
+        if (cachePlan is { } activeCache && await TryReadCachedTileAsync(activeCache, cancellationToken).ConfigureAwait(false) is { } hit)
+        {
+            return Results.Bytes(hit.Data, hit.ContentType);
+        }
+
+        var renderResult = await request.RenderAsync(cachePlan?.EnforcedMaskedFields).ConfigureAwait(false);
+        if (!renderResult.IsSuccess)
+        {
+            return renderResult.Error!;
+        }
+
+        if (cachePlan is { } writePlan)
+        {
+            await TryWriteAsync(new WmtsTileCacheWriteRequest { Storage = writePlan.Storage, KeyRequest = writePlan.KeyRequest, ImageBytes = renderResult.ImageBytes }, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return Results.Bytes(renderResult.ImageBytes, "image/png");
+    }
+
+    private static Task<CloudTileCacheHit?> TryReadCachedTileAsync(WmtsTileCachePlan activeCache, CancellationToken cancellationToken)
+        => TryReadAsync(new WmtsTileCacheReadRequest { Storage = activeCache.Storage, StorageOptions = activeCache.KeyRequest.StorageOptions, ObjectKey = activeCache.ObjectKey }, cancellationToken);
+
     internal static async Task<WmtsTileCachePlan?> BuildPlanAsync(
         HttpContext context,
         WmtsTileCachePlanInput input,
@@ -130,37 +169,55 @@ internal static class WmtsTileCache
             return null;
         }
 
-        var targets = new TileCacheLayerPolicyTarget[] { new(input.StorageLayerId, input.Resource) };
-        var rlsFingerprint = await CloudTileCache.BuildRlsFingerprintAsync(
-            context.RequestServices.GetService<IRowLevelSecurityFilterSource>(), targets, cancellationToken)
-            .ConfigureAwait(false);
-        var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
-            context.RequestServices.GetService<IFieldMaskSource>(), targets, cancellationToken)
-            .ConfigureAwait(false);
-        var (tenantId, activeSchema) = CloudTileGenerationCache.ResolveScope(context);
-        var scopeKey = CloudTileCache.FormatScopeKey(tenantId, activeSchema);
-        var generation = await CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(storage, storageOptions, context.RequestServices.GetService<IChangeTracker>())
-            {
-                ScopeKey = scopeKey
-            },
+        var (keyContext, maskedFields) = await ResolveKeyContextAsync(
+            new WmtsPolicyResolveTarget { Context = context, Input = input, Storage = storage, StorageOptions = storageOptions },
             cancellationToken).ConfigureAwait(false);
-
-        var keyRequest = CreateKeyRequest(input, new WmtsTileKeyContext
-        {
-            StorageOptions = storageOptions,
-            Generation = generation,
-            RlsFingerprint = rlsFingerprint,
-            FieldMaskFingerprint = maskSnapshot.Fingerprint,
-            ScopeKey = scopeKey
-        });
+        var keyRequest = CreateKeyRequest(input, keyContext);
         return new WmtsTileCachePlan
         {
             Storage = storage,
             KeyRequest = keyRequest,
             ObjectKey = BuildObjectKey(keyRequest),
-            EnforcedMaskedFields = maskSnapshot.MaskedFields[0]
+            EnforcedMaskedFields = maskedFields
         };
+    }
+
+    private sealed record WmtsPolicyResolveTarget
+    {
+        public required HttpContext Context { get; init; }
+        public required WmtsTileCachePlanInput Input { get; init; }
+        public required ICloudFileStorage Storage { get; init; }
+        public CloudStorageOptions? StorageOptions { get; init; }
+    }
+
+    private static async Task<(WmtsTileKeyContext KeyContext, ImmutableArray<string> MaskedFields)> ResolveKeyContextAsync(
+        WmtsPolicyResolveTarget target,
+        CancellationToken cancellationToken)
+    {
+        var targets = new TileCacheLayerPolicyTarget[] { new(target.Input.StorageLayerId, target.Input.Resource) };
+        var rlsFingerprint = await CloudTileCache.BuildRlsFingerprintAsync(
+            target.Context.RequestServices.GetService<IRowLevelSecurityFilterSource>(), targets, cancellationToken)
+            .ConfigureAwait(false);
+        var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
+            target.Context.RequestServices.GetService<IFieldMaskSource>(), targets, cancellationToken)
+            .ConfigureAwait(false);
+        var (tenantId, activeSchema) = CloudTileGenerationCache.ResolveScope(target.Context);
+        var scopeKey = CloudTileCache.FormatScopeKey(tenantId, activeSchema);
+        var generation = await CloudTileGenerationCache.ResolveAsync(
+            new TileGenerationRequest(target.Storage, target.StorageOptions, target.Context.RequestServices.GetService<IChangeTracker>())
+            {
+                ScopeKey = scopeKey
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return (new WmtsTileKeyContext
+        {
+            StorageOptions = target.StorageOptions,
+            Generation = generation,
+            RlsFingerprint = rlsFingerprint,
+            FieldMaskFingerprint = maskSnapshot.Fingerprint,
+            ScopeKey = scopeKey
+        }, maskSnapshot.MaskedFields[0]);
     }
 
     internal static string BuildObjectKey(WmtsTileCacheKeyRequest request)
