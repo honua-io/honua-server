@@ -87,20 +87,40 @@ public sealed class FeatureStreamWave20FollowupsTests
         bbox.Should().Equal(10, 30, 20, 40);
     }
 
+    [UnitTest]
+    public void ValidateConfiguration_MultiNodeInProcessWithStreamsEnabled_Fails()
+    {
+        var configuration = BuildRealtimeConfiguration("MultiNode", "in-process", "true");
+
+        var result = FeatureStreamRealtimeProviderValidator.ValidateConfiguration(configuration);
+
+        result.Succeeded.Should().BeFalse();
+        result.FailureMessage.Should().Contain("cross-node PostgreSQL realtime provider");
+    }
+
     [UnitTheory]
-    [InlineData("MultiNode", "in-process", "true", false)]
-    [InlineData("MultiNode", "in-process", "false", true)]
-    [InlineData("MultiNode", "postgres", "true", true)]
-    [InlineData("MultiNode", "auto", "true", true)]
-    [InlineData("MultiNode", null, "true", true)]
-    [InlineData("SingleNode", "in-process", "true", true)]
-    public void ValidateConfiguration_MultiNodeRealtimeProvider_EnforcesCrossNodePostgres(
+    [InlineData("MultiNode", "in-process", "false")]
+    [InlineData("MultiNode", "postgres", "true")]
+    [InlineData("MultiNode", "auto", "true")]
+    [InlineData("MultiNode", null, "true")]
+    [InlineData("SingleNode", "in-process", "true")]
+    public void ValidateConfiguration_AllowedRealtimeProviderConfigurations_Succeed(
         string deploymentMode,
         string? realtimeProvider,
-        string featureStreamsEnabled,
-        bool expectedSuccess)
+        string featureStreamsEnabled)
     {
-        var configuration = new ConfigurationBuilder()
+        var configuration = BuildRealtimeConfiguration(deploymentMode, realtimeProvider, featureStreamsEnabled);
+
+        var result = FeatureStreamRealtimeProviderValidator.ValidateConfiguration(configuration);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    private static IConfiguration BuildRealtimeConfiguration(
+        string deploymentMode,
+        string? realtimeProvider,
+        string featureStreamsEnabled)
+        => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Deployment:Mode"] = deploymentMode,
@@ -108,15 +128,6 @@ public sealed class FeatureStreamWave20FollowupsTests
                 ["Capabilities:Experimental:realtime.feature-streams:Enabled"] = featureStreamsEnabled
             })
             .Build();
-
-        var result = FeatureStreamRealtimeProviderValidator.ValidateConfiguration(configuration);
-
-        result.Succeeded.Should().Be(expectedSuccess);
-        if (!expectedSuccess)
-        {
-            result.FailureMessage.Should().Contain("cross-node PostgreSQL realtime provider");
-        }
-    }
 
     private static int[]? InvokeResolveControlLayerIds(FeatureStreamControlMessage control)
     {

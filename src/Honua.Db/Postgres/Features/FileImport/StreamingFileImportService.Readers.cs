@@ -192,7 +192,6 @@ internal sealed partial class StreamingFileImportService
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var layers = new List<GeoPackageLayerInfo>();
-        var hasSrsColumns = reader.FieldCount >= 5;
 
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -202,7 +201,7 @@ internal sealed partial class StreamingFileImportService
                     $"GeoPackage exceeds the maximum of {MaxGeoPackageLayers:N0} feature layers.");
             }
 
-            layers.Add(ReadGeoPackageLayerInfo(reader, hasSrsColumns));
+            layers.Add(ReadGeoPackageLayerInfo(reader));
         }
 
         return layers;
@@ -224,8 +223,9 @@ internal sealed partial class StreamingFileImportService
             $"GeoPackage layer '{layer.TableName}' is missing its geometry column.");
     }
 
-    private static GeoPackageLayerInfo ReadGeoPackageLayerInfo(SqliteDataReader reader, bool hasSrsColumns)
+    private static GeoPackageLayerInfo ReadGeoPackageLayerInfo(SqliteDataReader reader)
     {
+        var hasSrsColumns = reader.FieldCount >= 5;
         var tableName = ReadRequiredMetadataName(reader, 0, "table_name");
         var geometryColumn = ReadRequiredMetadataName(reader, 1, "column_name");
         var srsId = ReadNullableInt64(reader, 2);
