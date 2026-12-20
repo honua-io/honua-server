@@ -78,6 +78,9 @@ public sealed class ZarrMetadataExtractor
             throw new InvalidDataException("Zarr store contains no arrays.");
         }
 
+        var hasHonuaGeoreferencing = DeclaresHonuaGeoreferencing(attrsElement);
+        ValidateV2Codecs(arrays, hasHonuaGeoreferencing);
+
         var (srid, extent, primary, xDim, yDim, tDim, temporal, axes) =
             ResolveStoreGeoreferencing(attrsElement, arrays);
 
@@ -94,7 +97,7 @@ public sealed class ZarrMetadataExtractor
             Axes: axes);
 
         // Without Honua's root georeferencing attributes, read the store's own CF conventions.
-        return DeclaresHonuaGeoreferencing(attrsElement)
+        return hasHonuaGeoreferencing
             ? metadata
             : await ZarrCfGeoreferencing.ApplyAsync(
                     new ZarrCfScan(reader, bucket, normalizedRoot) { Consolidated = consolidatedDoc },
@@ -434,7 +437,7 @@ public sealed class ZarrMetadataExtractor
 
         var chunks = ReadV3ChunkShape(root, shape.Length, name);
 
-        var dataType = NormalizeV3DataType(ReadRequiredString(root, "data_type", name), name);
+        var dataType = NormalizeV3DataType(ReadDataType(root, "data_type", name), name);
 
         var compressor = ResolveV3Codecs(root, name, dataType);
 
@@ -495,7 +498,7 @@ public sealed class ZarrMetadataExtractor
         var encoding = root.GetProperty("chunk_key_encoding");
         var kind = ReadExtensionName(encoding, "chunk_key_encoding", name);
         if (kind is not ("default" or "v2"))
-            throw new InvalidDataException($"Zarr v3 array '{name}' uses unsupported chunk_key_encoding '{kind}'.");
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedChunkKey, $"Zarr v3 array '{name}' uses unsupported chunk_key_encoding '{kind}'.");
         var separator = kind == "default" ? "/" : ".";
         if (encoding.ValueKind == JsonValueKind.Object && encoding.TryGetProperty("configuration", out var configuration))
         {
@@ -504,7 +507,7 @@ public sealed class ZarrMetadataExtractor
             if (configuration.TryGetProperty("separator", out var value))
             {
                 if (value.ValueKind != JsonValueKind.String || value.GetString() is not ("/" or "."))
-                    throw new InvalidDataException($"Zarr v3 array '{name}' has invalid chunk-key separator.");
+                    throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedChunkKey, $"Zarr v3 array '{name}' has invalid chunk-key separator.");
                 separator = value.GetString()!;
             }
         }
@@ -523,7 +526,7 @@ public sealed class ZarrMetadataExtractor
 
         if (codecsEl.GetArrayLength() is < 1 or > 2)
         {
-            throw new InvalidDataException($"Zarr v3 array '{name}' requires one bytes codec followed by at most one gzip codec.");
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedPipeline, $"Zarr v3 array '{name}' requires one bytes codec followed by at most one gzip codec.");
         }
 
         string? compressor = null;
@@ -536,7 +539,7 @@ public sealed class ZarrMetadataExtractor
                 case "bytes":
                     if (codecIndex != 0)
                     {
-                        throw new InvalidDataException($"Zarr v3 array '{name}' requires bytes as its first and only array-to-bytes codec.");
+                        throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedPipeline, $"Zarr v3 array '{name}' requires bytes as its first and only array-to-bytes codec.");
                     }
                     JsonElement bytesCfg = default;
                     var hasConfiguration = codec.ValueKind == JsonValueKind.Object && codec.TryGetProperty("configuration", out bytesCfg);
@@ -547,25 +550,25 @@ public sealed class ZarrMetadataExtractor
                     var hasEndian = hasConfiguration && bytesCfg.TryGetProperty("endian", out _);
                     if (!hasEndian && dataType[0] != '|')
                     {
-                        throw new InvalidDataException($"Zarr v3 array '{name}' requires bytes codec endianness for multi-byte samples.");
+                        throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedEndian, $"Zarr v3 array '{name}' requires bytes codec endianness for multi-byte samples.");
                     }
                     if (hasEndian)
                     {
                         var endianEl = bytesCfg.GetProperty("endian");
                         if (endianEl.ValueKind != JsonValueKind.String || endianEl.GetString() is not ("little" or "big"))
                         {
-                            throw new InvalidDataException($"Zarr v3 array '{name}' has invalid bytes codec endianness.");
+                            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedEndian, $"Zarr v3 array '{name}' has invalid bytes codec endianness.");
                         }
                         if (endianEl.GetString() == "big" && dataType[0] != '|')
                         {
-                            throw new InvalidDataException($"Zarr v3 array '{name}' declares big-endian bytes codec; only little-endian is supported.");
+                            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedEndian, $"Zarr v3 array '{name}' declares big-endian bytes codec; only little-endian is supported.");
                         }
                     }
                     break;
                 case "gzip":
                     if (codecIndex != 1)
                     {
-                        throw new InvalidDataException($"Zarr v3 array '{name}' requires gzip to follow a bytes codec.");
+                        throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedPipeline, $"Zarr v3 array '{name}' requires gzip to follow a bytes codec.");
                     }
                     if (codec.ValueKind != JsonValueKind.Object || !codec.TryGetProperty("configuration", out var gzipCfg) ||
                         gzipCfg.ValueKind != JsonValueKind.Object ||
@@ -581,9 +584,9 @@ public sealed class ZarrMetadataExtractor
                 case "blosc":
                 case "sharding_indexed":
                 case "crc32c":
-                    throw new InvalidDataException($"Zarr v3 array '{name}' uses codec '{codecName}', which is not supported by the reader. Use uncompressed or gzip-coded chunks.");
+                    throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedCodec, $"Zarr v3 array '{name}' uses codec '{codecName}', which is not supported by the reader. Use uncompressed or gzip-coded chunks.");
                 default:
-                    throw new InvalidDataException($"Zarr v3 array '{name}' uses unsupported codec '{codecName}'.");
+                    throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedCodec, $"Zarr v3 array '{name}' uses unsupported codec '{codecName}'.");
             }
             codecIndex++;
         }
@@ -591,21 +594,8 @@ public sealed class ZarrMetadataExtractor
         return compressor;
     }
 
-    internal static string NormalizeV3DataType(string dataType, string name) => dataType switch
-    {
-        "bool" => "|b1",
-        "int8" => "|i1",
-        "uint8" => "|u1",
-        "int16" => "<i2",
-        "uint16" => "<u2",
-        "int32" => "<i4",
-        "uint32" => "<u4",
-        "int64" => "<i8",
-        "uint64" => "<u8",
-        "float32" => "<f4",
-        "float64" => "<f8",
-        _ => throw new InvalidDataException($"Zarr v3 array '{name}' uses unsupported data_type '{dataType}'.")
-    };
+    internal static string NormalizeV3DataType(string dataType, string name)
+        => ZarrSupportMatrix.NormalizeV3DataType(dataType, name);
 
     private static string[] ReadV3DimensionNames(JsonElement root, int rank)
     {
@@ -661,6 +651,14 @@ public sealed class ZarrMetadataExtractor
         return values.ToArray();
     }
 
+    internal static string ReadDataType(JsonElement root, string property, string arrayName)
+    {
+        if (root.TryGetProperty(property, out var element) && element.ValueKind != JsonValueKind.String)
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedDataType,
+                $"Zarr array '{arrayName}' uses a non-scalar '{property}'.");
+        return ReadRequiredString(root, property, arrayName);
+    }
+
     internal static string ReadRequiredString(JsonElement root, string property, string arrayName)
     {
         if (!root.TryGetProperty(property, out var element) || element.ValueKind != JsonValueKind.String)
@@ -668,6 +666,22 @@ public sealed class ZarrMetadataExtractor
             throw new InvalidDataException($"Zarr array '{arrayName}' is missing required string property '{property}'.");
         }
         return element.GetString() ?? throw new InvalidDataException($"Zarr array '{arrayName}' has empty '{property}'.");
+    }
+
+    private static void ValidateV2Codecs(List<ZarrArrayMetadata> arrays, bool hasHonuaGeoreferencing)
+    {
+        foreach (var array in arrays)
+        {
+            if (!hasHonuaGeoreferencing
+                && arrays.Count > 1
+                && ZarrCfGeoreferencing.IsCoordinate(array)
+                && arrays.Any(other => other.Shape.Length >= 2 && other.DimensionNames.Contains(array.Name, StringComparer.Ordinal)))
+            {
+                continue;
+            }
+
+            ZarrSupportMatrix.ValidateCodec(array.Compressor, (int)array.ZarrFormat);
+        }
     }
 
     internal static string? ResolveCompressorId(JsonElement root, string arrayName)
@@ -687,7 +701,7 @@ public sealed class ZarrMetadataExtractor
             filtersEl.ValueKind != JsonValueKind.Null &&
             !(filtersEl.ValueKind == JsonValueKind.Array && filtersEl.GetArrayLength() == 0))
         {
-            throw new InvalidDataException($"Zarr array '{arrayName}' declares filters, which are not supported by the MVP reader.");
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedFilter, $"Zarr array '{arrayName}' declares filters, which are not supported by the MVP reader.");
         }
     }
 

@@ -203,7 +203,8 @@ internal static class ZarrConsolidatedMetadataReader
         var chunks = ZarrMetadataExtractor.ReadIntArray(root, "chunks", target.Name);
         ValidateV2ShapeAndChunks(shape, chunks, target.Name);
 
-        var dtype = ZarrMetadataExtractor.ReadRequiredString(root, "dtype", target.Name);
+        var dtype = ZarrMetadataExtractor.ReadDataType(root, "dtype", target.Name);
+        _ = ZarrSupportMatrix.ResolveElementSize(dtype);
         var order = ReadValidatedV2Order(root, target.Name);
         ZarrMetadataExtractor.RejectUnsupportedFilters(root, target.Name);
 
@@ -258,12 +259,12 @@ internal static class ZarrConsolidatedMetadataReader
         var order = ZarrMetadataExtractor.ReadRequiredString(root, "order", name);
         if (order is not ("C" or "F"))
         {
-            throw new InvalidDataException($"Zarr array '{name}' has invalid chunk order '{order}'.");
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedOrder, $"Zarr array '{name}' has invalid chunk order '{order}'.");
         }
 
         if (!string.Equals(order, "C", StringComparison.Ordinal))
         {
-            throw new InvalidDataException($"Zarr array '{name}' uses Fortran chunk order; only C order is supported by the MVP reader.");
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedOrder, $"Zarr array '{name}' uses Fortran chunk order; only C order is supported by the MVP reader.");
         }
 
         return order;
@@ -312,7 +313,7 @@ internal static class ZarrConsolidatedMetadataReader
         var separator = separatorEl.GetString() ?? string.Empty;
         if (separator is not ("." or "/"))
         {
-            throw new InvalidDataException($"Zarr array '{name}' uses unsupported dimension_separator '{separator}'.");
+            throw ZarrSupportMatrix.Reject(ZarrSupportMatrix.UnsupportedChunkKey, $"Zarr array '{name}' uses unsupported dimension_separator '{separator}'.");
         }
 
         return separator;
