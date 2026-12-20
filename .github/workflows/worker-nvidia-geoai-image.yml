@@ -64,6 +64,7 @@ jobs:
       base_digest: ${{ steps.base_digest.outputs.digest }}
     env:
       LOCAL_IMAGE_TAG: honua-worker-nvidia-geoai:ci-${{ github.sha }}
+      LOCAL_DIRECT_IMAGE_TAG: honua-worker-nvidia-geoai:ci-${{ github.sha }}-direct
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -124,9 +125,22 @@ jobs:
         with:
           context: .
           file: docker/worker-nvidia-geoai/Dockerfile
+          target: worker
           platforms: linux/amd64
           load: true
           tags: ${{ env.LOCAL_IMAGE_TAG }}
+          build-args: |
+            NVIDIA_BASE_IMAGE_DIGEST=${{ steps.base_digest.outputs.digest }}
+
+      - name: Build local fire-direct image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/worker-nvidia-geoai/Dockerfile
+          target: fire-direct
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.LOCAL_DIRECT_IMAGE_TAG }}
           build-args: |
             NVIDIA_BASE_IMAGE_DIGEST=${{ steps.base_digest.outputs.digest }}
 
@@ -137,6 +151,14 @@ jobs:
           test "${user}" = "1001:1001"
           entrypoint=$(docker image inspect "${LOCAL_IMAGE_TAG}" --format '{{json .Config.Entrypoint}}')
           test "${entrypoint}" = '["honua-customcode-harness"]'
+
+      - name: Verify fire-direct non-root user and entrypoint
+        run: |
+          set -euo pipefail
+          user=$(docker image inspect "${LOCAL_DIRECT_IMAGE_TAG}" --format '{{.Config.User}}')
+          test "${user}" = "1001:1001"
+          entrypoint=$(docker image inspect "${LOCAL_DIRECT_IMAGE_TAG}" --format '{{json .Config.Entrypoint}}')
+          test "${entrypoint}" = '["/opt/fire-venv/bin/python","/opt/honua/fire_job.py"]'
 
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
@@ -212,10 +234,25 @@ jobs:
         with:
           context: .
           file: docker/worker-nvidia-geoai/Dockerfile
+          target: worker
           platforms: linux/amd64
           push: true
           tags: |
             ${{ inputs.ecr_repository }}:${{ inputs.image_tag || github.sha }}
+          build-args: |
+            NVIDIA_BASE_IMAGE_DIGEST=${{ needs.build-scan-sign.outputs.base_digest }}
+
+      - name: Push digest-pinned fire-direct image to ECR
+        id: push-direct
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/worker-nvidia-geoai/Dockerfile
+          target: fire-direct
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ inputs.ecr_repository }}:${{ inputs.image_tag || github.sha }}-direct
           build-args: |
             NVIDIA_BASE_IMAGE_DIGEST=${{ needs.build-scan-sign.outputs.base_digest }}
 
@@ -225,6 +262,14 @@ jobs:
       - name: Sign pushed ECR digest and attach SPDX attestation with Cosign
         env:
           IMAGE_DIGEST_REF: ${{ inputs.ecr_repository }}@${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE_DIGEST_REF}"
+          cosign attest --yes --predicate worker-nvidia-geoai.spdx.json --type spdxjson "${IMAGE_DIGEST_REF}"
+
+      - name: Sign pushed fire-direct ECR digest and attach SPDX attestation with Cosign
+        env:
+          IMAGE_DIGEST_REF: ${{ inputs.ecr_repository }}@${{ steps.push-direct.outputs.digest }}
         run: |
           set -euo pipefail
           cosign sign --yes "${IMAGE_DIGEST_REF}"

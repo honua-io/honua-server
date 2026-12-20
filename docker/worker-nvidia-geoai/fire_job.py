@@ -1,7 +1,7 @@
 """Credential-free Batch runner for the Honua fire-weather pack (stdlib only)."""
 from __future__ import annotations
 
-import hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile, threading
+import hashlib, io, json, os, re, stat, subprocess, sys, tarfile, tempfile, threading
 from collections.abc import Callable, MutableMapping
 from pathlib import Path
 from typing import Any
@@ -42,7 +42,8 @@ def _fetch(opener: Any, url: str, label: str, limit: int, dest: Path | None = No
         with opener.open(Request(url, method="GET"), timeout=300) as resp:
             _check_status(resp, label)
             cl = (resp.headers.get("Content-Length") or "").strip() if getattr(resp, "headers", None) else ""
-            if cl.isdigit() and int(cl) > limit:
+            expected = int(cl) if cl.isdigit() else None
+            if expected is not None and expected > limit:
                 raise JobRefused(f"{label} exceeds size limit.")
             with (dest.open("wb") if dest else io.BytesIO()) as out:
                 while chunk := resp.read(CHUNK_BYTES):
@@ -50,6 +51,8 @@ def _fetch(opener: Any, url: str, label: str, limit: int, dest: Path | None = No
                         raise JobRefused(f"{label} exceeds size limit.")
                     h.update(chunk)
                     out.write(chunk) if dest else buf.extend(chunk)
+            if expected is not None and total != expected:
+                raise JobRefused(f"{label} download incomplete.")
     except Exception as exc:
         if dest:
             dest.unlink(missing_ok=True)
@@ -81,18 +84,31 @@ def _watch_memory(stop: threading.Event, peak: dict[str, Any], every: float = 2.
             return
 
 
+def _is_mode(path: Path, check: Callable[[int], bool]) -> bool:
+    try: return check(path.lstat().st_mode)
+    except OSError: return False
+def _add_regular(ar: tarfile.TarFile, path: Path, arcname: str) -> None:
+    if not _is_mode(path, stat.S_ISREG): return
+    try: fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError: return
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG((st := os.fstat(stream.fileno())).st_mode): return
+        (info := tarfile.TarInfo(name=arcname)).size, info.mtime = st.st_size, int(st.st_mtime)
+        ar.addfile(info, stream)
 def _build_tar(tar_path: Path, runs_dir: Path, commits_file: Path, mem: dict[str, Any]) -> None:
     commits = commits_file.read_bytes() if commits_file.is_file() else b'{"honua_fire":null,"honua_nvidia_packs":null}\n'
     extras = (("pip-freeze.txt", _cmd_out([sys.executable, "-m", "pip", "freeze"]).encode()),
               ("nvidia-smi.txt", _cmd_out(["nvidia-smi"]).encode()),
               ("peak-gpu-memory.json", (json.dumps(mem, indent=2) + "\n").encode()), ("pack-commits.json", commits))
     with tarfile.open(tar_path, "w") as ar:
-        for rd in sorted(p for p in runs_dir.iterdir() if p.is_dir()) if runs_dir.is_dir() else ():
+        for rd in sorted(p for p in runs_dir.iterdir() if _is_mode(p, stat.S_ISDIR)) if _is_mode(runs_dir, stat.S_ISDIR) else ():
             for item in ("receipt.json", "events.jsonl"):
-                if (fp := rd / item).is_file():
-                    ar.add(fp, arcname=f"{rd.name}/{item}")
-            for art in sorted(p for p in (rd / "artifacts").rglob("*") if p.is_file()) if (rd / "artifacts").is_dir() else ():
-                ar.add(art, arcname=f"{rd.name}/artifacts/{art.relative_to(rd / 'artifacts').as_posix()}")
+                _add_regular(ar, rd / item, f"{rd.name}/{item}")
+            if _is_mode(art_dir := rd / "artifacts", stat.S_ISDIR):
+                for root, dirs, files in os.walk(art_dir, followlinks=False):
+                    dirs.sort()
+                    for fn in sorted(files):
+                        _add_regular(ar, fp := Path(root) / fn, f"{rd.name}/artifacts/{fp.relative_to(art_dir).as_posix()}")
         for name, data in extras:
             (info := tarfile.TarInfo(name=name)).size = len(data)
             ar.addfile(info, io.BytesIO(data))

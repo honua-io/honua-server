@@ -100,8 +100,9 @@ RUN python3 -c "import torch, timm, einops, rasterio, geopandas, shapely, pyarro
 # Second isolated Python 3.12 environment for the fire-weather pack (does not alter /opt/conda)
 COPY docker/worker-nvidia-geoai/fire-requirements.lock /opt/honua/fire-requirements.lock
 COPY docker/worker-nvidia-geoai/fire_job.py /opt/honua/fire_job.py
+# The harness is installed with --no-deps on purpose: its honua-sdk dependency is only used by the server route.
 # hadolint ignore=DL3013
-RUN conda create -y --no-default-packages -p /opt/fire-venv python=3.12 pip \
+RUN conda create -y --no-default-packages -p /opt/fire-venv python=3.12 pip=26.3.1 \
  && conda clean -afy \
  && /opt/fire-venv/bin/python -m pip install --no-cache-dir --require-hashes --no-deps \
       --only-binary=:all: --no-binary=antlr4-python3-runtime \

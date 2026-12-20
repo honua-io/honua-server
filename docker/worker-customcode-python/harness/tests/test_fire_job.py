@@ -108,7 +108,7 @@ def _make_runner(captured: dict[str, Any], env: dict[str, str], exit_code: int =
 
 def test_fire_job_is_stdlib_and_within_line_budget() -> None:
     lines = _FIRE_JOB_PATH.read_text(encoding="utf-8").splitlines()
-    assert len(lines) <= 160
+    assert len(lines) <= 175
 
 
 def test_success_with_weights_scrubs_env_and_uploads_sanitized_tar(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -395,3 +395,167 @@ def test_memory_watch_keeps_the_highest_sample_and_survives_no_gpu(monkeypatch) 
     monkeypatch.setattr(fire_job, "_cmd_out", lambda _cmd: "unavailable: FileNotFoundError\n")
     fire_job._watch_memory(stop, none := {"peakUsedMiB": None, "samples": 0}, every=0)
     assert none == {"peakUsedMiB": None, "samples": 1}
+
+
+def test_content_length_mismatch_refused_and_cleaned_up(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    req = _req_json("gfs")
+    opener_req = _FakeOpener({_REQ_URL: _FakeResp(req[:-2], headers={"Content-Length": str(len(req))})})
+    assert fire_job.run_job(env=_base_env("gfs", weights=False), opener=opener_req, runner=lambda **_: 0, work_root=tmp_path) == 2
+    out = capsys.readouterr()
+    assert "download incomplete." in out.err
+    _assert_no_secrets(out.out + out.err)
+
+    opener_w = _FakeOpener({
+        _REQ_URL: _FakeResp(_req_json()),
+        _W_URL: _FakeResp(_WEIGHTS_BYTES[:-3], headers={"Content-Length": str(len(_WEIGHTS_BYTES))}),
+    })
+    assert fire_job.run_job(env=_base_env(), opener=opener_w, runner=lambda **_: 0, work_root=tmp_path) == 2
+    out = capsys.readouterr()
+    assert "download incomplete." in out.err
+    _assert_no_secrets(out.out + out.err)
+    assert not list(tmp_path.rglob("model_weights"))
+
+    opener_long = _FakeOpener({
+        _REQ_URL: _FakeResp(_req_json()),
+        _W_URL: _FakeResp(_WEIGHTS_BYTES, headers={"Content-Length": str(len(_WEIGHTS_BYTES) - 2)}),
+    })
+    assert fire_job.run_job(env=_base_env(), opener=opener_long, runner=lambda **_: 0, work_root=tmp_path) == 2
+    assert "download incomplete." in capsys.readouterr().err
+    assert not list(tmp_path.rglob("model_weights"))
+
+
+@pytest.mark.parametrize("with_header", [True, False])
+def test_content_length_matching_or_absent_passes(tmp_path: Path, with_header: bool) -> None:
+    req = _req_json()
+    req_hdrs = {"Content-Length": str(len(req))} if with_header else {}
+    w_hdrs = {"Content-Length": str(len(_WEIGHTS_BYTES))} if with_header else {}
+    env = _base_env()
+    opener = _FakeOpener({
+        _REQ_URL: _FakeResp(req, headers=req_hdrs),
+        _W_URL: _FakeResp(_WEIGHTS_BYTES, headers=w_hdrs),
+        _PUT_URL: _FakeResp(b"", status=200),
+    })
+    assert fire_job.run_job(env=env, opener=opener, runner=_make_runner({}, env, 0), work_root=tmp_path) == 0
+    assert len(opener.puts) == 1
+
+
+def test_archive_skips_symlinks_and_non_regular_files(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_file = outside / "secret.txt"
+    secret_file.write_text("do-not-archive", encoding="utf-8")
+    outside_run = outside / "outside_run"
+    outside_run.mkdir()
+    (outside_run / "receipt.json").write_text('{"leaked":true}\n', encoding="utf-8")
+    outside_art = outside / "outside_art"
+    outside_art.mkdir()
+    (outside_art / "leak.bin").write_bytes(b"leak")
+
+    def runner_with_links(*, source: Path, entrypoint: str, params: dict[str, Any],
+                          inputs: dict[str, Path], output: Path) -> int:
+        run_dir = output / "run123"
+        art_dir = run_dir / "artifacts"
+        art_dir.mkdir(parents=True)
+        (run_dir / "receipt.json").write_text('{"status":"ok"}\n', encoding="utf-8")
+        (run_dir / "events.jsonl").symlink_to(secret_file)
+        (art_dir / "predictions.parquet").write_bytes(b"ok")
+        (art_dir / "file_link.txt").symlink_to(secret_file)
+        (art_dir / "dir_link").symlink_to(outside_art)
+        (art_dir / "broken_link.txt").symlink_to(outside / "missing.txt")
+        (output / "linked_run").symlink_to(outside_run)
+        (output / "broken_run_link").symlink_to(outside / "missing_run")
+        (output / "file_in_runs_link").symlink_to(secret_file)
+        return 0
+
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    env = _base_env("gfs", weights=False)
+    opener = _FakeOpener({_REQ_URL: _FakeResp(_req_json("gfs")), _PUT_URL: _FakeResp(b"", status=200)})
+    assert fire_job.run_job(env=env, opener=opener, runner=runner_with_links, work_root=work_root) == 0
+    assert len(opener.puts) == 1
+    with tarfile.open(fileobj=io.BytesIO(opener.puts[0][1])) as ar:
+        members = ar.getmembers()
+        names = [m.name for m in members]
+        assert all(m.isfile() for m in members)
+        assert "run123/receipt.json" in names
+        assert "run123/artifacts/predictions.parquet" in names
+        for forbidden in ("events.jsonl", "file_link", "dir_link", "leak.bin", "broken_link", "linked_run", "broken_run_link", "file_in_runs_link"):
+            assert not any(forbidden in n for n in names)
+
+
+def test_pack_cannot_reach_fire_env_links_or_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+    import sys
+
+    dump_file = tmp_path / "pack_dump.json"
+    fake_site = tmp_path / "fake_site"
+    pkg = fake_site / "honua_nvidia"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "fire_weather.py").write_text(
+        f"""
+import json, os
+from pathlib import Path
+
+def execute(context):
+    dump = {{
+        "env": dict(os.environ),
+        "params": dict(context.params),
+        "inputs": {{k: str(v) for k, v in context.inputs.items()}},
+    }}
+    payload = json.dumps(dump, sort_keys=True)
+    Path({str(dump_file)!r}).write_text(payload, encoding="utf-8")
+    raise RuntimeError(payload)
+""",
+        encoding="utf-8",
+    )
+
+    monkeypatch.syspath_prepend(str(fake_site))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    cache_keys = ("EARTH2STUDIO_CACHE", "HOME", "XDG_CACHE_HOME", "HF_HOME", "TORCH_HOME", "TMPDIR")
+    prev_cache = {k: os.environ.get(k) for k in cache_keys}
+    for k, v in _base_env().items():
+        monkeypatch.setenv(k, v)
+
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    opener = _FakeOpener({
+        _REQ_URL: _FakeResp(_req_json()),
+        _W_URL: _FakeResp(_WEIGHTS_BYTES),
+        _PUT_URL: _FakeResp(b"", status=200),
+    })
+    try:
+        code = fire_job.run_job(env=None, opener=opener, runner=None, work_root=work_root)
+    finally:
+        for name in [n for n in sys.modules if n == "honua_nvidia" or n.startswith("honua_nvidia.")]:
+            sys.modules.pop(name, None)
+        for k, prev in prev_cache.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+    assert code == 1
+    assert dump_file.is_file()
+    dump_text = dump_file.read_text(encoding="utf-8")
+    dump = json.loads(dump_text)
+    for name in fire_job.ENV_VARS:
+        assert name not in dump["env"]
+        assert name not in os.environ
+
+    out = capsys.readouterr()
+    assert len(opener.puts) == 1
+    tar_blobs = [dump_text, out.out, out.err]
+    with tarfile.open(fileobj=io.BytesIO(opener.puts[0][1])) as ar:
+        names = ar.getnames()
+        assert any(n.endswith("/receipt.json") for n in names)
+        for m in ar.getmembers():
+            tar_blobs.append(m.name)
+            f = ar.extractfile(m)
+            if f is not None:
+                tar_blobs.append(f.read().decode("utf-8", errors="replace"))
+    combined = "\n".join(tar_blobs)
+    _assert_no_secrets(combined)
+    assert _WEIGHTS_SHA not in combined
