@@ -1982,6 +1982,25 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "get-api-v1-admin-capabilities-omissions",
+      "route": "/api/v1/admin/capabilities/omissions",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsAdminEndpointTests.GetCapabilitiesOmissions_AnonymousCaller_ReturnsUnauthorized",
+        "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsAdminEndpointTests.GetCapabilitiesOmissions_InvalidQueryParameters_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsAdminEndpointTests.GetCapabilitiesOmissions_TenantAdminWithoutPlatformAuthority_ReturnsForbidden",
+        "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsAdminEndpointTests.GetCapabilitiesOmissions_TwoReplicasObserveWfsAndWmsFailures_ListsSanitizedEntriesWithoutChangingEtag",
+        "Honua.Server.Tests.Features.Admin.CapabilitiesOmissionsAdminEndpointTests.PostgresStore_TwoReplicas_ShareOmissionsRefreshExpireAndEnforceBounds"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
       "id": "get-api-v1-admin-catalog-search",
       "route": "/api/v1/admin/catalog/search",
       "method": "GET",
@@ -4102,6 +4121,23 @@
         "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithAttributeOnlyStorage_ReturnsValid",
         "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithInvalidSavedPermanentFilter_ReturnsInvalid",
         "Honua.Server.Tests.Features.Admin.LayerValidationEndpointsTests.GetLayerValidation_WithMatchingStorage_ReturnsValid"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-metadata-published-layers-layerid-filter",
+      "route": "/api/v1/admin/metadata/published-layers/{layerId}/filter",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.GetPublicationFilter_UnknownPublication_ReturnsNotFound",
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PublicationFilter_AnonymousCaller_ReturnsUnauthorized",
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PutGetAndClearPublicationFilter_TwoPublicationsSameDataset_IsolatesFilters"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -9777,7 +9813,7 @@
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMaskOnARelatedLayer_LeavesTheOriginLayerReadable",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMask_RefusesOgcItemsWithForbidden",
         "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.GetItems_EquivalentQueryWithDifferentSelf_RequiresItsOwnETag",
-        "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.Get_PublicOriginChangesDuringRead_BindsAllLinksToTheLookupOrigin",
+        "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.GetItems_PublicOriginChangesDuringRead_BindsLinksAndETagToLookupOrigin",
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.StoryCollection_AfterReset_ReturnsSeededOgcFeatures",
         "Honua.Server.Tests.Features.Infrastructure.PostgresCachedPlanAutoHealEndpointTests.QueryOgcFeatures_AfterAlterTableOnBackingTable_AutoHealsAndReturnsHttp200",
         "Honua.Server.Tests.Features.ProtocolParity.ProtocolErrorEnvelopeTests.Error_SameClientErrorOnEveryProtocol_AnswersItsStatusInAnErrorDocument",
@@ -9876,6 +9912,11 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesItemsTests.GetItems_WithSortBy_ReturnsOrderedFeatures",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesItemsTests.GetItems_WithStringIdsOnNumericIdLayer_ReturnsEmptyCollection",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesItemsTests.GetItems_WithUnparseableCqlFilter_DoesNotNameInternalParameter",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_CsvAliasedIdentifier_FillsProjectedIdentifierColumn",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_CsvComputedAlias_UsesUnprojectedOperandsWithoutReturningThem",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_CsvPublicationAliasMatchingPhysicalName_ProjectsOnlySelectedColumn",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_CsvPublicationAlias_ReturnsOnlyProjectedColumnAndValue",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_DefaultProjection_CalculatesAliasWithoutBackingColumn",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_HiddenIdField_DoesNotFallBackToVisibleKey",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_ManagedKeyAliases_RespectPhysicalKeyMask",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_MappedDistinctPublicAndPhysicalIds_CheckTheirOwnMasks",
@@ -9884,6 +9925,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_MappedPublishedFields_TakePrecedenceOverCoreAliases",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_MaskedPrimaryKey_RejectsSortThroughEveryAlias",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_PublicIdNamedLikeDocumentColumn_IgnoresMaskedSiblingWhenSorting",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_PublicationAlias_ReturnsOnlyProjectedNameAndExactCount",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesMappedSortTests.GetItems_UnpublishedTimestamps_AllowedOnlyOnManagedStorage",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesNumberMatchedPolicyTests.GetItems_WithFeatureLinksDisabled_OmitsPerFeatureLinks",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesNumberMatchedPolicyTests.GetItems_WithOmittedNumberMatchedPolicy_DoesNotDuplicateTopLevelIdInProperties",
@@ -9952,7 +9994,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_FromUploadedData_WritesAndReadsTheSameRows",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReplaceFeature_OnEditableCopyWithCustomPrimaryKey_AcceptsTheReadBackFeature",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.OgcApi_GetFeature_ShouldReturnSingleFeature",
-        "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.Get_PublicOriginChangesDuringRead_BindsAllLinksToTheLookupOrigin",
+        "Honua.Server.Tests.Features.Caching.OgcResponseCacheLinkTests.GetItem_PublicOriginChangesDuringRead_BindsLinksToOriginAndETagToFeatureVersion",
         "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.ProtocolParity.ReadParitySecurityProbeTests.PermanentFilterAndRls_HideRestrictedRowsAcrossAllFiveProtocols",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAdmissionErrorTests.FeatureRead_WhenAdmissionUnavailable_Preserves503AndRetryAfter",
@@ -11296,6 +11338,41 @@
       "proof_ledger_surface": "wcs-2.0.1",
       "maturity": "implemented",
       "capability": "serve.wcs"
+    },
+    {
+      "id": "get-ogc-wms",
+      "route": "/ogc/wms",
+      "method": "GET",
+      "family": "WMS 1.3",
+      "protocol": "nested-standard",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogEndpoints_NonCapabilitiesRequest_ReturnsOperationNotSupported",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogWms_GetCapabilities_IntersectsChildLayerCrsForRootLayer",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogWms_GetCapabilities_ListsVisibleLayersAcrossServicesAndKeepsPerServiceIsolated"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "wms-1.3",
+      "maturity": "implemented",
+      "capability": "serve.wms"
+    },
+    {
+      "id": "get-ogc-wmts",
+      "route": "/ogc/wmts",
+      "method": "GET",
+      "family": "WMTS 1.0",
+      "protocol": "nested-standard",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogEndpoints_NonCapabilitiesRequest_ReturnsOperationNotSupported",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogWmts_GetCapabilities_ExcludesDynamicDrawingServiceAndEmitsFeatureInfoTemplates",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogWmts_GetCapabilities_ListsVisibleTileLayersAcrossServicesAndKeepsPerServiceIsolated",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.CatalogWmsWmtsCapabilitiesTests.CatalogWmts_UnsupportedVersion_ReturnsExceptionReport"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "wmts-1.0",
+      "maturity": "preview",
+      "capability": "serve.wmts"
     },
     {
       "id": "get-openapi-json",
@@ -14016,6 +14093,7 @@
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMask_RefusesTheLayerInsteadOfNamingTheField",
         "Honua.Server.Tests.Features.Admin.FolderPersistenceTests.FolderMove_AfterRestart_PreservesMembershipAndServicePaths",
         "Honua.Server.Tests.Features.Admin.LayerFieldConfigurationEndpointsTests.UpdateLayerFilter_WithValidPermanentFilter_PersistsAndFiltersPublicQueries",
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PutPublicationFilter_FeatureServerQuery_EnforcesPublicationFilterOnReturnedRows",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_ConfiguredBoundaries_IntersectCallerClaims",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_FiltersFeatureServerQuery_ByCallerClaim",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_PersistedInvalidArea_RefusesQuery",
@@ -24166,6 +24244,23 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "post-api-v1-admin-work-programmes-preview",
+      "route": "/api/v1/admin/work-programmes/preview",
+      "method": "POST",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Assets.WorkProgrammeEndpointsTests.PreviewSchedule_InvalidJsonBody_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Assets.WorkProgrammeEndpointsTests.PreviewSchedule_InvalidWindowOrCompletionMode_ReturnsValidationErrors",
+        "Honua.Server.Tests.Features.Assets.WorkProgrammeEndpointsTests.PreviewSchedule_ValidDueDateSchedule_ReturnsCyclesAndNoStoreHeader"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
       "id": "post-api-v1-admin-zarr-stores",
       "route": "/api/v1/admin/zarr-stores",
       "method": "POST",
@@ -31813,6 +31908,24 @@
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.PutLayerStyle_WithoutAuth_Returns401"
       ],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "put-api-v1-admin-metadata-published-layers-layerid-filter",
+      "route": "/api/v1/admin/metadata/published-layers/{layerId}/filter",
+      "method": "PUT",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PublicationFilter_AnonymousCaller_ReturnsUnauthorized",
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PutGetAndClearPublicationFilter_TwoPublicationsSameDataset_IsolatesFilters",
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PutPublicationFilter_FeatureServerQuery_EnforcesPublicationFilterOnReturnedRows",
+        "Honua.Server.Tests.Features.Admin.PublicationFilterAdminEndpointTests.PutPublicationFilter_InvalidPayload_ReturnsBadRequest"
+      ],
+      "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
       "capability": "admin.control-plane"

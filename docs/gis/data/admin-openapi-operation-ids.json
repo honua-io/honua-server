@@ -765,6 +765,12 @@
       "path": "/openapi.json"
     },
     {
+      "operationId": "getAdminPublishedLayerFilter",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/metadata/published-layers/{layerId}/filter"
+    },
+    {
       "operationId": "getAdminServiceDiscovery",
       "catalogOperationId": null,
       "method": "GET",
@@ -805,6 +811,12 @@
       "catalogOperationId": null,
       "method": "GET",
       "path": "/alerts/zones/{zoneId}"
+    },
+    {
+      "operationId": "getCapabilitiesOmissions",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/capabilities/omissions"
     },
     {
       "operationId": "getClientCertificateTrustProfile",
@@ -2121,6 +2133,12 @@
       "path": "/reviews/preview"
     },
     {
+      "operationId": "previewWorkProgrammeSchedule",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/work-programmes/preview"
+    },
+    {
       "operationId": "promoteDeployOperation",
       "catalogOperationId": null,
       "method": "POST",
@@ -2683,6 +2701,12 @@
       "catalogOperationId": null,
       "method": "PUT",
       "path": "/metadata/schemas"
+    },
+    {
+      "operationId": "updateAdminPublishedLayerFilter",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/metadata/published-layers/{layerId}/filter"
     },
     {
       "operationId": "updateAdminServiceDiscovery",
