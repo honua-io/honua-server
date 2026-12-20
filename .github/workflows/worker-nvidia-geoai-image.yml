@@ -159,6 +159,9 @@ jobs:
           test "${user}" = "1001:1001"
           entrypoint=$(docker image inspect "${LOCAL_DIRECT_IMAGE_TAG}" --format '{{json .Config.Entrypoint}}')
           test "${entrypoint}" = '["/opt/fire-venv/bin/python","/opt/honua/fire_job.py"]'
+          # Same layers, so the SBOM and the scan of the worker image below also describe this one.
+          layers() { docker image inspect "$1" --format '{{json .RootFS.Layers}}'; }
+          test "$(layers "${LOCAL_DIRECT_IMAGE_TAG}")" = "$(layers "${LOCAL_IMAGE_TAG}")"
 
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
