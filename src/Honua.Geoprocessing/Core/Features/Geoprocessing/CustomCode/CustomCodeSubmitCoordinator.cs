@@ -90,7 +90,7 @@ internal sealed class CustomCodeSubmitCoordinator(
 
         // Server-set the per-job output prefix; never honor a caller-supplied value
         // so user code cannot redirect its outputs outside its isolated prefix.
-        specParams[CustomCodeJobContract.OutputPrefixParam] = BuildOutputPrefix(options.OutputPrefixRoot, jobId);
+        specParams[CustomCodeJobContract.OutputPrefixParam] = CustomCodeJobContract.BrokerOutputPrefix(jobId);
 
         // Mint the scoped, job-bound token. ResourceScope = the validated declared
         // scope (⊆ owner); the issuer re-intersects with the owner snapshot so the
@@ -173,12 +173,6 @@ internal sealed class CustomCodeSubmitCoordinator(
         }
 
         return options.JobTimeout;
-    }
-
-    private static string BuildOutputPrefix(string root, string jobId)
-    {
-        var trimmedRoot = string.IsNullOrWhiteSpace(root) ? "customcode/outputs" : root.TrimEnd('/');
-        return string.Concat(trimmedRoot, "/", jobId);
     }
 
     private static List<string> SnapshotGrants(ClaimsPrincipal principal) =>

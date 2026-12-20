@@ -607,6 +607,17 @@ public sealed class CustomCodeSubmitTests
         job.Spec.Parameters.Should().ContainKey(CustomCodeJobContract.JobTokenEnvParam);
     }
 
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    public async Task SubmitJob_CustomCode_OutputPrefixIsThePerJobBrokerUri()
+    {
+        var job = await CreateService().SubmitJobAsync(CustomCodePlan(), null, OwnerPrincipal(), CustomCodeMetadata());
+
+        job.Spec.Parameters[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)]
+            .Should().Be($"s3://honua-broker/{job.OperationId}", "both worker harnesses require an s3:// output prefix");
+    }
+
     // -----------------------------------------------------------------------
     // routing
     // -----------------------------------------------------------------------
@@ -1070,8 +1081,7 @@ public sealed class CustomCodeSubmitTests
         {
             RepoPolicy = CustomCodeRepoPolicy.OrgAllowlist,
             RepoAllowlist = ["github.com"],
-            ApiBaseUrl = "https://api.honua.test",
-            OutputPrefixRoot = "s3://honua-customcode/outputs"
+            ApiBaseUrl = "https://api.honua.test"
         };
         configure?.Invoke(options);
 

@@ -118,4 +118,7 @@ public static class CustomCodeJobContract
     public static IReadOnlyDictionary<string, string> ParameterToEnv => ParameterToEnvName;
 
     public static string ToEnvParamKey(string envName) => EnvParamPrefix + envName;
+
+    // The artifact broker decides where objects are stored; the worker harnesses only require an s3:// URI here.
+    internal static string BrokerOutputPrefix(string jobId) => $"s3://honua-broker/{jobId}";
 }
