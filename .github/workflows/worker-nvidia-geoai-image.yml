@@ -73,8 +73,31 @@ jobs:
           grep -Eq '^ARG GEONEMO_GIT_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
           grep -Eq '^ARG CLAY_SOURCE_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
           grep -Eq '^ARG HONUA_NVIDIA_PACKS_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
+          grep -Eq '^ARG HONUA_FIRE_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
+          grep -Eq '^ARG HONUA_FIRE_WEATHER_PACK_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
+          grep -Eq -- '--require-hashes' docker/worker-nvidia-geoai/Dockerfile
+          test -s docker/worker-nvidia-geoai/fire-requirements.lock
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+          raw = Path("docker/worker-nvidia-geoai/fire-requirements.lock").read_text(encoding="utf-8")
+          lines = [l for l in raw.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+          joined = "\n".join(lines).replace("\\\n", " ")
+          pin_re = re.compile(r"^[a-z0-9][a-z0-9._-]*(?:==[^\s]+|\s+@\s+https://[^\s]+)(?:\s+--hash=sha256:[0-9a-f]{64})+$", re.I)
+          bad = [b for b in joined.splitlines() if not pin_re.match(b.strip())]
+          if bad:
+              print("Unpinned or unhashed fire-requirements.lock entries:", bad[:5], file=sys.stderr)
+              sys.exit(1)
+          PY
           ! grep -Eq 'GEONEMO_GIT_REF=main' docker/worker-nvidia-geoai/Dockerfile
           ! grep -Eq '">=' docker/worker-nvidia-geoai/Dockerfile
+
+      - name: Free runner disk space for multi-env GPU image
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
