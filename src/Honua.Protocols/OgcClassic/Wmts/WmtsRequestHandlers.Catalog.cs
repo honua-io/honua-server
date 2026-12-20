@@ -183,7 +183,6 @@ internal static partial class WmtsRequestHandlers
     {
         var metadata = PublishedMetadataProjection.ForCapabilities(input.Graph, service: null);
         var maxZoom = ResolveWmtsMaxZoom(context);
-        var registry = context.RequestServices.GetService<ITileMatrixSetRegistry>();
         var temporalRanges = await PrefetchCatalogWmtsTemporalRangesAsync(context, input).ConfigureAwait(false);
         var baseUrl = BaseUrlResolver.GetBaseUrl(context).TrimEnd('/');
         var kvpPrefix = BaseUrlResolver.PreserveToken(context.Request, $"{baseUrl}/ogc/wmts?");
@@ -192,25 +191,8 @@ internal static partial class WmtsRequestHandlers
         try
         {
             AppendCatalogWmtsHeader(sb, metadata, kvpPrefix);
-            sb.AppendLine("  <Contents>");
-            foreach (var item in input.Layers)
-            {
-                temporalRanges.TryGetValue(item.Layer.StorageLayerId, out var layerTemporalRange);
-                var entry = new CatalogWmtsLayerEntry
-                {
-                    Item = item,
-                    Graph = input.Graph,
-                    MaxZoom = maxZoom,
-                    TemporalRange = layerTemporalRange,
-                    CancellationToken = input.CancellationToken,
-                };
-                await AppendCatalogWmtsLayerAsync(sb, context, entry).ConfigureAwait(false);
-            }
-
-            AppendWmtsWebMercatorTileMatrixSet(sb, maxZoom);
-            AppendWmtsWorldCrs84QuadTileMatrixSet(sb, maxZoom);
-            AppendWmtsCustomTileMatrixSets(sb, registry, maxZoom);
-            sb.AppendLine("  </Contents>");
+            var contents = new CatalogWmtsContentsInput(input, maxZoom, temporalRanges);
+            await AppendCatalogWmtsContentsAsync(sb, context, contents).ConfigureAwait(false);
             sb.AppendLine("</Capabilities>");
             return PooledTextBuilder.ToUtf8Result(sb, mimeType);
         }
@@ -218,6 +200,38 @@ internal static partial class WmtsRequestHandlers
         {
             PooledTextBuilder.Return(sb);
         }
+    }
+
+    private readonly record struct CatalogWmtsContentsInput(
+        CatalogWmtsRenderInput Render,
+        int MaxZoom,
+        Dictionary<int, MetadataV2TemporalRange> TemporalRanges);
+
+    private static async Task AppendCatalogWmtsContentsAsync(
+        StringBuilder sb,
+        HttpContext context,
+        CatalogWmtsContentsInput contents)
+    {
+        var registry = context.RequestServices.GetService<ITileMatrixSetRegistry>();
+        sb.AppendLine("  <Contents>");
+        foreach (var item in contents.Render.Layers)
+        {
+            contents.TemporalRanges.TryGetValue(item.Layer.StorageLayerId, out var layerTemporalRange);
+            var entry = new CatalogWmtsLayerEntry
+            {
+                Item = item,
+                Graph = contents.Render.Graph,
+                MaxZoom = contents.MaxZoom,
+                TemporalRange = layerTemporalRange,
+                CancellationToken = contents.Render.CancellationToken,
+            };
+            await AppendCatalogWmtsLayerAsync(sb, context, entry).ConfigureAwait(false);
+        }
+
+        AppendWmtsWebMercatorTileMatrixSet(sb, contents.MaxZoom);
+        AppendWmtsWorldCrs84QuadTileMatrixSet(sb, contents.MaxZoom);
+        AppendWmtsCustomTileMatrixSets(sb, registry, contents.MaxZoom);
+        sb.AppendLine("  </Contents>");
     }
 
     private static async Task<Dictionary<int, MetadataV2TemporalRange>> PrefetchCatalogWmtsTemporalRangesAsync(
@@ -273,27 +287,13 @@ internal static partial class WmtsRequestHandlers
         var layer = item.Layer;
         var isQueryable = IsWmtsLayerQueryable(layer);
         var descriptive = DescriptiveMetadataResolver.ForDataset(entry.Graph, new(layer.Resource, item.Service, layer.Publication));
-        var title = string.IsNullOrWhiteSpace(descriptive.Title) ? item.QualifiedName : descriptive.Title;
-        var registry = context.RequestServices.GetService<ITileMatrixSetRegistry>();
-        var baseUrl = BaseUrlResolver.GetBaseUrl(context).TrimEnd('/');
-        var restEndpoint = $"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(entry.Graph, item.Service)}/MapServer/WMTS";
-        var layerPath = Uri.EscapeDataString(layer.Identifier);
         var dimensions = GetWmtsDimensionDefinitionsFromRange(layer, entry.TemporalRange);
         var dimensionSuffix = BuildWmtsDimensionTemplateSuffix(
             dimensions,
             parameterSeparator: ";",
             escapeAmpersandsForXmlEmbedding: true);
-        var tileTemplate = BaseUrlResolver.PreserveToken(
-            context.Request,
-            $"{restEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png{dimensionSuffix}");
 
-        sb.AppendLine("    <Layer>");
-        sb.Append("      <ows:Title>").Append(EscapeXml(title)).AppendLine("</ows:Title>");
-        if (!string.IsNullOrWhiteSpace(descriptive.Description))
-            sb.Append("      <ows:Abstract>").Append(EscapeXml(descriptive.Description)).AppendLine("</ows:Abstract>");
-        foreach (var keywords in CatalogCapabilitiesXml.PrefixedKeywords(descriptive.Keywords, "http://www.opengis.net/ows/1.1"))
-            sb.AppendLine(keywords.ToString());
-        sb.Append("      <ows:Identifier>").Append(EscapeXml(item.QualifiedName)).AppendLine("</ows:Identifier>");
+        AppendCatalogWmtsLayerHeader(sb, item, descriptive);
         await AppendWmtsWgs84BoundingBoxAsync(sb, layer, context, entry.CancellationToken).ConfigureAwait(false);
         sb.AppendLine("      <Style isDefault=\"true\"><ows:Identifier>default</ows:Identifier></Style>");
         sb.AppendLine("      <Format>image/png</Format>");
@@ -303,17 +303,61 @@ internal static partial class WmtsRequestHandlers
         }
 
         AppendWmtsDimensionElements(sb, dimensions);
+        var resourceSpec = new CatalogWmtsLayerResourceSpec
+        {
+            Entry = entry,
+            DimensionSuffix = dimensionSuffix,
+            IsQueryable = isQueryable,
+        };
+        AppendCatalogWmtsLayerResources(sb, context, resourceSpec);
+        sb.AppendLine("    </Layer>");
+    }
+
+    private sealed record CatalogWmtsLayerResourceSpec
+    {
+        public required CatalogWmtsLayerEntry Entry { get; init; }
+        public required string DimensionSuffix { get; init; }
+        public required bool IsQueryable { get; init; }
+    }
+
+    private static void AppendCatalogWmtsLayerHeader(
+        StringBuilder sb,
+        CatalogWmtsLayer item,
+        DescriptiveMetadata descriptive)
+    {
+        var title = string.IsNullOrWhiteSpace(descriptive.Title) ? item.QualifiedName : descriptive.Title;
+        sb.AppendLine("    <Layer>");
+        sb.Append("      <ows:Title>").Append(EscapeXml(title)).AppendLine("</ows:Title>");
+        if (!string.IsNullOrWhiteSpace(descriptive.Description))
+            sb.Append("      <ows:Abstract>").Append(EscapeXml(descriptive.Description)).AppendLine("</ows:Abstract>");
+        foreach (var keywords in CatalogCapabilitiesXml.PrefixedKeywords(descriptive.Keywords, "http://www.opengis.net/ows/1.1"))
+            sb.AppendLine(keywords.ToString());
+        sb.Append("      <ows:Identifier>").Append(EscapeXml(item.QualifiedName)).AppendLine("</ows:Identifier>");
+    }
+
+    private static void AppendCatalogWmtsLayerResources(
+        StringBuilder sb,
+        HttpContext context,
+        CatalogWmtsLayerResourceSpec spec)
+    {
+        var entry = spec.Entry;
+        var item = entry.Item;
+        var registry = context.RequestServices.GetService<ITileMatrixSetRegistry>();
+        var baseUrl = BaseUrlResolver.GetBaseUrl(context).TrimEnd('/');
+        var restEndpoint = $"{baseUrl}{GeoServicesServiceUrls.CanonicalPath(entry.Graph, item.Service)}/MapServer/WMTS";
+        var layerPath = Uri.EscapeDataString(item.Layer.Identifier);
+        var basePath = $"{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}";
+        var tileTemplate = BaseUrlResolver.PreserveToken(context.Request, $"{restEndpoint}/{basePath}.png{spec.DimensionSuffix}");
+
         AppendWmtsTileMatrixSetLink(sb, TileGridKind.WebMercatorQuad, entry.MaxZoom);
         AppendWmtsTileMatrixSetLink(sb, TileGridKind.WorldCrs84Quad, entry.MaxZoom);
         AppendWmtsCustomTileMatrixSetLinks(sb, registry, entry.MaxZoom);
         sb.Append("      <ResourceURL format=\"image/png\" resourceType=\"tile\" template=\"").Append(EscapeXml(tileTemplate)).AppendLine("\" />");
-        if (isQueryable)
+        if (spec.IsQueryable)
         {
-            var featureInfoPath = $"{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}";
-            AppendCatalogWmtsFeatureInfoResources(sb, context.Request, new CatalogWmtsFeatureInfoTemplateInput(restEndpoint, featureInfoPath, dimensionSuffix));
+            var featureInfoPath = $"{basePath}/{{J}}/{{I}}";
+            AppendCatalogWmtsFeatureInfoResources(sb, context.Request, new CatalogWmtsFeatureInfoTemplateInput(restEndpoint, featureInfoPath, spec.DimensionSuffix));
         }
-
-        sb.AppendLine("    </Layer>");
     }
 
     private sealed record CatalogWmtsFeatureInfoTemplateInput(
