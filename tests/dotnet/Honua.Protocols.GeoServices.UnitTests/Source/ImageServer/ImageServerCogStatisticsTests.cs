@@ -272,6 +272,26 @@ public sealed class ImageServerCogStatisticsTests
             .Should().OnlyHaveUniqueItems();
     }
 
+    [UnitTest]
+    public void Compute_TileInsideHugeExtent_DoesNotWrapPixelRangeToZero()
+    {
+        var registration = Registration() with
+        {
+            Metadata = Registration().Metadata! with
+            {
+                BandCount = 1,
+                Extent = new RasterExtent { XMin = -1e15, YMin = -1e15, XMax = 1e15, YMax = 1e15, Srid = 3857 },
+            },
+        };
+        var samples = Enumerable.Repeat((byte)42, TileSize * TileSize).ToArray();
+        var block = new ImageServerCogStatistics.CogPixelBlock(new(0, registration, new(11, 327, 791)), samples, []);
+
+        var result = ImageServerCogStatistics.Compute([block], [1], 4);
+
+        result.Statistics.Should().ContainSingle();
+        result.Statistics[0].ValidPixelCount.Should().Be(TileSize * TileSize);
+    }
+
     private async Task<ComputeStatisticsHistogramsResponse> ComputeAsync(Dictionary<string, StringValues> values)
     {
         var result = await StatisticsHandler().ComputeAsync(CreateContext(), 1, values, CancellationToken.None);

@@ -467,7 +467,7 @@ internal static class CollectionsEndpoints
             var queryablesId = $"{baseUrl}/ogc/features/collections/{Uri.EscapeDataString(collectionId)}/queryables";
 
             // Build queryables schema from V2 resource fields
-            var queryables = CreateQueryablesSchema(resource, queryablesId);
+            var queryables = CreateQueryablesSchema(resource, queryablesId, validation.Publication?.FieldAliases);
 
             return OgcCommonUtilities.FormatMetadataResponse(queryables, OgcJsonContext.Default.QueryablesSchema, outputFormat, "Queryables");
         }
@@ -822,8 +822,10 @@ internal static class CollectionsEndpoints
     // resolved via MetadataV2SpatialExtensions.FindPrimaryGeometryField.
     private static QueryablesSchema CreateQueryablesSchema(
         MetadataV2Object resource,
-        string queryablesId)
+        string queryablesId,
+        IReadOnlyDictionary<string, string>? fieldAliases = null)
     {
+        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         var properties = ImmutableDictionary.CreateBuilder<string, JsonSchemaProperty>();
         var requiredFields = new List<string>();
         var geometryField = resource.FindPrimaryGeometryField();
@@ -838,22 +840,24 @@ internal static class CollectionsEndpoints
                 continue;
             }
 
-            if (!OgcFeaturesUtilities.IsSimpleQueryableField(field))
+            if (!OgcFeaturesUtilities.IsSimpleQueryableField(field) || OgcExposedFieldMapping.IsComputed(field))
             {
                 continue;
             }
 
-            properties[field.Name] = ConvertFieldToJsonSchemaProperty(field);
+            var exposedName = exposed.ExposedNameOf(field);
+            properties[exposedName] = ConvertFieldToJsonSchemaProperty(field);
 
             if (!field.Nullable)
             {
-                requiredFields.Add(field.Name);
+                requiredFields.Add(exposedName);
             }
         }
 
         if (geometryField is not null)
         {
-            properties[geometryField.Name] = new JsonSchemaProperty
+            var exposedGeometryName = exposed.ExposedNameOf(geometryField);
+            properties[exposedGeometryName] = new JsonSchemaProperty
             {
                 Type = "object",
                 Title = "Geometry",

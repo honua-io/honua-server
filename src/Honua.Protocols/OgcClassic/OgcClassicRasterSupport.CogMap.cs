@@ -27,11 +27,11 @@ internal static partial class OgcClassicRasterSupport
     private const double MaxMercatorLatitude = 85.0511287798066;
     private const string CogEntitlementKey = "raster.cloud-cog-serving";
 
-    private readonly record struct CogTileAddress(int Z, int X, int Y);
+    internal readonly record struct CogTileAddress(int Z, int X, int Y);
 
     private readonly record struct CogTileRead(int Order, CogRegistration? Registration, CogTileAddress Tile);
 
-    private sealed record CogMercatorExtent
+    internal sealed record CogMercatorExtent
     {
         public required double XMin { get; init; }
         public required double YMin { get; init; }

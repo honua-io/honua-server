@@ -21,6 +21,7 @@ internal static class GeodesicGeometryOperations
     private const double RadiansToDegrees = 180.0 / Math.PI;
     private const int MaxVincentyIterations = 200;
     private const double VincentyTolerance = 1e-12;
+    private const int MaxWrapBands = 16;
 
     private static readonly double[] GaussNodes =
     [
@@ -213,7 +214,7 @@ internal static class GeodesicGeometryOperations
             var lat = Math.Clamp(originLat + y / metersPerDegLat, -90.0, 90.0);
             return (originLon + x / metersPerDegLon, lat);
         }));
-        var wrapped = SplitAtAntimeridian(bufferedGeo);
+        var wrapped = SplitAtAntimeridian(bufferedGeo, cancellationToken);
         wrapped.SRID = geometry.SRID;
         return wrapped;
     }
@@ -247,20 +248,19 @@ internal static class GeodesicGeometryOperations
     // Longitudes stay continuous through the inverse projection; the ring is then cut at every
     // multiple of 180 degrees east or west and each piece is shifted back into -180..180, so a buffer
     // that crosses the antimeridian becomes a MultiPolygon instead of a ring spanning the globe.
-    private static Geometry SplitAtAntimeridian(Geometry continuous)
+    internal static Geometry SplitAtAntimeridian(Geometry continuous, CancellationToken cancellationToken)
     {
         var envelope = continuous.EnvelopeInternal;
-        if (envelope.IsNull || (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0))
+        if (ResolveWrapBandRange(envelope) is not var (firstWorld, lastWorld))
         {
             return continuous;
         }
 
         var factory = continuous.Factory;
-        var firstWorld = (int)Math.Floor((envelope.MinX + 180.0) / 360.0);
-        var lastWorld = (int)Math.Floor((envelope.MaxX + 180.0) / 360.0);
         var pieces = new List<Geometry>();
         for (var world = firstWorld; world <= lastWorld; world++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var offset = world * 360.0;
             var window = factory.ToGeometry(new Envelope(offset - 180.0, offset + 180.0, -90.0, 90.0));
             var piece = continuous.Intersection(window);
@@ -274,6 +274,42 @@ internal static class GeodesicGeometryOperations
         }
 
         return pieces.Count == 1 ? pieces[0] : factory.BuildGeometry(pieces).Union();
+    }
+
+    private static (int FirstWorld, int LastWorld)? ResolveWrapBandRange(Envelope envelope)
+    {
+        if (envelope.IsNull)
+        {
+            return null;
+        }
+
+        if (!double.IsFinite(envelope.MinX) || !double.IsFinite(envelope.MaxX))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(envelope),
+                "Antimeridian wrap range requires finite longitude bounds.");
+        }
+
+        if (envelope.MinX >= -180.0 && envelope.MaxX <= 180.0)
+        {
+            return null;
+        }
+
+        var firstWorld = Math.Floor((envelope.MinX + 180.0) / 360.0);
+        var lastWorld = Math.Floor((envelope.MaxX + 180.0) / 360.0);
+        if (!double.IsFinite(firstWorld)
+            || !double.IsFinite(lastWorld)
+            || firstWorld < int.MinValue
+            || lastWorld > int.MaxValue
+            || firstWorld > lastWorld
+            || lastWorld - firstWorld > MaxWrapBands)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(envelope),
+                $"Antimeridian wrap range exceeds the maximum supported {MaxWrapBands} world bands.");
+        }
+
+        return ((int)firstWorld, (int)lastWorld);
     }
 
     internal static bool TryNormalizeLinearUnit(string? unit, out string normalized, out double metersPerUnit)
