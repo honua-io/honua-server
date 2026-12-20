@@ -1484,6 +1484,11 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 rasterExpr, clip, rasterColumnExpr, "@identifyClipGeom", "@identifyClipSrid", extraParams);
         }
 
+        if (rendering.Bands is { Length: > 0 } bands)
+        {
+            rasterExpr = SelectIdentifyBands(rasterExpr, bands, extraParams);
+        }
+
         // Band arithmetic / terrain reshape the band(s) before the stretch so the sampled value
         // matches the rendered output (identify parity).
         if (rendering.BandArithmetic is { } bandArithmetic)
@@ -1511,6 +1516,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         return rasterExpr;
+    }
+
+    private static string SelectIdentifyBands(
+        string rasterExpr, int[] bands, List<(string Name, object Value)> extraParams)
+    {
+        extraParams.Add(("@identifyBands", bands));
+        return $"ST_Band({rasterExpr}, @identifyBands)";
     }
 
     // ----- renderingRule execution for computeStatisticsHistograms -----------
@@ -2186,18 +2198,23 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var extraParams = new List<(string Name, object Value)>();
         const string sourcePixels = "identify_source.pixels";
         var rasterExpr = sourcePixels;
+        var sourceBandCount = "rd.band_count";
         if (rendering is { HasRendering: true } rule)
         {
             rasterExpr = await BuildIdentifyRenderingExpressionAsync(
                 rule, sourcePixels,
-                stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, null, cancellationToken),
+                stretch => ResolveStretchBoundsAsync(stretch, layerId, rasterId, rule.Bands, cancellationToken),
                 extraParams, cancellationToken).ConfigureAwait(false);
+            if (rule.Bands is { Length: > 0 } bands)
+            {
+                sourceBandCount = bands.Length.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             WITH rendered AS MATERIALIZED (
-                SELECT {rasterExpr} AS rast, rd.band_count AS source_band_count
+                SELECT {rasterExpr} AS rast, {sourceBandCount} AS source_band_count
                 FROM {_rasterDataTable} rd,
                      LATERAL (SELECT {_blocks.NativeWindow("rd", samplePoint)} AS pixels) AS identify_source
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
@@ -2290,19 +2307,25 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // Apply the renderingRule (clip -> stretch -> colormap) to the merged mosaic so the
         // sampled value matches the rendered mosaic export. Without a rule the merged raw
         // pixel values are returned (default contract).
+        // Bands are selected on each source before the union, as on the mosaic export path, so
+        // the merge and its contributors are resolved on the selected bands only.
         var extraParams = new List<(string Name, object Value)>();
+        var sourceRasterExpr = rendering?.Bands is { Length: > 0 } selectedBands
+            ? SelectIdentifyBands(MosaicSourcePixels, selectedBands, extraParams)
+            : MosaicSourcePixels;
         var renderedExpr = "rast";
         if (rendering is { HasRendering: true } rule)
         {
             renderedExpr = await BuildIdentifyRenderingExpressionAsync(
-                rule, "rast",
+                rule with { Bands = null }, "rast",
                 stretch => ResolveMosaicStretchBoundsAsync(
                     new MosaicStretchBoundsRequest
                     {
                         Stretch = stretch,
                         LayerId = layerId,
                         RasterIds = rasterIds,
-                        MergeStrategy = mergeStrategy
+                        MergeStrategy = mergeStrategy,
+                        Bands = rule.Bands
                     },
                     cancellationToken),
                 extraParams, cancellationToken).ConfigureAwait(false);
@@ -2311,7 +2334,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // Resolve a contested pixel with the ordering exportImage renders for the same mosaic rule:
         // seamline clips, nadir/attribute projections and the ordered union are shared.
         var mosaicSource = BuildMosaicSourceSelect(
-            new MosaicSourceRequest(MosaicSourcePixels, _blocks.All("rd"), ordering) { AttributeSort = attributeSort });
+            new MosaicSourceRequest(sourceRasterExpr, _blocks.All("rd"), ordering) { AttributeSort = attributeSort });
         // The contributor probe uses the same point as the merged sample. Mixed raster SRIDs
         // transform onto each aligned raster; a uniform SRID reuses the merged sample point.
         var contributorPoint = rasterSrid is int

@@ -8,10 +8,12 @@ public readonly record struct RasterIdentifyRendering(
     RasterColormap? Colormap,
     RasterClipRegion? Clip,
     RasterBandArithmetic? BandArithmetic = null,
-    RasterTerrainFunction? Terrain = null)
+    RasterTerrainFunction? Terrain = null,
+    int[]? Bands = null)
 {
     public bool HasRendering =>
-        Stretch is not null
+        Bands is { Length: > 0 }
+        || Stretch is not null
         || Colormap is not null
         || Clip is not null
         || BandArithmetic is not null
