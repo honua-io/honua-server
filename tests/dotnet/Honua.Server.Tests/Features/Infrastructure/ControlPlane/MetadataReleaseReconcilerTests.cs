@@ -166,16 +166,29 @@ public sealed class MetadataReleaseReconcilerTests
     public async Task CandidateSmokeFailure_DiscardsCandidate_WithoutExposingIt()
     {
         var harness = new ReleaseHarness();
-        harness.Physical.Rows(ReleaseHarness.ParcelsLayer).Clear();
+        harness.Physical.RowsHiddenWhenSelecting = NewField;
         var id = await harness.SubmitAsync();
 
         var final = await harness.DriveToTerminalAsync(id);
 
         final.Status.Should().Be(WorkflowOperationStatus.Failed);
         final.MetadataRelease!.Blockers.Should().Contain("metadata-release-candidate-smoke-failed");
-        final.ErrorMessage.Should().Contain("candidate revision 2").And.Contain("returned no rows");
+        final.ErrorMessage.Should().Contain("candidate revision 2").And.Contain("returned no rows").And.Contain("baseline revision 1 returns rows");
         harness.Graph.RetainedRevisions.Should().Equal(1L);
         harness.Graph.CurrentHistory.Should().Equal(1L);
+    }
+
+    [UnitTest]
+    public async Task Forward_EmptyLayer_ActivatesTheNewField()
+    {
+        var harness = new ReleaseHarness();
+        harness.Physical.Rows(ReleaseHarness.ParcelsLayer).Clear();
+        var id = await harness.SubmitAsync();
+
+        var final = await harness.DriveToTerminalAsync(id);
+
+        final.Status.Should().Be(WorkflowOperationStatus.Succeeded);
+        ReleaseHarness.HasField(harness.Graph.Current, "parcels", NewField).Should().BeTrue();
     }
 
     [UnitTest]
@@ -880,7 +893,8 @@ public sealed class MetadataReleaseReconcilerTests
                 .ReturnsAsync((int layerId, FeatureQuery query, CancellationToken _) =>
                 {
                     Queries.Add((layerId, query.OutFields?.ToArray() ?? []));
-                    var rows = Rows(layerId);
+                    var hidesRows = RowsHiddenWhenSelecting is { } hidden && query.OutFields?.Contains(hidden) == true;
+                    var rows = hidesRows ? new List<Dictionary<string, object?>>() : Rows(layerId);
                     var items = rows
                         .Take(query.Limit ?? rows.Count)
                         .Select((row, index) => Feature.Create(index + 1, null, row.ToImmutableDictionary()))
@@ -891,6 +905,8 @@ public sealed class MetadataReleaseReconcilerTests
         }
 
         public ConcurrentBag<(int LayerId, string[] OutFields)> Queries { get; } = [];
+
+        public string? RowsHiddenWhenSelecting { get; set; }
 
         public string ProviderName => DataProviderNames.Postgis;
 
