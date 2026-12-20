@@ -111,6 +111,7 @@ JSON (`application/json`) responses by default; geometry is emitted as GeoJSON-s
 | Format | Notes |
 | --- | --- |
 | `csv` | Attribute + geometry text export. |
+| `geojson` | Streaming RFC 7946 `FeatureCollection` (`application/geo+json`). Defaults to WGS 84 (`OGC:CRS84`) when `outSR` is omitted; reports the written CRS in the `Content-Crs` header. Background jobs support WGS 84 (`EPSG:4326`) only. |
 | `shapefile` | Zipped shapefile; rejected for mixed-geometry layers. |
 | `gpkg` | GeoPackage. |
 | `geoparquet` | GeoParquet 2.0: native Parquet `GEOMETRY` column with its CRS, geospatial statistics, `geo` metadata and a `bbox` covering column. |
@@ -119,21 +120,16 @@ JSON (`application/json`) responses by default; geometry is emitted as GeoJSON-s
 Large exports queue as background jobs. See [export data guide](../guides/query-analyze/export-data.md).
 
 The capability registry and `GET /api/v1/capabilities/manifest` distinguish `format.read.<name>` (file import) from
-`format.write.<name>` (admin file export). Only `csv`, `shapefile`, and
-`geopackage` have implemented file-write descriptors; the GeoPackage endpoint token
-is `gpkg`. The other ten file-write descriptors are planned, known implementation
-gaps in the built-in writer registry. The live manifest also includes licensed,
-enabled plugin writers, including a plugin that fills a built-in format gap.
-Its request-scoped `available` field checks admin permissions (import requires
-write authority; synchronous export allows admin read authority). Readers also
-require the active provider to register the file-import service and the import
-entitlement; a missing service reports `dependency-unavailable`.
+`format.write.<name>` (admin file export). Five built-in writers have implemented file-write descriptors: `csv`,
+`geojson`, `shapefile`, `geopackage` (endpoint token `gpkg`), and `geoparquet` (also accepts `geoparquet-1.1` and
+`parquet`). The other eight file-write descriptors are planned, known implementation gaps in the built-in writer
+registry. The live manifest also includes licensed, enabled plugin writers, including a plugin that fills a built-in
+format gap. Its request-scoped `available` field checks admin permissions (import requires write authority; synchronous
+export allows admin read authority). Readers also require the active provider to register the file-import service and the
+import entitlement; a missing service reports `dependency-unavailable`.
 
-The original `format.<name>` identifiers describe shared codec and protocol format
-support. They do not promise a writer at the admin export endpoint. For example,
-GeoJSON query responses and GeoParquet query exports remain supported through the
-protocol routes listed above even though those formats have no built-in admin
-file-export writer.
+The original `format.<name>` identifiers describe shared codec and protocol format support. They do not promise a
+writer at the admin export endpoint for formats that remain read-only or protocol-only.
 
 ### Tiles, maps, and coverages
 

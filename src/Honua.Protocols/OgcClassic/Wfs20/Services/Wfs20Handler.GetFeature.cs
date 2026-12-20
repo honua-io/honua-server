@@ -7,6 +7,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Exports;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -264,7 +265,7 @@ internal sealed partial class Wfs20Handler
                     0);
                 return isHitsRequest
                     ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
-                    : CreateEmptyFeatureCollectionResult(normalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
+                    : await CreateEmptyCollectionOrBinaryAsync(context, (normalizedFormat, selectedTypes, emptyMetadata), cancellationToken);
             }
 
             if (isHitsRequest)
@@ -314,13 +315,7 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(
-                planSet,
-                new PlanFormatOptions(normalizedFormat, responseMetadata)
-                {
-                    SingleResourceContext = !string.IsNullOrWhiteSpace(resourceId) ? context : null
-                },
-                cancellationToken);
+            return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (normalizedFormat, responseMetadata, selectedTypes, sortBy, resourceId)), cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -461,7 +456,7 @@ internal sealed partial class Wfs20Handler
                 pagingTypeNames);
             return request.IsHitsRequest
                 ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
-                : CreateEmptyFeatureCollectionResult(request.NormalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
+                : await CreateEmptyCollectionOrBinaryAsync(context, (request.NormalizedFormat, [.. selectedTypes], emptyMetadata), cancellationToken);
         }
 
         var responseMetadata = BuildFeatureCollectionResponseMetadata(
@@ -490,41 +485,58 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(
-            planSet,
-            new PlanFormatOptions(request.NormalizedFormat, responseMetadata)
-            {
-                SingleResourceContext = !string.IsNullOrWhiteSpace(request.ResourceId) ? context : null
-            },
-            cancellationToken);
+        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], request.SortBy, request.ResourceId)), cancellationToken);
     }
 
-    private readonly record struct PlanFormatOptions(
-        string NormalizedFormat,
-        FeatureCollectionResponseMetadata ResponseMetadata)
+    private sealed class PlanFormatOptions
     {
+        public required string NormalizedFormat { get; init; }
+        public required FeatureCollectionResponseMetadata ResponseMetadata { get; init; }
+        public required HttpContext Context { get; init; }
+        public required ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes { get; init; }
+        public FeatureBinaryExportOrder Ordering { get; init; } = FeatureBinaryExportOrder.SpatialIndex;
         public HttpContext? SingleResourceContext { get; init; }
     }
+
+    private static PlanFormatOptions CreatePlanOptions(
+        HttpContext context,
+        (string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, string? SortBy, string? ResourceId) args)
+        => new()
+        {
+            NormalizedFormat = args.NormalizedFormat,
+            ResponseMetadata = args.ResponseMetadata,
+            Context = context,
+            SelectedTypes = args.SelectedTypes,
+            Ordering = ResolveBinaryExportOrder(args.SortBy),
+            SingleResourceContext = !string.IsNullOrWhiteSpace(args.ResourceId) ? context : null
+        };
+
+    private async Task<IResult> CreateEmptyCollectionOrBinaryAsync(
+        HttpContext context,
+        (string NormalizedFormat, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, FeatureCollectionResponseMetadata Metadata) args,
+        CancellationToken cancellationToken)
+        => MapBinaryFormat(args.NormalizedFormat) is not null
+            ? await BuildEmptyBinaryExportResultAsync(
+                new EmptyBinaryExportInput
+                {
+                    Context = context,
+                    NormalizedFormat = args.NormalizedFormat,
+                    SelectedTypes = args.SelectedTypes
+                },
+                cancellationToken)
+            : CreateEmptyFeatureCollectionResult(args.NormalizedFormat, args.Metadata.SchemaLocation, args.Metadata.PagingLinks.Next, args.Metadata.PagingLinks.Previous);
+
+    private static FeatureBinaryExportOrder ResolveBinaryExportOrder(string? sortBy)
+        => string.IsNullOrWhiteSpace(sortBy)
+            ? FeatureBinaryExportOrder.SpatialIndex
+            : FeatureBinaryExportOrder.PreserveInput;
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
         PlanFormatOptions options,
         CancellationToken cancellationToken)
     {
-        var formatted = options.NormalizedFormat switch
-        {
-            Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
-            Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
-                planSet,
-                new JsonResultFormat(options.NormalizedFormat, options.ResponseMetadata.PagingLinks),
-                cancellationToken),
-            _ => await BuildGmlResultAsync(
-                planSet,
-                options.ResponseMetadata.SchemaLocation,
-                options.ResponseMetadata.PagingLinks.Next,
-                options.ResponseMetadata.PagingLinks.Previous,
-                cancellationToken)
-        };
+        var formatted = await BuildFormattedPlanResultAsync(planSet, options, cancellationToken);
 
         if (options.SingleResourceContext is { } responseContext &&
             formatted.ReturnedCount == 1 &&
@@ -546,6 +558,28 @@ internal sealed partial class Wfs20Handler
 
         return formatted.Result;
     }
+
+    private async Task<FormattedPlanResult> BuildFormattedPlanResultAsync(
+        LayerQueryPlanSet planSet,
+        PlanFormatOptions options,
+        CancellationToken cancellationToken)
+        => options.NormalizedFormat switch
+        {
+            Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
+            Wfs20Utilities.OutputFormats.Shapefile
+                or Wfs20Utilities.OutputFormats.GeoPackage
+                or Wfs20Utilities.OutputFormats.FlatGeobuf => await BuildBinaryExportResultAsync(planSet, options, cancellationToken),
+            Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
+                planSet,
+                new JsonResultFormat(options.NormalizedFormat, options.ResponseMetadata.PagingLinks),
+                cancellationToken),
+            _ => await BuildGmlResultAsync(
+                planSet,
+                options.ResponseMetadata.SchemaLocation,
+                options.ResponseMetadata.PagingLinks.Next,
+                options.ResponseMetadata.PagingLinks.Previous,
+                cancellationToken)
+        };
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all
     // of them), so the resolved total is bounded like map layers.

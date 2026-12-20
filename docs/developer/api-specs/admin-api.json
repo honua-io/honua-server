@@ -4017,6 +4017,105 @@
         }
       }
     },
+    "/services/{serviceName}/settings-caps": {
+      "get": {
+        "tags": [
+          "Services"
+        ],
+        "summary": "Get Service Settings Caps",
+        "description": "Get operational settings caps for a service.",
+        "operationId": "getServiceSettingsCaps",
+        "parameters": [
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Service settings caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseServiceSettingsCapsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Services"
+        ],
+        "summary": "Update Service Settings Caps",
+        "description": "Update operational settings caps for a service. Omitted or null fields are left unchanged; empty strings clear optional text fields; numeric caps must be greater than zero.",
+        "operationId": "updateServiceSettingsCaps",
+        "parameters": [
+          {
+            "name": "serviceName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateServiceSettingsCapsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated service settings caps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseServiceSettingsCapsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/services/{serviceName}/settings": {
       "get": {
         "tags": [
@@ -15574,7 +15673,7 @@
           "Services"
         ],
         "summary": "Export Layer Data",
-        "description": "Exports layer features as CSV, Shapefile (zipped), GeoPackage, GeoParquet, or a licensed plugin-contributed output format. Small exports stream the file directly with a `Content-Disposition` attachment header. When more than 50,000 features match and a built-in format is requested, the export is queued as a background job and a 202 with a status URL is returned instead.",
+        "description": "Exports layer features as CSV, GeoJSON, Shapefile (zipped), GeoPackage, GeoParquet, or a licensed plugin-contributed output format. Small exports stream the file directly with a `Content-Disposition` attachment header. When more than 50,000 features match and a built-in format is requested, the export is queued as a background job and a 202 with a status URL is returned instead.",
         "operationId": "exportServiceLayer",
         "parameters": [
           {
@@ -15600,7 +15699,7 @@
             "name": "format",
             "in": "query",
             "required": true,
-            "description": "Output format: `csv`, `shapefile`, `gpkg`, `geoparquet` (alias `parquet`), or the id of an active licensed plugin output format.",
+            "description": "Output format: `csv`, `geojson`, `shapefile`, `gpkg`, `geoparquet` (alias `parquet`), or the id of an active licensed plugin output format.",
             "schema": {
               "type": "string",
               "example": "gpkg"
@@ -23994,6 +24093,70 @@
         }
       }
     },
+    "/jobs/{jobId}/diagnostics/bundle": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Export Console Job Diagnostic Bundle",
+        "description": "Exports a schemaVersion 1.0 diagnostic bundle carrying the versioned honua.gp-diagnostic-evidence/v1 attachment. Requires explicit includeInputData selection; including input bytes additionally requires job execute permission, approval policy clearance, and an attributable operator identity derived from the authenticated principal. Responses use Cache-Control: no-store.",
+        "operationId": "exportConsoleJobDiagnosticBundle",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConsoleJobId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleJobDiagnosticBundleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Diagnostic bundle JSON document with gpEvidence attachment.",
+            "headers": {
+              "X-Correlation-Id": {
+                "description": "Job correlation id when available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid includeInputData selection, inputIds, or bundle envelope."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "Execution job store is unavailable."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/gp/process-releases": {
       "post": {
         "tags": [
@@ -27109,6 +27272,85 @@
           },
           "502": {
             "description": "The basemap provider did not return the tile."
+          }
+        }
+      }
+    },
+    "/usage/layers": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Get Sampled Layer Usage Rollup",
+        "description": "Returns per-layer sampled request counts, error counts, total bytes, total duration, and last-seen timestamps within the configured retention window.",
+        "operationId": "getLayerUsageRollup",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound on the sampled request timestamp (ISO-8601).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sampled layer usage rollup."
+          },
+          "400": {
+            "description": "Invalid since timestamp."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Platform administrator authorization required."
+          }
+        }
+      }
+    },
+    "/usage/layers/export": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Export Sampled Layer Usage Log",
+        "description": "Streams sampled layer usage records as JSON Lines (application/x-ndjson) with X-Content-Type-Options: nosniff.",
+        "operationId": "exportLayerUsageLog",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound on the sampled request timestamp (ISO-8601).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newline-delimited JSON stream of sampled layer usage records.",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid since timestamp."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Platform administrator authorization required."
           }
         }
       }
@@ -32421,6 +32663,153 @@
           "timestamp": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ApiResponseServiceSettingsCapsResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ServiceSettingsCapsResponse"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ServiceSettingsCapsResponse": {
+        "type": "object",
+        "required": [
+          "serviceName"
+        ],
+        "properties": {
+          "serviceName": {
+            "type": "string"
+          },
+          "maxRecordCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "defaultRecordCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "maxFeaturesPerLayer": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "queryTimeoutMs": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "maxEditsPerTransaction": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "maxPayloadBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "supportedFormats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaultFormat": {
+            "type": "string",
+            "nullable": true
+          },
+          "defaultTileMatrixSet": {
+            "type": "string",
+            "nullable": true
+          },
+          "supportsAttachments": {
+            "type": "boolean"
+          },
+          "maxAttachmentSizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        }
+      },
+      "UpdateServiceSettingsCapsRequest": {
+        "type": "object",
+        "properties": {
+          "maxRecordCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "nullable": true
+          },
+          "defaultRecordCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "nullable": true
+          },
+          "maxFeaturesPerLayer": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "nullable": true
+          },
+          "queryTimeoutMs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "nullable": true
+          },
+          "maxEditsPerTransaction": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "nullable": true
+          },
+          "maxPayloadBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true
+          },
+          "supportedFormats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "defaultFormat": {
+            "type": "string",
+            "nullable": true
+          },
+          "defaultTileMatrixSet": {
+            "type": "string",
+            "nullable": true
+          },
+          "supportsAttachments": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "maxAttachmentSizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true
           }
         }
       },
@@ -56308,6 +56697,45 @@
             }
           }
         ]
+      },
+      "ConsoleJobDiagnosticBundleRequest": {
+        "type": "object",
+        "required": [
+          "includeInputData"
+        ],
+        "properties": {
+          "includeInputData": {
+            "type": "boolean",
+            "description": "Explicit choice of whether to include authorized input data bytes."
+          },
+          "inputIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "description": "Specific input identifiers to include when includeInputData is true."
+          },
+          "bundleJson": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional existing schemaVersion 1.0 diagnostic bundle envelope JSON."
+          },
+          "contentClassification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Content classification for a server-constructed envelope (defaults to internal)."
+          },
+          "redactionAcknowledged": {
+            "type": "boolean",
+            "default": false
+          },
+          "shareWithSupport": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
       },
       "ConsoleJobDiagnostics": {
         "type": "object",
