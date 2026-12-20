@@ -118,7 +118,7 @@ internal static class SamlSignatureVerifier
             return VerificationResult.Fail("Unsupported signature algorithm.");
         }
 
-        var inclusivePrefixesForSignedInfo = ReadInclusiveNamespacePrefixes(signedInfo);
+        var inclusivePrefixesForSignedInfo = ReadCanonicalizationMethodPrefixes(signedInfo);
         // SignedInfo must be canonicalized in the context of its ancestors (namespaces in
         // scope), per Exclusive C14N — pass the live node so inherited namespaces resolve.
         var canonicalSignedInfo = ExclusiveCanonicalizer.Canonicalize(signedInfo, inclusivePrefixesForSignedInfo);
@@ -201,6 +201,13 @@ internal static class SamlSignatureVerifier
         using var rsa = certificate.GetRSAPublicKey();
         return rsa is not null &&
             rsa.VerifyData(canonicalSignedInfo, signatureBytes, hashAlgorithm, RSASignaturePadding.Pkcs1);
+    }
+
+    // A PrefixList on a Reference transform governs the referenced element, never SignedInfo itself.
+    private static List<string> ReadCanonicalizationMethodPrefixes(XElement signedInfo)
+    {
+        var canonicalizationMethod = signedInfo.Element(XName.Get("CanonicalizationMethod", DsigNs));
+        return canonicalizationMethod is null ? [] : ReadInclusiveNamespacePrefixes(canonicalizationMethod);
     }
 
     private static List<string> ReadInclusiveNamespacePrefixes(XElement signedElementParent)
