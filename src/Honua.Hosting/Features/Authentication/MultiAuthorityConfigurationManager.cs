@@ -263,6 +263,11 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
             return (cached, null);
         }
 
+        if (TryDeferColdRetry(state))
+        {
+            return (null, null);
+        }
+
         return await FetchInitialColdAsync(state, cancel).ConfigureAwait(false);
     }
 
@@ -311,6 +316,43 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         }
     }
 
+    // After a failed first load the authority is retried in the background while another authority can serve,
+    // so requests for a reachable provider never wait for an unreachable one.
+    private bool TryDeferColdRetry(AuthorityState state)
+    {
+        if (!_authorities.Any(other => other != state && other.HasCachedConfiguration))
+        {
+            return false;
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        lock (state.Gate)
+        {
+            if (state.CachedConfiguration is not null || state.NextScheduledRefreshAttemptUtc is not { } retryAt)
+            {
+                return false;
+            }
+
+            if (now >= retryAt)
+            {
+                _ = StartOrJoinColdLoad(state);
+            }
+
+            return true;
+        }
+    }
+
+    // The caller holds the authority's gate. A fetch that completed synchronously is never joined.
+    private Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> StartOrJoinColdLoad(AuthorityState state)
+    {
+        if (state.InFlightColdLoad is not { IsCompleted: false })
+        {
+            state.InFlightColdLoad = ExecuteInitialColdFetchAsync(state);
+        }
+
+        return state.InFlightColdLoad;
+    }
+
     private async Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> FetchInitialColdAsync(
         AuthorityState state,
         CancellationToken cancel)
@@ -323,8 +365,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
                 return (state.CachedConfiguration, null);
             }
 
-            state.InFlightColdLoad ??= ExecuteInitialColdFetchAsync(state);
-            fetchTask = state.InFlightColdLoad;
+            fetchTask = StartOrJoinColdLoad(state);
         }
 
         return await fetchTask.WaitAsync(cancel).ConfigureAwait(false);
@@ -340,8 +381,9 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
             StoreRefreshedConfiguration(state, fetched);
             return (fetched, null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            RecordRefreshFailure(state, ex);
             return (null, ex);
         }
         finally

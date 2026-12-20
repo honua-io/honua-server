@@ -389,6 +389,17 @@ internal sealed partial class MultiAuthorityConfigurationManager
         public Func<CancellationToken, Task<OpenIdConnectConfiguration>> FetchAsync { get; } = fetchAsync;
         public Lock Gate { get; } = new();
         public OpenIdConnectConfiguration? CachedConfiguration { get; set; }
+        public bool HasCachedConfiguration
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    return CachedConfiguration is not null;
+                }
+            }
+        }
+
         public DateTimeOffset? CachedAtUtc { get; set; }
         public DateTimeOffset? LastOnDemandRefreshUtc { get; set; }
         public DateTimeOffset? NextScheduledRefreshAttemptUtc { get; set; }
