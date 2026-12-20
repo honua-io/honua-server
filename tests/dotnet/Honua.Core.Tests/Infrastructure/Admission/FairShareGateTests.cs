@@ -45,6 +45,16 @@ public sealed class FairShareGateTests
     }
 
     [UnitTest]
+    public async Task PoolOfOne_IsKeptForSignedInCallers()
+    {
+        var gate = new FairShareGate(1);
+
+        Enter(gate, Anonymous(1)).Should().BeNull();
+        (await Wait(gate, Anonymous(2))).Should().BeNull();
+        Enter(gate, SignedIn(1)).Should().NotBeNull();
+    }
+
+    [UnitTest]
     public void OneAnonymousCaller_LeavesRoomForAnother()
     {
         var gate = new FairShareGate(4);
@@ -88,8 +98,8 @@ public sealed class FairShareGateTests
     [UnitTest]
     public async Task WaitingRoom_FilledByAnonymousCallers_StillAcceptsSignedInCallers()
     {
-        var gate = new FairShareGate(1);
-        var held = gate.TryEnter();
+        var gate = new FairShareGate(4);
+        var held = Enumerable.Range(0, 4).Select(_ => gate.TryEnter()).ToArray();
         var wait = new FairShareWait(TimeSpan.FromSeconds(30), MaxWaiting: 4);
         var anonymous = Enumerable.Range(0, 8).Select(source => Wait(gate, Anonymous(source), wait)).ToArray();
         var signedIn = Wait(gate, SignedIn(1), wait);
@@ -97,8 +107,8 @@ public sealed class FairShareGateTests
         anonymous.Count(static waiter => !waiter.IsCompleted).Should().Be(2);
         signedIn.IsCompleted.Should().BeFalse();
 
-        held!.Dispose();
-        await anonymous[0].WaitAsync(TimeSpan.FromSeconds(10));
+        held[0]!.Dispose();
+        (await signedIn.WaitAsync(TimeSpan.FromSeconds(10))).Should().NotBeNull();
     }
 
     [UnitTest]
@@ -116,6 +126,25 @@ public sealed class FairShareGateTests
 
         held!.Dispose();
         (await queued[0].WaitAsync(TimeSpan.FromSeconds(10))).Should().NotBeNull();
+    }
+
+    [UnitTest]
+    public async Task WaitEndingAsTheSlotIsFreed_EitherHoldsTheSlotOrLeavesItFree()
+    {
+        var gate = new FairShareGate(1);
+        var shortWait = new FairShareWait(TimeSpan.FromMilliseconds(1), MaxWaiting: 1);
+        for (var attempt = 0; attempt < 500; attempt++)
+        {
+            var held = gate.TryEnter();
+            var waiting = gate.EnterAsync(0, shortWait, CancellationToken.None).AsTask();
+            Thread.SpinWait(attempt * 50);
+            held!.Dispose();
+
+            (await waiting)?.Dispose();
+
+            using var free = gate.TryEnter();
+            free.Should().NotBeNull($"attempt {attempt} must not leave the slot held");
+        }
     }
 
     [UnitTest]

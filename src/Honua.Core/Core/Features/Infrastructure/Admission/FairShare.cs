@@ -6,8 +6,9 @@ namespace Honua.Core.Features.Infrastructure.Admission;
 public readonly record struct FairShareUsage(long Capacity, long Used, long UsedByAnonymous, long HeldByCaller);
 
 // Splits one bounded resource between its callers. Anonymous callers together hold at most half and
-// never the last of it. Within its class a caller may hold only as much as it leaves open to others,
-// so one caller alone can use the pool freely and a newcomer still finds room.
+// never the last of it, so a pool of one is kept for signed-in callers and server work. Within its class
+// a caller may hold only as much as it leaves open to others: a caller alone gets about half the pool,
+// and a newcomer still finds room.
 public static class FairShare
 {
     private const int AnonymousDivisor = 2;
@@ -28,6 +29,5 @@ public static class FairShare
 
     private static long AnonymousCapacity(long capacity) => Math.Max(1, capacity / AnonymousDivisor);
 
-    private static long SignedInReserve(long capacity)
-        => capacity <= 1 ? 0 : Math.Max(1, capacity / SignedInReserveDivisor);
+    private static long SignedInReserve(long capacity) => Math.Max(1, capacity / SignedInReserveDivisor);
 }

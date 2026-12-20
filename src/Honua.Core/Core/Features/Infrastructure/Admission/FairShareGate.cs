@@ -86,7 +86,8 @@ public sealed class FairShareGate(int slots, long bytes = long.MaxValue)
     }
 
     private bool FitsWhenIdle(Entry entry)
-        => FairShare.Admits(entry.Caller, new FairShareUsage(bytes, 0, 0, 0), entry.Bytes);
+        => FairShare.Admits(entry.Caller, new FairShareUsage(slots, 0, 0, 0), 1)
+            && FairShare.Admits(entry.Caller, new FairShareUsage(bytes, 0, 0, 0), entry.Bytes);
 
     // The waiting room is shared the same way as the slots behind it.
     private bool HasWaitingRoom(WorkCaller? caller, int maxWaiting)
