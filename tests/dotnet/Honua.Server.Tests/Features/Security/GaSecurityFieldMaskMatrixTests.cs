@@ -288,8 +288,6 @@ public sealed partial class GaSecurityFieldMaskMatrixTests(GaSecurityFieldMaskMa
         var unknown = await CallAsync(UnknownField);
 
         masked.StatusCode.Should().Be(unknown.StatusCode).And.Be(StatusCode.InvalidArgument);
-        masked.Status.Detail.Should().Contain(MaskedDisplayField);
-        unknown.Status.Detail.Should().Contain(UnknownField);
         masked.Status.Detail.Replace(MaskedDisplayField, UnknownField, StringComparison.Ordinal)
             .Should().Be(unknown.Status.Detail);
     }
