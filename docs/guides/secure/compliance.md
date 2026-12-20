@@ -80,17 +80,17 @@ After each check that passes, a server with a chain key and S3 or Azure Blob fil
 |---|---|
 | `Checked` | The log was compared with the published head. |
 | `NotPublished` | No head is stored yet. Expect this only before the first check. |
-| `NotConfigured` | No external anchor: the check covers only the rows in the database. The server warns about this at startup. |
+| `NotConfigured` | No external anchor: the check covers only the rows in the database, so it cannot tell when the newest rows or the whole log are gone. The server warns about this at startup. |
 | `Unavailable` | Storage could not be read, so only the rows were checked. |
 | `Rejected` | The stored head is not signed with the current or previous chain key. The check fails. |
 
 ```bash
 AuditLog__ChainVerification__AnchorEnabled=true        # default
 AuditLog__ChainVerification__AnchorFolder=audit-chain  # default
-AuditLog__ChainVerification__Interval=06:00:00         # default; bounds how long a change to the newest rows can go unseen
+AuditLog__ChainVerification__Interval=06:00:00         # default
 ```
 
-Keep the anchor folder on storage with versioning or object lock, or copy `head.json` to an account the server cannot write. Local file storage is not used as an anchor.
+The published head covers the rows up to the last check that passed. Rows written since then are covered only after the next check passes and publishes a new head, so a shorter interval narrows that window. The server writes `head.json` with its own storage credentials and publishes a new one when the file is missing, so the head is only as durable as that storage: keep the anchor folder on storage with versioning or object lock, and compare it with a copy kept in an account the server cannot write. Local file storage is not used as an anchor.
 
 ## Limitations (current release)
 
