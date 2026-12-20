@@ -323,7 +323,7 @@ public sealed class LayerReadSecurityResolver
             .ToLookup(binding => binding.ResourceId, StringComparer.Ordinal);
         if (featureResources.Any(resource =>
             !bindings[resource.Metadata.Id].Any() || bindings[resource.Metadata.Id]
-                .Any(binding => binding.StorageType != MetadataV2StorageType.RelationalTable)))
+                .Any(binding => binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))))
         {
             return candidates;
         }
@@ -340,7 +340,7 @@ public sealed class LayerReadSecurityResolver
             try
             {
                 return resourceBindings.Length > 0 && resourceBindings.All(binding =>
-                    binding.StorageType == MetadataV2StorageType.RelationalTable &&
+                    binding.StorageType is (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView) &&
                     !featureTableNames.Contains(FeatureStorageMapping.FromMetadata(resource, binding).TableName));
             }
             catch (InvalidOperationException)

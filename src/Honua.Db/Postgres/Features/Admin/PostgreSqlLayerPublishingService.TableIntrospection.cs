@@ -150,10 +150,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         const string sql = """
             SELECT EXISTS (
                 SELECT 1
-                FROM information_schema.tables
-                WHERE table_schema = @schema
-                  AND table_name = @table
-                  AND table_type IN ('BASE TABLE', 'FOREIGN TABLE')
+                FROM pg_catalog.pg_class AS c
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = @schema
+                  AND c.relname = @table
+                  AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
             );
             """;
 
@@ -163,6 +164,34 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is bool exists && exists;
+    }
+
+    private sealed record SourceStorageLookup(
+        NpgsqlConnection Connection,
+        NpgsqlTransaction? Transaction,
+        string Schema,
+        string Table);
+
+    private static async Task<MetadataV2StorageType> GetSourceStorageTypeAsync(
+        SourceStorageLookup lookup,
+        CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT c.relkind::text
+            FROM pg_catalog.pg_class AS c
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema
+              AND c.relname = @table
+            LIMIT 1;
+            """;
+
+        await using var command = new NpgsqlCommand(sql, lookup.Connection, lookup.Transaction);
+        command.Parameters.AddWithValue("@schema", lookup.Schema);
+        command.Parameters.AddWithValue("@table", lookup.Table);
+        var relkind = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        return relkind is "v" or "m"
+            ? MetadataV2StorageType.SqlView
+            : MetadataV2StorageType.RelationalTable;
     }
 
     private async Task<long?> GetEstimatedRowCountAsync(

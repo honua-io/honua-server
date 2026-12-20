@@ -139,19 +139,25 @@ internal sealed class PostgreSqlTableDiscoveryService(
         NpgsqlTransaction? transaction, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT table_schema, table_name
-            FROM information_schema.tables AS tables
-            WHERE table_schema = @schema AND table_name = @table
-              AND table_type IN ('BASE TABLE', 'FOREIGN TABLE')
-              AND table_schema <> ALL(@metadataSchemas)
-              AND table_schema <> 'information_schema'
-              AND table_schema !~ '^pg_'
-              AND table_name NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
+            SELECT n.nspname, c.relname
+            FROM pg_catalog.pg_class AS c
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema
+              AND c.relname = @table
+              AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+              AND n.nspname <> ALL(@metadataSchemas)
+              AND n.nspname <> 'information_schema'
+              AND n.nspname !~ '^pg_'
+              AND c.relname NOT LIKE '\_\_honua\_wfs\_stage\_%' ESCAPE '\'
               AND NOT EXISTS (
-                  SELECT 1 FROM information_schema.columns AS columns
-                  WHERE columns.table_schema = tables.table_schema
-                    AND columns.table_name = tables.table_name
-                    AND columns.udt_name IN ('geometry', 'geography'));
+                  SELECT 1
+                  FROM pg_catalog.pg_attribute AS a
+                  JOIN pg_catalog.pg_type AS t ON t.oid = a.atttypid
+                  LEFT JOIN pg_catalog.pg_type AS bt ON t.typtype = 'd' AND bt.oid = t.typbasetype
+                  WHERE a.attrelid = c.oid
+                    AND a.attnum > 0
+                    AND NOT a.attisdropped
+                    AND coalesce(bt.typname, t.typname) IN ('geometry', 'geography'));
             """;
         await using (var command = new NpgsqlCommand(sql, postgres, transaction))
         {

@@ -571,7 +571,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         srid,
                         (schema, effectiveTable))
                     : PublishedLayerStorage.ForSourceTable(schema, effectiveTable, primaryKeyColumn!.Name, geometryColumn, storageSrid,
-                        SmallintFieldNames(selectedColumns, fields));
+                        SmallintFieldNames(selectedColumns, fields)) with
+                    {
+                        StorageType = await GetSourceStorageTypeAsync(
+                            new SourceStorageLookup(connection, copyTransaction, schema, sourceTable),
+                            cancellationToken).ConfigureAwait(false)
+                    };
 
                 storageCoordinateEpoch = await ResolveImportedStorageEpochAsync(
                     connection, copyTransaction, request, schema, sourceTable, geometryColumn, storageSrid,

@@ -86,7 +86,7 @@ public sealed record FeatureStorageMapping(
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(storageBinding);
 
-        if (storageBinding.StorageType != MetadataV2StorageType.RelationalTable)
+        if (storageBinding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView))
         {
             throw new InvalidOperationException(
                 $"Storage binding '{storageBinding.Metadata.Id}' is '{storageBinding.StorageType}', not relational feature storage.");
