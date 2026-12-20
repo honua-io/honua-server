@@ -69,18 +69,34 @@ public sealed class OgcResponseCacheLinkTests : IAsyncLifetime
         await AssertCachedAsync(Items + first, tag);
     }
 
-    [IntegrationTheory]
-    [Operation(Operations.Query, Operations.GetById)]
+    [IntegrationTest]
+    [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
-    [InlineData(Items + "?f=json&limit=2")]
-    [InlineData(Items + "/1?f=json")]
-    public async Task Get_PublicOriginChangesDuringRead_BindsAllLinksToTheLookupOrigin(string path)
+    public async Task GetItems_PublicOriginChangesDuringRead_BindsLinksAndETagToLookupOrigin()
     {
+        const string path = Items + "?f=json&limit=2";
         _originDuringRead = OtherOrigin;
         var first = await GetRepresentationAsync(path, Origin);
         var second = await GetRepresentationAsync(path, OtherOrigin, first);
-        await AssertCachedAsync(path, second);
+        await AssertOriginCachesAsync(path, first, second);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task GetItem_PublicOriginChangesDuringRead_BindsLinksToOriginAndETagToFeatureVersion()
+    {
+        const string path = Items + "/1?f=json";
+        _originDuringRead = OtherOrigin;
+        var first = await GetRepresentationAsync(path, Origin);
+        var second = await GetRepresentationAsync(path, OtherOrigin);
+        second.Should().Be(first, "both origins expose the same feature version for conditional writes");
+        await AssertOriginCachesAsync(path, first, second);
+    }
+
+    private async Task AssertOriginCachesAsync(string path, EntityTagHeaderValue first, EntityTagHeaderValue second)
+    {
+        await AssertCachedAsync(path, second, OtherOrigin);
         SetOrigin(Origin);
         await AssertCachedAsync(path, first);
 
@@ -147,10 +163,12 @@ public sealed class OgcResponseCacheLinkTests : IAsyncLifetime
         }
     }
 
-    private async Task AssertCachedAsync(string path, EntityTagHeaderValue tag)
+    private async Task AssertCachedAsync(string path, EntityTagHeaderValue tag, string origin = Origin)
     {
         var before = _reads;
         before.Should().BePositive();
+        var cached = await GetRepresentationAsync(path, origin);
+        cached.Should().Be(tag);
         using var response = await SendAsync(path, tag);
         response.StatusCode.Should().Be(HttpStatusCode.NotModified);
         response.Headers.ETag.Should().Be(tag);
