@@ -226,18 +226,13 @@ internal sealed partial class Wfs20Handler
                         pagedResult.ReturnedCount,
                         pagedResult.NumberMatchedSummary);
 
-                    if (!string.IsNullOrWhiteSpace(resourceId) && pagedResult.ReturnedCount == 1)
+                    if (!string.IsNullOrWhiteSpace(resourceId) &&
+                        pagedResult.ReturnedCount == 1 &&
+                        pagedResult.SingleFeature is { } pagedSingle)
                     {
-                        await TrySetSingleFeatureETagAsync(
+                        TrySetSingleFeatureETag(
                             context,
-                            new SingleFeatureETagTarget
-                            {
-                                Reader = resolvedReader,
-                                StorageLayerId = descriptor.StorageLayerId,
-                                Query = query,
-                                HiddenFields = descriptor.Resource.HiddenSchemaFieldNames()
-                            },
-                            cancellationToken).ConfigureAwait(false);
+                            new SingleFeatureETagSource(descriptor.Resource, query, pagedSingle));
                     }
 
                     return pagedResult.Result;
@@ -518,20 +513,12 @@ internal sealed partial class Wfs20Handler
         public HttpContext? SingleResourceContext { get; init; }
     }
 
-    private readonly record struct SingleFeatureETagTarget
-    {
-        public required IFeatureReader Reader { get; init; }
-        public required int StorageLayerId { get; init; }
-        public required FeatureQuery Query { get; init; }
-        public IReadOnlySet<string>? HiddenFields { get; init; }
-    }
-
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
         PlanFormatOptions options,
         CancellationToken cancellationToken)
     {
-        var (result, returnedCount) = options.NormalizedFormat switch
+        var formatted = options.NormalizedFormat switch
         {
             Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
             Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
@@ -546,46 +533,57 @@ internal sealed partial class Wfs20Handler
                 cancellationToken)
         };
 
-        if (options.SingleResourceContext is { } responseContext && returnedCount == 1 && planSet.Plans.Length == 1 && planSet.TotalMatched == 1)
+        if (options.SingleResourceContext is { } responseContext &&
+            formatted.ReturnedCount == 1 &&
+            planSet.Plans.Length == 1 &&
+            planSet.TotalMatched == 1 &&
+            formatted.SingleFeature is { } singleFeature)
         {
             var plan = planSet.Plans[0];
-            await TrySetSingleFeatureETagAsync(
+            TrySetSingleFeatureETag(
                 responseContext,
-                new SingleFeatureETagTarget
-                {
-                    Reader = ReaderFor(plan),
-                    StorageLayerId = plan.Descriptor.StorageLayerId,
-                    Query = plan.Query,
-                    HiddenFields = plan.Descriptor.Resource.HiddenSchemaFieldNames()
-                },
-                cancellationToken).ConfigureAwait(false);
+                new SingleFeatureETagSource(plan.Descriptor.Resource, plan.Query, singleFeature));
         }
 
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
-            Wfs20Log.GetFeatureReturned(_logger, returnedCount, matchedSummary);
+            Wfs20Log.GetFeatureReturned(_logger, formatted.ReturnedCount, matchedSummary);
         }
 
-        return result;
+        return formatted.Result;
     }
 
-    private static async Task TrySetSingleFeatureETagAsync(
+    private readonly record struct SingleFeatureETagSource(
+        MetadataV2Object Resource,
+        FeatureQuery Query,
+        Feature Snapshot);
+
+    private static void TrySetSingleFeatureETag(
         HttpContext context,
-        SingleFeatureETagTarget target,
-        CancellationToken cancellationToken)
+        SingleFeatureETagSource source)
     {
-        if (!target.Query.ObjectIds.HasValue || target.Query.ObjectIds.Value.Length != 1)
+        var query = source.Query;
+        if (!query.ObjectIds.HasValue || query.ObjectIds.Value.Length != 1)
         {
             return;
         }
 
-        var feature = await target.Reader.GetAsync(target.StorageLayerId, target.Query.ObjectIds.Value[0], cancellationToken)
-            .ConfigureAwait(false);
-        if (feature.HasValue)
+        if (query.OutFields is { IsDefaultOrEmpty: false })
         {
-            context.Response.Headers.ETag = FeatureVersionToken.Compute(feature.Value, target.HiddenFields);
+            return;
         }
+
+        var storageSrid = source.Resource.ReadSrid() ?? query.SpatialReferenceSrid;
+        if (query.OutputSrid.HasValue && storageSrid.HasValue && query.OutputSrid != storageSrid)
+        {
+            return;
+        }
+
+        // Hash the exact storage-SRID snapshot serialized in this response; never re-read.
+        context.Response.Headers.ETag = FeatureVersionToken.Compute(
+            source.Snapshot,
+            source.Resource.HiddenSchemaFieldNames());
     }
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all

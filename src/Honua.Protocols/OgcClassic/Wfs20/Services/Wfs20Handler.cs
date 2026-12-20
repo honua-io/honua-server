@@ -942,7 +942,12 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-    private async Task<(IResult Result, int ReturnedCount)> BuildGmlResultAsync(
+    private readonly record struct FormattedPlanResult(IResult Result, int ReturnedCount)
+    {
+        public Feature? SingleFeature { get; init; }
+    }
+
+    private async Task<FormattedPlanResult> BuildGmlResultAsync(
         LayerQueryPlanSet planSet,
         string? schemaLocation,
         string? next,
@@ -981,7 +986,10 @@ internal sealed partial class Wfs20Handler
             writer.WriteEndDocument();
         });
 
-        return (result, returnedCount);
+        var singleFeature = returnedCount == 1 && pages.Count == 1 && pages[0].SourceRows.Length == 1
+            ? pages[0].SourceRows[0]
+            : (Feature?)null;
+        return new FormattedPlanResult(result, returnedCount) { SingleFeature = singleFeature };
     }
 
     private readonly record struct JsonResultFormat(string NormalizedFormat, PagingLinks PagingLinks);
@@ -1002,12 +1010,13 @@ internal sealed partial class Wfs20Handler
         return builder.Count > 0 ? builder.ToImmutable() : null;
     }
 
-    private async Task<(IResult Result, int ReturnedCount)> BuildJsonResultAsync(
+    private async Task<FormattedPlanResult> BuildJsonResultAsync(
         LayerQueryPlanSet planSet,
         JsonResultFormat format,
         CancellationToken cancellationToken)
     {
         var features = new List<GeoJsonFeature>();
+        Feature? singleFeature = null;
 
         foreach (var plan in planSet.Plans)
         {
@@ -1038,6 +1047,11 @@ internal sealed partial class Wfs20Handler
             }
 
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
+            if (features.Count == 0 && rows.Length == 1)
+            {
+                singleFeature = rows[0];
+            }
+
             foreach (var feature in rows)
             {
                 features.Add(CreateGeoJsonFeature(
@@ -1059,7 +1073,12 @@ internal sealed partial class Wfs20Handler
             Crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query)),
         };
 
-        return (Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType), features.Count);
+        return new FormattedPlanResult(
+            Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType),
+            features.Count)
+        {
+            SingleFeature = features.Count == 1 ? singleFeature : null
+        };
     }
 
     // GeoJSON readers assume WGS 84 longitude/latitude (RFC 7946), so output in any other CRS names it.
@@ -1107,7 +1126,10 @@ internal sealed partial class Wfs20Handler
             return new PagedGetFeatureResult(
                 Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8),
                 result.Items.Length,
-                FormatNumberMatched(result.TotalCount));
+                FormatNumberMatched(result.TotalCount))
+            {
+                SingleFeature = result.Items.Length == 1 ? result.Items[0] : null
+            };
         }
 
         var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
@@ -1122,6 +1144,7 @@ internal sealed partial class Wfs20Handler
 
         GeoJsonFeature[] features;
         long? totalCount;
+        Feature? singleFeature = null;
         if (reader is IPagedGeoJsonFeatureStore pagedGeoJsonFeatureStore)
         {
             var result = await pagedGeoJsonFeatureStore.QueryGeoJsonPageAsync(descriptor.StorageLayerId, query, cancellationToken);
@@ -1136,6 +1159,7 @@ internal sealed partial class Wfs20Handler
         {
             var result = await pagedFeatureReader.QueryPageAsync(descriptor.StorageLayerId, query, cancellationToken);
             totalCount = result.TotalCount;
+            singleFeature = result.Items.Length == 1 ? result.Items[0] : null;
             if (!totalCount.HasValue)
             {
                 var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
@@ -1144,7 +1168,10 @@ internal sealed partial class Wfs20Handler
                 };
                 if (TryBufferUnknownCountJsonPage(result.Items, format, cancellationToken) is { } body)
                 {
-                    return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null));
+                    return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null))
+                    {
+                        SingleFeature = singleFeature
+                    };
                 }
             }
 
@@ -1174,10 +1201,13 @@ internal sealed partial class Wfs20Handler
         return new PagedGetFeatureResult(
             Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType),
             features.Length,
-            FormatNumberMatched(totalCount));
+            FormatNumberMatched(totalCount))
+        {
+            SingleFeature = singleFeature
+        };
     }
 
-    private async Task<(IResult Result, int ReturnedCount)> BuildCsvResultAsync(
+    private async Task<FormattedPlanResult> BuildCsvResultAsync(
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
@@ -1189,6 +1219,7 @@ internal sealed partial class Wfs20Handler
         var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
         var csv = WriteCsvHeader(new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry });
         var count = 0;
+        Feature? singleFeature = null;
         for (var i = 0; i < planSet.Plans.Length; i++)
         {
             var plan = planSet.Plans[i];
@@ -1202,11 +1233,19 @@ internal sealed partial class Wfs20Handler
             var alignedFields = headers.Select(header => byName.GetValueOrDefault(header)).ToArray();
             var shape = new WfsCsvShape(plan.Descriptor, alignedFields) { IncludeGeometry = includeGeometry };
             var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
+            if (count == 0 && rows.Length == 1)
+            {
+                singleFeature = rows[0];
+            }
+
             AppendCsvRows(csv, shape, rows);
             count += rows.Length;
         }
 
-        return (Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), count);
+        return new FormattedPlanResult(Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), count)
+        {
+            SingleFeature = count == 1 ? singleFeature : null
+        };
     }
 
     private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, MetadataV2Field?[] AttributeFields)
@@ -2226,7 +2265,10 @@ internal sealed partial class Wfs20Handler
     private readonly record struct PagedGetFeatureResult(
         IResult Result,
         int ReturnedCount,
-        string NumberMatchedSummary);
+        string NumberMatchedSummary)
+    {
+        public Feature? SingleFeature { get; init; }
+    }
 
     internal sealed class WfsQueryException(
         string exceptionCode,
