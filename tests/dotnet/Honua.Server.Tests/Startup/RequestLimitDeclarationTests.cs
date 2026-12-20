@@ -63,6 +63,7 @@ public sealed class RequestLimitDeclarationTests : IDisposable
         "POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica",
         "POST /rest/services/{serviceId}/FeatureServer/{layerId:int}/append",
         "POST /rest/services/{serviceId}/FeatureServer/{layerId:int}/applyEdits",
+        "POST /wfs",
     ];
 
     // Routes whose requests fit the read-only ceiling: sign-in, computation parameters and small commands.

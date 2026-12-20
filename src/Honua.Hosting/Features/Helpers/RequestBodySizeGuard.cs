@@ -119,4 +119,9 @@ internal sealed class RequestBodyTooLargeException : Exception
         : base("Request payload is too large.")
     {
     }
+
+    public RequestBodyTooLargeException(string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+    }
 }
