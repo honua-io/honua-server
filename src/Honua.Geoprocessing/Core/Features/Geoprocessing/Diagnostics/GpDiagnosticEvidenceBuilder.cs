@@ -419,6 +419,12 @@ internal static partial class GpDiagnosticEvidenceBuilder
             };
         }
 
+        var estimatedDecodedBytes = ((long)item.ContentBase64.Length / 4) * 3;
+        if (estimatedDecodedBytes > GpDiagnosticEvidence.MaxInputBytes)
+        {
+            throw new GpDiagnosticBundleException("Included input exceeds the export byte ceiling.");
+        }
+
         byte[] decoded;
         try
         {

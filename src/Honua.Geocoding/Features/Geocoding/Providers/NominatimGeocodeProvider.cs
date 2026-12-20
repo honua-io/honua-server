@@ -485,9 +485,9 @@ internal sealed class NominatimGeocodeProvider : BaseGeocodeProvider
         var baseScore = Math.Max(100 - (resultIndex * 5), 20);
 
         // Adjust based on importance if available
-        if (result.Importance.HasValue)
+        if (result.Importance is double importance && double.IsFinite(importance))
         {
-            baseScore = (int)(baseScore * (0.3 + (result.Importance.Value * 0.7)));
+            baseScore = (int)Math.Clamp(baseScore * (0.3 + (importance * 0.7)), 0, 100);
         }
 
         return Math.Clamp(baseScore, 0, 100);

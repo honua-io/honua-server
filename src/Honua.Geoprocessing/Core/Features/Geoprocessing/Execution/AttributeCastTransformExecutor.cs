@@ -87,7 +87,8 @@ internal sealed class AttributeCastTransformExecutor(
 
                 return false;
             case "double":
-                if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
+                if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+                    && double.IsFinite(d))
                 {
                     result = d;
                     return true;

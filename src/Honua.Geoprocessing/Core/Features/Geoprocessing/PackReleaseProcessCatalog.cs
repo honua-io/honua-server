@@ -260,7 +260,7 @@ internal sealed class PackReleaseProcessCatalog(
                 Name = p.Name,
                 DisplayName = p.DisplayName ?? p.Name,
                 Description = p.Description ?? string.Empty,
-                ValueType = Enum.TryParse<ProcessParameterValueType>(p.ValueType, ignoreCase: true, out var vt)
+                ValueType = Enum.TryParse<ProcessParameterValueType>(p.ValueType, ignoreCase: true, out var vt) && Enum.IsDefined(vt)
                     ? vt
                     : ProcessParameterValueType.Text,
                 Required = p.Required,
@@ -349,7 +349,7 @@ internal sealed class PackReleaseProcessCatalog(
         if (pack.ProtocolMetadata.OutputArtifactKinds is { Count: > 0 } declared)
         {
             var parsed = declared
-                .Select(static k => Enum.TryParse<ArtifactKind>(k, ignoreCase: true, out var kind) ? (ArtifactKind?)kind : null)
+                .Select(static k => Enum.TryParse<ArtifactKind>(k, ignoreCase: true, out var kind) && Enum.IsDefined(kind) ? (ArtifactKind?)kind : null)
                 .Where(static k => k.HasValue)
                 .Select(static k => k!.Value)
                 .ToArray();

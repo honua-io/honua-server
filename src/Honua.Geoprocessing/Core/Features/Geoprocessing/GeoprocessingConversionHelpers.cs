@@ -92,7 +92,11 @@ internal static class GeoprocessingConversionHelpers
             Valid = true,
             Result = new Proto.DryRunResult
             {
-                EstimatedDurationSeconds = (long)Math.Ceiling(result.EstimatedDurationSeconds)
+                EstimatedDurationSeconds = !double.IsFinite(result.EstimatedDurationSeconds) || result.EstimatedDurationSeconds <= 0d
+                    ? 0L
+                    : result.EstimatedDurationSeconds >= long.MaxValue
+                        ? long.MaxValue
+                        : (long)Math.Ceiling(result.EstimatedDurationSeconds)
             }
         };
 
@@ -197,8 +201,8 @@ internal static class GeoprocessingConversionHelpers
         {
             JobId = job.OperationId,
             State = ToProtoJobState(job.Status),
-            ProgressPercent = job.PercentComplete.HasValue
-                ? (int)Math.Clamp(Math.Round(job.PercentComplete.Value), 0, 100)
+            ProgressPercent = job.PercentComplete is { } pct && double.IsFinite(pct)
+                ? (int)Math.Clamp(Math.Round(pct), 0, 100)
                 : 0,
             StartedAt = job.CreatedAt.ToUnixTimeMilliseconds(),
             UpdatedAt = job.UpdatedAt.ToUnixTimeMilliseconds()

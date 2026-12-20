@@ -87,9 +87,8 @@ internal static class GeoprocessingImportArtifactWriter
                 .DownloadAsync(customArtifact.ObjectKey, cancellationToken)
                 .ConfigureAwait(false)
                 ?? throw new InvalidDataException("The brokered artifact object could not be read from storage.");
-            using var buffer = new MemoryStream((int)Math.Min(customArtifact.SizeBytes, limit));
-            await sourceStream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-            var payload = buffer.ToArray();
+            var payload = await ReadBoundedBytesAsync(sourceStream, limit, cancellationToken)
+                .ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(customArtifact.Sha256))
             {
                 var actualSha = Convert.ToHexStringLower(SHA256.HashData(payload));
@@ -136,6 +135,27 @@ internal static class GeoprocessingImportArtifactWriter
 
         await WriteTrailerAsync(output, summary.Value, cancellationToken).ConfigureAwait(false);
         return output.Complete(count, summary.Value);
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(
+        Stream source,
+        long limit,
+        CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[Math.Min(81920, (int)Math.Min(limit, int.MaxValue))];
+        int read;
+        while ((read = await source.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (read > limit - buffer.Length)
+            {
+                throw new InvalidDataException("The brokered artifact exceeds the configured byte limit.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     private static async Task<GeoprocessingImportContentSummary> WriteGeoJsonPayloadAsync(

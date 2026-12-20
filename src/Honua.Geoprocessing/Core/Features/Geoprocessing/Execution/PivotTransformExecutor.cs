@@ -86,8 +86,8 @@ internal sealed class PivotTransformExecutor(
 
             var value = attributes.Exists(groupBy[i]) ? attributes.GetOptionalValue(groupBy[i]) : null;
             sb.Append(value is not null
-                ? Convert.ToString(value, CultureInfo.InvariantCulture)
-                : "\u0000<null>");
+                ? StatisticsSupport.EscapeKeyComponent(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty)
+                : "\u001e\u0000");
         }
 
         return sb.ToString();
@@ -118,7 +118,7 @@ internal sealed class PivotTransformExecutor(
             var table = new AttributesTable();
             for (var i = 0; i < _groupBy.Length; i++)
             {
-                table.Add(_groupBy[i], _groupValues[i]);
+                OverlayExecutorSupport.Upsert(table, _groupBy[i], _groupValues[i]);
             }
 
             foreach (var (column, value) in _cells)
@@ -165,7 +165,8 @@ internal sealed class UnpivotTransformExecutor(
         var valueField = inputs.GetOrDefault("valueField", "value");
         var dropNulls = string.Equals(inputs.GetOrDefault("dropNulls", "false"), "true", StringComparison.OrdinalIgnoreCase);
 
-        var output = new List<IFeature>(source.Count * Math.Max(1, fields.Length));
+        var estimatedCapacity = (int)Math.Min((long)source.Count * Math.Max(1, fields.Length), int.MaxValue);
+        var output = new List<IFeature>(estimatedCapacity);
         foreach (var feature in source)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -182,7 +183,7 @@ internal sealed class UnpivotTransformExecutor(
                 var table = new AttributesTable();
                 foreach (var name in keep)
                 {
-                    table.Add(name, attributes.Exists(name) ? attributes.GetOptionalValue(name) : null);
+                    OverlayExecutorSupport.Upsert(table, name, attributes.Exists(name) ? attributes.GetOptionalValue(name) : null);
                 }
 
                 OverlayExecutorSupport.Upsert(table, nameField, field);

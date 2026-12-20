@@ -2009,7 +2009,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
     private static OperationPriority ResolvePriority(Dictionary<string, string> specParams)
     {
         if (specParams.TryGetValue("admission.priority", out var raw)
-            && Enum.TryParse<OperationPriority>(raw, ignoreCase: true, out var parsed))
+            && Enum.TryParse<OperationPriority>(raw, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
         {
             return parsed;
         }

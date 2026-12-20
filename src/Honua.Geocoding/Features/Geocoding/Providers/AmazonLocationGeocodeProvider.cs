@@ -416,10 +416,12 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
             var score = CalculateSearchScore(result, i);
             var structuredAddress = ConvertPlace(result.Place);
 
+            var point = result.Place?.Geometry?.Point;
+            var hasCoordinates = point is { Count: >= 2 };
             candidates.Add(new GeocodeCandidate(
                 Address: result.Place?.Label ?? "Unknown Address",
-                X: result.Place?.Geometry?.Point?[0] ?? 0,
-                Y: result.Place?.Geometry?.Point?[1] ?? 0,
+                X: hasCoordinates ? point![0] : 0,
+                Y: hasCoordinates ? point![1] : 0,
                 Score: score,
                 Attributes: attributes,
                 ProviderId: result.PlaceId,
@@ -494,7 +496,10 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
         var baseScore = Math.Max(100 - (resultIndex * 5), 20);
 
         // Adjust based on relevance if available
-        baseScore = (int)(baseScore * (result.Relevance ?? 1.0));
+        if (result.Relevance is double relevance && double.IsFinite(relevance))
+        {
+            baseScore = (int)Math.Clamp(baseScore * relevance, 0, 100);
+        }
 
         return Math.Clamp(baseScore, 0, 100);
     }

@@ -8,6 +8,8 @@ namespace Honua.Geocoding.Features.Geocoding.Domain;
 
 public sealed class GeocodingConfigurationValidator : ConfigurationValidator<GeocodingConfiguration>
 {
+    private const int MaxTimeoutSeconds = 4_294_967;
+
     protected override void PerformFeatureSpecificValidation(GeocodingConfiguration options, List<string> errors)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -78,10 +80,7 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
             errors.Add("Geocoding:Providers:Nominatim:UserAgent is required when provider is enabled.");
         }
 
-        if (config.TimeoutSeconds <= 0)
-        {
-            errors.Add("Geocoding:Providers:Nominatim:TimeoutSeconds must be greater than 0.");
-        }
+        ValidateTimeoutSeconds(config.TimeoutSeconds, "Geocoding:Providers:Nominatim:TimeoutSeconds", errors);
 
         if (config.MaxResults <= 0)
         {
@@ -108,6 +107,8 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
         {
             errors.Add("Geocoding:Providers:AmazonLocation:PlaceIndexName is required when provider is enabled.");
         }
+
+        ValidateTimeoutSeconds(config.TimeoutSeconds, "Geocoding:Providers:AmazonLocation:TimeoutSeconds", errors);
 
         if (!config.UseIamRole)
         {
@@ -145,6 +146,16 @@ public sealed class GeocodingConfigurationValidator : ConfigurationValidator<Geo
         if (string.IsNullOrWhiteSpace(config.ApiVersion))
         {
             errors.Add("Geocoding:Providers:AzureMaps:ApiVersion is required when provider is enabled.");
+        }
+
+        ValidateTimeoutSeconds(config.TimeoutSeconds, "Geocoding:Providers:AzureMaps:TimeoutSeconds", errors);
+    }
+
+    private static void ValidateTimeoutSeconds(int timeoutSeconds, string settingKey, List<string> errors)
+    {
+        if (timeoutSeconds is <= 0 or > MaxTimeoutSeconds)
+        {
+            errors.Add($"{settingKey} must be between 1 and {MaxTimeoutSeconds}.");
         }
     }
 

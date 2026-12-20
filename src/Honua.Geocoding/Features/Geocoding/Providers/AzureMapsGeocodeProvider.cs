@@ -621,9 +621,9 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
         var baseScore = Math.Max(100 - (resultIndex * 2), 20);
 
         // Adjust based on Azure Maps score if available
-        if (result.Score.HasValue)
+        if (result.Score is double rawScore && double.IsFinite(rawScore))
         {
-            baseScore = (int)(baseScore * result.Score.Value);
+            baseScore = (int)Math.Clamp(baseScore * rawScore, 0, 100);
         }
 
         return Math.Clamp(baseScore, 0, 100);

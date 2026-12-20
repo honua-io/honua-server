@@ -654,7 +654,7 @@ internal sealed partial class GeocoderReferenceDataImportService(
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z")]
     private static partial Regex IdentifierRegex();
 
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9 ._\-]*$")]
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9 ._\-]*\z")]
     private static partial Regex LocatorNameRegex();
 
     [LoggerMessage(Level = LogLevel.Information,
