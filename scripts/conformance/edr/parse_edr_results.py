@@ -137,8 +137,15 @@ def _check_accounting(root: ET.Element, collected: dict, ets_exit_code: int) -> 
             errors.append(f"TestNG root {attr} count is negative")
         raw_values[attr] = value
     totals: Counts = collected["totals"]
-    accounted = raw_values["passed"] + raw_values["failed"] + raw_values["skipped"] + raw_values["ignored"]
-    if raw_values["total"] != totals.total or accounted != totals.total:
+    raw_skipped = raw_values["skipped"] + raw_values["ignored"]
+    accounted = raw_values["passed"] + raw_values["failed"] + raw_skipped
+    if (
+        raw_values["total"] != totals.total
+        or accounted != totals.total
+        or raw_values["passed"] != totals.passed
+        or raw_values["failed"] != totals.failed
+        or raw_skipped != totals.skipped
+    ):
         errors.append(f"TestNG root totals do not match classified methods: root={raw_values}, observed={asdict(totals)}")
     if ets_exit_code != 0:
         errors.append(f"ETS process exited with nonzero code {ets_exit_code}")

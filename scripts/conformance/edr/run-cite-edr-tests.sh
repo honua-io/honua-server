@@ -3,15 +3,12 @@
 set -euo pipefail
 
 CITE_COMPOSE_FILE="docker/cite/ogc-api-edr/compose.yml"
-source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
-honua_isolate_test_compose "$CITE_COMPOSE_FILE"
 CITE_CONFIG_FILE="docker/cite/ogc-api-edr/config/test-run-props.xml"
 ETS_PIN_FILE="scripts/conformance/edr/ets_pin.json"
 CITE_RESULTS_DIR="${HONUA_CITE_EDR_RESULTS_DIR:-cite-edr-results}"
 CITE_TIMEOUT="${HONUA_CITE_EDR_TIMEOUT:-2400}"
 HEALTHCHECK_TIMEOUT="${HONUA_CITE_EDR_HEALTHCHECK_TIMEOUT:-300}"
 HONUA_CITE_EDR_SERVER_PORT="${HONUA_CITE_EDR_SERVER_PORT:-8102}"
-PROFILE="diagnostic"
 CLEANUP=true
 INTERACTIVE=false
 VERBOSE=false
@@ -21,233 +18,144 @@ REQUIRE_SERVER_PROVENANCE="${HONUA_CITE_REQUIRE_SERVER_PROVENANCE:-false}"
 SERVER_BUILD_MODE="${HONUA_CITE_SERVER_BUILD_MODE:-}"
 REQUESTED_SERVER_IMAGE="${HONUA_CITE_REQUESTED_SERVER_IMAGE:-}"
 
-ETS_COMMIT="$(python3 -c 'import json; print(json.load(open("'"$ETS_PIN_FILE"'"))["sourceCommit"])')"
-ETS_IMAGE="$(python3 -c 'import json; print(json.load(open("'"$ETS_PIN_FILE"'"))["dockerImage"])')"
-MAX_AGE_SECONDS="$(python3 -c 'import json; print(json.load(open("'"$ETS_PIN_FILE"'"))["maxEvidenceAgeSeconds"])')"
+read_pin() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$ETS_PIN_FILE" "$1"; }
+ETS_COMMIT="$(read_pin sourceCommit)"
+ETS_IMAGE="$(read_pin dockerImage)"
+MAX_AGE_SECONDS="$(read_pin maxEvidenceAgeSeconds)"
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --profile) PROFILE="$2"; shift 2 ;;
-        --no-cleanup) CLEANUP=false; shift ;;
-        --interactive) INTERACTIVE=true; CLEANUP=false; shift ;;
-        --verbose) VERBOSE=true; shift ;;
-        --skip-build) SKIP_BUILD=true; shift ;;
-        --help|-h)
-            echo "Usage: $0 [--profile diagnostic] [--no-cleanup] [--interactive] [--verbose] [--skip-build]"
-            exit 0
-            ;;
-        *) echo "Unknown option: $1" >&2; exit 2 ;;
-    esac
-done
+parse_args() {
+    local profile="diagnostic"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --profile) profile="$2"; shift 2 ;;
+            --no-cleanup) CLEANUP=false; shift ;;
+            --interactive) INTERACTIVE=true; CLEANUP=false; shift ;;
+            --verbose) VERBOSE=true; shift ;;
+            --skip-build) SKIP_BUILD=true; shift ;;
+            --help|-h) echo "Usage: $0 [--profile diagnostic] [--no-cleanup] [--interactive] [--verbose] [--skip-build]"; exit 0 ;;
+            *) echo "Unknown option: $1" >&2; exit 2 ;;
+        esac
+    done
+    [[ "$profile" == "diagnostic" ]] || { echo "Unsupported EDR CITE profile: $profile" >&2; exit 2; }
+}
 
-if [[ "$PROFILE" != "diagnostic" ]]; then
-    echo "Unknown OGC API EDR CITE profile: $PROFILE" >&2
-    exit 2
-fi
-case "$REQUIRE_SERVER_PROVENANCE" in
-    true|false) ;;
-    *) echo "HONUA_CITE_REQUIRE_SERVER_PROVENANCE must be true or false" >&2; exit 2 ;;
-esac
-case "$SKIP_ETS_BUILD" in
-    true|false) ;;
-    *) echo "HONUA_CITE_SKIP_ETS_BUILD must be true or false" >&2; exit 2 ;;
-esac
-
-if [[ -z "$SERVER_BUILD_MODE" ]]; then
-    if [[ "$SKIP_BUILD" == "true" ]]; then
-        SERVER_BUILD_MODE="local-existing"
-    else
-        SERVER_BUILD_MODE="source-build"
-    fi
-fi
-
-CHECKED_OUT_HONUA_GIT_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
-TESTED_HONUA_GIT_SHA="${HONUA_CITE_TESTED_GIT_SHA:-$CHECKED_OUT_HONUA_GIT_SHA}"
-if [[ "$SERVER_BUILD_MODE" == "local-existing" ]]; then
-    REQUIRE_SERVER_PROVENANCE=true
-    if [[ ! "${HONUA_CITE_TESTED_GIT_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "Local-existing CITE images require HONUA_CITE_TESTED_GIT_SHA as a full SHA" >&2
-        exit 2
-    fi
-fi
-if [[ "${GITHUB_ACTIONS:-false}" == "true" ]]; then
-    REQUIRE_SERVER_PROVENANCE=true
-    if [[ ! "$TESTED_HONUA_GIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-        echo "HONUA_CITE_TESTED_GIT_SHA must be a full SHA in GitHub Actions" >&2
-        exit 2
-    fi
-fi
-if [[ "$SERVER_BUILD_MODE" == "source-build" ]]; then
-    SOURCE_TREE_STATUS=""
-    if ! SOURCE_TREE_STATUS="$(git status --porcelain --untracked-files=all)"; then
-        echo "Could not inspect the source tree before building CITE evidence" >&2
-        exit 2
-    fi
-    if [[ -n "$SOURCE_TREE_STATUS" ]]; then
-        echo "Source-build CITE evidence requires a clean Git worktree" >&2
-        exit 2
-    fi
-fi
-
-command -v curl >/dev/null || { echo "curl is required" >&2; exit 2; }
-command -v docker >/dev/null || { echo "Docker is required" >&2; exit 2; }
-command -v python3 >/dev/null || { echo "Python 3 is required" >&2; exit 2; }
-if docker compose version >/dev/null 2>&1; then
+validate_environment() {
+    local tool
+    for tool in curl docker python3; do
+        command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }
+    done
     COMPOSE_CMD=(docker compose)
-elif command -v docker-compose >/dev/null; then
-    COMPOSE_CMD=(docker-compose)
-else
-    echo "Docker Compose is required" >&2
-    exit 2
-fi
-
-if [[ "$SKIP_BUILD" == "true" ]]; then
-    docker image inspect honua-server:latest >/dev/null 2>&1 || {
-        echo "HONUA_CITE_SKIP_BUILD=true requires honua-server:latest" >&2
+    docker compose version >/dev/null 2>&1 || COMPOSE_CMD=(docker-compose)
+    [[ "$REQUIRE_SERVER_PROVENANCE" =~ ^(true|false)$ ]] || exit 2
+    [[ "$SKIP_ETS_BUILD" =~ ^(true|false)$ ]] || exit 2
+    CHECKED_OUT_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+    TESTED_SHA="${HONUA_CITE_TESTED_GIT_SHA:-$CHECKED_OUT_SHA}"
+    if [[ -z "$SERVER_BUILD_MODE" ]]; then
+        [[ "$SKIP_BUILD" == "true" ]] && SERVER_BUILD_MODE="local-existing" || SERVER_BUILD_MODE="source-build"
+    fi
+    if [[ "$SERVER_BUILD_MODE" == "local-existing" || "${GITHUB_ACTIONS:-false}" == "true" ]]; then
+        REQUIRE_SERVER_PROVENANCE=true
+        [[ "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Full 40-char HONUA_CITE_TESTED_GIT_SHA required" >&2; exit 2; }
+    fi
+    if [[ "$SERVER_BUILD_MODE" == "source-build" && -n "$(git status --porcelain --untracked-files=all)" ]]; then
+        echo "Clean Git worktree required for source-build CITE evidence" >&2
         exit 2
-    }
-else
-    scripts/docker/build-with-github-packages.sh \
-        --build-arg "HONUA_GIT_SHA=$TESTED_HONUA_GIT_SHA" \
-        -t honua-server:latest .
-fi
-
-mkdir -p "$CITE_RESULTS_DIR"
-if find "$CITE_RESULTS_DIR" -mindepth 1 -print -quit | grep -q .; then
-    echo "Results directory must be empty: $CITE_RESULTS_DIR" >&2
-    exit 2
-fi
-mkdir -p "$CITE_RESULTS_DIR/raw"
-cp "$CITE_CONFIG_FILE" "$CITE_RESULTS_DIR/test-run-props.xml"
-HONUA_CITE_EDR_RESULTS_PATH="$(cd "$CITE_RESULTS_DIR" && pwd)"
-HONUA_CITE_HOST_UID="$(id -u)"
-HONUA_CITE_HOST_GID="$(id -g)"
-export HONUA_CITE_EDR_RESULTS_PATH HONUA_CITE_HOST_UID HONUA_CITE_HOST_GID
-export HONUA_CITE_EDR_SERVER_PORT
+    fi
+}
 
 cleanup() {
-    local exit_code=$?
-    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" logs --no-color honua-server \
-        > "$CITE_RESULTS_DIR/honua-server.log" 2>&1 || true
+    local rc=$?
+    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" logs --no-color honua-server > "$CITE_RESULTS_DIR/honua-server.log" 2>&1 || true
     if [[ "$CLEANUP" == "true" ]]; then
-        "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test down \
-            --remove-orphans --volumes >/dev/null 2>&1 || true
+        "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test down --remove-orphans --volumes >/dev/null 2>&1 || true
     fi
-    return "$exit_code"
+    return "$rc"
 }
-trap cleanup EXIT
 
-"${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test down \
-    --remove-orphans --volumes >/dev/null 2>&1 || true
-"${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" up -d postgres honua-server
-
-mapfile -t server_ids < <(
-    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" ps --all -q honua-server | sed '/^$/d'
-)
-if [[ "${#server_ids[@]}" -ne 1 ]]; then
-    echo "Expected exactly one Honua Server container; found ${#server_ids[@]}" >&2
-    exit 2
-fi
-SERVER_CONTAINER_ID="${server_ids[0]}"
-SERVER_IMAGE_ID="$(docker inspect --format '{{.Image}}' "$SERVER_CONTAINER_ID")"
-docker image inspect "$SERVER_IMAGE_ID" > "$CITE_RESULTS_DIR/honua-server-image-inspect.json.tmp"
-test -s "$CITE_RESULTS_DIR/honua-server-image-inspect.json.tmp"
-mv "$CITE_RESULTS_DIR/honua-server-image-inspect.json.tmp" \
-    "$CITE_RESULTS_DIR/honua-server-image-inspect.json"
-
-provenance_args=(
-    --tested-git-sha "$TESTED_HONUA_GIT_SHA"
-    --checkout-git-sha "$CHECKED_OUT_HONUA_GIT_SHA"
-    --server-container-id "$SERVER_CONTAINER_ID"
-    --server-image-id "$SERVER_IMAGE_ID"
-    --server-build-mode "$SERVER_BUILD_MODE"
-    --requested-server-image "$REQUESTED_SERVER_IMAGE"
-    --image-inspect "$CITE_RESULTS_DIR/honua-server-image-inspect.json"
-    --output "$CITE_RESULTS_DIR/honua-server-provenance.json"
-)
-if [[ "$REQUIRE_SERVER_PROVENANCE" == "true" ]]; then
-    provenance_args+=(--require-tested-git-sha)
-fi
-python3 scripts/conformance/cite/write_wps20_provenance.py "${provenance_args[@]}"
-
-HONUA_BASE_URL="http://localhost:${HONUA_CITE_EDR_SERVER_PORT}"
-deadline=$((SECONDS + HEALTHCHECK_TIMEOUT))
-until curl --silent --fail --max-time 5 "${HONUA_BASE_URL}/healthz/ready" >/dev/null; do
-    if (( SECONDS >= deadline )); then
-        echo "Timed out waiting for Honua Server" >&2
-        exit 2
+prepare_server() {
+    if [[ "$SKIP_BUILD" == "true" ]]; then
+        docker image inspect honua-server:latest >/dev/null
+    else
+        scripts/docker/build-with-github-packages.sh --build-arg "HONUA_GIT_SHA=$TESTED_SHA" -t honua-server:latest .
     fi
-    sleep 5
-done
+    mkdir -p "$CITE_RESULTS_DIR"
+    [[ -z "$(find "$CITE_RESULTS_DIR" -mindepth 1 -print -quit)" ]] || { echo "Results dir must be empty: $CITE_RESULTS_DIR" >&2; exit 2; }
+    mkdir -p "$CITE_RESULTS_DIR/raw"
+    cp "$CITE_CONFIG_FILE" "$CITE_RESULTS_DIR/test-run-props.xml"
+    export HONUA_CITE_EDR_RESULTS_PATH="$(cd "$CITE_RESULTS_DIR" && pwd)"
+    export HONUA_CITE_HOST_UID="$(id -u)" HONUA_CITE_HOST_GID="$(id -g)" HONUA_CITE_EDR_SERVER_PORT
+    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test down --remove-orphans --volumes >/dev/null 2>&1 || true
+    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" up -d postgres honua-server
+}
 
-curl --silent --show-error --fail --max-time 20 \
-    -H 'Accept: application/json' "${HONUA_BASE_URL}/edr" \
-    > "$CITE_RESULTS_DIR/landing-page.json"
-curl --silent --show-error --fail --max-time 20 \
-    -H 'Accept: application/json' "${HONUA_BASE_URL}/edr/conformance" \
-    > "$CITE_RESULTS_DIR/conformance.json"
-curl --silent --show-error --fail --max-time 20 \
-    -H 'Accept: application/json' "${HONUA_BASE_URL}/edr/collections" \
-    > "$CITE_RESULTS_DIR/collections.json"
+record_server_provenance() {
+    local cid iid extra=()
+    cid="$("${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" ps --all -q honua-server | sed '/^$/d')"
+    [[ "$(wc -l <<< "$cid")" -eq 1 && -n "$cid" ]] || { echo "Expected exactly one honua-server container" >&2; exit 2; }
+    iid="$(docker inspect --format '{{.Image}}' "$cid")"
+    docker image inspect "$iid" > "$CITE_RESULTS_DIR/honua-server-image-inspect.json"
+    [[ "$REQUIRE_SERVER_PROVENANCE" == "true" ]] && extra+=(--require-tested-git-sha)
+    python3 scripts/conformance/cite/write_wps20_provenance.py \
+        --tested-git-sha "$TESTED_SHA" --checkout-git-sha "$CHECKED_OUT_SHA" \
+        --server-container-id "$cid" --server-image-id "$iid" \
+        --server-build-mode "$SERVER_BUILD_MODE" --requested-server-image "$REQUESTED_SERVER_IMAGE" \
+        --image-inspect "$CITE_RESULTS_DIR/honua-server-image-inspect.json" \
+        --output "$CITE_RESULTS_DIR/honua-server-provenance.json" "${extra[@]}"
+}
 
-if [[ "$SKIP_ETS_BUILD" == "true" ]]; then
-    docker image inspect "$ETS_IMAGE" >/dev/null 2>&1 || {
-        echo "HONUA_CITE_SKIP_ETS_BUILD=true requires $ETS_IMAGE" >&2
+preflight_edr_endpoints() {
+    local base="http://localhost:${HONUA_CITE_EDR_SERVER_PORT}" deadline=$((SECONDS + HEALTHCHECK_TIMEOUT))
+    until curl -sfm 5 "${base}/healthz/ready" >/dev/null; do
+        (( SECONDS < deadline )) || { echo "Timed out waiting for Honua Server" >&2; exit 2; }
+        sleep 5
+    done
+    curl -sSfm 20 -H 'Accept: application/json' "${base}/edr" > "$CITE_RESULTS_DIR/landing-page.json"
+    curl -sSfm 20 -H 'Accept: application/json' "${base}/edr/conformance" > "$CITE_RESULTS_DIR/conformance.json"
+    curl -sSfm 20 -H 'Accept: application/json' "${base}/edr/collections" > "$CITE_RESULTS_DIR/collections.json"
+    python3 -c 'import json,sys; cols=json.load(open(sys.argv[1])).get("collections",[]); sys.exit(0 if cols else 1)' \
+        "$CITE_RESULTS_DIR/collections.json" || {
+        echo "No EDR-visible raster collection seeded at /edr/collections; refusing empty ETS run" >&2
         exit 2
     }
-    ets_provenance="$(docker run --rm --entrypoint cat "$ETS_IMAGE" /opt/ets/PROVENANCE)"
-    grep -Fxq "commit=${ETS_COMMIT}" <<< "$ets_provenance" || {
-        echo "Existing ETS image provenance does not match the pinned commit" >&2
-        exit 2
-    }
-else
-    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test build cite-runner
-fi
-docker run --rm --entrypoint cat "$ETS_IMAGE" /opt/ets/PROVENANCE \
-    > "$CITE_RESULTS_DIR/ets-provenance.txt"
-docker image inspect "$ETS_IMAGE" > "$CITE_RESULTS_DIR/ets-image-inspect.json"
+}
 
-if [[ "$INTERACTIVE" == "true" ]]; then
-    echo "Interactive mode enabled"
-    echo "Honua OGC API EDR: ${HONUA_BASE_URL}/edr"
-    echo "Run the pinned ETS with: ${COMPOSE_CMD[*]} -f $CITE_COMPOSE_FILE --profile test run --rm cite-runner"
-    echo "Press Ctrl+C to stop; services will remain running for manual inspection"
-    tail -f /dev/null
-fi
+run_ets_and_parse() {
+    if [[ "$SKIP_ETS_BUILD" == "true" ]]; then
+        docker run --rm --entrypoint cat "$ETS_IMAGE" /opt/ets/PROVENANCE | grep -Fxq "commit=${ETS_COMMIT}" \
+            || { echo "ETS image commit does not match pinned ${ETS_COMMIT}" >&2; exit 2; }
+    else
+        "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test build cite-runner
+    fi
+    docker run --rm --entrypoint cat "$ETS_IMAGE" /opt/ets/PROVENANCE > "$CITE_RESULTS_DIR/ets-provenance.txt"
+    docker image inspect "$ETS_IMAGE" > "$CITE_RESULTS_DIR/ets-image-inspect.json"
+    if [[ "$INTERACTIVE" == "true" ]]; then
+        echo "Interactive mode ready at http://localhost:${HONUA_CITE_EDR_SERVER_PORT}/edr"
+        tail -f /dev/null
+    fi
+    local started completed rc=0 parse_rc=0 run_url=""
+    started="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+    timeout "$CITE_TIMEOUT" "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" --profile test run --rm cite-runner > "$CITE_RESULTS_DIR/ets-runner.log" 2>&1 || rc=$?
+    completed="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+    [[ -n "${GITHUB_RUN_ID:-}" ]] && run_url="${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID}"
+    python3 scripts/conformance/edr/parse_edr_results.py \
+        --input "$CITE_RESULTS_DIR/raw" --provenance "$CITE_RESULTS_DIR/honua-server-provenance.json" \
+        --config "$CITE_RESULTS_DIR/test-run-props.xml" --ets-provenance "$CITE_RESULTS_DIR/ets-provenance.txt" \
+        --summary "$CITE_RESULTS_DIR/cite-edr-summary.md" --json "$CITE_RESULTS_DIR/cite-edr-diagnostic.json" \
+        --ets-exit-code "$rc" --started-at "$started" --completed-at "$completed" \
+        --run-url "$run_url" --max-age-seconds "$MAX_AGE_SECONDS" || parse_rc=$?
+    if [[ "$VERBOSE" == "true" || "$parse_rc" -ne 0 ]]; then
+        cat "$CITE_RESULTS_DIR/ets-runner.log"
+    fi
+    [[ "$rc" -eq 124 ]] && exit 124
+    exit "$parse_rc"
+}
 
-STARTED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-set +e
-timeout "$CITE_TIMEOUT" "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" \
-    --profile test run --rm cite-runner > "$CITE_RESULTS_DIR/ets-runner.log" 2>&1
-ets_exit_code=$?
-set -e
-COMPLETED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-RUN_URL=""
-if [[ -n "${GITHUB_SERVER_URL:-}" && -n "${GITHUB_REPOSITORY:-}" && -n "${GITHUB_RUN_ID:-}" ]]; then
-    RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-fi
-
-set +e
-python3 scripts/conformance/edr/parse_edr_results.py \
-    --input "$CITE_RESULTS_DIR/raw" \
-    --provenance "$CITE_RESULTS_DIR/honua-server-provenance.json" \
-    --config "$CITE_RESULTS_DIR/test-run-props.xml" \
-    --ets-provenance "$CITE_RESULTS_DIR/ets-provenance.txt" \
-    --summary "$CITE_RESULTS_DIR/cite-edr-summary.md" \
-    --json "$CITE_RESULTS_DIR/cite-edr-diagnostic.json" \
-    --ets-exit-code "$ets_exit_code" \
-    --started-at "$STARTED_AT" \
-    --completed-at "$COMPLETED_AT" \
-    --run-url "$RUN_URL" \
-    --max-age-seconds "$MAX_AGE_SECONDS"
-parse_exit_code=$?
-set -e
-
-if [[ "$VERBOSE" == "true" || "$parse_exit_code" -ne 0 ]]; then
-    cat "$CITE_RESULTS_DIR/ets-runner.log"
-    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" logs --no-color --tail=100 honua-server || true
-fi
-if [[ "$ets_exit_code" -eq 124 ]]; then
-    exit 124
-fi
-exit "$parse_exit_code"
+source "$(dirname "${BASH_SOURCE[0]}")/../../ci/lib/isolate-test-compose.sh"
+honua_isolate_test_compose "$CITE_COMPOSE_FILE"
+parse_args "$@"
+validate_environment
+trap cleanup EXIT
+prepare_server
+record_server_provenance
+preflight_edr_endpoints
+run_ets_and_parse

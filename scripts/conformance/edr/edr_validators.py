@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import re
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -12,30 +11,19 @@ from pathlib import Path
 
 from edr_ets_catalog import DEFAULT_MAX_AGE_SECONDS, ETS_COMMIT, SUITE_NAME
 
-SHA = re.compile(r"^[0-9a-f]{40}$")
-DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-REFERENCE_DIGEST = re.compile(r"(?:^|@)(sha256:[0-9a-f]{64})$")
+CITE_DIR = str(Path(__file__).resolve().parents[1] / "cite")
+if CITE_DIR not in sys.path:
+    sys.path.insert(0, CITE_DIR)
+from parse_ogcapi_processes_results import (  # noqa: E402
+    Counts,
+    _candidate_image_digest as candidate_image_digest,
+    _load_provenance as load_provenance,
+    _sha256 as sha256_file,
+)
+
 FUTURE_SKEW_TOLERANCE = timedelta(seconds=300)
-
-
-@dataclass
-class Counts:
-    total: int = 0
-    passed: int = 0
-    failed: int = 0
-    skipped: int = 0
-    canttell: int = 0
-
-    def add(self, result: str) -> None:
-        self.total += 1
-        if result == "pass":
-            self.passed += 1
-        elif result == "fail":
-            self.failed += 1
-        elif result == "skip":
-            self.skipped += 1
-        else:
-            self.canttell += 1
+ASCII_SPACE_CODE = 32
+ASCII_DEL_CODE = 127
 
 
 @dataclass(frozen=True)
@@ -49,16 +37,12 @@ class RunMetadata:
     now: datetime | None = None
 
 
-def sha256_file(path: Path) -> str:
-    return f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
-
-
 def _parse_timestamp(value: str, label: str) -> datetime:
     if (
         not isinstance(value, str)
         or not value
         or value != value.strip()
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+        or any(ord(ch) < ASCII_SPACE_CODE or ord(ch) == ASCII_DEL_CODE for ch in value)
     ):
         raise ValueError(f"{label} must be a trimmed single-line ISO-8601 timestamp")
     try:
@@ -125,43 +109,14 @@ def validate_ets_provenance(path: Path | None) -> tuple[str | None, list[str]]:
     return digest, errors
 
 
-def _validate_requested_digest(value: dict) -> list[str]:
-    requested = value.get("requestedServerImage")
-    if requested is not None and not isinstance(requested, str):
-        return ["server provenance requested image must be a string or null"]
-    match = REFERENCE_DIGEST.search(requested) if isinstance(requested, str) else None
-    if not match:
-        return []
-    repo_digests = value.get("serverImageRepoDigests")
-    if not isinstance(repo_digests, list) or not all(isinstance(r, str) for r in repo_digests):
-        return ["server provenance image repository digests must be strings"]
-    inspected = {m.group(1) for r in repo_digests if (m := REFERENCE_DIGEST.search(r)) is not None}
-    if match.group(1) not in inspected:
-        return ["requested server image digest does not match the inspected image"]
-    return []
-
-
-def load_provenance(path: Path) -> tuple[dict, list[str]]:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Could not read server provenance: {exc}") from exc
-    if not isinstance(value, dict):
-        raise ValueError("Server provenance must be an object")
-    errors: list[str] = []
-    if not isinstance(value.get("testedHonuaGitSha"), str) or not SHA.fullmatch(value["testedHonuaGitSha"]):
-        errors.append("server provenance lacks a full tested Honua git SHA")
-    if not isinstance(value.get("checkedOutHonuaGitSha"), str) or not SHA.fullmatch(value["checkedOutHonuaGitSha"]):
-        errors.append("server provenance lacks a full checked-out Honua producer git SHA")
-    if not isinstance(value.get("serverImageId"), str) or not DIGEST.fullmatch(value["serverImageId"]):
-        errors.append("server provenance lacks an immutable server image ID")
-    errors.extend(_validate_requested_digest(value))
-    return value, errors
-
-
-def candidate_image_digest(provenance: dict) -> str | None:
-    requested = provenance.get("requestedServerImage")
-    if isinstance(requested, str) and (match := REFERENCE_DIGEST.search(requested)):
-        return match.group(1)
-    image_id = provenance.get("serverImageId")
-    return image_id if isinstance(image_id, str) and DIGEST.fullmatch(image_id) else None
+__all__ = [
+    "Counts",
+    "RunMetadata",
+    "candidate_image_digest",
+    "hashlib",
+    "load_provenance",
+    "sha256_file",
+    "validate_config",
+    "validate_ets_provenance",
+    "validate_timestamps",
+]

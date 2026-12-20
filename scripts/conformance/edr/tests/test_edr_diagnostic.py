@@ -152,6 +152,12 @@ class EdrDiagnosticTests(unittest.TestCase):
                 payload, exit_code = self._parse(self._files(Path(directory), _complete_testng(opts)))
                 self.assertEqual(2, exit_code)
                 self.assertIn(expected, " ".join(payload["infrastructureErrors"]))
+        with tempfile.TemporaryDirectory() as directory:
+            swapped = _complete_testng().replace('failed="0"', 'failed="1"', 1)
+            swapped = swapped.replace(f'passed="{len(parser.MANDATORY_VERDICT_METHODS)}"', f'passed="{len(parser.MANDATORY_VERDICT_METHODS) - 1}"', 1)
+            payload, exit_code = self._parse(self._files(Path(directory), swapped))
+        self.assertEqual(2, exit_code)
+        self.assertIn("totals do not match", " ".join(payload["infrastructureErrors"]))
 
     def test_all_skip_and_nonzero_exit_fail_closed(self) -> None:
         overrides = {m: ("SKIP", "skipped") for m in parser.MANDATORY_VERDICT_METHODS}
