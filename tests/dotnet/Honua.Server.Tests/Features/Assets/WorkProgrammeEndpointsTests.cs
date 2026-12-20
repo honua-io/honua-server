@@ -14,7 +14,6 @@ namespace Honua.Server.Tests.Features.Assets;
 [Protocol(TestProtocols.Admin)]
 public sealed class WorkProgrammeEndpointsTests : IAsyncLifetime
 {
-    private const string PreviewPath = "/api/v1/admin/work-programmes/preview";
     private readonly WebAppFixture _fixture = new();
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
@@ -29,7 +28,7 @@ public sealed class WorkProgrammeEndpointsTests : IAsyncLifetime
         var request = NewPreviewRequest(WorkProgrammeMode.DueDate);
 
         using var response = await _fixture.Client.PostAsJsonAsync(
-            PreviewPath,
+            "/api/v1/admin/work-programmes/preview",
             request,
             AssetsJsonContext.Default.WorkProgrammePreviewRequest);
 
@@ -54,7 +53,7 @@ public sealed class WorkProgrammeEndpointsTests : IAsyncLifetime
         };
 
         using var response = await _fixture.Client.PostAsJsonAsync(
-            PreviewPath,
+            "/api/v1/admin/work-programmes/preview",
             invalid,
             AssetsJsonContext.Default.WorkProgrammePreviewRequest);
 
@@ -70,7 +69,7 @@ public sealed class WorkProgrammeEndpointsTests : IAsyncLifetime
     public async Task PreviewSchedule_InvalidJsonBody_ReturnsBadRequest()
     {
         using var content = new StringContent("{not-json", System.Text.Encoding.UTF8, "application/json");
-        using var response = await _fixture.Client.PostAsync(PreviewPath, content);
+        using var response = await _fixture.Client.PostAsync("/api/v1/admin/work-programmes/preview", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }

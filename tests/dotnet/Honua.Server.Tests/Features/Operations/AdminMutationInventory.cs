@@ -98,6 +98,7 @@ internal static class AdminMutationInventory
         new("pauseShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
         new("planDeployOperation", Classification.ReadOnlyPost, "Read-only deployment plan preview; persists no state."),
         new("previewPackage", Classification.ReadOnlyPost, "Read-only package preview via PackageReviewService (ADR 0089)."),
+        new("previewWorkProgrammeSchedule", Classification.ReadOnlyPost, "Read-only work programme schedule preview; persists no state."),
         new("promoteDeployOperation", Classification.MigrationBacklog, "Pending ADR 0089 migration (Deploy family)."),
         new("promoteNetworkTopologyGeneration", Classification.MigrationBacklog, "Pending ADR 0089 migration (Network Datasets family)."),
         new("proposeOpsFinding", Classification.MigrationBacklog, "Pending ADR 0089 migration (Observability family)."),
