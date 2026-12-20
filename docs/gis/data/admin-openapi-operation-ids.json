@@ -573,6 +573,12 @@
       "path": "/compliance/report"
     },
     {
+      "operationId": "exportConsoleJobDiagnosticBundle",
+      "catalogOperationId": null,
+      "method": "POST",
+      "path": "/jobs/{jobId}/diagnostics/bundle"
+    },
+    {
       "operationId": "exportFormXlsForm",
       "catalogOperationId": null,
       "method": "GET",
@@ -2395,6 +2401,12 @@
       "catalogOperationId": null,
       "method": "POST",
       "path": "/import/scan"
+    },
+    {
+      "operationId": "searchCatalog",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/catalog/search"
     },
     {
       "operationId": "setAdminLayerDisplay",
