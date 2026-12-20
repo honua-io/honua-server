@@ -11,6 +11,24 @@ namespace Honua.Server.Features.Protocols.Cog;
 
 internal sealed partial class CogTileResolver
 {
+    private async ValueTask<CogStandaloneTileOutcome> HandleUnsupportedSourceAsync(
+        PinnedServeRequest serve,
+        CogSupportEvaluation support,
+        CancellationToken cancellationToken)
+    {
+        if (CanFallbackToWarped(serve, support))
+        {
+            return await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (support.Disposition == CogSupportDisposition.UnsupportedCompression)
+        {
+            CogLog.UnsupportedCompression(_logger, serve.Pinned.Metadata.Compression, serve.Request.Registration.Id);
+        }
+
+        return new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
+    }
+
     private bool CanFallbackToWarped(PinnedServeRequest serve, CogSupportEvaluation support)
         => _warpedReader is not null
             && support.Disposition == CogSupportDisposition.UnsupportedCrs

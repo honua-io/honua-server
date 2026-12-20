@@ -190,47 +190,59 @@ internal sealed partial class CogWarpedTileReader
     }
 
     private static RasterBlock? BuildRasterBlock(
-        RasterWindowRequest request,
-        CogMetadata metadata,
+        PreparedWarpRead prepared,
         AssembledPlanes assembled,
         SampleCoordinateGrid sampleGrid)
     {
-        var selectedBands = ResolveSelectedBands(request.BandIndexes, assembled.Bands.Count);
+        var selectedBands = ResolveSelectedBands(prepared.Request.BandIndexes, assembled.Bands.Count);
         if (selectedBands is null)
         {
             return null;
         }
 
-        var shifted = new SampleCoordinateGrid
-        {
-            OutputWidth = sampleGrid.OutputWidth,
-            OutputHeight = sampleGrid.OutputHeight,
-            SourceX = sampleGrid.SourceX.Select(x => x - assembled.OriginX).ToArray(),
-            SourceY = sampleGrid.SourceY.Select(y => y - assembled.OriginY).ToArray(),
-        };
-        var noData = request.NoDataOverride ?? ParseNoData(metadata.NoData);
-        var validityMask = BuildSharedValidityMask(assembled, selectedBands, noData);
-        var resampledBands = new List<double[]>(selectedBands.Length);
-        byte[]? mask = null;
-        foreach (var b in selectedBands)
-        {
-            var plane = new SourceRasterPlane { Width = assembled.Width, Height = assembled.Height, Samples = assembled.Bands[b], ValidityMask = validityMask };
-            var resampled = RasterWarpResampler.ResamplePlane(plane, shifted, request.Resampling);
-            ApplyNoDataFallback(resampled.Values, resampled.Mask, noData);
-            resampledBands.Add(resampled.Values);
-            mask ??= resampled.Mask;
-        }
-
+        var noData = prepared.Request.NoDataOverride ?? ParseNoData(prepared.Metadata.NoData);
+        var (resampledBands, mask) = ResampleSelectedBands(
+            (prepared.Request.Resampling, selectedBands, noData),
+            assembled,
+            ShiftSampleGrid(sampleGrid, assembled));
         return new RasterBlock
         {
             Width = sampleGrid.OutputWidth,
             Height = sampleGrid.OutputHeight,
             Bands = resampledBands,
-            Mask = mask ?? [],
-            SourceSampleType = MapSampleType(metadata),
+            Mask = mask,
+            SourceSampleType = MapSampleType(prepared.Metadata),
             BandNames = selectedBands.Select(static i => (string?)$"b{i + 1}").ToArray(),
             NoData = noData,
         };
+    }
+
+    private static SampleCoordinateGrid ShiftSampleGrid(SampleCoordinateGrid sampleGrid, AssembledPlanes assembled) => new()
+    {
+        OutputWidth = sampleGrid.OutputWidth,
+        OutputHeight = sampleGrid.OutputHeight,
+        SourceX = sampleGrid.SourceX.Select(x => x - assembled.OriginX).ToArray(),
+        SourceY = sampleGrid.SourceY.Select(y => y - assembled.OriginY).ToArray(),
+    };
+
+    private static (List<double[]> Bands, byte[] Mask) ResampleSelectedBands(
+        (Honua.Core.Features.Rasters.Warp.RasterResampling Resampling, int[] SelectedBands, double? NoData) options,
+        AssembledPlanes assembled,
+        SampleCoordinateGrid shifted)
+    {
+        var validityMask = BuildSharedValidityMask(assembled, options.SelectedBands, options.NoData);
+        var resampledBands = new List<double[]>(options.SelectedBands.Length);
+        byte[]? mask = null;
+        foreach (var b in options.SelectedBands)
+        {
+            var plane = new SourceRasterPlane { Width = assembled.Width, Height = assembled.Height, Samples = assembled.Bands[b], ValidityMask = validityMask };
+            var resampled = RasterWarpResampler.ResamplePlane(plane, shifted, options.Resampling);
+            ApplyNoDataFallback(resampled.Values, resampled.Mask, options.NoData);
+            resampledBands.Add(resampled.Values);
+            mask ??= resampled.Mask;
+        }
+
+        return (resampledBands, mask ?? []);
     }
 
     private static int[]? ResolveSelectedBands(IReadOnlyList<int>? indexes, int bandCount)

@@ -135,13 +135,13 @@ internal sealed class CogControlGridTransformer
         var ys = new double[boundsList.Count * stride];
         for (var i = 0; i < boundsList.Count; i++)
         {
-            PopulateCellPoints(boundsList[i], xs, ys, i * stride);
+            PopulateCellPoints(boundsList[i], (xs, ys), i * stride);
         }
 
         return (xs, ys);
     }
 
-    private static void PopulateCellPoints(CogControlBounds bounds, double[] xs, double[] ys, int offset)
+    private static void PopulateCellPoints(CogControlBounds bounds, (double[] Xs, double[] Ys) target, int offset)
     {
         var dx = (bounds.MaxX - bounds.MinX) / (GridDimension - 1);
         var dy = (bounds.MaxY - bounds.MinY) / (GridDimension - 1);
@@ -151,8 +151,8 @@ internal sealed class CogControlGridTransformer
             var y = bounds.MaxY - (gy * dy);
             for (var gx = 0; gx < GridDimension; gx++)
             {
-                xs[cursor] = bounds.MinX + (gx * dx);
-                ys[cursor] = y;
+                target.Xs[cursor] = bounds.MinX + (gx * dx);
+                target.Ys[cursor] = y;
                 cursor++;
             }
         }
@@ -162,8 +162,8 @@ internal sealed class CogControlGridTransformer
             var y = bounds.MaxY - ((cy + 0.5) * dy);
             for (var cx = 0; cx < GridDimension - 1; cx++)
             {
-                xs[cursor] = bounds.MinX + ((cx + 0.5) * dx);
-                ys[cursor] = y;
+                target.Xs[cursor] = bounds.MinX + ((cx + 0.5) * dx);
+                target.Ys[cursor] = y;
                 cursor++;
             }
         }

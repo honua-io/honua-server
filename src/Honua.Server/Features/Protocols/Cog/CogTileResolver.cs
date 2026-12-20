@@ -313,17 +313,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         var support = CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
         if (!support.IsSupported)
         {
-            if (CanFallbackToWarped(serve, support))
-            {
-                return await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (support.Disposition == CogSupportDisposition.UnsupportedCompression)
-            {
-                CogLog.UnsupportedCompression(_logger, metadata.Compression, serve.Request.Registration.Id);
-            }
-
-            return new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
+            return await HandleUnsupportedSourceAsync(serve, support, cancellationToken).ConfigureAwait(false);
         }
 
         if (ResolveTileSource(metadata, serve.Request.Tile) is not { } source)
