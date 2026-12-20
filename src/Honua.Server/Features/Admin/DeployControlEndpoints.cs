@@ -1154,7 +1154,8 @@ internal static partial class DeployControlEndpoints
             return true;
         }
 
-        return Enum.TryParse(rawPriority, ignoreCase: true, out priority);
+        return Enum.TryParse(rawPriority, ignoreCase: true, out priority)
+            && Enum.IsDefined(priority);
     }
 
     private static async Task<RollbackDeployOperationRequest?> ReadRollbackRequestAsync(HttpContext context)

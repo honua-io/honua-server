@@ -89,7 +89,8 @@ internal static class ScheduledTickEndpoints
             return Problem(StatusCodes.Status400BadRequest, "scheduled_tick_kind_required", "A tick 'kind' is required.");
         }
 
-        if (!Enum.TryParse<ScheduledTickKind>(request.Kind, ignoreCase: true, out var kind))
+        if (!Enum.TryParse<ScheduledTickKind>(request.Kind, ignoreCase: true, out var kind)
+            || !Enum.IsDefined(kind))
         {
             return Problem(StatusCodes.Status400BadRequest, "scheduled_tick_kind_unknown", $"Unknown tick kind '{request.Kind}'.");
         }
