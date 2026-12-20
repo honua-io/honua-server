@@ -4,11 +4,11 @@
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
@@ -31,23 +31,22 @@ internal static partial class ServiceSettingsEndpoints
     }
 
     internal static async Task<Results<Ok<ApiResponse<ServiceSettingsCapsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
-        HandleGetSettingsCaps(
-            string serviceName,
-            [FromServices] IMetadataV2GraphProvider graphProvider,
-            [FromServices] IMetadataV2GraphStore? graphStore,
-            ILogger<ServiceSettingsEndpointsLog> logger,
-            HttpContext context)
+        HandleGetSettingsCaps(string serviceName, HttpContext context)
     {
+        var services = context.RequestServices;
+        var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
+        var graphStore = services.GetService<IMetadataV2GraphStore>();
+        var logger = services.GetRequiredService<ILogger<ServiceSettingsEndpointsLog>>();
         try
         {
             var snapshot = await GetSnapshotForVisibleServiceAsync(
                 context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var services))
+            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var matches))
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
 
-            var settings = services.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
+            var settings = matches.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
             context.Response.Headers.ETag = snapshot.Etag;
             return TypedResults.Ok(ApiResponse<ServiceSettingsCapsResponse>.CreateSuccess(
                 BuildSettingsCapsResponse(serviceName, settings)));
@@ -66,40 +65,30 @@ internal static partial class ServiceSettingsEndpoints
         HandleUpdateSettingsCaps(
             string serviceName,
             UpdateServiceSettingsCapsRequest request,
-            [FromServices] IMetadataV2GraphProvider graphProvider,
-            [FromServices] IMetadataV2GraphStore graphStore,
-            ILogger<ServiceSettingsEndpointsLog> logger,
             HttpContext context)
     {
+        var logger = context.RequestServices.GetRequiredService<ILogger<ServiceSettingsEndpointsLog>>();
         try
         {
-            var snapshot = await GetSnapshotForVisibleServiceAsync(
-                context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var services))
+            var requestError = ValidateSettingsCapsRequest(request);
+            if (requestError is not null)
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(requestError));
+            }
+
+            var (found, validationError) = await MutateSettingsCapsAsync(serviceName, request, context)
+                .ConfigureAwait(false);
+            if (!found)
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
 
-            var existing = services.Select(static s => s.Settings).FirstOrDefault(static s => s is not null);
-            var validationError = ValidateSettingsCaps(request, existing);
             if (validationError is not null)
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError));
             }
 
-            var mutated = await MutateServicesByNameAsync(
-                new ServiceMutation(
-                    graphStore,
-                    serviceName,
-                    svc => svc with { Settings = ApplySettingsCaps(svc.Settings, request) },
-                    svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc)),
-                context.RequestAborted).ConfigureAwait(false);
-            if (!mutated)
-            {
-                return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
-            }
-
-            return await ReloadSettingsCapsAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
+            return await ReloadSettingsCapsAsync(context, serviceName).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
@@ -111,12 +100,79 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
+    private static async Task<(bool Found, string? ValidationError)> MutateSettingsCapsAsync(
+        string serviceName,
+        UpdateServiceSettingsCapsRequest request,
+        HttpContext context)
+    {
+        var graphStore = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
+        var patch = new SettingsCapsPatch(serviceName, request, context);
+        for (var attempt = 1; ; attempt++)
+        {
+            var snapshot = await graphStore.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+            var (updated, validationError) = TryMergeSettingsCaps(snapshot.Graph, patch);
+            if (validationError is not null)
+            {
+                return (true, validationError);
+            }
+
+            if (updated is null)
+            {
+                return (false, null);
+            }
+
+            try
+            {
+                _ = await graphStore.SaveAsync(updated, snapshot.Etag, context.RequestAborted).ConfigureAwait(false);
+                return (true, null);
+            }
+            catch (Exception ex) when (IsEtagMismatch(ex) && attempt < MetadataMutationMaxAttempts)
+            {
+                // Concurrent etag bump — re-read, revalidate, and re-apply against the fresh snapshot.
+            }
+        }
+    }
+
+    private sealed record SettingsCapsPatch(
+        string ServiceName,
+        UpdateServiceSettingsCapsRequest Request,
+        HttpContext Context);
+
+    private static (MetadataV2Graph? Updated, string? ValidationError) TryMergeSettingsCaps(
+        MetadataV2Graph graph,
+        SettingsCapsPatch patch)
+    {
+        var services = graph.Services.ToArray();
+        var mutatedAny = false;
+        for (var i = 0; i < services.Length; i++)
+        {
+            if (!string.Equals(services[i].Metadata.Name, patch.ServiceName, StringComparison.OrdinalIgnoreCase)
+                || !ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(patch.Context, services[i]))
+            {
+                continue;
+            }
+
+            var merged = ApplySettingsCaps(services[i].Settings, patch.Request);
+            if (merged.MaxRecordCount.HasValue
+                && merged.DefaultRecordCount.HasValue
+                && merged.DefaultRecordCount.Value > merged.MaxRecordCount.Value)
+            {
+                return (null, "defaultRecordCount must not exceed maxRecordCount.");
+            }
+
+            services[i] = services[i] with { Settings = merged };
+            mutatedAny = true;
+        }
+
+        return (mutatedAny ? graph with { Services = services, Revision = graph.Revision + 1 } : null, null);
+    }
+
     private static async Task<Ok<ApiResponse<ServiceSettingsCapsResponse>>> ReloadSettingsCapsAsync(
         HttpContext context,
-        IMetadataV2GraphProvider graphProvider,
-        string serviceName,
-        ILogger<ServiceSettingsEndpointsLog> logger)
+        string serviceName)
     {
+        var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+        var logger = context.RequestServices.GetRequiredService<ILogger<ServiceSettingsEndpointsLog>>();
         await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
         var refreshed = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
         TryResolveVisibleServicesByName(context, refreshed, serviceName, out var updatedServices);
@@ -128,33 +184,7 @@ internal static partial class ServiceSettingsEndpoints
             BuildSettingsCapsResponse(serviceName, updatedSettings)));
     }
 
-    internal static string? ValidateSettingsCaps(
-        UpdateServiceSettingsCapsRequest request,
-        MetadataV2ServiceSettings? existing = null)
-    {
-        var nonNegativeError = ValidateNonNegativeCaps(request);
-        if (nonNegativeError is not null)
-        {
-            return nonNegativeError;
-        }
-
-        var effectiveMax = request.MaxRecordCount ?? existing?.MaxRecordCount;
-        var effectiveDefault = request.DefaultRecordCount ?? existing?.DefaultRecordCount;
-        if (effectiveMax.HasValue && effectiveDefault.HasValue && effectiveDefault.Value > effectiveMax.Value)
-        {
-            return "defaultRecordCount must not exceed maxRecordCount.";
-        }
-
-        if (request.SupportedFormats is not null &&
-            request.SupportedFormats.Any(string.IsNullOrWhiteSpace))
-        {
-            return "supportedFormats entries must not be empty or whitespace.";
-        }
-
-        return null;
-    }
-
-    private static string? ValidateNonNegativeCaps(UpdateServiceSettingsCapsRequest request)
+    private static string? ValidateSettingsCapsRequest(UpdateServiceSettingsCapsRequest request)
     {
         ReadOnlySpan<(string Label, long? Value)> checks =
         [
@@ -168,10 +198,16 @@ internal static partial class ServiceSettingsEndpoints
         ];
         foreach (var (label, value) in checks)
         {
-            if (value is < 0)
+            if (value is <= 0)
             {
-                return $"{label} must be zero or greater.";
+                return $"{label} must be greater than zero.";
             }
+        }
+
+        if (request.SupportedFormats is not null &&
+            request.SupportedFormats.Any(string.IsNullOrWhiteSpace))
+        {
+            return "supportedFormats entries must not be empty or whitespace.";
         }
 
         return null;

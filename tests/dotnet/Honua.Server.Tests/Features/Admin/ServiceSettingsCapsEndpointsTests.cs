@@ -77,8 +77,14 @@ public sealed partial class ServiceSettingsEndpointsTests
     [Endpoint(SettingsCapsPutEndpoint)]
     public async Task UpdateSettingsCaps_InvalidValues_ReturnsBadRequest()
     {
+        var zero = await PutSettingsCapsAsync("test", new UpdateServiceSettingsCapsRequest { MaxRecordCount = 0 });
+        zero.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
         var negative = await PutSettingsCapsAsync("test", new UpdateServiceSettingsCapsRequest { MaxRecordCount = -1 });
         negative.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var zeroBytes = await PutSettingsCapsAsync("test", new UpdateServiceSettingsCapsRequest { MaxPayloadBytes = 0 });
+        zeroBytes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
 
         var negativeBytes = await PutSettingsCapsAsync("test", new UpdateServiceSettingsCapsRequest { MaxPayloadBytes = -5 });
         negativeBytes.StatusCode.Should().Be(HttpStatusCode.BadRequest);

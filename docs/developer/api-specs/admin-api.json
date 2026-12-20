@@ -4065,7 +4065,7 @@
           "Services"
         ],
         "summary": "Update Service Settings Caps",
-        "description": "Update operational settings caps for a service. Omitted or null fields are left unchanged; empty strings clear optional text fields; negative numeric caps are rejected.",
+        "description": "Update operational settings caps for a service. Omitted or null fields are left unchanged; empty strings clear optional text fields; numeric caps must be greater than zero.",
         "operationId": "updateServiceSettingsCaps",
         "parameters": [
           {
@@ -32499,37 +32499,37 @@
           "maxRecordCount": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           },
           "defaultRecordCount": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           },
           "maxFeaturesPerLayer": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           },
           "queryTimeoutMs": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           },
           "maxEditsPerTransaction": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           },
           "maxPayloadBytes": {
             "type": "integer",
             "format": "int64",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           },
           "supportedFormats": {
@@ -32554,7 +32554,7 @@
           "maxAttachmentSizeBytes": {
             "type": "integer",
             "format": "int64",
-            "minimum": 0,
+            "minimum": 1,
             "nullable": true
           }
         }
