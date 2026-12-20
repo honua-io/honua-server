@@ -15574,7 +15574,7 @@
           "Services"
         ],
         "summary": "Export Layer Data",
-        "description": "Exports layer features as CSV, Shapefile (zipped), GeoPackage, GeoParquet, or a licensed plugin-contributed output format. Small exports stream the file directly with a `Content-Disposition` attachment header. When more than 50,000 features match and a built-in format is requested, the export is queued as a background job and a 202 with a status URL is returned instead.",
+        "description": "Exports layer features as CSV, GeoJSON, Shapefile (zipped), GeoPackage, GeoParquet, or a licensed plugin-contributed output format. Small exports stream the file directly with a `Content-Disposition` attachment header. When more than 50,000 features match and a built-in format is requested, the export is queued as a background job and a 202 with a status URL is returned instead.",
         "operationId": "exportServiceLayer",
         "parameters": [
           {
@@ -15600,7 +15600,7 @@
             "name": "format",
             "in": "query",
             "required": true,
-            "description": "Output format: `csv`, `shapefile`, `gpkg`, `geoparquet` (alias `parquet`), or the id of an active licensed plugin output format.",
+            "description": "Output format: `csv`, `geojson`, `shapefile`, `gpkg`, `geoparquet` (alias `parquet`), or the id of an active licensed plugin output format.",
             "schema": {
               "type": "string",
               "example": "gpkg"
@@ -23987,6 +23987,70 @@
           },
           "400": {
             "description": "Invalid job identifier or event limit."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/jobs/{jobId}/diagnostics/bundle": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Export Console Job Diagnostic Bundle",
+        "description": "Exports a schemaVersion 1.0 diagnostic bundle carrying the versioned honua.gp-diagnostic-evidence/v1 attachment. Requires explicit includeInputData selection; including input bytes additionally requires job execute permission, approval policy clearance, and an attributable operator identity derived from the authenticated principal. Responses use Cache-Control: no-store.",
+        "operationId": "exportConsoleJobDiagnosticBundle",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConsoleJobId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleJobDiagnosticBundleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Diagnostic bundle JSON document with gpEvidence attachment.",
+            "headers": {
+              "X-Correlation-Id": {
+                "description": "Job correlation id when available.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid includeInputData selection, inputIds, or bundle envelope."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "503": {
+            "description": "Execution job store is unavailable."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -56308,6 +56372,45 @@
             }
           }
         ]
+      },
+      "ConsoleJobDiagnosticBundleRequest": {
+        "type": "object",
+        "required": [
+          "includeInputData"
+        ],
+        "properties": {
+          "includeInputData": {
+            "type": "boolean",
+            "description": "Explicit choice of whether to include authorized input data bytes."
+          },
+          "inputIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "description": "Specific input identifiers to include when includeInputData is true."
+          },
+          "bundleJson": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional existing schemaVersion 1.0 diagnostic bundle envelope JSON."
+          },
+          "contentClassification": {
+            "type": "string",
+            "nullable": true,
+            "description": "Content classification for a server-constructed envelope (defaults to internal)."
+          },
+          "redactionAcknowledged": {
+            "type": "boolean",
+            "default": false
+          },
+          "shareWithSupport": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "additionalProperties": false
       },
       "ConsoleJobDiagnostics": {
         "type": "object",

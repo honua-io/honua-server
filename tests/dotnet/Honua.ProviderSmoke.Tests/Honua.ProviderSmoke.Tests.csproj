@@ -46,6 +46,9 @@
     <ProjectReference Include="..\..\..\src\Honua.Core\Core\Honua.Core.csproj" />
     <ProjectReference Include="..\..\..\src\Honua.Server\Honua.Server.csproj" />
     <ProjectReference Include="..\..\..\src\Honua.Db\Postgres\Honua.Postgres.csproj" />
+    <ProjectReference Include="..\..\..\src\Honua.Db\Redshift\Honua.Redshift.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />
+    <ProjectReference Include="..\..\..\src\Honua.Db\Databricks\Honua.Databricks.csproj" Condition="'$(HonuaStoreProfile)' == 'full'" />
+    <ProjectReference Include="..\..\..\src\Honua.Db\Snowflake\Honua.Snowflake.csproj" Condition="'$(HonuaIncludeSnowflake)' == 'true'" />
     <ProjectReference Include="..\Honua.TestKit\Honua.TestKit.csproj" />
   </ItemGroup>
 
