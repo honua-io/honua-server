@@ -459,4 +459,20 @@ public sealed class McpStreamingTests
         McpRealtimeStream.ResolveFanout(ungated).Should().BeSameAs(direct);
         McpRealtimeStream.ResolveFanout(empty).Should().BeNull();
     }
+
+    [UnitTest]
+    public async Task RealtimeStreamSubscription_TryCompleteErrorAfterDispose_DoesNotThrowObjectDisposedException()
+    {
+        ChannelWriter<RealtimeDelivery>? captured = null;
+        var provider = Substitute.For<IRealtimeFanoutProvider>();
+        provider.Subscribe(Arg.Do<RealtimeSubscriptionRequest>(request => captured = request.Writer))
+            .Returns(Substitute.For<IRealtimeSubscription>());
+        var lease = Substitute.For<IRealtimeStreamLease>();
+
+        var subscription = new RealtimeStreamSubscription(provider, "session-a", 0, lease);
+        await subscription.DisposeAsync();
+
+        var act = () => captured!.TryComplete(new IOException("late failure"));
+        act.Should().NotThrow();
+    }
 }
