@@ -27,11 +27,44 @@ public sealed class WfsPropertyNameResolverAliasTests
             ["geom_4326"] = "shape",
         };
 
-        WfsPropertyNameResolver.Resolve(resource, "shape", allowGeometryAlias: true, fieldAliases: publicationAliases)
-            .Should().Be("geom_4326");
-        WfsPropertyNameResolver.Resolve(resource, "honua:apn", allowGeometryAlias: true, fieldAliases: publicationAliases)
-            .Should().Be("parcel_num");
-        WfsPropertyNameResolver.Resolve(resource, "shape", allowGeometryAlias: false, fieldAliases: publicationAliases)
-            .Should().BeNull();
+        WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "shape")
+        {
+            AllowGeometryAlias = true,
+            FieldAliases = publicationAliases
+        }).Should().Be("geom_4326");
+        WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "honua:apn")
+        {
+            AllowGeometryAlias = true,
+            FieldAliases = publicationAliases
+        }).Should().Be("parcel_num");
+        WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "shape")
+        {
+            AllowGeometryAlias = false,
+            FieldAliases = publicationAliases
+        }).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void Resolve_XmlEncodedAlias_MapsToPhysicalColumnName()
+    {
+        var resource = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-2", Name = "parcels" },
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "disp_col", Type = MetadataV2FieldType.String, Alias = "display name" },
+                new MetadataV2Field { Name = "eo_col", Type = MetadataV2FieldType.Double, Alias = "eo:cloud_cover" },
+                new MetadataV2Field { Name = "trap_col", Type = MetadataV2FieldType.Double, Alias = "eo_x003A_cloud_cover" },
+            ],
+        };
+
+        WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "honua:display_x0020_name")
+        {
+            AllowGeometryAlias = true
+        }).Should().Be("disp_col");
+        WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, "eo_x003A_cloud_cover")
+        {
+            AllowGeometryAlias = true
+        }).Should().Be("eo_col");
     }
 }

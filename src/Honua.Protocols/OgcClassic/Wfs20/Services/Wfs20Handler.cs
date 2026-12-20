@@ -125,7 +125,7 @@ internal sealed partial class Wfs20Handler
         {
             var (featureType, index) = entry;
             using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
-            var query = await BuildFeatureQueryAsync(
+            var builtQuery = await BuildFeatureQueryWithProjectionAsync(
                 featureType,
                 propertyName,
                 sortBy,
@@ -143,8 +143,8 @@ internal sealed partial class Wfs20Handler
                 wfsVersion: wfsVersion);
 
             var reader = await ResolveQueryReaderAsync(featureType, typeCancellation).ConfigureAwait(false);
-            var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, typeCancellation).ConfigureAwait(false);
-            return (featureType, query, layerMatched, reader);
+            var layerMatched = await reader.CountAsync(featureType.StorageLayerId, builtQuery.Query, typeCancellation).ConfigureAwait(false);
+            return (featureType, builtQuery, layerMatched, reader);
         }, cancellationToken).ConfigureAwait(false);
 
         // Known limitation (BH2-006): the per-type COUNT results above are snapshots taken at
@@ -158,7 +158,7 @@ internal sealed partial class Wfs20Handler
         var remainingCount = count;
         long totalMatched = 0;
 
-        foreach (var (featureType, query, layerMatched, reader) in perTypeResults)
+        foreach (var (featureType, builtQuery, layerMatched, reader) in perTypeResults)
         {
             totalMatched += layerMatched;
 
@@ -190,12 +190,13 @@ internal sealed partial class Wfs20Handler
 
             plans.Add(new LayerQueryPlan(
                 featureType,
-                query with { Offset = layerOffset, Limit = layerLimit },
+                builtQuery.Query with { Offset = layerOffset, Limit = layerLimit },
                 layerMatched,
                 srsName,
                 reader)
             {
-                IncludeGeometry = ShouldProjectGeometry(featureType.Resource, propertyName)
+                IncludeGeometry = ShouldProjectGeometry(featureType.Resource, propertyName),
+                RequestedOutFields = builtQuery.RequestedOutFields
             });
 
             remainingCount -= layerLimit;
@@ -205,7 +206,25 @@ internal sealed partial class Wfs20Handler
     }
 
 
+    private readonly record struct WfsBuiltQuery(FeatureQuery Query, ImmutableArray<string>? RequestedOutFields);
+
     private async ValueTask<FeatureQuery> BuildFeatureQueryAsync(
+        WfsFeatureTypeDescriptor descriptor,
+        string? propertyName,
+        string? sortBy,
+        string? bbox,
+        string? filter,
+        string? resourceId,
+        string? srsName,
+        bool enforceResourceIdTypeMatch,
+        bool requireResourceIdQualifier,
+        CancellationToken cancellationToken,
+        string? wfsVersion = null)
+        => (await BuildFeatureQueryWithProjectionAsync(
+            descriptor, propertyName, sortBy, bbox, filter, resourceId, srsName,
+            enforceResourceIdTypeMatch, requireResourceIdQualifier, cancellationToken, wfsVersion).ConfigureAwait(false)).Query;
+
+    private async ValueTask<WfsBuiltQuery> BuildFeatureQueryWithProjectionAsync(
         WfsFeatureTypeDescriptor descriptor,
         string? propertyName,
         string? sortBy,
@@ -269,12 +288,13 @@ internal sealed partial class Wfs20Handler
             throw new ArgumentException(validation.ErrorMessage ?? "Invalid WFS query parameters.");
         }
 
-        return _queryProcessor.ToFeatureQuery(unifiedQuery, resource) with
+        var built = _queryProcessor.ToFeatureQuery(unifiedQuery, resource) with
         {
             // Providers may interpret empty OutFields as all columns. Preserve an
             // explicit geometry-only projection through the shared exclusion flag.
             ExcludeAttributes = projectedFields is { Length: 0 }
         };
+        return new WfsBuiltQuery(built, projectedFields);
     }
 
 
@@ -324,7 +344,11 @@ internal sealed partial class Wfs20Handler
         expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
             expression,
             resource,
-            propertyName => WfsPropertyNameResolver.Resolve(resource, propertyName, allowGeometryAlias: true, fieldAliases: filter.FieldAliases));
+            propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, propertyName)
+            {
+                AllowGeometryAlias = true,
+                FieldAliases = filter.FieldAliases
+            }));
 
         if (!FilterExpressionHelpers.IsBooleanFilterExpression(expression))
         {
@@ -436,7 +460,7 @@ internal sealed partial class Wfs20Handler
         var geometryProperty = ResolveGeometryPropertyName(resource);
         return requested.Any(name =>
         {
-            var resolved = WfsPropertyNameResolver.Resolve(resource, name, allowGeometryAlias: true);
+            var resolved = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, name) { AllowGeometryAlias = true });
             return geometryField is not null
                 ? string.Equals(resolved, geometryField.Name, StringComparison.OrdinalIgnoreCase)
                 : resolved is null && geometryProperty is not null &&
@@ -469,7 +493,11 @@ internal sealed partial class Wfs20Handler
         var geometryField = resource.FindPrimaryGeometryField();
         foreach (var requestedProperty in requestedProperties)
         {
-            var fieldName = WfsPropertyNameResolver.Resolve(resource, requestedProperty, allowGeometryAlias: true, fieldAliases: fieldAliases);
+            var fieldName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, requestedProperty)
+            {
+                AllowGeometryAlias = true,
+                FieldAliases = fieldAliases
+            });
             if (fieldName is null)
             {
                 // A spatial resource with no geometry schema field still advertises a geometry
@@ -519,36 +547,45 @@ internal sealed partial class Wfs20Handler
         }
 
         var clauses = ImmutableArray.CreateBuilder<OrderByClause>();
-
         foreach (var rawClause in sortBy.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var tokens = rawClause.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (tokens.Length == 0)
+            if (ParseOrderByClause(resource, rawClause, fieldAliases) is { } clause)
             {
-                continue;
+                clauses.Add(clause);
             }
-
-            var fieldName = WfsPropertyNameResolver.Resolve(resource, tokens[0], allowGeometryAlias: false, fieldAliases: fieldAliases)
-                ?? throw new ArgumentException($"Unknown sort field '{tokens[0]}' for feature type '{resource.Metadata.Name}'.");
-
-            var fieldDefinition = resource.SchemaFields.FirstOrDefault(field =>
-                field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
-
-            var ascending = true;
-            if (tokens.Length > 1)
-            {
-                ascending = tokens[1].ToUpperInvariant() switch
-                {
-                    "A" or "ASC" => true,
-                    "D" or "DESC" => false,
-                    _ => throw new ArgumentException($"Unsupported sort direction '{tokens[1]}' in sortBy parameter.")
-                };
-            }
-
-            clauses.Add(new OrderByClause(fieldName, ascending, fieldDefinition?.Type));
         }
 
         return clauses.Count == 0 ? null : clauses.ToImmutable();
+    }
+
+    private static OrderByClause? ParseOrderByClause(
+        MetadataV2Object resource,
+        string rawClause,
+        IReadOnlyDictionary<string, string>? fieldAliases)
+    {
+        var tokens = rawClause.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+        {
+            return null;
+        }
+
+        var fieldName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, tokens[0])
+        {
+            AllowGeometryAlias = false,
+            FieldAliases = fieldAliases
+        }) ?? throw new ArgumentException($"Unknown sort field '{tokens[0]}' for feature type '{resource.Metadata.Name}'.");
+
+        var fieldDefinition = resource.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
+
+        var ascending = tokens.Length <= 1 || tokens[1].ToUpperInvariant() switch
+        {
+            "A" or "ASC" => true,
+            "D" or "DESC" => false,
+            _ => throw new ArgumentException($"Unsupported sort direction '{tokens[1]}' in sortBy parameter.")
+        };
+
+        return new OrderByClause(fieldName, ascending, fieldDefinition?.Type);
     }
 
     private static WfsQueryException InvalidBbox(string message)
@@ -1095,6 +1132,7 @@ internal sealed partial class Wfs20Handler
         public required string NormalizedFormat { get; init; }
         public required IFeatureReader Reader { get; init; }
         public required WfsPagingRequest PagingRequest { get; init; }
+        public ImmutableArray<string>? RequestedOutFields { get; init; }
     }
 
     private async Task<PagedGetFeatureResult> BuildPagedGetFeatureResultAsync(
@@ -1110,7 +1148,7 @@ internal sealed partial class Wfs20Handler
             }
 
             var result = await pagedFeatureReader.QueryPageAsync(descriptor.StorageLayerId, query, cancellationToken);
-            var attributeFields = GetProjectedAttributeFields(descriptor.Resource, query).ToArray();
+            var attributeFields = GetProjectedAttributeFields(descriptor.Resource, input.RequestedOutFields ?? query.OutFields).ToArray();
             var includeGeometry = HasGeometry(descriptor.Resource);
             var shape = new WfsCsvShape(descriptor, attributeFields) { IncludeGeometry = includeGeometry };
             var csv = WriteCsvHeader(new WfsCsvColumns([.. attributeFields.Select(static field => field.Name)]) { IncludeGeometry = includeGeometry });
@@ -1128,7 +1166,7 @@ internal sealed partial class Wfs20Handler
         var idPrefix = descriptor.FeatureIdPrefix;
         var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
             new GeoJsonFeatureBuildOptions(
-                ProjectedProperties: GetProjectedProperties(query),
+                ProjectedProperties: GetProjectedProperties(input.RequestedOutFields ?? query.OutFields),
                 IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
                 IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
 
@@ -1194,7 +1232,7 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var fields = planSet.Plans
-            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query).ToArray())
+            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields).ToArray())
             .ToArray();
         var headers = fields.SelectMany(static group => group).Select(static field => field.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -1351,8 +1389,8 @@ internal sealed partial class Wfs20Handler
             Version = version;
             var descriptor = plan.Descriptor;
             var fields = version == Wfs20Utilities.Version
-                ? GetProjectedAttributeFields(descriptor.Resource, plan.Query)
-                : GetLegacyProjectedAttributeFields(descriptor, plan.Query);
+                ? GetProjectedAttributeFields(descriptor.Resource, plan.RequestedOutFields ?? plan.Query.OutFields)
+                : GetLegacyProjectedAttributeFields(descriptor, plan.Query with { OutFields = plan.RequestedOutFields ?? plan.Query.OutFields });
             var exposed = OgcExposedFieldMapping.For(descriptor.Resource, descriptor.Publication.FieldAliases);
             ExposedFields = exposed;
             var geometryName = plan.IncludeGeometry
@@ -1634,8 +1672,11 @@ internal sealed partial class Wfs20Handler
     }
 
     private static ImmutableHashSet<string>? GetProjectedProperties(FeatureQuery query)
+        => GetProjectedProperties(query.OutFields);
+
+    private static ImmutableHashSet<string>? GetProjectedProperties(ImmutableArray<string>? outFieldsValue)
     {
-        if (query.OutFields is not { } outFields)
+        if (outFieldsValue is not { } outFields)
         {
             return null;
         }
@@ -1854,9 +1895,12 @@ internal sealed partial class Wfs20Handler
     }
 
     private static IEnumerable<MetadataV2Field> GetProjectedAttributeFields(MetadataV2Object resource, FeatureQuery query)
+        => GetProjectedAttributeFields(resource, query.OutFields);
+
+    private static IEnumerable<MetadataV2Field> GetProjectedAttributeFields(MetadataV2Object resource, ImmutableArray<string>? outFieldsValue)
     {
         var fields = GetVisibleAttributeFields(resource);
-        if (query.OutFields is not { } outFields)
+        if (outFieldsValue is not { } outFields)
         {
             return fields;
         }
@@ -2145,6 +2189,8 @@ internal sealed partial class Wfs20Handler
         IFeatureReader? Reader = null)
     {
         public bool IncludeGeometry { get; init; } = true;
+
+        public ImmutableArray<string>? RequestedOutFields { get; init; }
 
         public FeatureQuery GmlQuery => IncludeGeometry ? Query : Query with { ExcludeGeometry = true };
     }

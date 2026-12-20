@@ -49,8 +49,8 @@ internal sealed partial class OgcFeaturesQueryHandler
         await foreach (var feature in store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken)
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            yield return ToOgcFeature(feature, query.Resource, query.AxisOrder, _geometryServices,
-                query.ProjectedProperties, schema: schema);
+            yield return ToOgcFeature(feature, new OgcFeatureProjection(
+                query.Resource, query.AxisOrder, _geometryServices, query.ProjectedProperties, Schema: schema));
         }
     }
 

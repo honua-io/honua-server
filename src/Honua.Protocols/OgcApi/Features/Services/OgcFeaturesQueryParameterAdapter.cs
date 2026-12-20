@@ -88,13 +88,14 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 SchemaFields = callerResource.SchemaFields.Where(field => !field.Hidden).ToArray()
             };
             var filterResult = await _filterProcessor.ProcessFiltersAsync(
-                parameters.Request,
-                visibleResource,
-                parameters.Filter,
-                parameters.Bbox,
-                parameters.Datetime,
-                parameters.Crs,
-                fieldAliases,
+                new OgcFilterRequest(
+                    parameters.Request,
+                    visibleResource,
+                    parameters.Filter,
+                    parameters.Bbox,
+                    parameters.Datetime,
+                    parameters.Crs,
+                    fieldAliases),
                 cancellationToken);
             if (!filterResult.IsSuccess)
             {
@@ -132,15 +133,20 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return QueryAdapterResult.Failure(idsError ?? "Invalid ids parameter.");
             }
 
-            if (!TryParseProperties(parameters.Properties, visibleResource, fieldAliases, out var selectedProperties, out var propertiesError))
+            var propertiesResult = ParseProperties(new PropertiesParseInput(parameters.Properties, visibleResource, fieldAliases));
+            if (propertiesResult.Error is not null)
             {
-                return QueryAdapterResult.Failure(propertiesError ?? "Invalid properties parameter.");
+                return QueryAdapterResult.Failure(propertiesResult.Error);
             }
 
-            if (!TryParseSortBy(parameters.Sortby, visibleResource, allowedCoreFields, fieldAliases, out var orderBy, out var sortByError))
+            var sortByResult = ParseSortBy(new SortByParseInput(parameters.Sortby, visibleResource, allowedCoreFields, fieldAliases));
+            if (sortByResult.Error is not null)
             {
-                return QueryAdapterResult.Failure(sortByError ?? "Invalid sortby parameter.");
+                return QueryAdapterResult.Failure(sortByResult.Error);
             }
+
+            var selectedProperties = propertiesResult.Value;
+            var orderBy = sortByResult.Value;
 
             QueryFilter? queryFilter = null;
             var sqlFilter = SqlFragmentHelpers.CombineSqlFilters(filterResult.SqlFilter, idsSqlFilter);
@@ -191,33 +197,41 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         }
     }
 
-    private static bool TryParseProperties(
-        string? rawProperties,
-        MetadataV2Object resource,
-        IReadOnlyDictionary<string, string>? fieldAliases,
-        out ImmutableArray<string>? properties,
-        out string? error)
+    private readonly record struct ParameterParseResult<T>(T? Value, string? Error)
     {
-        properties = null;
-        error = null;
+        public static ParameterParseResult<T> Ok(T? value) => new(value, null);
+        public static ParameterParseResult<T> Fail(string error) => new(default, error);
+    }
 
+    private readonly record struct PropertiesParseInput(
+        string? RawProperties,
+        MetadataV2Object Resource,
+        IReadOnlyDictionary<string, string>? FieldAliases);
+
+    private readonly record struct SortByParseInput(
+        string? RawSortBy,
+        MetadataV2Object Resource,
+        IReadOnlySet<string> AllowedCoreFields,
+        IReadOnlyDictionary<string, string>? FieldAliases);
+
+    private static ParameterParseResult<ImmutableArray<string>?> ParseProperties(PropertiesParseInput input)
+    {
+        var (rawProperties, resource, fieldAliases) = input;
         if (string.IsNullOrWhiteSpace(rawProperties) ||
             string.Equals(rawProperties.Trim(), "*", StringComparison.Ordinal))
         {
-            return true;
+            return ParameterParseResult<ImmutableArray<string>?>.Ok(null);
         }
 
         if (HasEmptyCommaSeparatedToken(rawProperties))
         {
-            error = "Parameter 'properties' contains an empty field name.";
-            return false;
+            return ParameterParseResult<ImmutableArray<string>?>.Fail("Parameter 'properties' contains an empty field name.");
         }
 
         var tokens = rawProperties.Split(',', StringSplitOptions.TrimEntries);
         if (tokens.Length == 0)
         {
-            error = "Parameter 'properties' must contain at least one field name.";
-            return false;
+            return ParameterParseResult<ImmutableArray<string>?>.Fail("Parameter 'properties' must contain at least one field name.");
         }
 
         var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
@@ -228,15 +242,13 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
         {
             if (!IsSimpleFieldName(token))
             {
-                error = $"Invalid properties field '{token}'.";
-                return false;
+                return ParameterParseResult<ImmutableArray<string>?>.Fail($"Invalid properties field '{token}'.");
             }
 
             var field = exposed.FindField(token);
             if (field is null)
             {
-                error = $"Unknown properties field '{token}'.";
-                return false;
+                return ParameterParseResult<ImmutableArray<string>?>.Fail($"Unknown properties field '{token}'.");
             }
 
             if (seen.Add(field.Name))
@@ -245,47 +257,36 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             }
         }
 
-        properties = selected.ToImmutable();
-        return true;
+        return ParameterParseResult<ImmutableArray<string>?>.Ok(selected.ToImmutable());
     }
 
-    private static bool TryParseSortBy(
-        string? rawSortBy,
-        MetadataV2Object resource,
-        IReadOnlySet<string> allowedCoreFields,
-        IReadOnlyDictionary<string, string>? fieldAliases,
-        out ImmutableArray<OrderByClause>? orderBy,
-        out string? error)
+    private static ParameterParseResult<ImmutableArray<OrderByClause>?> ParseSortBy(SortByParseInput input)
     {
-        orderBy = null;
-        error = null;
-
+        var (rawSortBy, resource, allowedCoreFields, fieldAliases) = input;
         if (string.IsNullOrWhiteSpace(rawSortBy))
         {
-            return true;
+            return ParameterParseResult<ImmutableArray<OrderByClause>?>.Ok(null);
         }
 
         if (HasEmptyCommaSeparatedToken(rawSortBy))
         {
-            error = "Parameter 'sortby' contains an empty field expression.";
-            return false;
+            return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail("Parameter 'sortby' contains an empty field expression.");
         }
 
         var tokens = rawSortBy.Split(',', StringSplitOptions.TrimEntries);
         if (tokens.Length == 0)
         {
-            error = "Parameter 'sortby' must contain at least one field expression.";
-            return false;
+            return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail("Parameter 'sortby' must contain at least one field expression.");
         }
 
         var normalized = new List<string>(tokens.Length);
+        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         for (var tokenIndex = 0; tokenIndex < tokens.Length; tokenIndex++)
         {
             var token = tokens[tokenIndex].Trim();
             if (token.Length == 0)
             {
-                error = "Invalid sortby expression.";
-                return false;
+                return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail("Invalid sortby expression.");
             }
 
             var ascending = true;
@@ -297,32 +298,30 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
 
             if (token.Length == 0)
             {
-                error = "Invalid sortby expression.";
-                return false;
+                return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail("Invalid sortby expression.");
             }
 
             if (!IsSimpleFieldName(token))
             {
-                error = $"Invalid sortby field '{token}'.";
-                return false;
+                return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail($"Invalid sortby field '{token}'.");
             }
 
-            var physical = OgcExposedFieldMapping.For(resource, fieldAliases).ResolvePhysicalName(token) ?? token;
+            var physical = exposed.ResolvePhysicalName(token) ?? token;
             normalized.Add(ascending ? physical : $@"{physical} DESC");
         }
 
         try
         {
-            orderBy = OrderByParsing.ParseFeatureServerOrderBy(
-                string.Join(",", normalized),
-                resource,
-                allowedCoreFields);
-            return true;
+            return ParameterParseResult<ImmutableArray<OrderByClause>?>.Ok(
+                OrderByParsing.ParseFeatureServerOrderBy(
+                    string.Join(",", normalized),
+                    resource,
+                    allowedCoreFields));
         }
         catch (InvalidOperationException ex)
         {
-            error = ex.Message.Replace("orderByFields", "sortby", StringComparison.OrdinalIgnoreCase);
-            return false;
+            return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail(
+                ex.Message.Replace("orderByFields", "sortby", StringComparison.OrdinalIgnoreCase));
         }
     }
 

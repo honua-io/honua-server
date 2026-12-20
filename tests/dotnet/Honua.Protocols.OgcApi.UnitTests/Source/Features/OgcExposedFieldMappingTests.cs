@@ -142,6 +142,27 @@ public sealed class OgcExposedFieldMappingTests
         mapping.ComputedFields.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public void FindComputedFieldInFilter_ComputedProperty_ReturnsFieldName()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "price", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "qty", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.price * $feature.qty" });
+        var mapping = OgcExposedFieldMapping.For(resource);
+        var computedFilter = new BinaryExpression(
+            new PropertyReference("total"),
+            BinaryOperator.GreaterThan,
+            new Literal(10.0, LiteralType.Number));
+        var storedFilter = new BinaryExpression(
+            new PropertyReference("price"),
+            BinaryOperator.GreaterThan,
+            new Literal(10.0, LiteralType.Number));
+
+        mapping.FindComputedFieldInFilter(computedFilter).Should().Be("total");
+        mapping.FindComputedFieldInFilter(storedFilter).Should().BeNull();
+    }
+
     private static MetadataV2Object CreateResource(params MetadataV2Field[] fields) => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "test" },

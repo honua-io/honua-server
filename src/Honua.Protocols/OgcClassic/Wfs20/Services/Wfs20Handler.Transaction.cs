@@ -1466,7 +1466,7 @@ internal sealed partial class Wfs20Handler
     private static bool IsFallbackTransactionGeometryProperty(MetadataV2Object resource, string rawName)
         => ResolveGeometryPropertyName(resource) is { } geometryProperty &&
            WfsPropertyNameResolver.MatchesGeometryProperty(rawName, geometryProperty) &&
-           WfsPropertyNameResolver.Resolve(resource, rawName, allowGeometryAlias: true, includeHiddenFields: true) is null;
+           WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true, IncludeHiddenFields = true }) is null;
 
     internal static TransactionFieldResolution? ResolveTransactionField(
         MetadataV2Object resource,
@@ -1482,8 +1482,8 @@ internal sealed partial class Wfs20Handler
         }
 
         // Hidden controls public output and read references, not transaction input permissions.
-        var resolvedName = WfsPropertyNameResolver.Resolve(resource, rawName, allowGeometryAlias: true, includeHiddenFields: true) ??
-            WfsPropertyNameResolver.Resolve(resource, normalizedName, allowGeometryAlias: true, includeHiddenFields: true);
+        var resolvedName = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, rawName) { AllowGeometryAlias = true, IncludeHiddenFields = true }) ??
+            WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(resource, normalizedName) { AllowGeometryAlias = true, IncludeHiddenFields = true });
         if (resolvedName == null)
         {
             throw new ArgumentException($"Unknown property '{rawName}' for feature type '{GetResourceFeatureTypeName(resource)}'.");

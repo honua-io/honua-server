@@ -11,30 +11,29 @@ namespace Honua.Protocols.Ogc.Common;
 
 internal sealed class OgcExposedFieldMapping
 {
-    private readonly Dictionary<string, string> _physicalToExposed;
-    private readonly Dictionary<string, MetadataV2Field> _exposedToField;
-    private readonly Dictionary<string, MetadataV2Field> _physicalToField;
-    private readonly IReadOnlyList<MetadataV2Field> _computedFields;
+    private sealed record FieldIndex(
+        Dictionary<string, string> PhysicalToExposed,
+        Dictionary<string, MetadataV2Field> ExposedToField,
+        Dictionary<string, MetadataV2Field> PhysicalToField,
+        IReadOnlyList<MetadataV2Field> ComputedFields);
 
-    private OgcExposedFieldMapping(
-        Dictionary<string, string> physicalToExposed,
-        Dictionary<string, MetadataV2Field> exposedToField,
-        Dictionary<string, MetadataV2Field> physicalToField,
-        IReadOnlyList<MetadataV2Field> computedFields)
+    private readonly FieldIndex _index;
+
+    private OgcExposedFieldMapping(FieldIndex index)
     {
-        _physicalToExposed = physicalToExposed;
-        _exposedToField = exposedToField;
-        _physicalToField = physicalToField;
-        _computedFields = computedFields;
-        HasAliases = physicalToExposed.Any(static pair => !string.Equals(pair.Key, pair.Value, StringComparison.Ordinal));
-        HasAliasesOrComputed = HasAliases || computedFields.Count > 0;
+        _index = index;
+        HasAliases = index.PhysicalToExposed.Any(static pair => !string.Equals(pair.Key, pair.Value, StringComparison.Ordinal));
+        HasAliasesOrComputed = HasAliases || index.ComputedFields.Count > 0;
     }
 
     public bool HasAliases { get; }
 
     public bool HasAliasesOrComputed { get; }
 
-    public IReadOnlyList<MetadataV2Field> ComputedFields => _computedFields;
+    public IReadOnlyList<MetadataV2Field> ComputedFields => _index.ComputedFields;
+
+    public IEnumerable<(MetadataV2Field Field, string ExposedName)> ExposedEntries
+        => _index.PhysicalToField.Select(pair => (pair.Value, _index.PhysicalToExposed[pair.Key]));
 
     public static OgcExposedFieldMapping For(
         MetadataV2Object resource,
@@ -63,13 +62,13 @@ internal sealed class OgcExposedFieldMapping
             }
         }
 
-        return new OgcExposedFieldMapping(physicalToExposed, exposedToField, physicalToField, computed);
+        return new OgcExposedFieldMapping(new FieldIndex(physicalToExposed, exposedToField, physicalToField, computed));
     }
 
     public static bool IsComputed(MetadataV2Field field) => !string.IsNullOrWhiteSpace(field.Expression);
 
     public string ExposedNameOf(MetadataV2Field field)
-        => _physicalToExposed.TryGetValue(field.Name, out var exposed) ? exposed : field.Name;
+        => _index.PhysicalToExposed.TryGetValue(field.Name, out var exposed) ? exposed : field.Name;
 
     public string? ExposedGeometryName(MetadataV2Object resource, string? fallback)
     {
@@ -85,12 +84,12 @@ internal sealed class OgcExposedFieldMapping
             return null;
         }
 
-        if (_exposedToField.TryGetValue(trimmed, out var byExposed))
+        if (_index.ExposedToField.TryGetValue(trimmed, out var byExposed))
         {
             return byExposed.Name;
         }
 
-        return _physicalToField.TryGetValue(trimmed, out var byPhysical) ? byPhysical.Name : null;
+        return _index.PhysicalToField.TryGetValue(trimmed, out var byPhysical) ? byPhysical.Name : null;
     }
 
     public MetadataV2Field? FindField(string requestedName)
@@ -101,20 +100,42 @@ internal sealed class OgcExposedFieldMapping
             return null;
         }
 
-        if (_exposedToField.TryGetValue(trimmed, out var byExposed))
+        if (_index.ExposedToField.TryGetValue(trimmed, out var byExposed))
         {
             return byExposed;
         }
 
-        return _physicalToField.TryGetValue(trimmed, out var byPhysical) ? byPhysical : null;
+        return _index.PhysicalToField.TryGetValue(trimmed, out var byPhysical) ? byPhysical : null;
     }
 
     public bool IsComputedName(string requestedName)
         => FindField(requestedName) is { } field && IsComputed(field);
 
+    public string? FindComputedFieldInFilter(FilterExpression expression)
+    {
+        if (_index.ComputedFields.Count == 0)
+        {
+            return null;
+        }
+
+        string? matched = null;
+        FilterExpressionHelpers.RewriteProperties(
+            expression,
+            property =>
+            {
+                if (matched is null && IsComputedName(property.PropertyName))
+                {
+                    matched = property.PropertyName;
+                }
+
+                return property;
+            });
+        return matched;
+    }
+
     public object? EvaluateComputed(MetadataV2Field field, IReadOnlyDictionary<string, object?> physicalAttributes)
     {
-        if (!IsComputed(field) || !_physicalToField.ContainsKey(field.Name))
+        if (!IsComputed(field) || !_index.PhysicalToField.ContainsKey(field.Name))
         {
             return null;
         }
@@ -131,12 +152,12 @@ internal sealed class OgcExposedFieldMapping
         var projected = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (key, value) in physicalAttributes)
         {
-            if (!_physicalToField.TryGetValue(key, out var field) || IsComputed(field))
+            if (!_index.PhysicalToField.TryGetValue(key, out var field) || IsComputed(field))
             {
                 continue;
             }
 
-            var targetName = _physicalToExposed.TryGetValue(key, out var exposed) ? exposed : key;
+            var targetName = _index.PhysicalToExposed.TryGetValue(key, out var exposed) ? exposed : key;
             if (allowedExposedNames is null || allowedExposedNames.Contains(targetName) || allowedExposedNames.Contains(key))
             {
                 projected[targetName] = value;
@@ -164,13 +185,13 @@ internal sealed class OgcExposedFieldMapping
         IReadOnlyDictionary<string, object?> physicalAttributes,
         IReadOnlySet<string>? allowedExposedNames)
     {
-        if (_computedFields.Count == 0)
+        if (_index.ComputedFields.Count == 0)
         {
             return;
         }
 
         var normalized = NormalizeVisibleAttributes(physicalAttributes);
-        foreach (var field in _computedFields)
+        foreach (var field in _index.ComputedFields)
         {
             var exposedName = ExposedNameOf(field);
             if (allowedExposedNames is not null &&
@@ -212,7 +233,7 @@ internal sealed class OgcExposedFieldMapping
         var normalized = new Dictionary<string, object?>(source.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in source)
         {
-            if (!_physicalToField.ContainsKey(key))
+            if (!_index.PhysicalToField.ContainsKey(key))
             {
                 continue;
             }

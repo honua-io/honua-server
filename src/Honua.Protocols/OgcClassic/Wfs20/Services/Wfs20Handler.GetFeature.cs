@@ -175,7 +175,7 @@ internal sealed partial class Wfs20Handler
                 {
                     using var singleCqlScope = WfsCqlFilterHelper.BeginScope(
                         WfsCqlFilterHelper.ResolveSingleTypeFilter(WfsCqlFilterHelper.Current, filter));
-                    var query = (await BuildFeatureQueryAsync(
+                    var builtQuery = await BuildFeatureQueryWithProjectionAsync(
                         descriptor,
                         propertyName,
                         sortBy,
@@ -185,7 +185,8 @@ internal sealed partial class Wfs20Handler
                         srsName,
                         enforceResourceIdTypeMatch: true,
                         requireResourceIdQualifier: selectedTypes.Length > 1,
-                        cancellationToken: cancellationToken).ConfigureAwait(false)) with
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    var query = builtQuery.Query with
                     {
                         Offset = offset,
                         Limit = maxFeatures
@@ -214,7 +215,8 @@ internal sealed partial class Wfs20Handler
                             Query = query,
                             NormalizedFormat = normalizedFormat,
                             Reader = resolvedReader,
-                            PagingRequest = pagingRequest
+                            PagingRequest = pagingRequest,
+                            RequestedOutFields = builtQuery.RequestedOutFields
                         },
                         cancellationToken);
 
@@ -560,7 +562,7 @@ internal sealed partial class Wfs20Handler
                 Wfs20Utilities.ParseTypeNames(xmlQuery.TypeNames));
             foreach (var featureType in selectedTypes)
             {
-                var query = await BuildFeatureQueryAsync(
+                var builtQuery = await BuildFeatureQueryWithProjectionAsync(
                     featureType,
                     xmlQuery.PropertyName,
                     xmlQuery.SortBy ?? sortBy,
@@ -573,7 +575,7 @@ internal sealed partial class Wfs20Handler
                     cancellationToken: cancellationToken);
 
                 var reader = await ResolveQueryReaderAsync(featureType, cancellationToken).ConfigureAwait(false);
-                var layerMatched = await reader.CountAsync(featureType.StorageLayerId, query, cancellationToken)
+                var layerMatched = await reader.CountAsync(featureType.StorageLayerId, builtQuery.Query, cancellationToken)
                     .ConfigureAwait(false);
                 totalMatched += layerMatched;
 
@@ -605,12 +607,13 @@ internal sealed partial class Wfs20Handler
 
                 plans.Add(new LayerQueryPlan(
                     featureType,
-                    query with { Offset = layerOffset, Limit = layerLimit },
+                    builtQuery.Query with { Offset = layerOffset, Limit = layerLimit },
                     layerMatched,
                     xmlQuery.SrsName ?? fallbackSrsName,
                     reader)
                 {
-                    IncludeGeometry = ShouldProjectGeometry(featureType.Resource, xmlQuery.PropertyName)
+                    IncludeGeometry = ShouldProjectGeometry(featureType.Resource, xmlQuery.PropertyName),
+                    RequestedOutFields = builtQuery.RequestedOutFields
                 });
 
                 remainingCount -= layerLimit;

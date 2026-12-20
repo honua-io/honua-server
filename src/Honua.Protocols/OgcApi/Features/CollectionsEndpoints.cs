@@ -840,7 +840,7 @@ internal static class CollectionsEndpoints
                 continue;
             }
 
-            if (!OgcFeaturesUtilities.IsSimpleQueryableField(field))
+            if (!OgcFeaturesUtilities.IsSimpleQueryableField(field) || OgcExposedFieldMapping.IsComputed(field))
             {
                 continue;
             }
