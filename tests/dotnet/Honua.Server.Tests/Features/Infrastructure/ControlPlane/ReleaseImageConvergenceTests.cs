@@ -309,6 +309,65 @@ public sealed class ReleaseImageConvergenceTests
 
         observation.RollbackRecommended.Should().BeFalse();
         observation.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        observation.UpdatedDeployParameters.Should().ContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_TargetReplacementOutlastingGracePeriod_RecommendsRollback(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "draining"];
+        var replacementStartedBeforeGrace = DateTimeOffset.UtcNow
+            - AwsEcsAlbDeployBackend.TargetReplacementGracePeriod - TimeSpan.FromSeconds(1);
+
+        var observation = await Backend(alb, ecs).ObserveAsync(
+            WithTargetReplacementStartedAt(exposed, replacementStartedBeforeGrace));
+
+        observation.RollbackRecommended.Should().BeTrue();
+        observation.UpdatedDeployParameters.Should().NotContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_TargetReplacementWithinGracePeriod_KeepsWaitingFromTheFirstReading(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+        alb.HealthyTargets = 1;
+        alb.OtherTargetStates = ["initial", "draining"];
+        var firstReading = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30);
+        var replacing = WithTargetReplacementStartedAt(exposed, firstReading);
+
+        var observation = await Backend(alb, ecs).ObserveAsync(replacing);
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.UpdatedDeployParameters.Should().Contain(
+            AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey,
+            replacing.Deploy!.Parameters[AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EcsObservation_TargetReplacementCompleted_ClearsTheReplacementStart(bool singleService)
+    {
+        var alb = new DigestAlbClient();
+        var ecs = new DigestEcsClient();
+        var exposed = await ExposedCandidateAsync(Backend(alb, ecs), singleService);
+
+        var observation = await Backend(alb, ecs).ObserveAsync(
+            WithTargetReplacementStartedAt(exposed, DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30)));
+
+        observation.RollbackRecommended.Should().BeFalse();
+        observation.UpdatedDeployParameters.Should().NotBeNull();
+        observation.UpdatedDeployParameters.Should().NotContainKey(AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey);
     }
 
     [Theory]
@@ -595,6 +654,19 @@ public sealed class ReleaseImageConvergenceTests
             Deploy = persisted.Deploy! with { TrafficExposedAt = DateTimeOffset.UtcNow }
         };
     }
+
+    private static WorkflowOperationRecord WithTargetReplacementStartedAt(WorkflowOperationRecord operation, DateTimeOffset startedAt)
+        => operation with
+        {
+            Deploy = operation.Deploy! with
+            {
+                Parameters = new Dictionary<string, string>(operation.Deploy.Parameters, StringComparer.Ordinal)
+                {
+                    [AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey] =
+                        startedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                }
+            }
+        };
 
     private static WorkflowOperationRecord Checkpointed(WorkflowOperationRecord operation, Honua.Core.Features.ControlPlane.Abstractions.DeployCheckpoint checkpoint)
         => operation with

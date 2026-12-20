@@ -310,6 +310,7 @@ internal sealed partial class DeployWorkflowReconciler(
                 : null,
             Deploy = operation.Deploy! with
             {
+                Parameters = observation.UpdatedDeployParameters ?? operation.Deploy.Parameters,
                 CurrentRevision = string.IsNullOrWhiteSpace(operation.Deploy.CurrentRevision)
                     ? observation.ObservedRevision ?? operation.Deploy.CurrentRevision
                     : operation.Deploy.CurrentRevision,
