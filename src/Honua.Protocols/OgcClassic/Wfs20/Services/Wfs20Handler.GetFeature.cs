@@ -226,15 +226,7 @@ internal sealed partial class Wfs20Handler
                         pagedResult.ReturnedCount,
                         pagedResult.NumberMatchedSummary);
 
-                    if (!string.IsNullOrWhiteSpace(resourceId) &&
-                        pagedResult.ReturnedCount == 1 &&
-                        pagedResult.SingleFeature is { } pagedSingle)
-                    {
-                        TrySetSingleFeatureETag(
-                            context,
-                            new SingleFeatureETagSource(descriptor.Resource, query, pagedSingle));
-                    }
-
+                    TryApplyPagedSingleFeatureETag(context, new PagedETagTarget(descriptor.Resource, query, resourceId), pagedResult);
                     return pagedResult.Result;
                 }
             }
@@ -552,38 +544,6 @@ internal sealed partial class Wfs20Handler
         }
 
         return formatted.Result;
-    }
-
-    private readonly record struct SingleFeatureETagSource(
-        MetadataV2Object Resource,
-        FeatureQuery Query,
-        Feature Snapshot);
-
-    private static void TrySetSingleFeatureETag(
-        HttpContext context,
-        SingleFeatureETagSource source)
-    {
-        var query = source.Query;
-        if (!query.ObjectIds.HasValue || query.ObjectIds.Value.Length != 1)
-        {
-            return;
-        }
-
-        if (query.OutFields is { IsDefaultOrEmpty: false })
-        {
-            return;
-        }
-
-        var storageSrid = source.Resource.ReadSrid() ?? query.SpatialReferenceSrid;
-        if (query.OutputSrid.HasValue && storageSrid.HasValue && query.OutputSrid != storageSrid)
-        {
-            return;
-        }
-
-        // Hash the exact storage-SRID snapshot serialized in this response; never re-read.
-        context.Response.Headers.ETag = FeatureVersionToken.Compute(
-            source.Snapshot,
-            source.Resource.HiddenSchemaFieldNames());
     }
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all

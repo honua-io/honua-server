@@ -49,6 +49,40 @@ public sealed class Wfs20SingleFeatureETagTests
             Attributes = servedRow.Attributes.SetItem("name", "after-concurrent-write")
         };
 
+        var (handler, reader, graphProvider) = CreateHandlerAndReader(servedRow, racingLaterRow);
+        var context = CreateTestContext(graphProvider);
+        var result = await ExecuteSingleResourceGetFeatureAsync(handler, context);
+
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+
+        var hiddenFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "secret" };
+        context.Response.Headers.ETag.ToString().Should().Be(FeatureVersionToken.Compute(servedRow, hiddenFields));
+        context.Response.Headers.ETag.ToString().Should().NotBe(FeatureVersionToken.Compute(racingLaterRow, hiddenFields));
+        await reader.DidNotReceiveWithAnyArgs().GetAsync(default, default, default);
+    }
+
+    private static Task<IResult> ExecuteSingleResourceGetFeatureAsync(Wfs20Handler handler, HttpContext context) =>
+        handler.HandleGetFeatureAsync(
+            context,
+            typeNames: "cities:cities",
+            outputFormat: "application/json",
+            count: null,
+            startIndex: null,
+            resultType: null,
+            sortBy: null,
+            bbox: null,
+            filter: null,
+            resourceId: "cities.cities.1",
+            propertyName: null,
+            srsName: null,
+            cancellationToken: CancellationToken.None);
+
+    private static (Wfs20Handler Handler, IFeatureReader Reader, IMetadataV2GraphProvider GraphProvider)
+        CreateHandlerAndReader(Feature servedRow, Feature racingLaterRow)
+    {
         var reader = Substitute.For<IFeatureReader>();
         reader.CountAsync(default, default, default).ReturnsForAnyArgs(1L);
         reader.QueryAsync(default, default, default)
@@ -78,8 +112,11 @@ public sealed class Wfs20SingleFeatureETagTests
             queryProcessor,
             Options.Create(new Wfs20Options()),
             Substitute.For<IConfiguration>());
-        var handler = Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
+        return (Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>()), reader, graphProvider);
+    }
 
+    private static DefaultHttpContext CreateTestContext(IMetadataV2GraphProvider graphProvider)
+    {
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
@@ -97,33 +134,7 @@ public sealed class Wfs20SingleFeatureETagTests
         context.Request.Host = new HostString("example.test");
         context.Request.Path = "/wfs";
         context.Response.Body = new MemoryStream();
-
-        var result = await handler.HandleGetFeatureAsync(
-            context,
-            typeNames: "cities:cities",
-            outputFormat: "application/json",
-            count: null,
-            startIndex: null,
-            resultType: null,
-            sortBy: null,
-            bbox: null,
-            filter: null,
-            resourceId: "cities.cities.1",
-            propertyName: null,
-            srsName: null,
-            cancellationToken: CancellationToken.None);
-
-        await result.ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
-        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
-
-        var hiddenFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "secret" };
-        context.Response.Headers.ETag.ToString()
-            .Should().Be(FeatureVersionToken.Compute(servedRow, hiddenFields));
-        context.Response.Headers.ETag.ToString()
-            .Should().NotBe(FeatureVersionToken.Compute(racingLaterRow, hiddenFields));
-        await reader.DidNotReceiveWithAnyArgs().GetAsync(default, default, default);
+        return context;
     }
 
     private static TestMetadataV2GraphProvider BuildGraphProvider()
