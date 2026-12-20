@@ -64,8 +64,12 @@ public sealed class PostgresRateLimitCounterTests(DatabaseFixtureAdapter databas
         await using var harness = await ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresRateLimitCounterTests));
         await harness.CreateRateStore().CreatePolicyAsync(new RateLimitPolicy
         {
-            PolicyId = Guid.NewGuid(), Name = "Shared plan", Scope = RateLimitScopes.Plan,
-            Key = "test-plan", RequestsPerWindow = 4, WindowDuration = TimeSpan.FromDays(1)
+            PolicyId = Guid.NewGuid(),
+            Name = "Shared plan",
+            Scope = RateLimitScopes.Plan,
+            Key = "test-plan",
+            RequestsPerWindow = 4,
+            WindowDuration = TimeSpan.FromDays(1)
         });
         await using var taskA = await CreatePipelineAsync(harness);
         await using var taskB = await CreatePipelineAsync(harness);
