@@ -1656,11 +1656,12 @@ internal sealed partial class Wcs20Handler
             // spec-correct InvalidSubsetting.
             double? reqLow = low;
             double? reqHigh = high;
-            if (!CfCoordinateAxisIndexer.TryResolveIndexRange(axis, reqLow, reqHigh, out _, out _, out var resolveError))
+            var resolved = CfCoordinateAxisIndexer.ResolveIndexRange(axis, reqLow, reqHigh);
+            if (!resolved.Succeeded)
             {
                 error = new WcsParameterError(
                     Wcs20Utilities.ExceptionCodes.InvalidSubsetting,
-                    resolveError ?? $"SUBSET on axis '{normalizedAxis}' does not intersect the coverage.",
+                    resolved.Error ?? $"SUBSET on axis '{normalizedAxis}' does not intersect the coverage.",
                     Wcs20Utilities.Parameters.Subset);
                 return false;
             }

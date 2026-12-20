@@ -484,17 +484,14 @@ internal sealed partial class Wfs20Handler
         string featureId,
         CancellationToken cancellationToken)
     {
-        return await BuildFeatureQueryAsync(
-            descriptor,
-            propertyName: null,
-            sortBy: null,
-            bbox: null,
-            filter: null,
-            resourceId: featureId,
-            srsName: null,
-            enforceResourceIdTypeMatch: true,
-            requireResourceIdQualifier: false,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        return (await BuildFeatureQueryWithProjectionAsync(
+            new WfsFeatureQueryRequest
+            {
+                Descriptor = descriptor,
+                ResourceId = featureId,
+                ResourceIdMode = ResourceIdMatchingMode.SingleType
+            },
+            cancellationToken).ConfigureAwait(false)).Query;
     }
 
     private async Task<IResult> HandleManagedStoredQueryGetFeatureAsync(

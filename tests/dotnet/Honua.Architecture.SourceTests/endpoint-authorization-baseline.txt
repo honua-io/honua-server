@@ -186,6 +186,8 @@ src/Honua.Protocols/OgcApi/Tiles/TilesEndpoints.cs MapGet "/ogc/tiles/tiles/{til
 src/Honua.Protocols/OgcApi/Tiles/TilesEndpoints.cs MapGet "/ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow:int}/{tileCol:int}"
 src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/ogc/services/{serviceId}/wms"
 src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/ogc/services/{serviceId}/wmts"
+src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/ogc/wms"
+src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/ogc/wmts"
 src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/rest/services/{serviceId}/MapServer/WMS"
 src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/rest/services/{serviceId}/MapServer/WMTS"
 src/Honua.Protocols/OgcClassic/OgcClassicEndpoints.cs MapGet "/rest/services/{serviceId}/MapServer/WMTS/{**restPath}"

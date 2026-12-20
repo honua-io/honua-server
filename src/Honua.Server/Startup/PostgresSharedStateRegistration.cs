@@ -3,7 +3,9 @@
 
 using Honua.Core.Features.Edit.Receipts;
 using System.Diagnostics.CodeAnalysis;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Collaboration.FeatureLocks;
+using Honua.Server.Features.Capabilities;
 using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.ControlPlane;
 using Honua.Ai.Protocols.Mcp;
@@ -45,6 +47,7 @@ internal static class PostgresSharedStateRegistration
         services.AddOptions<ControlPlaneRetentionOptions>()
             .Bind(configuration.GetSection(ControlPlaneRetentionOptions.SectionName));
         services.AddSingleton<IValidateOptions<ControlPlaneRetentionOptions>, ControlPlaneRetentionOptionsValidator>();
+        services.AddCapabilitiesOmissionStore(configuration);
         services.AddOptions<JobStoreOptions>();
         services.AddPostgresConfigurationStores();
         services.TryAddSingleton(provider => new JobStoreDatabase(
@@ -107,6 +110,21 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweeps();
         services.AddRealtimeEventLog(configuration);
         return services;
+    }
+
+    private static void AddCapabilitiesOmissionStore(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<CapabilitiesOmissionStoreOptions>()
+            .Bind(configuration.GetSection(CapabilitiesOmissionStoreOptions.SectionName));
+        services.AddSingleton<IValidateOptions<CapabilitiesOmissionStoreOptions>, CapabilitiesOmissionStoreOptionsValidator>();
+        services.TryAddSingleton<PostgresCapabilitiesOmissionStore>();
+        services.RemoveAll<ICapabilitiesOmissionStore>();
+        services.AddSingleton<ICapabilitiesOmissionStore>(static provider =>
+            provider.GetService<NpgsqlDataSource>() is not null
+                ? provider.GetRequiredService<PostgresCapabilitiesOmissionStore>()
+                : new InMemoryCapabilitiesOmissionStore(
+                    provider.GetService<Microsoft.Extensions.Options.IOptions<CapabilitiesOmissionStoreOptions>>(),
+                    provider.GetService<TimeProvider>()));
     }
 
     private static void AddFeatureLockStore(this IServiceCollection services)
@@ -196,6 +214,7 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweep<PostgresUniversalProgressStore>();
         services.AddRetentionSweep<PostgresVersionJobStore>();
         services.AddRetentionSweep<PostgresTileCacheGenerationCheckpointStore>();
+        services.AddRetentionSweep<PostgresCapabilitiesOmissionStore>();
         services.AddRetentionSweep<PostgresSecurityTokenStore>();
         services.AddRetentionSweep<PostgresAuthenticationFailureLedger>();
         services.AddRetentionSweep<PostgresTokenReplayStore>();

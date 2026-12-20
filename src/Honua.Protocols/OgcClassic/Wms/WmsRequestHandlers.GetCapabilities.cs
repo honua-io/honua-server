@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
@@ -361,16 +362,8 @@ internal static partial class WmsRequestHandlers
         var serviceTitle = service.Metadata.Title ?? service.EffectivePublicName;
         // Abstract is optional in WMS 1.1.1 and 1.3.0: emit only catalog metadata, never a placeholder.
         var serviceAbstract = string.IsNullOrWhiteSpace(service.Metadata.Description) ? null : service.Metadata.Description;
-        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
-            .CreateLogger(LoggerCategory);
-        var preparedLayers = (await RequestFanOut.SelectAsync(
-            accessibleLayers,
-            (layer, _) => CapabilitiesLayerBuilder.TryBuildAsync(
-                () => PrepareWmsCapabilitiesLayerAsync(context, layer),
-                layer.Publication.Metadata.Id,
-                logger),
-            TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context)).ConfigureAwait(false))
-            .OfType<PreparedWmsCapabilitiesLayer>().ToArray();
+        var preparedLayers = await PrepareWmsCapabilitiesLayersAsync(context, accessibleLayers, service.Metadata.Id)
+            .ConfigureAwait(false);
 
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         if (isWms111)
@@ -795,6 +788,35 @@ internal static partial class WmsRequestHandlers
             .Append("\" maxy=\"")
             .Append(FormatUpperBound(maxY))
             .AppendLine("\" />");
+    }
+
+    private static async Task<PreparedWmsCapabilitiesLayer[]> PrepareWmsCapabilitiesLayersAsync(
+        HttpContext context,
+        IReadOnlyList<WmsLayer> accessibleLayers,
+        string scope)
+    {
+        var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger(LoggerCategory);
+        var omissionStore = context.RequestServices.GetService<ICapabilitiesOmissionStore>();
+        var timeProvider = context.RequestServices.GetService<TimeProvider>();
+        var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
+        var prepared = await RequestFanOut.SelectAsync(
+            accessibleLayers,
+            (layer, _) => CapabilitiesLayerBuilder.TryBuildAsync(
+                () => PrepareWmsCapabilitiesLayerAsync(context, layer),
+                new CapabilitiesLayerOmissionContext
+                {
+                    PublicationId = layer.Publication.Metadata.Id,
+                    ResourceId = layer.Resource.Metadata.Id,
+                    Protocol = "wms",
+                    Scope = scope,
+                    Logger = logger,
+                    Store = omissionStore,
+                    TimeProvider = timeProvider,
+                    CancellationToken = cancellationToken,
+                }),
+            cancellationToken).ConfigureAwait(false);
+        return prepared.OfType<PreparedWmsCapabilitiesLayer>().ToArray();
     }
 
     private readonly record struct Wgs84Extent(double MinLon, double MinLat, double MaxLon, double MaxLat);
