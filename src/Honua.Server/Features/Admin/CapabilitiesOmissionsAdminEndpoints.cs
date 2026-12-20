@@ -50,7 +50,18 @@ internal static class CapabilitiesOmissionsAdminEndpoints
 
         var entries = await omissionStore.ListAsync(parsed.Query!, cancellationToken).ConfigureAwait(false);
         var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-        var configured = options.Value;
+        var response = BuildResponse(entries, options.Value, timeProvider.GetUtcNow());
+
+        return Results.Json(
+            ApiResponse<CapabilitiesOmissionsResponse>.CreateSuccess(response),
+            CapabilitiesOmissionsJsonContext.Default.ApiResponseCapabilitiesOmissionsResponse);
+    }
+
+    private static CapabilitiesOmissionsResponse BuildResponse(
+        IReadOnlyList<CapabilitiesOmissionEntry> entries,
+        CapabilitiesOmissionStoreOptions configured,
+        DateTimeOffset generatedAt)
+    {
         var ttl = configured.EntryTtl > TimeSpan.Zero
             ? configured.EntryTtl
             : CapabilitiesOmissionStoreOptions.DefaultEntryTtl;
@@ -70,17 +81,13 @@ internal static class CapabilitiesOmissionsAdminEndpoints
             };
         }
 
-        var response = new CapabilitiesOmissionsResponse
+        return new CapabilitiesOmissionsResponse
         {
             Omissions = items,
-            GeneratedAt = timeProvider.GetUtcNow(),
+            GeneratedAt = generatedAt,
             TtlSeconds = Math.Max(1, (int)Math.Ceiling(ttl.TotalSeconds)),
             MaxEntries = Math.Max(1, configured.MaxEntries),
         };
-
-        return Results.Json(
-            ApiResponse<CapabilitiesOmissionsResponse>.CreateSuccess(response),
-            CapabilitiesOmissionsJsonContext.Default.ApiResponseCapabilitiesOmissionsResponse);
     }
 
     private static (CapabilitiesOmissionQuery? Query, string? Error) ParseQuery(IQueryCollection query)
