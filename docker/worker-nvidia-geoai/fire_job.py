@@ -1,7 +1,7 @@
 """Credential-free Batch runner for the Honua fire-weather pack (stdlib only)."""
 from __future__ import annotations
 
-import hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
+import hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile, threading
 from collections.abc import Callable, MutableMapping
 from pathlib import Path
 from typing import Any
@@ -71,12 +71,17 @@ def _cmd_out(cmd: list[str]) -> str:
         return f"unavailable: {type(exc).__name__}\n"
 
 
-def _build_tar(tar_path: Path, runs_dir: Path, commits_file: Path) -> None:
-    torch = sys.modules.get("torch")
-    cuda = bool(torch is not None and getattr(getattr(torch, "cuda", None), "is_available", lambda: False)())
-    mem = {"torchAllocatedBytes": int(torch.cuda.max_memory_allocated()) if cuda else None,
-           "torchReservedBytes": int(torch.cuda.max_memory_reserved()) if cuda else None,
-           "nvidiaSmi": _cmd_out(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader"]).strip()}
+def _watch_memory(stop: threading.Event, peak: dict[str, Any], every: float = 2.0) -> None:
+    """Highest used GPU memory, sampled from outside: the model's own allocator does not report it."""
+    while True:
+        used = [int(v) for v in re.findall(r"^\s*(\d+)\s*$", _cmd_out(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]), re.M)]
+        peak["samples"] += 1
+        peak["peakUsedMiB"] = max([peak["peakUsedMiB"] or 0, *used]) if used else peak["peakUsedMiB"]
+        if stop.wait(every):
+            return
+
+
+def _build_tar(tar_path: Path, runs_dir: Path, commits_file: Path, mem: dict[str, Any]) -> None:
     commits = commits_file.read_bytes() if commits_file.is_file() else b'{"honua_fire":null,"honua_nvidia_packs":null}\n'
     extras = (("pip-freeze.txt", _cmd_out([sys.executable, "-m", "pip", "freeze"]).encode()),
               ("nvidia-smi.txt", _cmd_out(["nvidia-smi"]).encode()),
@@ -134,11 +139,14 @@ def run_job(*, env: MutableMapping[str, str] | None = None, opener: Any = None, 
         target[k] = str(d)
     if runner is None:
         from honua_customcode_harness.local import run_local as runner
-    exit_code, upload_failed = 1, False
+    exit_code, upload_failed, stop, mem = 1, False, threading.Event(), {"peakUsedMiB": None, "samples": 0}
+    (watch := threading.Thread(target=_watch_memory, args=(stop, mem), daemon=True)).start()
     try:
         exit_code = int(runner(source=src_dir, entrypoint=ENTRYPOINT, params={"request": req_text, "aoi_geojson": "{}"}, inputs=inputs, output=runs_dir))
     finally:
-        _build_tar(tar_path := base / "result.tar", runs_dir, commits_file)
+        stop.set()
+        watch.join(35)
+        _build_tar(tar_path := base / "result.tar", runs_dir, commits_file, mem)
         try:
             _put_tar(http, str(vals[1]), tar_path)
         except JobRefused as exc:

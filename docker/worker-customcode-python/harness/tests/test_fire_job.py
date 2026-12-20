@@ -108,7 +108,7 @@ def _make_runner(captured: dict[str, Any], env: dict[str, str], exit_code: int =
 
 def test_fire_job_is_stdlib_and_within_line_budget() -> None:
     lines = _FIRE_JOB_PATH.read_text(encoding="utf-8").splitlines()
-    assert len(lines) <= 150
+    assert len(lines) <= 160
 
 
 def test_success_with_weights_scrubs_env_and_uploads_sanitized_tar(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -375,3 +375,23 @@ def test_incomplete_read_during_stream_download_refused_and_cleaned_up(
     assert "IncompleteRead" in out.err
     _assert_no_secrets(out.out + out.err)
     assert not list(tmp_path.rglob("model_weights"))
+
+
+def test_memory_watch_keeps_the_highest_sample_and_survives_no_gpu(monkeypatch) -> None:
+    import threading
+    replies = iter(["100\n", "41000\n", "unavailable: FileNotFoundError\n", "700\n"])
+    stop, peak = threading.Event(), {"peakUsedMiB": None, "samples": 0}
+
+    def fake(_cmd: list[str]) -> str:
+        out = next(replies)
+        if out == "700\n":
+            stop.set()
+        return out
+
+    monkeypatch.setattr(fire_job, "_cmd_out", fake)
+    fire_job._watch_memory(stop, peak, every=0)
+    assert peak == {"peakUsedMiB": 41000, "samples": 4}
+    stop.set()
+    monkeypatch.setattr(fire_job, "_cmd_out", lambda _cmd: "unavailable: FileNotFoundError\n")
+    fire_job._watch_memory(stop, none := {"peakUsedMiB": None, "samples": 0}, every=0)
+    assert none == {"peakUsedMiB": None, "samples": 1}

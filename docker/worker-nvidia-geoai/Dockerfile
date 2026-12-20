@@ -142,3 +142,10 @@ COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/honua/
 USER 1001:1001
 
 ENTRYPOINT ["honua-customcode-harness"]
+
+# Same image, started by AWS Batch without Honua Server (Batch cannot override ENTRYPOINT): docker build --target fire-direct
+FROM runtime AS fire-direct
+ENTRYPOINT ["/opt/fire-venv/bin/python", "/opt/honua/fire_job.py"]
+
+# Default target: the worker as Honua Server starts it.
+FROM runtime AS worker
