@@ -13,15 +13,21 @@ namespace Honua.Core.Tests.Features.FeatureStore;
 [Trait("Tier", "Fast")]
 public sealed class ScopedChangeFeedServiceTests
 {
-    private static readonly ScopedChangeFeedBounds WorkArea = new(-122.5, 37.7, -122.3, 37.9);
+    private static readonly ScopedChangeFeedBounds WorkArea = new()
+    {
+        MinX = -122.5,
+        MinY = 37.7,
+        MaxX = -122.3,
+        MaxY = 37.9
+    };
 
     [Fact]
     public async Task PullAsync_DeleteAndLeftAreaScope_EmitTombstonesWithoutFeaturePayload()
     {
         var tracker = new FakeChangeTracker(currentGen: 5, compactedThrough: 0);
-        tracker.AddChange(1, layerId: 1, objectId: 10, FeatureChangeOperation.Insert);
-        tracker.AddChange(2, layerId: 1, objectId: 11, FeatureChangeOperation.Update);
-        tracker.AddChange(3, layerId: 1, objectId: 12, FeatureChangeOperation.Delete);
+        tracker.AddChange(new FeatureChange { ChangeId = 1, Generation = 1, LayerId = 1, ObjectId = 10, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+        tracker.AddChange(new FeatureChange { ChangeId = 2, Generation = 2, LayerId = 1, ObjectId = 11, Operation = FeatureChangeOperation.Update, ChangedAt = DateTimeOffset.UtcNow });
+        tracker.AddChange(new FeatureChange { ChangeId = 3, Generation = 3, LayerId = 1, ObjectId = 12, Operation = FeatureChangeOperation.Delete, ChangedAt = DateTimeOffset.UtcNow });
 
         var source = new FakeFeatureSource();
         source.Put(10, -122.4, 37.8);
@@ -30,7 +36,7 @@ public sealed class ScopedChangeFeedServiceTests
 
         var response = await service.PullAsync(
             new ScopedChangeFeedRequest { LayerId = 1, AreaScope = WorkArea },
-            new FakeAccess(canReadLayer: true));
+            new FakeAccess());
 
         response.Status.Should().Be(ScopedChangeFeedStatus.Ok);
         response.Entries.Should().HaveCount(3);
@@ -59,7 +65,7 @@ public sealed class ScopedChangeFeedServiceTests
                 LayerId = 1,
                 Cursor = new ScopedChangeFeedCursor(AfterGeneration: 250, AfterObjectId: 1).Format()
             },
-            new FakeAccess(canReadLayer: true));
+            new FakeAccess());
 
         staleByRetention.Status.Should().Be(ScopedChangeFeedStatus.ResyncRequired);
         staleByRetention.ResyncFloorGeneration.Should().Be(300);
@@ -75,7 +81,7 @@ public sealed class ScopedChangeFeedServiceTests
 
         var response = await service.PullAsync(
             new ScopedChangeFeedRequest { LayerId = 1, Cursor = null },
-            new FakeAccess(canReadLayer: true));
+            new FakeAccess());
 
         response.Status.Should().Be(ScopedChangeFeedStatus.ResyncRequired);
         response.ResyncFloorGeneration.Should().Be(10);
@@ -87,14 +93,14 @@ public sealed class ScopedChangeFeedServiceTests
     public async Task PullAsync_ZeroLayerId_IsAllowedAndTracksLayerZero()
     {
         var tracker = new FakeChangeTracker(currentGen: 1, compactedThrough: 0);
-        tracker.AddChange(1, layerId: 0, objectId: 7, FeatureChangeOperation.Insert);
+        tracker.AddChange(new FeatureChange { ChangeId = 1, Generation = 1, LayerId = 0, ObjectId = 7, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
         var source = new FakeFeatureSource();
         source.Put(7, -122.4, 37.8);
         var service = new ScopedChangeFeedService(tracker, source);
 
         var response = await service.PullAsync(
             new ScopedChangeFeedRequest { LayerId = 0 },
-            new FakeAccess(canReadLayer: true));
+            new FakeAccess());
 
         response.Status.Should().Be(ScopedChangeFeedStatus.Ok);
         response.Entries.Should().ContainSingle().Which.ObjectId.Should().Be(7);
@@ -104,23 +110,23 @@ public sealed class ScopedChangeFeedServiceTests
     public async Task PullAsync_ConcurrentWritesDuringPaging_ProducesNoGapOrDuplicate()
     {
         var tracker = new FakeChangeTracker(currentGen: 3, compactedThrough: 0);
-        tracker.AddChange(1, layerId: 1, objectId: 1, FeatureChangeOperation.Insert);
-        tracker.AddChange(2, layerId: 1, objectId: 2, FeatureChangeOperation.Insert);
-        tracker.AddChange(3, layerId: 1, objectId: 3, FeatureChangeOperation.Insert);
+        tracker.AddChange(new FeatureChange { ChangeId = 1, Generation = 1, LayerId = 1, ObjectId = 1, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+        tracker.AddChange(new FeatureChange { ChangeId = 2, Generation = 2, LayerId = 1, ObjectId = 2, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+        tracker.AddChange(new FeatureChange { ChangeId = 3, Generation = 3, LayerId = 1, ObjectId = 3, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
         var source = new FakeFeatureSource();
         source.Put(1, -122.4, 37.8);
         source.Put(2, -122.4, 37.8);
         source.Put(3, -122.4, 37.8);
         source.Put(4, -122.4, 37.8);
         var service = new ScopedChangeFeedService(tracker, source);
-        var access = new FakeAccess(canReadLayer: true);
+        var access = new FakeAccess();
 
         var page1 = await service.PullAsync(
             new ScopedChangeFeedRequest { LayerId = 1, PageSize = 2 },
             access);
 
         tracker.CurrentGeneration = 4;
-        tracker.AddChange(4, layerId: 1, objectId: 4, FeatureChangeOperation.Insert);
+        tracker.AddChange(new FeatureChange { ChangeId = 4, Generation = 4, LayerId = 1, ObjectId = 4, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
 
         var page2 = await service.PullAsync(
             new ScopedChangeFeedRequest { LayerId = 1, PageSize = 2, Cursor = page1.NextCursor },
@@ -143,13 +149,13 @@ public sealed class ScopedChangeFeedServiceTests
     public async Task PullAsync_PermissionRevokedBetweenPulls_DeniesAccessWithoutLeakingData()
     {
         var tracker = new FakeChangeTracker(currentGen: 2, compactedThrough: 0);
-        tracker.AddChange(1, layerId: 1, objectId: 1, FeatureChangeOperation.Insert);
-        tracker.AddChange(2, layerId: 1, objectId: 2, FeatureChangeOperation.Insert);
+        tracker.AddChange(new FeatureChange { ChangeId = 1, Generation = 1, LayerId = 1, ObjectId = 1, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+        tracker.AddChange(new FeatureChange { ChangeId = 2, Generation = 2, LayerId = 1, ObjectId = 2, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
         var source = new FakeFeatureSource();
         source.Put(1, -122.4, 37.8);
         source.Put(2, -122.4, 37.8);
         var service = new ScopedChangeFeedService(tracker, source);
-        var access = new FakeAccess(canReadLayer: true);
+        var access = new FakeAccess();
 
         var first = await service.PullAsync(new ScopedChangeFeedRequest { LayerId = 1 }, access);
         first.Status.Should().Be(ScopedChangeFeedStatus.Ok);
@@ -169,12 +175,12 @@ public sealed class ScopedChangeFeedServiceTests
     public async Task PullAsync_RowPermissionRevoked_EmitsTombstoneWithoutFeaturePayload()
     {
         var tracker = new FakeChangeTracker(currentGen: 2, compactedThrough: 0);
-        tracker.AddChange(1, layerId: 1, objectId: 1, FeatureChangeOperation.Insert);
-        tracker.AddChange(2, layerId: 1, objectId: 2, FeatureChangeOperation.Update);
+        tracker.AddChange(new FeatureChange { ChangeId = 1, Generation = 1, LayerId = 1, ObjectId = 1, Operation = FeatureChangeOperation.Insert, ChangedAt = DateTimeOffset.UtcNow });
+        tracker.AddChange(new FeatureChange { ChangeId = 2, Generation = 2, LayerId = 1, ObjectId = 2, Operation = FeatureChangeOperation.Update, ChangedAt = DateTimeOffset.UtcNow });
         var source = new FakeFeatureSource();
         source.Put(1, -122.4, 37.8);
         source.Put(2, -122.4, 37.8);
-        var access = new FakeAccess(canReadLayer: true) { DeniedObjectIds = [2] };
+        var access = new FakeAccess { DeniedObjectIds = [2] };
         var service = new ScopedChangeFeedService(tracker, source);
 
         var response = await service.PullAsync(new ScopedChangeFeedRequest { LayerId = 1 }, access);
@@ -197,7 +203,7 @@ public sealed class ScopedChangeFeedServiceTests
 
         var act = () => service.PullAsync(
             new ScopedChangeFeedRequest { LayerId = 1, Cursor = cursor },
-            new FakeAccess(canReadLayer: true));
+            new FakeAccess());
 
         await act.Should().ThrowAsync<ArgumentException>();
     }
@@ -208,16 +214,7 @@ public sealed class ScopedChangeFeedServiceTests
 
         public long CurrentGeneration { get; set; } = currentGen;
 
-        public void AddChange(long generation, int layerId, long objectId, FeatureChangeOperation op)
-            => _changes.Add(new FeatureChange
-            {
-                ChangeId = generation,
-                Generation = generation,
-                LayerId = layerId,
-                ObjectId = objectId,
-                Operation = op,
-                ChangedAt = DateTimeOffset.UtcNow
-            });
+        public void AddChange(FeatureChange change) => _changes.Add(change);
 
         public Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(CurrentGeneration);
@@ -231,9 +228,14 @@ public sealed class ScopedChangeFeedServiceTests
                 _changes.Where(c => c.Generation > sinceGeneration && layerIds.Contains(c.LayerId)).ToList());
 
         public Task<IReadOnlyList<FeatureChange>> GetChangesInWindowAsync(
-            long sinceGeneration, long throughGeneration, int[] layerIds, string? excludeOriginReplicaId, CancellationToken cancellationToken = default)
+            FeatureChangeWindow window, CancellationToken cancellationToken = default)
             => Task.FromResult<IReadOnlyList<FeatureChange>>(
-                _changes.Where(c => c.Generation > sinceGeneration && c.Generation <= throughGeneration && layerIds.Contains(c.LayerId)).ToList());
+                _changes
+                    .Where(c => c.Generation > window.SinceGeneration
+                        && c.Generation <= window.ThroughGeneration
+                        && window.LayerIds.Contains(c.LayerId))
+                    .Take(window.Limit)
+                    .ToList());
     }
 
     private sealed class FakeFeatureSource : IScopedChangeFeatureSource
@@ -258,9 +260,9 @@ public sealed class ScopedChangeFeedServiceTests
         }
     }
 
-    private sealed class FakeAccess(bool canReadLayer) : IScopedChangeAccessEvaluator
+    private sealed class FakeAccess : IScopedChangeAccessEvaluator
     {
-        public bool CanReadLayer { get; set; } = canReadLayer;
+        public bool CanReadLayer { get; set; } = true;
 
         public HashSet<long> DeniedObjectIds { get; init; } = [];
 

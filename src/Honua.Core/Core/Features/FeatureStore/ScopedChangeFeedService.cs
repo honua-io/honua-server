@@ -34,36 +34,74 @@ public sealed class ScopedChangeFeedService
         var (cursor, pageSize) = ValidateAndParseRequest(request);
         if (!await access.CanReadLayerAsync(request.LayerId, cancellationToken).ConfigureAwait(false))
         {
-            return new ScopedChangeFeedResponse
-            {
-                Status = ScopedChangeFeedStatus.AccessDenied,
-                Entries = []
-            };
+            return new ScopedChangeFeedResponse { Status = ScopedChangeFeedStatus.AccessDenied, Entries = [] };
         }
 
         var currentGen = await _changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
         var compactedThrough = await _changeTracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
         var resyncFloor = ComputeResyncFloor(currentGen, compactedThrough);
-
         if (IsCursorStale(cursor, resyncFloor, currentGen))
         {
-            return new ScopedChangeFeedResponse
-            {
-                Status = ScopedChangeFeedStatus.ResyncRequired,
-                Entries = [],
-                ThroughGeneration = currentGen,
-                ResyncFloorGeneration = resyncFloor
-            };
+            return ResyncRequiredResponse(currentGen, resyncFloor);
         }
 
-        var throughGen = cursor?.PinnedThroughGeneration ?? currentGen;
-        var window = await ReadOrderedPageAsync(
-            new PageReadOptions(request.LayerId, cursor, throughGen, pageSize),
+        var pageOptions = new PageReadOptions
+        {
+            LayerId = request.LayerId,
+            Cursor = cursor,
+            ThroughGen = cursor?.PinnedThroughGeneration ?? currentGen,
+            PageSize = pageSize
+        };
+        return await ReadAndBuildResponseAsync(
+            new OkResponseInput
+            {
+                Request = request,
+                Access = access,
+                PageOptions = pageOptions,
+                ResyncFloor = resyncFloor
+            },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static ScopedChangeFeedResponse ResyncRequiredResponse(long currentGen, long resyncFloor)
+        => new()
+        {
+            Status = ScopedChangeFeedStatus.ResyncRequired,
+            Entries = [],
+            ThroughGeneration = currentGen,
+            ResyncFloorGeneration = resyncFloor
+        };
+
+    private sealed class OkResponseInput
+    {
+        public required ScopedChangeFeedRequest Request { get; init; }
+        public required IScopedChangeAccessEvaluator Access { get; init; }
+        public required PageReadOptions PageOptions { get; init; }
+        public required long ResyncFloor { get; init; }
+    }
+
+    private sealed class PageReadOptions
+    {
+        public required int LayerId { get; init; }
+        public required ScopedChangeFeedCursor? Cursor { get; init; }
+        public required long ThroughGen { get; init; }
+        public required int PageSize { get; init; }
+    }
+
+    private readonly record struct EntryProjectionOptions(
+        ScopedChangeFeedRequest Request,
+        IScopedChangeAccessEvaluator Access);
+
+    private async Task<ScopedChangeFeedResponse> ReadAndBuildResponseAsync(
+        OkResponseInput input,
+        CancellationToken cancellationToken)
+    {
+        var window = await ReadOrderedPageAsync(input.PageOptions, cancellationToken).ConfigureAwait(false);
         var entries = await ProjectEntriesAsync(
-            new EntryProjectionOptions(request, access),
+            new EntryProjectionOptions(input.Request, input.Access),
             window.Page,
             cancellationToken).ConfigureAwait(false);
+        var throughGen = input.PageOptions.ThroughGen;
         var nextCursor = window.HasMore
             ? new ScopedChangeFeedCursor(window.Page[^1].Generation, window.Page[^1].ObjectId, throughGen)
             : new ScopedChangeFeedCursor(throughGen, long.MaxValue, PinnedThroughGeneration: null);
@@ -75,19 +113,9 @@ public sealed class ScopedChangeFeedService
             NextCursor = nextCursor.Format(),
             HasMore = window.HasMore,
             ThroughGeneration = throughGen,
-            ResyncFloorGeneration = resyncFloor
+            ResyncFloorGeneration = input.ResyncFloor
         };
     }
-
-    private readonly record struct PageReadOptions(
-        int LayerId,
-        ScopedChangeFeedCursor? Cursor,
-        long ThroughGen,
-        int PageSize);
-
-    private readonly record struct EntryProjectionOptions(
-        ScopedChangeFeedRequest Request,
-        IScopedChangeAccessEvaluator Access);
 
     private async Task<(List<FeatureChange> Page, bool HasMore)> ReadOrderedPageAsync(
         PageReadOptions options,
@@ -186,12 +214,8 @@ public sealed class ScopedChangeFeedService
         ScopedChangeFeedCursor? cursor = null;
         if (!string.IsNullOrEmpty(request.Cursor))
         {
-            if (!ScopedChangeFeedCursor.TryParse(request.Cursor, out var parsed))
-            {
-                throw new ArgumentException("Cursor is malformed.", nameof(request));
-            }
-
-            cursor = parsed;
+            cursor = ScopedChangeFeedCursor.Parse(request.Cursor)
+                ?? throw new ArgumentException("Cursor is malformed.", nameof(request));
         }
 
         var requestedSize = request.PageSize ?? _options.DefaultPageSize;

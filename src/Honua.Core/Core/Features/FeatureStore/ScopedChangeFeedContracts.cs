@@ -6,8 +6,13 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore;
 
-public readonly record struct ScopedChangeFeedBounds(double MinX, double MinY, double MaxX, double MaxY)
+public readonly record struct ScopedChangeFeedBounds
 {
+    public required double MinX { get; init; }
+    public required double MinY { get; init; }
+    public required double MaxX { get; init; }
+    public required double MaxY { get; init; }
+
     public bool IsValid()
         => double.IsFinite(MinX)
            && double.IsFinite(MinY)
@@ -32,24 +37,23 @@ public readonly record struct ScopedChangeFeedCursor(
             $"{Prefix}:{AfterGeneration}:{AfterObjectId}:{pinned}");
     }
 
-    public static bool TryParse(string? raw, out ScopedChangeFeedCursor cursor)
+    public static ScopedChangeFeedCursor? Parse(string? raw)
     {
-        cursor = default;
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return false;
+            return null;
         }
 
         var parts = raw.Split(':');
         if (parts.Length != 4 || !string.Equals(parts[0], Prefix, StringComparison.Ordinal))
         {
-            return false;
+            return null;
         }
 
         if (!long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var afterGen)
             || !long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var afterObjId))
         {
-            return false;
+            return null;
         }
 
         long? pinned = null;
@@ -58,14 +62,13 @@ public readonly record struct ScopedChangeFeedCursor(
             if (!long.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPinned)
                 || parsedPinned < afterGen)
             {
-                return false;
+                return null;
             }
 
             pinned = parsedPinned;
         }
 
-        cursor = new ScopedChangeFeedCursor(afterGen, afterObjId, pinned);
-        return true;
+        return new ScopedChangeFeedCursor(afterGen, afterObjId, pinned);
     }
 }
 
