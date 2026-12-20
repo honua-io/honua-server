@@ -193,7 +193,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         }
     }
 
-    internal static bool IsAllowedDiscoveryIssuer(
+    private static bool IsAllowedDiscoveryIssuer(
         string? discoveryIssuer,
         string authority,
         IReadOnlyList<string>? issuerAliases = null)
@@ -224,7 +224,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         return false;
     }
 
-    internal static void AddIssuerKeys(
+    private static void AddIssuerKeys(
         Dictionary<string, List<SecurityKey>> keysByIssuer,
         string? issuer,
         List<SecurityKey> signingKeys)

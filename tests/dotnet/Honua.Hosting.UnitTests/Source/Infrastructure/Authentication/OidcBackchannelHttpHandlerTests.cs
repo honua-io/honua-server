@@ -77,10 +77,11 @@ public sealed class OidcBackchannelHttpHandlerTests
         using var listener = new LocalRedirectAndDiscoveryServer();
         var prodMulti = new MultiAuthorityConfigurationManager([listener.BaseUrl], DiscoveryEndpointPolicy.AllowHttp);
         var prodCache = OidcConfigurationManagerCache.CreatePublicOnly();
+        var httpOptions = new OidcAuthenticationOptions { RequireHttps = false };
 
         var multiAct = () => prodMulti.GetConfigurationAsync(CancellationToken.None);
         var cacheAct = () => prodCache
-            .GetOrCreate(listener.BaseUrl + "/.well-known/openid-configuration", requireHttps: false)
+            .GetOrCreate([new AuthorityDefinition { Authority = listener.BaseUrl }], httpOptions)
             .GetConfigurationAsync(CancellationToken.None);
 
         await multiAct.Should().ThrowAsync<Exception>();
@@ -88,7 +89,7 @@ public sealed class OidcBackchannelHttpHandlerTests
 
         var devCache = OidcConfigurationManagerCache.CreateAllowingPrivateNetworks();
         var redirectAct = () => devCache
-            .GetOrCreate(listener.RedirectUrl, requireHttps: false)
+            .GetOrCreate([new AuthorityDefinition { Authority = listener.RedirectUrl }], httpOptions)
             .GetConfigurationAsync(CancellationToken.None);
         await redirectAct.Should().ThrowAsync<Exception>();
         listener.RedirectTargetHits.Should().Be(0, "OIDC discovery must never follow 3xx redirects");
@@ -240,7 +241,8 @@ public sealed class OidcBackchannelHttpHandlerTests
         private async Task HandleRequestAsync(HttpListenerContext context)
         {
             var path = context.Request.Url?.AbsolutePath ?? string.Empty;
-            if (string.Equals(path, "/redirect", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(path, "/redirect", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/redirect/", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.StatusCode = (int)HttpStatusCode.Found;
                 context.Response.RedirectLocation = $"{BaseUrl}/redirect-target";
