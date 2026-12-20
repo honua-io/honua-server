@@ -77,6 +77,9 @@ public sealed record PortalTokenIssuance(string Token, DateTimeOffset ExpiresAt)
 public sealed record PortalTokenValidation(ClaimsPrincipal Principal, DateTimeOffset ExpiresAt)
 {
     public Guid? SourceApiKeyId { get; init; }
+
+    // The stored reference a revocation names; it differs from the presented value for a JWT access token.
+    public string? TokenReference { get; init; }
 }
 
 public sealed record PortalTokenBinding(string? Referer, string? ClientIp);

@@ -83,7 +83,12 @@ internal sealed partial class PortalTokenIssuer(
         PortalTokenBinding binding,
         CancellationToken cancellationToken)
     {
-        var record = await RestoreBoundRecordAsync(token, binding, cancellationToken).ConfigureAwait(false);
+        if (await ResolveReferenceAsync(token).ConfigureAwait(false) is not { } reference)
+        {
+            return null;
+        }
+
+        var record = await RestoreBoundRecordAsync(reference, binding, cancellationToken).ConfigureAwait(false);
         if (record is null)
         {
             return null;
@@ -92,6 +97,7 @@ internal sealed partial class PortalTokenIssuer(
         var principal = ProjectPrincipal(record, ResolveRoles(record));
         return new PortalTokenValidation(principal, record.ExpiresAt)
         {
+            TokenReference = reference,
             SourceApiKeyId = record.Source is { Kind: PortalCredentialSourceKind.ManagedApiKey } source
                 && Guid.TryParse(source.Reference, out var keyId) ? keyId : null
         };
@@ -109,10 +115,15 @@ internal sealed partial class PortalTokenIssuer(
             return null;
         }
 
+        if (await ResolveReferenceAsync(request.Token).ConfigureAwait(false) is not { } reference)
+        {
+            return null;
+        }
+
         // The presented token authenticates the exchange, so it passes exactly the checks a
         // request presenting it anywhere else passes, binding included.
         var presented = await RestoreBoundRecordAsync(
-            request.Token,
+            reference,
             request.PresentedBinding,
             cancellationToken).ConfigureAwait(false);
         if (presented is null)
@@ -216,6 +227,20 @@ internal sealed partial class PortalTokenIssuer(
         // swallowing it reports success while every replica keeps honouring the token
         //.
         await RevokeStoredAsync(tokenReference, cancellationToken).ConfigureAwait(false);
+    }
+
+    // An opaque token is its own reference; a JWT names its reference only once its signature and claims verify.
+    private async ValueTask<string?> ResolveReferenceAsync(string token)
+    {
+        if (!PortalTokenIntrospectionService.LooksLikeJwt(token))
+        {
+            return token;
+        }
+
+        // Resolved on use because the JWT service issues its references through this issuer.
+        return _serviceProvider?.GetService<PortalJwtAccessTokenService>() is { } jwtAccessTokens
+            ? await jwtAccessTokens.TryReadReferenceAsync(token).ConfigureAwait(false)
+            : null;
     }
 
     private async Task<PortalTokenRecord?> RestoreBoundRecordAsync(
