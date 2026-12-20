@@ -94,21 +94,41 @@ internal static partial class LayerValidationHelpers
             CancellationToken cancellationToken)
     {
         var protocolCandidates = FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
-        // Check accessibility whenever multiple protocol-matched publications exist, even for one resource,
-        // because one service policy may allow access while a preferred publication type does not.
         if (protocolCandidates.Count <= 1)
         {
             return SelectTripleFromCandidates(lookup.Snapshot, protocolCandidates, lookup.RequiredProtocol);
         }
 
-        var accessible = await FilterAccessiblePublicationsAsync(
-            context, (lookup.Snapshot, protocolCandidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
-        var effective = accessible.Count > 0 ? accessible : protocolCandidates;
+        // Tenant visibility is already applied. Access and field masks cannot distinguish
+        // publications of the same resource on the same service. The selected target is still authorized.
+        var effective = protocolCandidates;
+        if (HasDistinctAccessTargets(protocolCandidates))
+        {
+            var accessible = await FilterAccessiblePublicationsAsync(
+                context, (lookup.Snapshot, protocolCandidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
+            effective = accessible.Count > 0 ? accessible : protocolCandidates;
+        }
+
         var exactIndex = effective.Where(p => p.LayerIndex == lookup.LayerId).ToList();
         return SelectTripleFromCandidates(
             lookup.Snapshot,
             exactIndex.Count > 0 ? exactIndex : effective,
             lookup.RequiredProtocol);
+    }
+
+    private static bool HasDistinctAccessTargets(List<MetadataV2Layer> candidates)
+    {
+        var first = candidates[0];
+        for (var i = 1; i < candidates.Count; i++)
+        {
+            if (!string.Equals(candidates[i].ObjectId, first.ObjectId, StringComparison.Ordinal) ||
+                !string.Equals(candidates[i].ServiceId, first.ServiceId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static List<MetadataV2Layer> FilterByRequiredProtocol(
