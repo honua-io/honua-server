@@ -622,10 +622,35 @@ internal sealed partial class McpDataAccessSurface
         // Audited even when the governed-proposal evidence check refused the call before the tool ran.
         var errorCode = result.IsError ? ExtractErrorCode(result) : null;
         await AuditAsync(httpContext, McpAccessAudit.ToolCall(tool.Name, parameters.Arguments, errorCode)).ConfigureAwait(false);
+        RecordAgentUsage(httpContext, new AgentUsageCall(tool.Name, parameters.Arguments, result, errorCode));
 
         return result.InputRequired is { } inputRequired
             ? new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.InputRequired(inputRequired) }
             : SuccessResponse(request.Id, result, McpJsonContext.Default.McpToolsCallResult);
+    }
+
+    private sealed record AgentUsageCall(
+        string ToolName,
+        JsonElement? Arguments,
+        McpToolsCallResult Result,
+        string? ErrorCode);
+
+    private static void RecordAgentUsage(HttpContext httpContext, AgentUsageCall call)
+    {
+        var tracker = httpContext.RequestServices?.GetService<McpAgentUsageTracker>();
+        if (tracker is null)
+        {
+            return;
+        }
+
+        tracker.Record(new McpAgentUsageEvent
+        {
+            ToolName = call.ToolName,
+            LayerKey = McpAgentUsageTracker.ExtractLayerKey(call.Arguments),
+            BytesReturned = McpAgentUsageTracker.EstimateReturnedBytes(call.Result),
+            ErrorCode = call.ErrorCode,
+            Intent = McpAgentUsageTracker.ExtractIntentHint(call.Arguments),
+        });
     }
 
     private void RecordToolCompletion(McpToolExecutionScope execution, McpToolsCallResult result)
