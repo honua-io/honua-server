@@ -21,7 +21,13 @@ internal static class GeoServicesCloudTileCache
         CancellationToken cancellationToken)
     {
         var hit = await CloudTileCache.TryReadAsync(
-            new CloudTileCacheReadRequest(storage, storageOptions, objectKey, ProtocolTag),
+            new CloudTileCacheReadRequest
+            {
+                Storage = storage,
+                StorageOptions = storageOptions,
+                ObjectKey = objectKey,
+                Protocol = ProtocolTag
+            },
             cancellationToken).ConfigureAwait(false);
         return hit is { } value ? new Hit(value.Data, value.ContentType) : null;
     }

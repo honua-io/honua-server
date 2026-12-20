@@ -7,6 +7,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Classic.Wmts;
@@ -51,6 +52,28 @@ public sealed class WmtsTileCacheTests
     }
 
     [UnitTest]
+    public void BuildObjectKey_CustomGridGeometryChanges_ProduceDistinctKeys()
+    {
+        var grid = new GridGeometry
+        {
+            Id = "custom-grid",
+            Srid = 3857,
+            IsGeographic = false,
+            TopLeftX = -1000,
+            TopLeftY = 1000,
+            TileWidth = 256,
+            TileHeight = 256,
+            Levels = [new GridLevel(0, 1000, 1.0, 2, 2)]
+        };
+        var baseKey = WmtsTileCache.BuildObjectKey(CreateRequest() with { TileMatrixSet = "custom-grid", CustomGridGeometry = grid });
+
+        WmtsTileCache.BuildObjectKey(CreateRequest() with { TileMatrixSet = "custom-grid", CustomGridGeometry = grid with { TopLeftX = -2000 } }).Should().NotBe(baseKey);
+        WmtsTileCache.BuildObjectKey(CreateRequest() with { TileMatrixSet = "custom-grid", CustomGridGeometry = grid with { TileWidth = 512 } }).Should().NotBe(baseKey);
+        WmtsTileCache.BuildObjectKey(CreateRequest() with { TileMatrixSet = "custom-grid", CustomGridGeometry = grid with { Srid = 4326, IsGeographic = true } }).Should().NotBe(baseKey);
+        WmtsTileCache.BuildObjectKey(CreateRequest() with { TileMatrixSet = "custom-grid", CustomGridGeometry = grid with { Levels = [new GridLevel(0, 1000, 2.0, 2, 2)] } }).Should().NotBe(baseKey);
+    }
+
+    [UnitTest]
     public void BuildObjectKey_CaseDifferencesInNormalizedTokens_Match()
     {
         var first = WmtsTileCache.BuildObjectKey(CreateRequest());
@@ -73,8 +96,12 @@ public sealed class WmtsTileCacheTests
         FileUploadRequest? uploaded = null;
         var storage = CreateStorage(key, expected, req => uploaded = req);
 
-        await WmtsTileCache.TryWriteAsync(storage, request, expected, CancellationToken.None);
-        var hit = await WmtsTileCache.TryReadAsync(storage, EnabledOptions, key, CancellationToken.None);
+        await WmtsTileCache.TryWriteAsync(
+            new WmtsTileCacheWriteRequest { Storage = storage, KeyRequest = request, ImageBytes = expected },
+            CancellationToken.None);
+        var hit = await WmtsTileCache.TryReadAsync(
+            new WmtsTileCacheReadRequest { Storage = storage, StorageOptions = EnabledOptions, ObjectKey = key },
+            CancellationToken.None);
 
         uploaded.Should().NotBeNull();
         uploaded!.ObjectKeyOverride.Should().Be(key);
@@ -93,7 +120,9 @@ public sealed class WmtsTileCacheTests
         var storage = Substitute.For<ICloudFileStorage>();
         var disabled = new CloudStorageOptions { Enabled = false };
 
-        var hit = await WmtsTileCache.TryReadAsync(storage, disabled, "wmts/tiles/k.png", CancellationToken.None);
+        var hit = await WmtsTileCache.TryReadAsync(
+            new WmtsTileCacheReadRequest { Storage = storage, StorageOptions = disabled, ObjectKey = "wmts/tiles/k.png" },
+            CancellationToken.None);
 
         hit.Should().BeNull();
         await storage.DidNotReceiveWithAnyArgs().GetMetadataAsync(default!, default);

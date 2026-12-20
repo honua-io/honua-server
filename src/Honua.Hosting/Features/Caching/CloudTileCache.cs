@@ -18,11 +18,13 @@ namespace Honua.Infrastructure.Caching;
 
 internal readonly record struct CloudTileCacheHit(byte[] Data, string ContentType);
 
-internal readonly record struct CloudTileCacheReadRequest(
-    ICloudFileStorage? Storage,
-    CloudStorageOptions? StorageOptions,
-    string ObjectKey,
-    string Protocol);
+internal sealed record CloudTileCacheReadRequest
+{
+    public required ICloudFileStorage? Storage { get; init; }
+    public required CloudStorageOptions? StorageOptions { get; init; }
+    public required string ObjectKey { get; init; }
+    public required string Protocol { get; init; }
+}
 
 internal sealed record CloudTileCacheWriteRequest
 {

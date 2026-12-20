@@ -3,11 +3,17 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Rendering;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.Ogc.Classic.Wmts;
 
@@ -34,6 +40,50 @@ internal sealed record WmtsTileCacheKeyRequest
     public required string ScopeKey { get; init; }
     public TemporalFilter? TemporalFilter { get; init; }
     public VerticalSelection? VerticalSelection { get; init; }
+    public GridGeometry? CustomGridGeometry { get; init; }
+}
+
+internal sealed record WmtsTileCacheReadRequest
+{
+    public required ICloudFileStorage? Storage { get; init; }
+    public required CloudStorageOptions? StorageOptions { get; init; }
+    public required string ObjectKey { get; init; }
+}
+
+internal sealed record WmtsTileCacheWriteRequest
+{
+    public required ICloudFileStorage? Storage { get; init; }
+    public required WmtsTileCacheKeyRequest KeyRequest { get; init; }
+    public required byte[] ImageBytes { get; init; }
+}
+
+internal sealed record WmtsTileCachePlanInput
+{
+    public required MetadataV2Service Service { get; init; }
+    public required string ServiceId { get; init; }
+    public required MetadataV2Layer Publication { get; init; }
+    public required MetadataV2Object Resource { get; init; }
+    public required int StorageLayerId { get; init; }
+    public required string SnapshotEtag { get; init; }
+    public required int ServiceSrid { get; init; }
+    public required int MaxFeatures { get; init; }
+    public required string Style { get; init; }
+    public required string Format { get; init; }
+    public required string TileMatrixSet { get; init; }
+    public required int TileMatrix { get; init; }
+    public required int TileCol { get; init; }
+    public required int TileRow { get; init; }
+    public TemporalFilter? TemporalFilter { get; init; }
+    public VerticalSelection? VerticalSelection { get; init; }
+    public GridGeometry? CustomGridGeometry { get; init; }
+}
+
+internal sealed record WmtsTileCachePlan
+{
+    public required ICloudFileStorage Storage { get; init; }
+    public required WmtsTileCacheKeyRequest KeyRequest { get; init; }
+    public required string ObjectKey { get; init; }
+    public required ImmutableArray<string> EnforcedMaskedFields { get; init; }
 }
 
 internal static class WmtsTileCache
@@ -42,29 +92,76 @@ internal static class WmtsTileCache
     private const string ProtocolTag = "wmts";
 
     internal static Task<CloudTileCacheHit?> TryReadAsync(
-        ICloudFileStorage? storage,
-        CloudStorageOptions? storageOptions,
-        string objectKey,
+        WmtsTileCacheReadRequest request,
         CancellationToken cancellationToken)
         => CloudTileCache.TryReadAsync(
-            new CloudTileCacheReadRequest(storage, storageOptions, objectKey, ProtocolTag),
+            new CloudTileCacheReadRequest
+            {
+                Storage = request.Storage,
+                StorageOptions = request.StorageOptions,
+                ObjectKey = request.ObjectKey,
+                Protocol = ProtocolTag
+            },
             cancellationToken);
 
     internal static Task TryWriteAsync(
-        ICloudFileStorage? storage,
-        WmtsTileCacheKeyRequest keyRequest,
-        byte[] imageBytes,
+        WmtsTileCacheWriteRequest request,
         CancellationToken cancellationToken)
         => CloudTileCache.TryWriteAsync(new CloudTileCacheWriteRequest
         {
-            Storage = storage,
-            StorageOptions = keyRequest.StorageOptions,
-            ObjectKey = BuildObjectKey(keyRequest),
-            Data = imageBytes,
+            Storage = request.Storage,
+            StorageOptions = request.KeyRequest.StorageOptions,
+            ObjectKey = BuildObjectKey(request.KeyRequest),
+            Data = request.ImageBytes,
             ContentType = "image/png",
-            FileName = $"{keyRequest.TileMatrix.ToString(CultureInfo.InvariantCulture)}-{keyRequest.TileCol.ToString(CultureInfo.InvariantCulture)}-{keyRequest.TileRow.ToString(CultureInfo.InvariantCulture)}.png",
-            Metadata = BuildMetadata(keyRequest)
+            FileName = $"{request.KeyRequest.TileMatrix.ToString(CultureInfo.InvariantCulture)}-{request.KeyRequest.TileCol.ToString(CultureInfo.InvariantCulture)}-{request.KeyRequest.TileRow.ToString(CultureInfo.InvariantCulture)}.png",
+            Metadata = BuildMetadata(request.KeyRequest)
         }, cancellationToken);
+
+    internal static async Task<WmtsTileCachePlan?> BuildPlanAsync(
+        HttpContext context,
+        WmtsTileCachePlanInput input,
+        CancellationToken cancellationToken)
+    {
+        var storage = context.RequestServices.GetService<ICloudFileStorage>();
+        var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
+        if (storage is null || storageOptions?.Enabled == false)
+        {
+            return null;
+        }
+
+        var targets = new TileCacheLayerPolicyTarget[] { new(input.StorageLayerId, input.Resource) };
+        var rlsFingerprint = await CloudTileCache.BuildRlsFingerprintAsync(
+            context.RequestServices.GetService<IRowLevelSecurityFilterSource>(), targets, cancellationToken)
+            .ConfigureAwait(false);
+        var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
+            context.RequestServices.GetService<IFieldMaskSource>(), targets, cancellationToken)
+            .ConfigureAwait(false);
+        var (tenantId, activeSchema) = CloudTileGenerationCache.ResolveScope(context);
+        var scopeKey = CloudTileCache.FormatScopeKey(tenantId, activeSchema);
+        var generation = await CloudTileGenerationCache.ResolveAsync(
+            new TileGenerationRequest(storage, storageOptions, context.RequestServices.GetService<IChangeTracker>())
+            {
+                ScopeKey = scopeKey
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        var keyRequest = CreateKeyRequest(input, new WmtsTileKeyContext
+        {
+            StorageOptions = storageOptions,
+            Generation = generation,
+            RlsFingerprint = rlsFingerprint,
+            FieldMaskFingerprint = maskSnapshot.Fingerprint,
+            ScopeKey = scopeKey
+        });
+        return new WmtsTileCachePlan
+        {
+            Storage = storage,
+            KeyRequest = keyRequest,
+            ObjectKey = BuildObjectKey(keyRequest),
+            EnforcedMaskedFields = maskSnapshot.MaskedFields[0]
+        };
+    }
 
     internal static string BuildObjectKey(WmtsTileCacheKeyRequest request)
     {
@@ -83,6 +180,7 @@ internal static class WmtsTileCache
             LengthPrefix(style),
             LengthPrefix(format),
             LengthPrefix(matrixSet),
+            EncodeCustomGrid(request.CustomGridGeometry),
             EncodeTemporal(request.TemporalFilter),
             EncodeVertical(request.VerticalSelection),
             request.RlsFingerprint,
@@ -104,6 +202,42 @@ internal static class WmtsTileCache
             $"{request.TileRow.ToString(CultureInfo.InvariantCulture)}.png");
     }
 
+    private sealed record WmtsTileKeyContext
+    {
+        public CloudStorageOptions? StorageOptions { get; init; }
+        public required long Generation { get; init; }
+        public required string RlsFingerprint { get; init; }
+        public required string FieldMaskFingerprint { get; init; }
+        public required string ScopeKey { get; init; }
+    }
+
+    private static WmtsTileCacheKeyRequest CreateKeyRequest(WmtsTileCachePlanInput input, WmtsTileKeyContext keyContext)
+        => new()
+        {
+            StorageOptions = keyContext.StorageOptions,
+            Generation = keyContext.Generation,
+            SnapshotEtag = input.SnapshotEtag,
+            ServiceId = input.ServiceId,
+            ServiceMetadataId = input.Service.Metadata.Id,
+            PublicationId = input.Publication.Metadata.Id,
+            ResourceId = input.Resource.Metadata.Id,
+            StorageLayerId = input.StorageLayerId,
+            ServiceSrid = input.ServiceSrid,
+            MaxFeatures = input.MaxFeatures,
+            Style = input.Style,
+            Format = input.Format,
+            TileMatrixSet = input.TileMatrixSet,
+            TileMatrix = input.TileMatrix,
+            TileCol = input.TileCol,
+            TileRow = input.TileRow,
+            RlsFingerprint = keyContext.RlsFingerprint,
+            FieldMaskFingerprint = keyContext.FieldMaskFingerprint,
+            ScopeKey = keyContext.ScopeKey,
+            TemporalFilter = input.TemporalFilter,
+            VerticalSelection = input.VerticalSelection,
+            CustomGridGeometry = input.CustomGridGeometry
+        };
+
     private static ImmutableDictionary<string, string> BuildMetadata(WmtsTileCacheKeyRequest request)
         => ImmutableDictionary<string, string>.Empty
             .Add("operation", "GetTile")
@@ -117,6 +251,24 @@ internal static class WmtsTileCache
             .Add("y", request.TileRow.ToString(CultureInfo.InvariantCulture))
             .Add("metadataEtag", request.SnapshotEtag);
 
+    private static string EncodeCustomGrid(GridGeometry? grid)
+    {
+        if (grid is null)
+        {
+            return "g:builtin";
+        }
+
+        var levels = string.Concat(grid.Levels
+            .OrderBy(static level => level.Level)
+            .Select(static level => string.Create(
+                CultureInfo.InvariantCulture,
+                $"{level.Level}:{level.ScaleDenominator:R}:{level.CellSize:R}:{level.MatrixWidth}:{level.MatrixHeight};")));
+        var raw = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{LengthPrefix(grid.Id)}|{grid.Srid}|{grid.IsGeographic}|{grid.TopLeftX:R}|{grid.TopLeftY:R}|{grid.TileWidth}|{grid.TileHeight}|{levels}");
+        return $"g:{CloudTileCache.Hash(raw)}";
+    }
+
     private static string EncodeTemporal(TemporalFilter? filter)
     {
         if (filter is not { } value)
@@ -126,8 +278,7 @@ internal static class WmtsTileCache
 
         var start = value.Start?.UtcTicks.ToString(CultureInfo.InvariantCulture) ?? "null";
         var end = value.End?.UtcTicks.ToString(CultureInfo.InvariantCulture) ?? "null";
-        var endProp = LengthPrefix(value.EndPropertyName ?? string.Empty);
-        return $"t:{LengthPrefix(value.PropertyName)}:{value.PropertyType}:{endProp}:{start}:{end}";
+        return $"t:{LengthPrefix(value.PropertyName)}:{value.PropertyType}:{LengthPrefix(value.EndPropertyName ?? string.Empty)}:{start}:{end}";
     }
 
     private static string EncodeVertical(VerticalSelection? selection)

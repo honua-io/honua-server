@@ -36,7 +36,7 @@ public sealed class TileSeedCachePersistenceTests
     {
         var provider = CreateTileProvider(SampleMvt);
         var (storage, objects) = CreateFakeStorage();
-        using var services = CreateServices(provider, storage, enabled: true);
+        using var services = CreateEnabledServices(provider, storage);
 
         var result = await ExecuteOperationAsync(services, "seed");
 
@@ -58,7 +58,7 @@ public sealed class TileSeedCachePersistenceTests
     {
         var provider = CreateTileProvider(SampleMvt);
         var (storage, _) = CreateFakeStorage();
-        using var services = CreateServices(provider, storage, enabled: true);
+        using var services = CreateEnabledServices(provider, storage);
 
         var seedResult = await ExecuteOperationAsync(services, "seed");
         seedResult.Status.Should().Be(OperationStatus.Completed, seedResult.ErrorMessage);
@@ -77,7 +77,7 @@ public sealed class TileSeedCachePersistenceTests
     {
         var provider = CreateTileProvider(SampleMvt);
         var (storage, objects) = CreateFakeStorage();
-        using var services = CreateServices(provider, storage, enabled: false);
+        using var services = CreateDisabledServices(provider, storage);
 
         var result = await ExecuteOperationAsync(services, "seed");
 
@@ -89,8 +89,19 @@ public sealed class TileSeedCachePersistenceTests
     [UnitTest]
     public void BuildSeededMvtObjectKey_DifferentGenerationOrScope_ProducesDistinctKeys()
     {
-        var parts = new TileOperationExecutionCore.SeededMvtTileKeyParts(
-            "svc", "WebMercatorQuad", "etag-1", 1, CloudTileCache.FormatScopeKey(null, null), 0, 41, 2, 1, 3);
+        var parts = new TileOperationExecutionCore.SeededMvtTileKeyParts
+        {
+            ServiceKey = "svc",
+            MatrixSetId = "WebMercatorQuad",
+            MetadataEtag = "etag-1",
+            Generation = 1,
+            ScopeKey = CloudTileCache.FormatScopeKey(null, null),
+            LayerId = 0,
+            StorageLayerId = 41,
+            Z = 2,
+            X = 1,
+            Y = 3
+        };
         var options = new CloudStorageOptions { Enabled = true };
         var baseline = TileOperationExecutionCore.BuildSeededMvtObjectKey(options, parts);
 
@@ -136,7 +147,16 @@ public sealed class TileSeedCachePersistenceTests
             CancellationToken.None);
     }
 
-    private static ServiceProvider CreateServices(ITileProvider provider, ICloudFileStorage storage, bool enabled)
+    private static ServiceProvider CreateEnabledServices(ITileProvider provider, ICloudFileStorage storage)
+        => BuildServices(provider, storage, new CloudStorageOptions { Enabled = true });
+
+    private static ServiceProvider CreateDisabledServices(ITileProvider provider, ICloudFileStorage storage)
+        => BuildServices(provider, storage, new CloudStorageOptions { Enabled = false });
+
+    private static ServiceProvider BuildServices(
+        ITileProvider provider,
+        ICloudFileStorage storage,
+        CloudStorageOptions storageOptions)
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddConnection("connection", "seeded", provider: DataProviderNames.Postgis)
@@ -168,7 +188,7 @@ public sealed class TileSeedCachePersistenceTests
         services.AddSingleton(provider);
         services.AddSingleton(new FeatureProviderQueryRouter(connections, new FeatureDataProviderRegistry([dataProvider])));
         services.AddSingleton(storage);
-        services.AddSingleton(Options.Create(new CloudStorageOptions { Enabled = enabled }));
+        services.AddSingleton(Options.Create(storageOptions));
         return services.BuildServiceProvider();
     }
 

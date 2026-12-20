@@ -57,7 +57,7 @@ internal static class CloudTileGenerationCache
 
         var scopeKey = request.ScopeKey ?? CloudTileCache.FormatScopeKey(null, null);
         var nowTicks = (request.TimeProvider ?? TimeProvider.System).GetUtcNow().UtcTicks;
-        if (TryReadFresh(scopeKey, nowTicks, out var cached))
+        if (TryReadFresh(scopeKey, nowTicks) is { } cached)
         {
             return cached;
         }
@@ -74,20 +74,18 @@ internal static class CloudTileGenerationCache
         }
     }
 
-    private static bool TryReadFresh(string scopeKey, long nowTicks, out long generation)
+    private static long? TryReadFresh(string scopeKey, long nowTicks)
     {
         lock (Gate)
         {
             if (ObservationsByScope.TryGetValue(scopeKey, out var cached)
                 && nowTicks - cached.ObservedTicks < Freshness.Ticks)
             {
-                generation = cached.Generation;
-                return true;
+                return cached.Generation;
             }
         }
 
-        generation = 0;
-        return false;
+        return null;
     }
 
     private static void Store(string scopeKey, long generation, long observedTicks)

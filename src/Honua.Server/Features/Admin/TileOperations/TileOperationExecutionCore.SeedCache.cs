@@ -9,6 +9,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Progress;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -19,67 +20,112 @@ internal sealed partial class TileOperationExecutionCore
     private const string MvtContentType = "application/vnd.mapbox-vector-tile";
     private const int MvtSeedDrawingRevision = 1;
 
-    private sealed record TileSeedCacheContext(
-        ICloudFileStorage Storage,
-        CloudStorageOptions? StorageOptions,
-        string ServiceKey,
-        string MatrixSetId,
-        string MetadataEtag,
-        long Generation,
-        string ScopeKey);
+    private sealed record SeedOrWarmExecutionInput
+    {
+        public required TileOperationProgress Progress { get; init; }
+        public required TileOperationStartRequest Request { get; init; }
+        public required IMetadataV2GraphProvider GraphProvider { get; init; }
+        public required IReadOnlyDictionary<int, TileSource> TileSources { get; init; }
+        public required IServiceProvider ServiceProvider { get; init; }
+        public required bool WarmMode { get; init; }
+    }
 
-    private readonly record struct TileSeedUnit(
-        TileSource Source,
-        int LayerId,
-        int Z,
-        int X,
-        int Y,
-        bool WarmMode,
-        TileSeedCacheContext? Cache);
+    private sealed record TileSeedCacheContext
+    {
+        public required ICloudFileStorage Storage { get; init; }
+        public CloudStorageOptions? StorageOptions { get; init; }
+        public required string ServiceKey { get; init; }
+        public required string MatrixSetId { get; init; }
+        public required string MetadataEtag { get; init; }
+        public required long Generation { get; init; }
+        public required string ScopeKey { get; init; }
+    }
+
+    private sealed record TileSeedUnit
+    {
+        public required TileSource Source { get; init; }
+        public required int LayerId { get; init; }
+        public required int Z { get; init; }
+        public required int X { get; init; }
+        public required int Y { get; init; }
+        public TileSeedCacheContext? Cache { get; init; }
+    }
+
+    private sealed record SeedCacheResolveInput
+    {
+        public required TileOperationStartRequest Request { get; init; }
+        public required IMetadataV2GraphProvider GraphProvider { get; init; }
+        public required IServiceProvider ServiceProvider { get; init; }
+    }
+
+    internal sealed record SeededMvtTileKeyParts
+    {
+        public required string ServiceKey { get; init; }
+        public required string MatrixSetId { get; init; }
+        public required string MetadataEtag { get; init; }
+        public required long Generation { get; init; }
+        public required string ScopeKey { get; init; }
+        public required int LayerId { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required int Z { get; init; }
+        public required int X { get; init; }
+        public required int Y { get; init; }
+    }
 
     private static async Task<TileSeedCacheContext?> ResolveSeedCacheContextAsync(
-        TileOperationStartRequest request,
-        IMetadataV2GraphProvider graphProvider,
-        IServiceProvider? serviceProvider,
+        SeedCacheResolveInput input,
         CancellationToken cancellationToken)
     {
-        if (serviceProvider is null)
-        {
-            return null;
-        }
-
-        var storage = serviceProvider.GetService<ICloudFileStorage>();
-        var storageOptions = serviceProvider.GetService<IOptions<CloudStorageOptions>>()?.Value;
+        var storage = input.ServiceProvider.GetService<ICloudFileStorage>();
+        var storageOptions = input.ServiceProvider.GetService<IOptions<CloudStorageOptions>>()?.Value;
         if (storage is null || storageOptions?.Enabled == false)
         {
             return null;
         }
 
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var snapshot = await input.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var activeSchema = SchemaContext.AmbientCurrentSchema
-            ?? serviceProvider.GetService<ISchemaContext>()?.CurrentSchema
+            ?? input.ServiceProvider.GetService<ISchemaContext>()?.CurrentSchema
             ?? string.Empty;
         var scopeKey = CloudTileCache.FormatScopeKey(tenantId: null, activeSchema);
         var generation = await CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(storage, storageOptions, serviceProvider.GetService<IChangeTracker>())
+            new TileGenerationRequest(storage, storageOptions, input.ServiceProvider.GetService<IChangeTracker>())
             {
                 ScopeKey = scopeKey
             },
             cancellationToken).ConfigureAwait(false);
 
-        var serviceKey = string.IsNullOrWhiteSpace(request.ServiceId) ? "all" : request.ServiceId;
-        var matrixSet = string.IsNullOrWhiteSpace(request.TileMatrixSetId) ? "WebMercatorQuad" : request.TileMatrixSetId;
-        return new TileSeedCacheContext(storage, storageOptions, serviceKey, matrixSet, snapshot.Etag, generation, scopeKey);
+        return new TileSeedCacheContext
+        {
+            Storage = storage,
+            StorageOptions = storageOptions,
+            ServiceKey = string.IsNullOrWhiteSpace(input.Request.ServiceId) ? "all" : input.Request.ServiceId,
+            MatrixSetId = string.IsNullOrWhiteSpace(input.Request.TileMatrixSetId) ? "WebMercatorQuad" : input.Request.TileMatrixSetId,
+            MetadataEtag = snapshot.Etag,
+            Generation = generation,
+            ScopeKey = scopeKey
+        };
     }
 
-    private async Task SeedOrWarmTileAsync(TileSeedUnit unit, CancellationToken cancellationToken)
+    private async Task SeedTileAsync(TileSeedUnit unit, CancellationToken cancellationToken)
     {
         var objectKey = unit.Cache is null ? null : BuildSeededTileCacheKey(unit.Cache, unit);
+        await RenderAndWriteTileAsync(unit, objectKey, "seed", cancellationToken).ConfigureAwait(false);
+    }
 
-        if (unit.WarmMode && unit.Cache is not null && objectKey is not null)
+    private async Task WarmTileAsync(TileSeedUnit unit, CancellationToken cancellationToken)
+    {
+        var objectKey = unit.Cache is null ? null : BuildSeededTileCacheKey(unit.Cache, unit);
+        if (unit.Cache is not null && objectKey is not null)
         {
             var existing = await CloudTileCache.TryReadAsync(
-                new CloudTileCacheReadRequest(unit.Cache.Storage, unit.Cache.StorageOptions, objectKey, "mvt"),
+                new CloudTileCacheReadRequest
+                {
+                    Storage = unit.Cache.Storage,
+                    StorageOptions = unit.Cache.StorageOptions,
+                    ObjectKey = objectKey,
+                    Protocol = "mvt"
+                },
                 cancellationToken).ConfigureAwait(false);
             if (existing is not null)
             {
@@ -87,16 +133,18 @@ internal sealed partial class TileOperationExecutionCore
             }
         }
 
-        var tileBytes = await unit.Source.Provider.GetMvtTileAsync(
-            unit.Source.StorageLayerId,
-            unit.X,
-            unit.Y,
-            unit.Z,
-            query: null,
-            _tileOptions,
-            _tileLimits,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await RenderAndWriteTileAsync(unit, objectKey, "warm", cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task RenderAndWriteTileAsync(
+        TileSeedUnit unit,
+        string? objectKey,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        var tileBytes = await unit.Source.Provider.GetMvtTileAsync(
+            unit.Source.StorageLayerId, unit.X, unit.Y, unit.Z,
+            query: null, _tileOptions, _tileLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (unit.Cache is null || objectKey is null || tileBytes is not { Length: > 0 })
         {
             return;
@@ -110,40 +158,26 @@ internal sealed partial class TileOperationExecutionCore
             Data = tileBytes,
             ContentType = MvtContentType,
             FileName = $"{unit.Z.ToString(CultureInfo.InvariantCulture)}-{unit.X.ToString(CultureInfo.InvariantCulture)}-{unit.Y.ToString(CultureInfo.InvariantCulture)}.mvt",
-            Metadata = BuildSeededTileMetadata(unit.Cache, unit)
+            Metadata = BuildSeededTileMetadata(unit.Cache, unit, operation)
         }, cancellationToken).ConfigureAwait(false);
     }
 
     private static string BuildSeededTileCacheKey(TileSeedCacheContext cache, TileSeedUnit unit)
-        => BuildSeededMvtObjectKey(
-            cache.StorageOptions,
-            new SeededMvtTileKeyParts(
-                cache.ServiceKey,
-                cache.MatrixSetId,
-                cache.MetadataEtag,
-                cache.Generation,
-                cache.ScopeKey,
-                unit.LayerId,
-                unit.Source.StorageLayerId,
-                unit.Z,
-                unit.X,
-                unit.Y));
+        => BuildSeededMvtObjectKey(cache.StorageOptions, new SeededMvtTileKeyParts
+        {
+            ServiceKey = cache.ServiceKey,
+            MatrixSetId = cache.MatrixSetId,
+            MetadataEtag = cache.MetadataEtag,
+            Generation = cache.Generation,
+            ScopeKey = cache.ScopeKey,
+            LayerId = unit.LayerId,
+            StorageLayerId = unit.Source.StorageLayerId,
+            Z = unit.Z,
+            X = unit.X,
+            Y = unit.Y
+        });
 
-    internal readonly record struct SeededMvtTileKeyParts(
-        string ServiceKey,
-        string MatrixSetId,
-        string MetadataEtag,
-        long Generation,
-        string ScopeKey,
-        int LayerId,
-        int StorageLayerId,
-        int Z,
-        int X,
-        int Y);
-
-    internal static string BuildSeededMvtObjectKey(
-        CloudStorageOptions? storageOptions,
-        SeededMvtTileKeyParts parts)
+    internal static string BuildSeededMvtObjectKey(CloudStorageOptions? storageOptions, SeededMvtTileKeyParts parts)
     {
         var behaviorHash = CloudTileCache.Hash(string.Join(
             '|',
@@ -157,20 +191,18 @@ internal sealed partial class TileOperationExecutionCore
             parts.ScopeKey));
 
         return CloudTileCache.BuildObjectKey(
-            storageOptions,
-            "mvt",
-            "tiles",
-            parts.ServiceKey,
-            behaviorHash,
-            parts.MatrixSetId,
+            storageOptions, "mvt", "tiles", parts.ServiceKey, behaviorHash, parts.MatrixSetId,
             parts.Z.ToString(CultureInfo.InvariantCulture),
             parts.X.ToString(CultureInfo.InvariantCulture),
             $"{parts.Y.ToString(CultureInfo.InvariantCulture)}.mvt");
     }
 
-    private static ImmutableDictionary<string, string> BuildSeededTileMetadata(TileSeedCacheContext cache, TileSeedUnit unit)
+    private static ImmutableDictionary<string, string> BuildSeededTileMetadata(
+        TileSeedCacheContext cache,
+        TileSeedUnit unit,
+        string operation)
         => ImmutableDictionary<string, string>.Empty
-            .Add("operation", unit.WarmMode ? "warm" : "seed")
+            .Add("operation", operation)
             .Add("protocol", "mvt")
             .Add("serviceId", cache.ServiceKey)
             .Add("layerId", unit.LayerId.ToString(CultureInfo.InvariantCulture))
