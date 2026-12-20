@@ -44,11 +44,13 @@ public sealed class VersionManagementMissingOpsEndpointTests
         await InsertOverlayEditAsync(new OverlayEditSeed { VersionId = Guid.Parse(versionGuid), LayerId = 0, ObjectId = 1001, AttributesJson = "{\"name\":\"one\"}" });
         await InsertOverlayEditAsync(new OverlayEditSeed { VersionId = Guid.Parse(versionGuid), LayerId = 0, ObjectId = 1002, AttributesJson = "{\"name\":\"two\"}" });
 
-        using var bad = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/differences", ("moment", "-1"), ("f", "json"));
+        using var bad = await PostFormAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{versionGuid}/differences",
+            ("moment", "-1"), ("f", "json"));
         await bad.AssertGeoServicesErrorAsync(400);
 
         using var page = await PostFormAsync(
-            $"{ServiceBase}/versions/{versionGuid}/differences",
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{versionGuid}/differences",
             ("differenceType", "inserts"),
             ("layers", "0"),
             ("resultRecordCount", "1"),
@@ -60,7 +62,9 @@ public sealed class VersionManagementMissingOpsEndpointTests
         doc.RootElement.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
         doc.RootElement.GetProperty("differences").GetArrayLength().Should().Be(1);
 
-        using var defaultDiff = await PostFormAsync($"{ServiceBase}/versions/{DefaultVersionGuid}/differences", ("f", "json"));
+        using var defaultDiff = await PostFormAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{DefaultVersionGuid}/differences",
+            ("f", "json"));
         defaultDiff.StatusCode.Should().Be(HttpStatusCode.OK);
         using var defaultDoc = JsonDocument.Parse(await defaultDiff.Content.ReadAsStringAsync());
         defaultDoc.RootElement.GetProperty("differences").GetArrayLength().Should().Be(0);
@@ -75,11 +79,13 @@ public sealed class VersionManagementMissingOpsEndpointTests
         var versionGuid = await CreateVersionGuidAsync($"restore_{Guid.NewGuid():N}");
         await InsertOverlayEditAsync(new OverlayEditSeed { VersionId = Guid.Parse(versionGuid), LayerId = 0, ObjectId = 2001, AttributesJson = "{\"name\":\"inserted\"}" });
 
-        using var invalid = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/restoreRows", ("rows", "not-json"), ("f", "json"));
+        using var invalid = await PostFormAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{versionGuid}/restoreRows",
+            ("rows", "not-json"), ("f", "json"));
         await invalid.AssertGeoServicesErrorAsync(400);
 
         using var restored = await PostFormAsync(
-            $"{ServiceBase}/versions/{versionGuid}/restoreRows",
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{versionGuid}/restoreRows",
             ("rows", "[{\"layerId\":0,\"objectId\":2001}]"),
             ("f", "json"));
         var body = await restored.Content.ReadAsStringAsync();
@@ -113,7 +119,9 @@ public sealed class VersionManagementMissingOpsEndpointTests
         editDoc.RootElement.TryGetProperty("sessionId", out var editSid).Should().BeTrue();
         Guid.TryParse(editSid.GetString(), out _).Should().BeTrue();
 
-        using var purge = await PostFormAsync($"{ServiceBase}/versions/{versionGuid}/purgeLock", ("f", "json"));
+        using var purge = await PostFormAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{versionGuid}/purgeLock",
+            ("f", "json"));
         var purgeBody = await purge.Content.ReadAsStringAsync();
         purge.StatusCode.Should().Be(HttpStatusCode.OK, purgeBody);
         using var purgeDoc = JsonDocument.Parse(purgeBody);

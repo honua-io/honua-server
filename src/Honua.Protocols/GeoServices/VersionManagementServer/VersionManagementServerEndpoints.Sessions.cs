@@ -125,9 +125,10 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateNotFound(call.Context, $"Version '{call.VersionGuid}' was not found.");
         }
 
-        var canEdit = VersionAccessPolicy.IsOpenToEveryEditor(version.Value)
-            || VersionAccessPolicy.CanManageVersion(version.Value, call.Context.User?.Identity?.Name,
-                ServiceDataEditorAuthorization.IsAdminPrincipal(call.Context));
+        // Match the owner-or-admin lifecycle gate (trunk AcknowledgeSessionAsync / BH3-004):
+        // edit sessions stay restricted to the version owner or a service admin even on Public versions.
+        var canEdit = VersionAccessPolicy.CanManageVersion(version.Value, call.Context.User?.Identity?.Name,
+            ServiceDataEditorAuthorization.IsAdminPrincipal(call.Context));
         if (!canEdit)
         {
             return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
