@@ -2,37 +2,50 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Constants;
 using Honua.Tests.Shared;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-[Collection("Database")]
+// Whole servers over one database and one store, restarted or side by side. Each storage provider derives
+// from this class, so every provider resumes and replays uploads the same way.
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public sealed class StagedUploadRestartTests : IAsyncLifetime
+public abstract class StagedUploadRestartTests : IAsyncLifetime
 {
     private const string LeaseHolder = "scene-job";
     private static readonly byte[] _content = "abcdefghij"u8.ToArray();
     private readonly RecordingLoggerProvider _logs = new();
-    private readonly WebAppFixture _fixture;
+    private WebAppFixture _fixture = null!;
 
-    public StagedUploadRestartTests()
-        => _fixture = NewHost().UsePrivateDatabase()
+    public async Task InitializeAsync()
+    {
+        await PrepareStorageAsync();
+        _fixture = NewHost().UsePrivateDatabase()
             .ConfigureServices(services => services.AddSingleton<ILoggerProvider>(_logs));
+        await _fixture.InitializeAsync();
+    }
 
-    public Task InitializeAsync() => _fixture.InitializeAsync();
+    public async Task DisposeAsync()
+    {
+        await _fixture.DisposeAsync();
+        await RemoveStorageAsync();
+    }
 
-    public Task DisposeAsync() => _fixture.DisposeAsync();
+    protected abstract WebAppFixture UseStorage(WebAppFixture host);
+
+    // Text that would reveal where or how content is stored if it reached a client, a row or a log.
+    protected abstract IReadOnlyList<string> LocationMarkers(IServiceProvider services);
+
+    protected abstract Task PrepareStorageAsync();
+
+    protected abstract Task RemoveStorageAsync();
 
     [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
@@ -60,9 +73,17 @@ public sealed class StagedUploadRestartTests : IAsyncLifetime
         using var later = new UploadSessionClient(_fixture.CreateAdminClient());
         var replayed = await later.CompleteSessionAsync(id);
         replayed.Reference.Should().Be(reference);
-        await _fixture.GetService<IStagedArtifactLeases>().ClaimAsync(
-            new StagedArtifactClaim(reference, replayed.Submitter, LeaseHolder), TimeSpan.FromMinutes(1));
-        await StateAndLogsShouldHoldNoLocationAsync();
+        var claim = new StagedArtifactClaim(reference, replayed.Submitter, LeaseHolder);
+        var leases = _fixture.GetService<IStagedArtifactLeases>();
+        await leases.ClaimAsync(claim, TimeSpan.FromMinutes(1));
+        await using (var artifact = await leases.OpenReadAsync(claim))
+        {
+            using var copy = new MemoryStream();
+            await artifact.CopyToAsync(copy);
+            copy.ToArray().Should().Equal(_content);
+        }
+
+        await ShouldRevealNoLocationAsync(later, id);
     }
 
     [IntegrationTest]
@@ -90,8 +111,8 @@ public sealed class StagedUploadRestartTests : IAsyncLifetime
         }
     }
 
-    private static WebAppFixture NewHost() => new WebAppFixture().OverrideConfiguration(
-        new Dictionary<string, string?> { ["StagedUploads:PartBytes"] = "4" });
+    private WebAppFixture NewHost() => UseStorage(new WebAppFixture().OverrideConfiguration(
+        new Dictionary<string, string?> { ["StagedUploads:PartBytes"] = "4" }));
 
     private static async Task PutAsync(UploadSessionClient client, Guid id, int number)
     {
@@ -99,15 +120,22 @@ public sealed class StagedUploadRestartTests : IAsyncLifetime
         await UploadSessionClient.ShouldSucceedAsync(response);
     }
 
-    private async Task StateAndLogsShouldHoldNoLocationAsync()
+    private async Task ShouldRevealNoLocationAsync(UploadSessionClient client, Guid id)
     {
-        var root = _fixture.GetService<IOptions<LocalStorageOptions>>().Value.ResolveBasePath();
+        using var session = await client.GetAsync(id);
+        var response = $"{session.Headers}{session.Content.Headers}{await session.Content.ReadAsStringAsync()}";
         var tables = _fixture.GetService<StagedUploadDatabase>();
         var rows = await StagedUploadSchema.DumpRowsAsync(_fixture.Postgres.DataSource, tables);
+        var logs = _logs.Messages.Where(message => message.Contains("staged", StringComparison.OrdinalIgnoreCase)).ToList();
 
-        rows.Should().Contain("terrain.las").And.Contain(LeaseHolder).And.NotContain(root).And.NotContain("://");
-        _logs.Messages.Where(message => message.Contains("staged", StringComparison.OrdinalIgnoreCase))
-            .Should().NotContain(message => message.Contains(root));
+        response.Should().Contain("honua-staged:v1:");
+        rows.Should().Contain("terrain.las").And.Contain(LeaseHolder).And.NotContain("://");
+        foreach (var marker in LocationMarkers(_fixture.Services))
+        {
+            response.Should().NotContain(marker);
+            rows.Should().NotContain(marker);
+            logs.Should().NotContain(message => message.Contains(marker));
+        }
     }
 
     private sealed class RecordingLoggerProvider : ILoggerProvider

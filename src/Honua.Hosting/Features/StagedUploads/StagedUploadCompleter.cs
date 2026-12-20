@@ -174,7 +174,7 @@ internal sealed class StagedUploadCompleter(
         }
         catch (IOException)
         {
-            throw new StagedUploadException(StagedUploadFailure.StorageUnavailable, "Staged upload storage is unavailable.");
+            throw StagedUploadException.StorageUnavailable();
         }
     }
 }

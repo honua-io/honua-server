@@ -113,5 +113,6 @@
     <Compile Include="../Shared/ParquetUnitSupport/ArrowParquetTestReader.cs" Link="Shared/ArrowParquetTestReader.cs" />
     <Compile Include="../Shared/StagedUploadSupport/StagedUploadAssertions.cs" Link="Shared/StagedUploadAssertions.cs" />
     <Compile Include="../Shared/StagedUploadSupport/StagedUploadSchema.cs" Link="Shared/StagedUploadSchema.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/RecordingLogger.cs" Link="Shared/RecordingLogger.cs" />
   </ItemGroup>
 </Project>

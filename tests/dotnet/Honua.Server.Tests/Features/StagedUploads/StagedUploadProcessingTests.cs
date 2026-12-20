@@ -4,44 +4,53 @@
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Coordination;
-using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.StagedUploads;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
-using Honua.FileStorage;
 using Honua.Infrastructure.Security;
 using Honua.Infrastructure.StagedUploads;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Honua.Tests.Shared;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using static Honua.Tests.Shared.StagedUploadAssertions;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-// The upload services over real Postgres state and real files, with failures injected between the two.
-[Collection("Database")]
+// The upload services over real Postgres state and a real content store, with failures injected between
+// the two. Each storage provider derives from this class, so every provider proves the same behaviour.
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
-    : IClassFixture<PostgresFixture>, IAsyncLifetime
+public abstract class StagedUploadProcessingTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IAsyncLifetime
 {
     private static readonly byte[] _content = "abcdefghij"u8.ToArray();
     private static readonly IOptions<StagedUploadOptions> _options = Options.Create(new StagedUploadOptions { PartBytes = 4 });
-    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("honua-staged-processing-");
     private readonly InMemoryLeaseStore _leases = new();
     private StagedUploadSchema _schema = null!;
 
-    public async Task InitializeAsync() => _schema = await StagedUploadSchema.CreateAsync(fixture);
+    public async Task InitializeAsync()
+    {
+        _schema = await StagedUploadSchema.CreateAsync(fixture);
+        await PrepareStorageAsync();
+    }
 
     public async Task DisposeAsync()
     {
         await _schema.DisposeAsync();
-        _root.Delete(recursive: true);
+        await RemoveStorageAsync();
     }
+
+    protected abstract IStagedContentStore NewContentStore();
+
+    // The storage keys of every stored object whose name starts with the prefix, across all sessions.
+    protected abstract Task<IReadOnlyList<string>> StorageKeysAsync(string namePrefix);
+
+    protected abstract Task LosePartAsync(int partNumber);
+
+    protected abstract Task PrepareStorageAsync();
+
+    protected abstract Task RemoveStorageAsync();
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
@@ -53,7 +62,7 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
 
         attempts.OfType<StagedUploadException>().Should().OnlyContain(e => e.Failure == StagedUploadFailure.CompletionInProgress);
         attempts.OfType<StagedArtifactReference>().Distinct().Should().ContainSingle();
-        FileNames("content.").Should().ContainSingle();
+        (await StorageKeysAsync("content.")).Should().ContainSingle();
     }
 
     [IntegrationTest]
@@ -70,7 +79,7 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         var reference = await NewCompleter(racing).CompleteAsync(key, default);
 
         reference.Should().Be(winner);
-        FileNames("content.").Should().ContainSingle();
+        (await StorageKeysAsync("content.")).Should().ContainSingle();
     }
 
     [IntegrationTest]
@@ -105,7 +114,7 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         await NewMaintenance().RunOnceAsync();
 
         (await ReadArtifactAsync(reference)).Should().Equal(_content);
-        FileNames(string.Empty).Should().ContainSingle("cleanup removes the parts and the abandoned copy");
+        (await StorageKeysAsync(string.Empty)).Should().ContainSingle("cleanup removes the parts and the abandoned copy");
     }
 
     [IntegrationTest]
@@ -119,7 +128,7 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         var mismatched = await UploadAllPartsAsync(request);
 
         await ShouldFailAsync(() => NewCompleter(_schema.NewSessionStore()).CompleteAsync(mismatched, default), StagedUploadFailure.DigestMismatch);
-        FileNames("content.").Should().BeEmpty();
+        (await StorageKeysAsync("content.")).Should().BeEmpty();
     }
 
     [IntegrationTest]
@@ -135,7 +144,7 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
 
         content.Assemblies.Should().Be(1);
         await NewMaintenance().RunOnceAsync();
-        FileNames(string.Empty).Should().BeEmpty();
+        (await StorageKeysAsync(string.Empty)).Should().BeEmpty();
     }
 
     [IntegrationTest]
@@ -143,11 +152,11 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
     public async Task Complete_PartFileLost_FailsAsLostAndLeavesTheSessionToTheCaller()
     {
         var key = await UploadAllPartsAsync();
-        _root.EnumerateFiles("part-2.*", SearchOption.AllDirectories).Single().Delete();
+        await LosePartAsync(2);
 
         await ShouldFailAsync(() => NewCompleter(_schema.NewSessionStore()).CompleteAsync(key, default), StagedUploadFailure.ContentLost);
 
-        FileNames("content.").Should().BeEmpty();
+        (await StorageKeysAsync("content.")).Should().BeEmpty();
         (await _schema.NewSessionStore().GetAsync(key)).State.Should().Be(StagedUploadState.Uploading);
     }
 
@@ -164,7 +173,7 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
 
         var part = await UploadPartAsync(NewService(_schema.NewSessionStore()), key, 1);
 
-        FileNames("part-1.").Should().Equal(part.StorageKey);
+        (await StorageKeysAsync("part-1.")).Should().Equal(part.StorageKey);
     }
 
     [IntegrationTest]
@@ -175,11 +184,11 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         await NewService(_schema.NewSessionStore()).AbortAsync(key, default);
 
         await NewMaintenance(new FailingDeletes(NewContentStore())).RunOnceAsync();
-        FileNames(string.Empty).Should().HaveCount(3);
+        (await StorageKeysAsync(string.Empty)).Should().HaveCount(3);
 
         await NewMaintenance().RunOnceAsync();
         await NewMaintenance().RunOnceAsync();
-        FileNames(string.Empty).Should().BeEmpty();
+        (await StorageKeysAsync(string.Empty)).Should().BeEmpty();
         (await _schema.NewSessionStore().GetAsync(key)).State.Should().Be(StagedUploadState.Aborted);
     }
 
@@ -190,13 +199,13 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         var key = await UploadAllPartsAsync();
         await _schema.ExpireSessionAsync(key.SessionId);
         await NewMaintenance().RunOnceAsync();
-        FileNames(string.Empty).Should().BeEmpty();
+        (await StorageKeysAsync(string.Empty)).Should().BeEmpty();
         await NewContentStore().WritePartAsync(key.SessionId, new StagedPartContent(1, 4, new MemoryStream(_content[..4])));
         await _schema.EndTombstoneAsync(key.SessionId);
 
         await NewMaintenance().RunOnceAsync();
 
-        FileNames(string.Empty).Should().BeEmpty();
+        (await StorageKeysAsync(string.Empty)).Should().BeEmpty();
         await ShouldFailAsync(() => _schema.NewSessionStore().GetAsync(key), StagedUploadFailure.NotFound);
     }
 
@@ -212,15 +221,12 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         await _schema.ExpireSessionAsync(key.SessionId);
         await NewMaintenance().RunOnceAsync();
 
-        await using (var held = await leases.OpenReadAsync(claim))
-        {
-            held.Length.Should().Be(_content.Length);
-        }
+        (await ReadAllAsync(await leases.OpenReadAsync(claim))).Should().Equal(_content);
 
         await leases.ReleaseAsync(claim);
         await NewMaintenance().RunOnceAsync();
         await NewMaintenance().RunOnceAsync();
-        FileNames(string.Empty).Should().BeEmpty();
+        (await StorageKeysAsync(string.Empty)).Should().BeEmpty();
         await ShouldFailAsync(() => leases.ClaimAsync(claim, TimeSpan.FromMinutes(5)), StagedUploadFailure.Expired);
     }
 
@@ -237,9 +243,6 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => leases.ClaimAsync(valid, TimeSpan.FromDays(1)));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => leases.RenewAsync(valid, TimeSpan.Zero));
     }
-
-    private LocalStagedContentStore NewContentStore() => new LocalStagedContentStore(
-        Options.Create(new LocalStorageOptions { BasePath = _root.FullName }), NullLogger<LocalStagedContentStore>.Instance);
 
     private StagedUploadService NewService(IStagedUploadSessionStore sessions)
         => new(sessions, NewContentStore(), _options, Options.Create(new LimitsOptions()));
@@ -287,12 +290,16 @@ public sealed class StagedUploadProcessingTests(PostgresFixture fixture)
     {
         var claim = new StagedArtifactClaim(reference.Reference, reference.Submitter, "reader");
         await NewLeases().ClaimAsync(claim, TimeSpan.FromMinutes(1));
-        await using var stream = await NewLeases().OpenReadAsync(claim);
-        using var copy = new MemoryStream();
-        await stream.CopyToAsync(copy);
-        return copy.ToArray();
+        return await ReadAllAsync(await NewLeases().OpenReadAsync(claim));
     }
 
-    private IEnumerable<string> FileNames(string prefix)
-        => _root.EnumerateFiles($"{prefix}*", SearchOption.AllDirectories).Select(file => file.Name);
+    private static async Task<byte[]> ReadAllAsync(Stream stream)
+    {
+        await using (stream)
+        {
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy);
+            return copy.ToArray();
+        }
+    }
 }

@@ -26,4 +26,10 @@ public enum StagedUploadFailure
 public sealed class StagedUploadException(StagedUploadFailure failure, string message) : Exception(message)
 {
     public StagedUploadFailure Failure { get; } = failure;
+
+    public static StagedUploadException StorageUnavailable()
+        => new(StagedUploadFailure.StorageUnavailable, "Staged upload storage is unavailable.");
+
+    public static StagedUploadException PartLost()
+        => new(StagedUploadFailure.ContentLost, "An uploaded part is no longer stored. Abort this session and start a new one.");
 }

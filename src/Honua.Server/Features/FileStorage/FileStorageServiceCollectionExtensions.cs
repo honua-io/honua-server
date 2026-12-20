@@ -66,6 +66,7 @@ public static class FileStorageServiceCollectionExtensions
                 throw CreateUnavailableProviderException("AWS S3", "HonuaIncludeAws");
 #else
                 services.AddSingleton<ICloudFileStorage, AwsS3FileStorage>();
+                services.AddSingleton<IStagedContentStore, AwsS3StagedContentStore>();
                 break;
 #endif
 
@@ -152,6 +153,7 @@ public static class FileStorageServiceCollectionExtensions
                 throw CreateUnavailableProviderException("AWS S3", "HonuaIncludeAws");
 #else
                 services.AddSingleton<ICloudFileStorage, AwsS3FileStorage>();
+                services.AddSingleton<IStagedContentStore, AwsS3StagedContentStore>();
                 break;
 #endif
 

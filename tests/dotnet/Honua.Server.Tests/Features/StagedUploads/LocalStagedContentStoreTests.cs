@@ -7,7 +7,7 @@ using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
 using Honua.FileStorage;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.Logging;
+using Honua.Tests.Shared;
 using Microsoft.Extensions.Options;
 using static Honua.Tests.Shared.StagedUploadAssertions;
 
@@ -67,20 +67,4 @@ public sealed class LocalStagedContentStoreTests : StagedContentStoreContractTes
             await Assert.ThrowsAsync<ArgumentException>(() => Store.OpenReadAsync(Guid.NewGuid(), key));
         }
     }
-}
-
-internal sealed class RecordingLogger<T> : ILogger<T>
-{
-    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
-
-    public IReadOnlyCollection<string> Messages => _messages;
-
-    public IDisposable? BeginScope<TState>(TState state)
-        where TState : notnull => null;
-
-    public bool IsEnabled(LogLevel logLevel) => true;
-
-    public void Log<TState>(
-        LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        => _messages.Enqueue($"{formatter(state, exception)} {exception}");
 }

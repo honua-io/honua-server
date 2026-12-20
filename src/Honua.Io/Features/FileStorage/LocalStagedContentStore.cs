@@ -1,10 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers;
 using System.Globalization;
-using System.Security.Cryptography;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.StagedUploads;
 using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
 using Microsoft.AspNetCore.Connections;
@@ -22,23 +21,22 @@ internal sealed partial class LocalStagedContentStore(
 
     private readonly string _root = Path.GetFullPath(Path.Join(options.Value.ResolveBasePath(), "staged-uploads"));
 
-    public Task<StagedContentWrite> WritePartAsync(Guid sessionId, StagedPartContent part, CancellationToken cancellationToken = default)
+    public async Task<StagedContentWrite> WritePartAsync(
+        Guid sessionId, StagedPartContent part, CancellationToken cancellationToken = default)
     {
         var storageKey = string.Create(CultureInfo.InvariantCulture, $"part-{part.PartNumber}.{Guid.NewGuid():N}");
-        return WriteAsync(
-            sessionId, storageKey, writer => writer.AppendAsync(part.Content, part.SizeBytes, cancellationToken), cancellationToken);
+        using var content = new StagedContentDigestStream(part.Content, part.SizeBytes);
+        return await WriteAsync(sessionId, storageKey, content, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<StagedContentWrite> AssembleAsync(
+    public async Task<StagedContentWrite> AssembleAsync(
         Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default)
-        => WriteAsync(sessionId, $"content.{Guid.NewGuid():N}", async writer =>
-        {
-            foreach (var part in parts)
-            {
-                await using var content = OpenPart(sessionId, part.StorageKey);
-                await writer.AppendAsync(content, part.SizeBytes, cancellationToken).ConfigureAwait(false);
-            }
-        }, cancellationToken);
+    {
+        await using var joined = new StagedPartSequenceStream(
+            parts, (part, _) => Task.FromResult<Stream>(OpenPart(sessionId, part.StorageKey)));
+        using var content = new StagedContentDigestStream(joined, parts.Sum(part => part.SizeBytes));
+        return await WriteAsync(sessionId, $"content.{Guid.NewGuid():N}", content, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
         => GuardAsync<Stream>(sessionId, () => Task.FromResult<Stream>(OpenForRead(sessionId, storageKey)));
@@ -85,7 +83,7 @@ internal sealed partial class LocalStagedContentStore(
         });
 
     private Task<StagedContentWrite> WriteAsync(
-        Guid sessionId, string storageKey, Func<HashingWriter, Task> write, CancellationToken cancellationToken)
+        Guid sessionId, string storageKey, StagedContentDigestStream content, CancellationToken cancellationToken)
         => GuardAsync(sessionId, async () =>
         {
             CreateSessionDirectory(sessionId);
@@ -93,11 +91,10 @@ internal sealed partial class LocalStagedContentStore(
             try
             {
                 await using var file = CreateFile(path);
-                using var writer = new HashingWriter(file);
-                await write(writer).ConfigureAwait(false);
+                await content.CopyToAsync(file, CopyBufferBytes, cancellationToken).ConfigureAwait(false);
                 await file.FlushAsync(cancellationToken).ConfigureAwait(false);
                 RandomAccess.FlushToDisk(file.SafeFileHandle);
-                return new StagedContentWrite(storageKey, file.Length, writer.Digest());
+                return new StagedContentWrite(storageKey, content.BytesRead, content.Digest());
             }
             catch
             {
@@ -129,7 +126,7 @@ internal sealed partial class LocalStagedContentStore(
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException && !IsClientDisconnect(exception))
         {
             StorageFailed(logger, sessionId, exception.GetType().Name);
-            throw new StagedUploadException(StagedUploadFailure.StorageUnavailable, "Staged upload storage is unavailable.");
+            throw StagedUploadException.StorageUnavailable();
         }
     }
 
@@ -184,8 +181,7 @@ internal sealed partial class LocalStagedContentStore(
         catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
         {
             StorageFailed(logger, sessionId, exception.GetType().Name);
-            throw new StagedUploadException(
-                StagedUploadFailure.ContentLost, "An uploaded part is no longer stored. Abort this session and start a new one.");
+            throw StagedUploadException.PartLost();
         }
     }
 
@@ -199,46 +195,4 @@ internal sealed partial class LocalStagedContentStore(
     [LoggerMessage(EventId = 5650, Level = LogLevel.Warning,
         Message = "Staged upload storage failed for session {SessionId}: {FailureType}.")]
     private static partial void StorageFailed(ILogger logger, Guid sessionId, string failureType);
-
-    private sealed class HashingWriter(FileStream destination) : IDisposable
-    {
-        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-
-        public async Task AppendAsync(Stream content, long expectedBytes, CancellationToken cancellationToken)
-        {
-            var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferBytes);
-            try
-            {
-                long copied = 0;
-                int read;
-                while ((read = await content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    copied += read;
-                    if (copied > expectedBytes)
-                    {
-                        throw SizeMismatch();
-                    }
-
-                    _hash.AppendData(buffer, 0, read);
-                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                }
-
-                if (copied != expectedBytes)
-                {
-                    throw SizeMismatch();
-                }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-        }
-
-        public byte[] Digest() => _hash.GetHashAndReset();
-
-        public void Dispose() => _hash.Dispose();
-
-        private static StagedUploadException SizeMismatch()
-            => new(StagedUploadFailure.SizeMismatch, "The content does not have the declared size.");
-    }
 }

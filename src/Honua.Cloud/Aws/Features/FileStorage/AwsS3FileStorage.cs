@@ -47,34 +47,41 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
 
         var resolved = options.Value ?? throw new ArgumentNullException(nameof(options));
         _signedUrlLifetime = resolved.SignedUrlLifetime;
-        _options = resolved.AwsS3 ?? throw new InvalidOperationException("AWS S3 options are not configured.");
+        _options = RequireValidOptions(resolved);
+        _client = client ?? CreateClient(_options);
+    }
 
-        if (string.IsNullOrWhiteSpace(_options.BucketName))
+    internal static AwsS3Options RequireValidOptions(CloudStorageOptions storage)
+    {
+        var options = storage.AwsS3 ?? throw new InvalidOperationException("AWS S3 options are not configured.");
+        if (string.IsNullOrWhiteSpace(options.BucketName))
         {
             throw new InvalidOperationException("AWS S3 bucket name is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(_options.Region))
+        if (string.IsNullOrWhiteSpace(options.Region))
         {
             throw new InvalidOperationException("AWS S3 region is required.");
         }
 
-        if (!string.IsNullOrWhiteSpace(_options.AccessKeyId) && string.IsNullOrWhiteSpace(_options.SecretAccessKey))
+        if (!string.IsNullOrWhiteSpace(options.AccessKeyId) && string.IsNullOrWhiteSpace(options.SecretAccessKey))
         {
             throw new InvalidOperationException("AWS S3 secret access key is required when access key ID is provided.");
         }
 
-        if (!string.IsNullOrWhiteSpace(_options.SecretAccessKey) && string.IsNullOrWhiteSpace(_options.AccessKeyId))
+        if (!string.IsNullOrWhiteSpace(options.SecretAccessKey) && string.IsNullOrWhiteSpace(options.AccessKeyId))
         {
             throw new InvalidOperationException("AWS S3 access key ID is required when secret access key is provided.");
         }
 
-        _client = client ?? CreateClient(_options);
+        return options;
     }
 
     public override CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
 
-    public override string? ObjectKeyPrefix => CloudStoragePath.BuildPrefix(folder: null, _options.KeyPrefix?.Trim().Trim('/'));
+    public override string? ObjectKeyPrefix => KeyPrefixOf(_options);
+
+    internal static string? KeyPrefixOf(AwsS3Options options) => CloudStoragePath.BuildPrefix(folder: null, options.KeyPrefix?.Trim().Trim('/'));
 
     public override Task<UploadResult> UploadAsync(
         FileUploadRequest request,
@@ -878,7 +885,7 @@ internal sealed class AwsS3FileStorage : CloudFileStorageBase
         ReportProgressToCaller(request.Progress, uploadId, progress);
     }
 
-    private static async Task<int> ReadPartAsync(Stream source, byte[] buffer, CancellationToken cancellationToken)
+    internal static async Task<int> ReadPartAsync(Stream source, byte[] buffer, CancellationToken cancellationToken)
     {
         var filled = 0;
         while (filled < buffer.Length)

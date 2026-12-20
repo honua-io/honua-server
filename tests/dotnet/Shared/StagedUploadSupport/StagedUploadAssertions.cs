@@ -9,5 +9,5 @@ namespace Honua.Tests.Shared;
 internal static class StagedUploadAssertions
 {
     public static async Task ShouldFailAsync(Func<Task> action, StagedUploadFailure failure)
-        => (await Assert.ThrowsAsync<StagedUploadException>(action)).Failure.Should().Be(failure);
+        => (await Xunit.Assert.ThrowsAsync<StagedUploadException>(action)).Failure.Should().Be(failure);
 }

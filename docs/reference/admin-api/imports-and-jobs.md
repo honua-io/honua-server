@@ -54,7 +54,7 @@ With a durable runner the job is stored in the system PostgreSQL database, so it
 
 ## Resumable upload sessions
 
-An upload session sends one large file in parts and publishes it as an immutable staged artifact. It needs the Local file storage provider and the PostgreSQL system database; without them the routes are not available. Replicas that accept parts for the same session must share the storage volume. Only a platform administrator can use these routes, agents are refused, and a session is visible only to the caller who created it.
+An upload session sends one large file in parts and publishes it as an immutable staged artifact. It needs the Local or AwsS3 file storage provider and the PostgreSQL system database; without them the routes are not available. With Local storage, replicas that accept parts for the same session must share the storage volume. Only a platform administrator can use these routes, agents are refused, and a session is visible only to the caller who created it.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -80,7 +80,15 @@ The result carries an opaque `reference` such as `honua-staged:v1:…`, which na
 | `StagedUploads__TombstoneRetention` | 7 days | Time an aborted or expired session stays readable |
 | `StagedUploads__MaxLeaseDuration` | 1 hour | Longest lease a job can take at once; it renews for longer work |
 
-Completion needs free disk space for a second copy of the file until the parts are removed.
+With Local storage, completion needs free disk space for a second copy of the file until the parts are removed.
+
+### Upload sessions in S3
+
+With `FileStorage__Provider=AwsS3`, every replica stages uploads in the configured bucket under `<KeyPrefix>/staged-uploads/<session>/`. The bucket and prefix come only from server configuration. Each part attempt is stored as its own object, and completion writes the joined file as a new object, so nothing staged is ever overwritten. A completed artifact is read only at the ETag recorded when it was written; if the object changes outside Honua, reads fail rather than return other bytes. The server authenticates with the workload's identity, or the access key configured for file storage, and never gives clients or jobs a bucket name, object key, multipart upload ID, presigned URL or credential.
+
+Completion reads the parts once, checks the SHA-256 digest as it goes, and sends the file as a multipart upload in 16 MiB parts (larger for files over 5 GiB). It needs no local disk and holds one part in memory per completion. `StagedUploads__MaxFileBytes` cannot exceed what one multipart upload holds (10,000 parts of 128 MiB); with a larger value, upload sessions fail with a configuration error until it is lowered.
+
+The server's role needs `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on `<KeyPrefix>/staged-uploads/*`, and `s3:ListBucket` and `s3:ListBucketMultipartUploads` on the bucket. Cleanup starts from the session records and runs again when a session is purged. As a backstop for cleanup a crash interrupts, add a bucket lifecycle rule on the prefix that aborts incomplete multipart uploads after one day and expires objects older than `StagedUploads__SessionLifetime` plus `StagedUploads__ArtifactRetention` plus `StagedUploads__TombstoneRetention`. On a versioned bucket, also expire noncurrent versions under the prefix.
 
 ## Migration scan
 

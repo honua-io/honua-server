@@ -87,6 +87,10 @@
          host the server unit tests use. -->
     <Compile Include="..\Honua.Server.Tests\Features\Infrastructure\ControlPlane\OperationHumanApprovalTestHost.cs"
              Link="Shared\OperationHumanApprovalTestHost.cs" />
+    <!-- The S3 staged content store derives from the contract every staged content provider must keep. -->
+    <Compile Include="..\Honua.Server.Tests\Features\StagedUploads\StagedContentStoreContractTests.cs"
+             Link="Shared\StagedContentStoreContractTests.cs" />
+    <Compile Include="..\Shared\StagedUploadSupport\StagedUploadAssertions.cs" Link="Shared\StagedUploadAssertions.cs" />
   </ItemGroup>
 
   <ItemGroup>

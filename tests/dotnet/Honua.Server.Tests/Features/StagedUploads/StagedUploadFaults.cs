@@ -80,13 +80,10 @@ internal sealed class CountingAssemblies(IStagedContentStore inner) : Delegating
 internal sealed class FailingDeletes(IStagedContentStore inner) : DelegatingContentStore(inner)
 {
     public override Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default)
-        => throw Unavailable();
+        => throw StagedUploadException.StorageUnavailable();
 
     public override Task DeleteAllExceptAsync(Guid sessionId, string retainedStorageKey, CancellationToken cancellationToken = default)
-        => throw Unavailable();
+        => throw StagedUploadException.StorageUnavailable();
 
-    public override Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default) => throw Unavailable();
-
-    private static StagedUploadException Unavailable()
-        => new(StagedUploadFailure.StorageUnavailable, "Staged upload storage is unavailable.");
+    public override Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default) => throw StagedUploadException.StorageUnavailable();
 }
