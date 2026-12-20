@@ -10,6 +10,10 @@ internal static class AdminLayerConfigurationTargets
 {
     private const int MetadataMutationMaxAttempts = 5;
 
+    internal readonly record struct PublicationMutation(
+        string PublicationId,
+        Func<MetadataV2Layer, MetadataV2Layer> Mutate);
+
     internal static MetadataV2StorageResourceResolution Resolve(MetadataV2GraphSnapshot snapshot, int storageLayerId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -19,29 +23,28 @@ internal static class AdminLayerConfigurationTargets
             : default;
     }
 
-    internal static Task<MetadataV2StorageResourceResolution> WriteAsync(
+    internal static async Task<MetadataV2StorageResourceResolution> WriteAsync(
         IMetadataV2GraphStore graphStore,
         int storageLayerId,
         Func<MetadataV2Object, MetadataV2Object> mutate,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mutate);
-        return MutateWithRetryAsync(
+        return await MutateWithRetryAsync(
             graphStore,
             snapshot => ApplyResourceMutation(snapshot, storageLayerId, mutate),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
     }
 
     internal static Task<MetadataV2Layer?> WritePublicationAsync(
         IMetadataV2GraphStore graphStore,
-        string publicationId,
-        Func<MetadataV2Layer, MetadataV2Layer> mutate,
+        PublicationMutation mutation,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(mutate);
+        ArgumentNullException.ThrowIfNull(mutation.Mutate);
         return MutateWithRetryAsync(
             graphStore,
-            snapshot => ApplyPublicationMutation(snapshot, publicationId, mutate),
+            snapshot => ApplyPublicationMutation(snapshot, mutation.PublicationId, mutation.Mutate),
             cancellationToken);
     }
 

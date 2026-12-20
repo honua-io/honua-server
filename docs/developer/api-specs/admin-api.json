@@ -11428,22 +11428,22 @@
         }
       }
     },
-    "/metadata/publications/{publicationId}/filter": {
+    "/metadata/published-layers/{layerId}/filter": {
       "get": {
         "tags": [
           "Admin",
           "Metadata",
           "Filters"
         ],
-        "summary": "Get Publication Permanent Filter",
-        "description": "Returns the permanent definition filter persisted on a specific Metadata v2 publication (Layer).",
-        "operationId": "getAdminPublicationFilter",
+        "summary": "Get Published Layer Permanent Filter",
+        "description": "Returns the permanent definition filter persisted on a specific published Layer.",
+        "operationId": "getAdminPublishedLayerFilter",
         "parameters": [
           {
-            "name": "publicationId",
+            "name": "layerId",
             "in": "path",
             "required": true,
-            "description": "Canonical publication (Layer) identifier.",
+            "description": "Canonical published Layer identifier.",
             "schema": {
               "type": "string",
               "maxLength": 256
@@ -11452,7 +11452,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Persisted publication permanent filter configuration.",
+            "description": "Persisted published Layer permanent filter configuration.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11481,15 +11481,15 @@
           "Metadata",
           "Filters"
         ],
-        "summary": "Update Publication Permanent Filter",
-        "description": "Sets or clears the permanent definition filter persisted on a specific Metadata v2 publication (Layer). Send `permanentFilter: null` to clear it. Subject to the agent approval filter for access grants.",
-        "operationId": "updateAdminPublicationFilter",
+        "summary": "Update Published Layer Permanent Filter",
+        "description": "Sets or clears the permanent definition filter persisted on a specific published Layer. Send `permanentFilter: null` to clear it. Subject to the agent approval filter for access grants.",
+        "operationId": "updateAdminPublishedLayerFilter",
         "parameters": [
           {
-            "name": "publicationId",
+            "name": "layerId",
             "in": "path",
             "required": true,
-            "description": "Canonical publication (Layer) identifier.",
+            "description": "Canonical published Layer identifier.",
             "schema": {
               "type": "string",
               "maxLength": 256
@@ -11508,7 +11508,7 @@
         },
         "responses": {
           "200": {
-            "description": "Publication permanent filter configuration after the write.",
+            "description": "Published Layer permanent filter configuration after the write.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43854,12 +43854,12 @@
       "PublicationFilterConfigurationResponse": {
         "type": "object",
         "required": [
-          "publicationId",
+          "layerId",
           "resourceId",
           "serviceId"
         ],
         "properties": {
-          "publicationId": {
+          "layerId": {
             "type": "string"
           },
           "resourceId": {

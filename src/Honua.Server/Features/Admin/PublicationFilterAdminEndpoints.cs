@@ -9,13 +9,12 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
-using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
 public sealed record PublicationFilterConfigurationResponse
 {
-    public required string PublicationId { get; init; }
+    public required string LayerId { get; init; }
 
     public required string ResourceId { get; init; }
 
@@ -33,26 +32,32 @@ internal sealed partial class PublicationFilterJsonContext : JsonSerializerConte
 
 internal static class PublicationFilterAdminEndpoints
 {
-    private const int MaxPublicationIdLength = 256;
+    private const int MaxLayerIdLength = 256;
+
+    private readonly record struct PersistTarget(
+        IMetadataV2GraphStore Store,
+        MetadataV2GraphSnapshot Snapshot,
+        string LayerId,
+        MetadataV2PermanentFilter? Filter);
 
     public static void MapPublicationFilterAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/metadata/publications")
+        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/metadata/published-layers")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Metadata", "Filters")
             .RequireAdminAuthorization();
 
-        group.MapGet("/{publicationId}/filter", HandleGetFilterAsync)
-            .WithName("GetAdminPublicationFilter")
+        group.MapGet("/{layerId}/filter", HandleGetFilterAsync)
+            .WithName("GetAdminPublishedLayerFilter")
             .WithSummary("Get persisted permanent filter for a published layer")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Get]))
             .Produces<ApiResponse<PublicationFilterConfigurationResponse>>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        group.MapPut("/{publicationId}/filter", HandleUpdateFilterAsync)
-            .WithName("UpdateAdminPublicationFilter")
+        group.MapPut("/{layerId}/filter", HandleUpdateFilterAsync)
+            .WithName("UpdateAdminPublishedLayerFilter")
             .WithSummary("Update persisted permanent filter for a published layer")
             .WithMetadata(new HttpMethodMetadata([HttpMethods.Put]))
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessGrants)
@@ -61,58 +66,48 @@ internal static class PublicationFilterAdminEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 
-    private static async Task<IResult> HandleGetFilterAsync(
-        string publicationId,
-        HttpContext context,
-        [FromServices] IMetadataV2GraphProvider graphProvider,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> HandleGetFilterAsync(string layerId, HttpContext context)
     {
-        if (!IsValidPublicationId(publicationId))
+        if (!IsValidLayerId(layerId))
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status400BadRequest,
-                "Invalid publication id",
-                "Publication id must be non-empty, at most 256 characters, and contain no control characters.");
+            return InvalidLayerIdProblem(context);
         }
 
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.PublicationsById.TryGetValue(publicationId, out var publication))
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                "Publication not found");
-        }
-
-        return JsonOk(BuildResponse(publication));
+        var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        return snapshot.Index.PublicationsById.TryGetValue(layerId, out var layer)
+            ? JsonOk(BuildResponse(layer))
+            : ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Layer not found");
     }
 
     private static async Task<IResult> HandleUpdateFilterAsync(
-        string publicationId,
+        string layerId,
         LayerFilterConfigurationUpdateRequest request,
-        HttpContext context,
-        CancellationToken cancellationToken)
+        HttpContext context)
     {
-        if (!IsValidPublicationId(publicationId))
+        if (!IsValidLayerId(layerId))
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status400BadRequest,
-                "Invalid publication id",
-                "Publication id must be non-empty, at most 256 characters, and contain no control characters.");
+            return InvalidLayerIdProblem(context);
         }
 
+        var prepared = await PrepareUpdateAsync(layerId, request, context).ConfigureAwait(false);
+        return prepared.Error is not null
+            ? prepared.Error
+            : await PersistAndRespondAsync(context, prepared.Target!.Value).ConfigureAwait(false);
+    }
+
+    private static async Task<(PersistTarget? Target, IResult? Error)> PrepareUpdateAsync(
+        string layerId,
+        LayerFilterConfigurationUpdateRequest request,
+        HttpContext context)
+    {
         var graphStore = context.RequestServices.GetRequiredService<IMetadataV2GraphStore>();
         var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.PublicationsById.TryGetValue(publicationId, out var publication)
-            || snapshot.ResolveResource(publication) is not { } resource)
+        var snapshot = await graphStore.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
+        if (!snapshot.Index.PublicationsById.TryGetValue(layerId, out var layer)
+            || snapshot.ResolveResource(layer) is not { } resource)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                "Publication not found");
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Layer not found"));
         }
 
         var validation = AdminLayerFilterConfigurationEndpoints.ValidateAndBuildPermanentFilter(
@@ -121,71 +116,71 @@ internal static class PublicationFilterAdminEndpoints
             filterExpressionService);
         if (validation.Error is not null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status400BadRequest,
-                "Invalid layer filter",
-                validation.Error);
+            return (null, ProblemDetailsHelpers.CreateAdminProblem(
+                context, StatusCodes.Status400BadRequest, "Invalid layer filter", validation.Error));
         }
 
-        return await PersistAndRespondAsync(
-            context,
-            (graphStore, snapshot, publicationId),
-            validation.Filter,
-            cancellationToken).ConfigureAwait(false);
+        return (new PersistTarget(graphStore, snapshot, layerId, validation.Filter), null);
     }
 
-    private static async Task<IResult> PersistAndRespondAsync(
-        HttpContext context,
-        (IMetadataV2GraphStore Store, MetadataV2GraphSnapshot Snapshot, string PublicationId) target,
-        MetadataV2PermanentFilter? filter,
-        CancellationToken cancellationToken)
+    private static async Task<IResult> PersistAndRespondAsync(HttpContext context, PersistTarget target)
     {
-        var updated = await AdminLayerConfigurationTargets.WritePublicationAsync(
-            target.Store,
-            target.PublicationId,
-            layer => layer with { PermanentFilter = filter },
-            cancellationToken).ConfigureAwait(false);
+        var mutation = new AdminLayerConfigurationTargets.PublicationMutation(
+            target.LayerId,
+            layer => layer with { PermanentFilter = target.Filter });
+        var updated = await AdminLayerConfigurationTargets
+            .WritePublicationAsync(target.Store, mutation, context.RequestAborted)
+            .ConfigureAwait(false);
         if (updated is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context,
-                StatusCodes.Status404NotFound,
-                "Publication not found");
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Layer not found");
         }
 
         var cacheInvalidator = context.RequestServices.GetRequiredService<OutputCacheInvalidationService>();
         var storageLayerId = target.Snapshot.ResolveStorageLayerId(updated);
+        var layerIds = BuildInvalidatedLayerIds(storageLayerId, updated.LayerIndex);
+        // Route cache keys use the public service name/alias rather than the metadata ServiceId,
+        // so pass null for serviceId to evict every matching service route and alias.
+        await cacheInvalidator.InvalidateServiceCatalogAsync(null, layerIds, context.RequestAborted).ConfigureAwait(false);
+
+        return JsonOk(BuildResponse(updated));
+    }
+
+    private static List<int> BuildInvalidatedLayerIds(int? storageLayerId, int? layerIndex)
+    {
         var layerIds = new List<int>(2);
         if (storageLayerId.HasValue)
         {
             layerIds.Add(storageLayerId.Value);
         }
 
-        if (updated.LayerIndex.HasValue && updated.LayerIndex.Value != storageLayerId)
+        if (layerIndex.HasValue && layerIndex.Value != storageLayerId)
         {
-            layerIds.Add(updated.LayerIndex.Value);
+            layerIds.Add(layerIndex.Value);
         }
 
-        // Route cache keys use the public service name/alias rather than the metadata ServiceId,
-        // so pass null for serviceId to evict every matching service route and alias.
-        await cacheInvalidator.InvalidateServiceCatalogAsync(null, layerIds, cancellationToken).ConfigureAwait(false);
-
-        return JsonOk(BuildResponse(updated));
+        return layerIds;
     }
 
-    private static bool IsValidPublicationId(string publicationId)
-        => !string.IsNullOrWhiteSpace(publicationId)
-           && publicationId.Length <= MaxPublicationIdLength
-           && !publicationId.Any(char.IsControl);
+    private static IResult InvalidLayerIdProblem(HttpContext context)
+        => ProblemDetailsHelpers.CreateAdminProblem(
+            context,
+            StatusCodes.Status400BadRequest,
+            "Invalid layer id",
+            "Layer id must be non-empty, at most 256 characters, and contain no control characters.");
 
-    private static PublicationFilterConfigurationResponse BuildResponse(MetadataV2Layer publication)
+    private static bool IsValidLayerId(string layerId)
+        => !string.IsNullOrWhiteSpace(layerId)
+           && layerId.Length <= MaxLayerIdLength
+           && !layerId.Any(char.IsControl);
+
+    private static PublicationFilterConfigurationResponse BuildResponse(MetadataV2Layer layer)
         => new()
         {
-            PublicationId = publication.Metadata.Id,
-            ResourceId = publication.ResourceId,
-            ServiceId = publication.ServiceId,
-            PermanentFilter = AdminLayerFilterConfigurationEndpoints.BuildPermanentFilterConfiguration(publication.PermanentFilter),
+            LayerId = layer.Metadata.Id,
+            ResourceId = layer.ResourceId,
+            ServiceId = layer.ServiceId,
+            PermanentFilter = AdminLayerFilterConfigurationEndpoints.BuildPermanentFilterConfiguration(layer.PermanentFilter),
         };
 
     private static IResult JsonOk(PublicationFilterConfigurationResponse response)

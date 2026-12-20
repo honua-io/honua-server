@@ -24,18 +24,19 @@ namespace Honua.Server.Tests.Features.Admin;
 public sealed class PublicationFilterAdminEndpointTests
 {
     private const string AdminPassword = "pub-filter-admin-bootstrap-key";
+    private const string BasePath = "/api/v1/admin/metadata/published-layers";
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/publications/{publicationId}/filter")]
-    [Endpoint("PUT /api/v1/admin/metadata/publications/{publicationId}/filter")]
+    [Endpoint("GET /api/v1/admin/metadata/published-layers/{layerId}/filter")]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     public async Task PublicationFilter_AnonymousCaller_ReturnsUnauthorized()
     {
         await using var fixture = CreateHost();
         await fixture.InitializeAsync();
 
-        using var getResponse = await fixture.Client.GetAsync("/api/v1/admin/metadata/publications/pub-roads/filter");
+        using var getResponse = await fixture.Client.GetAsync($"{BasePath}/pub-roads/filter");
         using var putResponse = await fixture.Client.PutAsJsonAsync(
-            "/api/v1/admin/metadata/publications/pub-roads/filter",
+            $"{BasePath}/pub-roads/filter",
             new { permanentFilter = new { expression = "status = 'active'", language = "geoservices-sql" } });
 
         getResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -43,14 +44,14 @@ public sealed class PublicationFilterAdminEndpointTests
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/publications/{publicationId}/filter")]
+    [Endpoint("GET /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     public async Task GetPublicationFilter_UnknownPublication_ReturnsNotFound()
     {
         await using var fixture = CreateHost();
         await fixture.InitializeAsync();
         using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
 
-        using var response = await client.GetAsync("/api/v1/admin/metadata/publications/pub-does-not-exist/filter");
+        using var response = await client.GetAsync($"{BasePath}/pub-does-not-exist/filter");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
@@ -59,7 +60,7 @@ public sealed class PublicationFilterAdminEndpointTests
     [InlineData("not a valid expression ===", "geoservices-sql")]
     [InlineData("status = 'active'", "unknown-lang")]
     [InlineData("   ", "geoservices-sql")]
-    [Endpoint("PUT /api/v1/admin/metadata/publications/{publicationId}/filter")]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     public async Task PutPublicationFilter_InvalidPayload_ReturnsBadRequest(string expression, string language)
     {
         await using var fixture = CreateHost();
@@ -67,73 +68,30 @@ public sealed class PublicationFilterAdminEndpointTests
         using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
 
         using var response = await client.PutAsJsonAsync(
-            "/api/v1/admin/metadata/publications/pub-roads/filter",
+            $"{BasePath}/pub-roads/filter",
             new { permanentFilter = new { expression, language } });
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/metadata/publications/{publicationId}/filter")]
-    [Endpoint("PUT /api/v1/admin/metadata/publications/{publicationId}/filter")]
+    [Endpoint("GET /api/v1/admin/metadata/published-layers/{layerId}/filter")]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     public async Task PutGetAndClearPublicationFilter_TwoPublicationsSameDataset_IsolatesFilters()
     {
         await using var fixture = CreateHost();
         await fixture.InitializeAsync();
         using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
 
-        using (var setRoads = await client.PutAsJsonAsync(
-            "/api/v1/admin/metadata/publications/pub-roads/filter",
-            new { permanentFilter = new { expression = "status = 'open'", language = "geoservices-sql" } }))
-        {
-            var body = await setRoads.Content.ReadAsStringAsync();
-            setRoads.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            using var doc = JsonDocument.Parse(body);
-            doc.RootElement.GetProperty("data").GetProperty("permanentFilter").GetProperty("expression").GetString()
-                .Should().Be("status = 'open'");
-        }
-
-        using (var setBridges = await client.PutAsJsonAsync(
-            "/api/v1/admin/metadata/publications/pub-bridges/filter",
-            new { permanentFilter = new { expression = "status = 'closed'", language = "cql2-text" } }))
-        {
-            var body = await setBridges.Content.ReadAsStringAsync();
-            setBridges.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            using var doc = JsonDocument.Parse(body);
-            doc.RootElement.GetProperty("data").GetProperty("permanentFilter").GetProperty("language").GetString()
-                .Should().Be("cql2-text");
-        }
-
-        using (var getRoads = await client.GetAsync("/api/v1/admin/metadata/publications/pub-roads/filter"))
-        {
-            var body = await getRoads.Content.ReadAsStringAsync();
-            getRoads.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            using var doc = JsonDocument.Parse(body);
-            doc.RootElement.GetProperty("data").GetProperty("permanentFilter").GetProperty("expression").GetString()
-                .Should().Be("status = 'open'");
-        }
-
-        using (var clearRoads = await client.PutAsJsonAsync(
-            "/api/v1/admin/metadata/publications/pub-roads/filter",
-            new { permanentFilter = (object?)null }))
-        {
-            clearRoads.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var doc = JsonDocument.Parse(await clearRoads.Content.ReadAsStringAsync());
-            doc.RootElement.GetProperty("data").GetProperty("permanentFilter").ValueKind
-                .Should().Be(JsonValueKind.Null);
-        }
-
-        using (var getBridges = await client.GetAsync("/api/v1/admin/metadata/publications/pub-bridges/filter"))
-        {
-            getBridges.StatusCode.Should().Be(HttpStatusCode.OK);
-            using var doc = JsonDocument.Parse(await getBridges.Content.ReadAsStringAsync());
-            doc.RootElement.GetProperty("data").GetProperty("permanentFilter").GetProperty("expression").GetString()
-                .Should().Be("status = 'closed'");
-        }
+        await PutAndAssertFilterAsync(client, "pub-roads", ("status = 'open'", "geoservices-sql", MetadataV2PermanentFilterLanguages.GeoServicesSql));
+        await PutAndAssertFilterAsync(client, "pub-bridges", ("status = 'closed'", "cql2-text", MetadataV2PermanentFilterLanguages.Cql2Text));
+        await GetAndAssertFilterAsync(client, "pub-roads", "status = 'open'");
+        await ClearAndAssertNullAsync(client, "pub-roads");
+        await GetAndAssertFilterAsync(client, "pub-bridges", "status = 'closed'");
     }
 
     [IntegrationTest]
-    [Endpoint("PUT /api/v1/admin/metadata/publications/{publicationId}/filter")]
+    [Endpoint("PUT /api/v1/admin/metadata/published-layers/{layerId}/filter")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task PutPublicationFilter_FeatureServerQuery_EnforcesPublicationFilterOnReturnedRows()
     {
@@ -141,46 +99,91 @@ public sealed class PublicationFilterAdminEndpointTests
         await fixture.InitializeAsync();
         var adminClient = fixture.CreateAdminClient();
         var anonymousClient = fixture.CreateClient();
-        var graphProvider = fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
-        var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
-        var publication = snapshot.Graph.Publications.First(p =>
-            string.Equals(p.ServiceId, $"svc-{WebAppFixture.TestServiceId}-feature", StringComparison.Ordinal)
-            && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId);
-        var publicationPath = $"/api/v1/admin/metadata/publications/{Uri.EscapeDataString(publication.Metadata.Id)}/filter";
+        var layerPath = $"{BasePath}/{Uri.EscapeDataString(await FindTestFeatureLayerIdAsync(fixture))}/filter";
         var queryPath = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1%3D1&outFields=*&returnGeometry=false&f=json";
 
-        using var baselineResponse = await anonymousClient.GetAsync(queryPath);
-        baselineResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var baselineDoc = JsonDocument.Parse(await baselineResponse.Content.ReadAsStringAsync());
-        var baselineCount = baselineDoc.RootElement.GetProperty("features").GetArrayLength();
+        var baselineCount = await QueryFeatureCountAsync(anonymousClient, queryPath);
         baselineCount.Should().BeGreaterThan(3);
 
         try
         {
             using var setResponse = await adminClient.PutAsJsonAsync(
-                publicationPath,
+                layerPath,
                 new { permanentFilter = new { expression = "category = 'test'", language = "geoservices-sql" } });
             setResponse.StatusCode.Should().Be(HttpStatusCode.OK, await setResponse.Content.ReadAsStringAsync());
 
-            using var filteredResponse = await anonymousClient.GetAsync(queryPath);
-            var filteredBody = await filteredResponse.Content.ReadAsStringAsync();
-            filteredResponse.StatusCode.Should().Be(HttpStatusCode.OK, filteredBody);
-            using var filteredDoc = JsonDocument.Parse(filteredBody);
-            var features = filteredDoc.RootElement.GetProperty("features").EnumerateArray().ToArray();
-            features.Should().HaveCount(3);
-            features.Select(f => f.GetProperty("attributes").GetProperty("category").GetString())
-                .Should().OnlyContain(c => c == "test");
+            await AssertFilteredFeaturesAsync(anonymousClient, queryPath, "test");
         }
         finally
         {
-            using var clear = await adminClient.PutAsJsonAsync(publicationPath, new { permanentFilter = (object?)null });
+            using var clear = await adminClient.PutAsJsonAsync(layerPath, new { permanentFilter = (object?)null });
             clear.StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
-        using var restoredResponse = await anonymousClient.GetAsync(queryPath);
-        restoredResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var restoredDoc = JsonDocument.Parse(await restoredResponse.Content.ReadAsStringAsync());
-        restoredDoc.RootElement.GetProperty("features").GetArrayLength().Should().Be(baselineCount);
+        (await QueryFeatureCountAsync(anonymousClient, queryPath)).Should().Be(baselineCount);
+    }
+
+    private static async Task PutAndAssertFilterAsync(
+        HttpClient client, string layerId, (string Expression, string Language, string ExpectedLanguage) filter)
+    {
+        using var response = await client.PutAsJsonAsync(
+            $"{BasePath}/{layerId}/filter",
+            new { permanentFilter = new { expression = filter.Expression, language = filter.Language } });
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var doc = JsonDocument.Parse(body);
+        var saved = doc.RootElement.GetProperty("data").GetProperty("permanentFilter");
+        saved.GetProperty("expression").GetString().Should().Be(filter.Expression);
+        saved.GetProperty("language").GetString().Should().Be(filter.ExpectedLanguage);
+    }
+
+    private static async Task GetAndAssertFilterAsync(HttpClient client, string layerId, string expectedExpression)
+    {
+        using var response = await client.GetAsync($"{BasePath}/{layerId}/filter");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var doc = JsonDocument.Parse(body);
+        doc.RootElement.GetProperty("data").GetProperty("permanentFilter").GetProperty("expression").GetString()
+            .Should().Be(expectedExpression);
+    }
+
+    private static async Task ClearAndAssertNullAsync(HttpClient client, string layerId)
+    {
+        using var response = await client.PutAsJsonAsync(
+            $"{BasePath}/{layerId}/filter",
+            new { permanentFilter = (object?)null });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("data").GetProperty("permanentFilter").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    private static async Task<string> FindTestFeatureLayerIdAsync(WebAppFixture fixture)
+    {
+        var snapshot = await fixture.Services.GetRequiredService<IMetadataV2GraphProvider>()
+            .GetCurrentAsync(CancellationToken.None);
+        return snapshot.Graph.Publications.First(p =>
+            string.Equals(p.ServiceId, $"svc-{WebAppFixture.TestServiceId}-feature", StringComparison.Ordinal)
+            && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId).Metadata.Id;
+    }
+
+    private static async Task<int> QueryFeatureCountAsync(HttpClient client, string queryPath)
+    {
+        using var response = await client.GetAsync(queryPath);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("features").GetArrayLength();
+    }
+
+    private static async Task AssertFilteredFeaturesAsync(HttpClient client, string queryPath, string expectedCategory)
+    {
+        using var response = await client.GetAsync(queryPath);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var doc = JsonDocument.Parse(body);
+        var features = doc.RootElement.GetProperty("features").EnumerateArray().ToArray();
+        features.Should().HaveCount(3);
+        features.Select(f => f.GetProperty("attributes").GetProperty("category").GetString())
+            .Should().OnlyContain(c => c == expectedCategory);
     }
 
     private static WebAppFixture CreateHost()
