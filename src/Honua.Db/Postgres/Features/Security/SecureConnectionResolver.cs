@@ -167,30 +167,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
                 return ConnectionTestOutcome.Failed(ConnectionFailureReason.Inactive);
             }
 
-            try
-            {
-                var connectionString = await ResolveConnectionStringInternalAsync(connection, cancellationToken);
-                return await TestActualConnectionAsync(connectionString, connection, cancellationToken);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                throw;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Resolution/probe failure for this specific connection: log, persist the unhealthy
-                // status so it surfaces in the registry, and report why rather than throwing.
-                _logConnectionStringResolveFailed(_logger, connectionName, ex);
-
-                await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), false, cancellationToken);
-                return ConnectionTestOutcome.Failed(ex is DataConnectionUnusableException unusable
-                    ? unusable.Reason
-                    : ConnectionFailureReason.Unknown);
-            }
+            return await ProbeConnectionAsync(connection, connectionName, cancellationToken);
         }
         catch (UnauthorizedAccessException)
         {
@@ -206,6 +183,37 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
             // probe semantics — any failure means "unhealthy", not an exception the caller should handle.
             _logHealthCheckError(_logger, connectionName, ex);
             return ConnectionTestOutcome.Failed(ConnectionFailureReason.Unknown);
+        }
+    }
+
+    private async Task<ConnectionTestOutcome> ProbeConnectionAsync(
+        DataConnection connection,
+        string connectionName,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var connectionString = await ResolveConnectionStringInternalAsync(connection, cancellationToken);
+            return await TestActualConnectionAsync(connectionString, connection, cancellationToken);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Resolution/probe failure for this specific connection: log, persist the unhealthy
+            // status so it surfaces in the registry, and report why rather than throwing.
+            _logConnectionStringResolveFailed(_logger, connectionName, ex);
+
+            await _registry.UpdateHealthStatusAsync(connection.ConnectionId.ToString(), false, cancellationToken);
+            return ConnectionTestOutcome.Failed(ex is DataConnectionUnusableException unusable
+                ? unusable.Reason
+                : ConnectionFailureReason.Unknown);
         }
     }
 
