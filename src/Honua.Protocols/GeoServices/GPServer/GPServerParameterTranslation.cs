@@ -101,7 +101,11 @@ internal static class GPServerParameterTranslation
                 distanceProp.ValueKind == JsonValueKind.Number &&
                 unitsProp.ValueKind == JsonValueKind.String)
             {
-                var distance = distanceProp.GetDouble();
+                if (!distanceProp.TryGetDouble(out var distance) || !double.IsFinite(distance))
+                {
+                    throw new GeoprocessingValidationException("Unit parameter distance must be a finite number.");
+                }
+
                 var units = unitsProp.GetString();
                 return FormattableString.Invariant($"{distance} {units}");
             }

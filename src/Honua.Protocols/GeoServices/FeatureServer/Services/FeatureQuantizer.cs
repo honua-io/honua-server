@@ -96,9 +96,16 @@ internal static class FeatureQuantizer
             extentElement.ValueKind != JsonValueKind.Object ||
             !TryGetDouble(extentElement, "xmin", out var xmin) ||
             !TryGetDouble(extentElement, "ymin", out var ymin) ||
+            !TryGetDouble(extentElement, "xmax", out var xmax) ||
             !TryGetDouble(extentElement, "ymax", out var ymax))
         {
             error = "quantizationParameters requires an extent with numeric xmin/ymin/xmax/ymax.";
+            return false;
+        }
+
+        if (!double.IsFinite((xmax - xmin) / tolerance) || !double.IsFinite((ymax - ymin) / tolerance))
+        {
+            error = "quantizationParameters extent exceeds the representable range for the requested tolerance.";
             return false;
         }
 
@@ -299,11 +306,12 @@ internal static class FeatureQuantizer
             return false;
         }
 
-        return child.ValueKind switch
+        var parsed = child.ValueKind switch
         {
             JsonValueKind.Number when child.TryGetDouble(out value) => true,
             JsonValueKind.String when double.TryParse(child.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value) => true,
             _ => false,
         };
+        return parsed && double.IsFinite(value);
     }
 }
