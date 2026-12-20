@@ -40,6 +40,22 @@ class Tally:
     canttell: int
 
 
+@dataclass(frozen=True)
+class EvaluationContext:
+    results_dir: Path | None
+    expected_sha: str
+    observed_sha: str
+
+
+@dataclass(frozen=True)
+class EvidenceRequest:
+    config: dict
+    config_digest: str
+    candidate: CandidateIdentity | None
+    results_dir: Path | None
+    observed_ets_sha: str | None = None
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -174,6 +190,8 @@ def parse_testng_results(xml_path: Path) -> tuple[Tally, list[dict[str, str]], l
 
 
 def _check_root_accounting(root: ET.Element, observed: Tally) -> list[str]:
+    if observed.total == 0:
+        return ["TestNG results contain zero executed test methods"]
     attrs = ("total", "passed", "failed", "skipped", "ignored")
     if not any(root.get(a) is not None for a in attrs):
         return []
@@ -184,12 +202,10 @@ def _check_root_accounting(root: ET.Element, observed: Tally) -> list[str]:
     actual = (observed.total, observed.passed, observed.failed, observed.skipped)
     if expected != actual:
         return [f"TestNG root accounting mismatch: root={expected} parsed={actual}"]
-    if observed.total == 0:
-        return ["TestNG results contain zero executed test methods"]
     return []
 
 
-def _evaluate_operation(op: dict, results_dir: Path | None, expected_sha: str, observed_sha: str) -> dict:
+def _evaluate_operation(op: dict, ctx: EvaluationContext) -> dict:
     applicability = op["applicability"]
     base = {
         "id": op["id"],
@@ -201,11 +217,11 @@ def _evaluate_operation(op: dict, results_dir: Path | None, expected_sha: str, o
     }
     if applicability in {"excluded", "not_applicable"}:
         return {**base, "verdict": applicability}
-    if observed_sha != expected_sha:
-        return {**base, "verdict": "ets_sha_mismatch", "errors": [f"expected {expected_sha}, got {observed_sha}"]}
-    if results_dir is None:
+    if ctx.observed_sha != ctx.expected_sha:
+        return {**base, "verdict": "ets_sha_mismatch", "errors": [f"expected {ctx.expected_sha}, got {ctx.observed_sha}"]}
+    if ctx.results_dir is None:
         return {**base, "verdict": "missing_raw_result"}
-    return _score_executed_operation(base, op["id"], results_dir)
+    return _score_executed_operation(base, op["id"], ctx.results_dir)
 
 
 def _score_executed_operation(base: dict, op_id: str, results_dir: Path) -> dict:
@@ -221,8 +237,9 @@ def _score_executed_operation(base: dict, op_id: str, results_dir: Path) -> dict
     }
     expected_digest_file = op_dir / "response.tif.sha256"
     if expected_digest_file.is_file():
-        recorded = expected_digest_file.read_text(encoding="utf-8").strip().split()[0]
-        if recorded.removeprefix("sha256:") != digests["artifactSha256"].removeprefix("sha256:"):
+        tokens = expected_digest_file.read_text(encoding="utf-8").strip().split()
+        recorded = tokens[0] if tokens else ""
+        if not recorded or recorded.removeprefix("sha256:") != digests["artifactSha256"].removeprefix("sha256:"):
             errors.append("response.tif digest does not match recorded response.tif.sha256")
     verdict = "pass" if not errors and tally.failed == 0 and tally.skipped == 0 and tally.canttell == 0 else "fail"
     return {
@@ -241,34 +258,29 @@ def _score_executed_operation(base: dict, op_id: str, results_dir: Path) -> dict
     }
 
 
-def build_evidence(
-    config: dict,
-    config_digest: str,
-    candidate: CandidateIdentity | None,
-    results_dir: Path | None,
-    observed_ets_sha: str | None = None,
-) -> dict:
-    expected_sha = config["ets"]["commitSha"]
-    effective_sha = observed_ets_sha if observed_ets_sha is not None else expected_sha
-    candidate_block = validate_candidate_identity(candidate) if candidate is not None else None
-    operations = [_evaluate_operation(op, results_dir, expected_sha, effective_sha) for op in config["operations"]]
+def build_evidence(request: EvidenceRequest) -> dict:
+    expected_sha = request.config["ets"]["commitSha"]
+    effective_sha = request.observed_ets_sha if request.observed_ets_sha is not None else expected_sha
+    candidate_block = validate_candidate_identity(request.candidate) if request.candidate is not None else None
+    ctx = EvaluationContext(request.results_dir, expected_sha, effective_sha)
+    operations = [_evaluate_operation(op, ctx) for op in request.config["operations"]]
     applicable = [op for op in operations if op["applicability"] == "applicable"]
     all_applicable_passed = bool(applicable) and all(op["verdict"] == "pass" for op in applicable)
     return {
         "schema": EVIDENCE_SCHEMA,
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "mode": config["mode"],
-        "releaseRequired": config["releaseRequired"],
-        "configDigest": config_digest,
+        "mode": request.config["mode"],
+        "releaseRequired": request.config["releaseRequired"],
+        "configDigest": request.config_digest,
         "ets": {
-            "repository": config["ets"]["repository"],
-            "ref": config["ets"]["ref"],
+            "repository": request.config["ets"]["repository"],
+            "ref": request.config["ets"]["ref"],
             "pinnedCommitSha": expected_sha,
             "observedCommitSha": effective_sha,
-            "specVersion": config["ets"]["specVersion"],
+            "specVersion": request.config["ets"]["specVersion"],
         },
         "candidate": candidate_block,
-        "fixture": config["fixture"],
+        "fixture": request.config["fixture"],
         "allApplicablePassed": all_applicable_passed,
         "operations": operations,
     }
@@ -310,7 +322,8 @@ def main(argv: list[str] | None = None) -> int:
         write_test_run_props(args.iut, args.emit_props)
         return 0
     candidate = _resolve_candidate(args)
-    evidence = build_evidence(config, digest, candidate, args.results_dir, args.observed_ets_sha)
+    request = EvidenceRequest(config, digest, candidate, args.results_dir, args.observed_ets_sha)
+    evidence = build_evidence(request)
     rendered = json.dumps(evidence, indent=2) + "\n"
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)

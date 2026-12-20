@@ -25,7 +25,8 @@ VALID_SOURCE_SHA = "b" * 40
 VALID_CUT_AT = "2026-12-20T02:00:00Z"
 
 
-def _testng_xml(total: int, passed: int, failed: int = 0, skipped: int = 0, extra_status: str | None = None) -> str:
+def _testng_xml(counts: tuple[int, int, int, int], extra_status: str | None = None) -> str:
+    total, passed, failed, skipped = counts
     methods: list[str] = []
     for idx in range(passed):
         methods.append(f'<test-method name="pass_{idx}" status="PASS"/>')
@@ -53,7 +54,7 @@ def _sha256_text(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-def _populate_results(root: Path, config: dict, xml_text: str, *, corrupt_digest: bool = False) -> None:
+def _populate_results(root: Path, config: dict, xml_text: str) -> None:
     for op in config["operations"]:
         if op["applicability"] != "applicable":
             continue
@@ -62,8 +63,13 @@ def _populate_results(root: Path, config: dict, xml_text: str, *, corrupt_digest
         tif_bytes = f"II*\x00{op['id']}".encode("utf-8")
         (op_dir / "response.tif").write_bytes(tif_bytes)
         (op_dir / "testng-results.xml").write_text(xml_text, encoding="utf-8")
-        recorded = ("0" * 64) if corrupt_digest else hashlib.sha256(tif_bytes).hexdigest()
+        recorded = hashlib.sha256(tif_bytes).hexdigest()
         (op_dir / "response.tif.sha256").write_text(f"{recorded}  response.tif\n", encoding="utf-8")
+
+
+def _write_first_digest(root: Path, config: dict, content: str) -> None:
+    first = next(op for op in config["operations"] if op["applicability"] == "applicable")
+    (root / first["id"] / "response.tif.sha256").write_text(content, encoding="utf-8")
 
 
 class GeoTiff11ConfigTests(unittest.TestCase):
@@ -109,12 +115,15 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
         self.config, self.config_digest = mod.load_validated_config(CONFIG_PATH)
         self.candidate = mod.CandidateIdentity(VALID_IMAGE, VALID_SOURCE_SHA, VALID_CUT_AT)
 
+    def _make_request(self, results_dir: Path | None, observed_sha: str | None = None) -> mod.EvidenceRequest:
+        return mod.EvidenceRequest(self.config, self.config_digest, self.candidate, results_dir, observed_sha)
+
     def test_valid_results_emit_digest_bound_evidence_and_preserve_exclusions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results_dir = Path(tmp)
-            xml_text = _testng_xml(total=2, passed=2)
+            xml_text = _testng_xml((2, 2, 0, 0))
             _populate_results(results_dir, self.config, xml_text)
-            evidence = mod.build_evidence(self.config, self.config_digest, self.candidate, results_dir)
+            evidence = mod.build_evidence(self._make_request(results_dir))
 
             self.assertTrue(evidence["allApplicablePassed"])
             self.assertEqual(evidence["configDigest"], self.config_digest)
@@ -129,7 +138,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
             self.assertNotIn("counts", excluded)
 
     def test_missing_results_never_fabricate_pass(self) -> None:
-        evidence = mod.build_evidence(self.config, self.config_digest, self.candidate, None)
+        evidence = mod.build_evidence(self._make_request(None))
         self.assertFalse(evidence["allApplicablePassed"])
         for op in evidence["operations"]:
             if op["applicability"] == "applicable":
@@ -137,48 +146,53 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
 
     def test_fails_closed_on_test_failure_skip_or_canttell(self) -> None:
         cases = (
-            ("failed", _testng_xml(total=2, passed=1, failed=1)),
-            ("skipped", _testng_xml(total=2, passed=1, skipped=1)),
-            ("canttell", _testng_xml(total=2, passed=1, extra_status="UNKNOWN")),
+            ("failed", _testng_xml((2, 1, 1, 0))),
+            ("skipped", _testng_xml((2, 1, 0, 1))),
+            ("canttell", _testng_xml((2, 1, 0, 0), extra_status="UNKNOWN")),
         )
         for label, xml_text in cases:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 results_dir = Path(tmp)
                 _populate_results(results_dir, self.config, xml_text)
-                evidence = mod.build_evidence(self.config, self.config_digest, self.candidate, results_dir)
+                evidence = mod.build_evidence(self._make_request(results_dir))
                 self.assertFalse(evidence["allApplicablePassed"])
 
     def test_fails_closed_on_accounting_mismatch_and_digest_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results_dir = Path(tmp)
-            _populate_results(results_dir, self.config, _testng_xml(total=5, passed=2))
-            evidence = mod.build_evidence(self.config, self.config_digest, self.candidate, results_dir)
+            _populate_results(results_dir, self.config, _testng_xml((5, 2, 0, 0)))
+            evidence = mod.build_evidence(self._make_request(results_dir))
             self.assertFalse(evidence["allApplicablePassed"])
             first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
             self.assertTrue(any("accounting mismatch" in err for err in first["errors"]))
 
-        with tempfile.TemporaryDirectory() as tmp:
-            results_dir = Path(tmp)
-            _populate_results(results_dir, self.config, _testng_xml(total=2, passed=2), corrupt_digest=True)
-            evidence = mod.build_evidence(self.config, self.config_digest, self.candidate, results_dir)
-            self.assertFalse(evidence["allApplicablePassed"])
-            first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
-            self.assertTrue(any("digest does not match" in err for err in first["errors"]))
+        for label, content in (("wrong", "0" * 64 + "  response.tif\n"), ("empty", "")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                results_dir = Path(tmp)
+                _populate_results(results_dir, self.config, _testng_xml((2, 2, 0, 0)))
+                _write_first_digest(results_dir, self.config, content)
+                evidence = mod.build_evidence(self._make_request(results_dir))
+                self.assertFalse(evidence["allApplicablePassed"])
+                first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
+                self.assertTrue(any("digest does not match" in err for err in first["errors"]))
 
     def test_fails_closed_on_ets_sha_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results_dir = Path(tmp)
-            _populate_results(results_dir, self.config, _testng_xml(total=2, passed=2))
-            evidence = mod.build_evidence(
-                self.config,
-                self.config_digest,
-                self.candidate,
-                results_dir,
-                observed_ets_sha="c" * 40,
-            )
+            _populate_results(results_dir, self.config, _testng_xml((2, 2, 0, 0)))
+            evidence = mod.build_evidence(self._make_request(results_dir, observed_sha="c" * 40))
             self.assertFalse(evidence["allApplicablePassed"])
             first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
             self.assertEqual(first["verdict"], "ets_sha_mismatch")
+
+    def test_fails_closed_on_rootless_empty_testng_xml(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp)
+            _populate_results(results_dir, self.config, "<testng-results><suite/></testng-results>")
+            evidence = mod.build_evidence(self._make_request(results_dir))
+            self.assertFalse(evidence["allApplicablePassed"])
+            first = next(op for op in evidence["operations"] if op["applicability"] == "applicable")
+            self.assertTrue(any("zero executed test methods" in err for err in first["errors"]))
 
     def test_rejects_unpinned_candidate_identity(self) -> None:
         bad_cases = (
@@ -188,7 +202,7 @@ class GeoTiff11EvidenceTests(unittest.TestCase):
         )
         for bad in bad_cases:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                mod.build_evidence(self.config, self.config_digest, bad, None)
+                mod.build_evidence(mod.EvidenceRequest(self.config, self.config_digest, bad, None))
 
     def test_write_test_run_props_escapes_path_and_includes_doctype(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
