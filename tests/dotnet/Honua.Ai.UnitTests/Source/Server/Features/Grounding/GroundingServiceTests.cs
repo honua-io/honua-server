@@ -269,10 +269,7 @@ public sealed class GroundingServiceTests
             new GroundingRequest { Goal = "buffer by distance of 50 meters" },
             Principal);
 
-        if (result.Clarification is not null)
-        {
-            result.Clarification.Questions.Should().NotContain(q => q.QuestionId == "param.distance");
-        }
+        result.Clarification.Should().BeNull();
     }
 
     [UnitTest]

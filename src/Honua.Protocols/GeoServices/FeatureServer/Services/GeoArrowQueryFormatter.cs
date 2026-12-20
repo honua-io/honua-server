@@ -695,7 +695,7 @@ internal sealed class GeoArrowQueryFormatter
             DateOnly dateOnly => new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
             JsonElement element when element.ValueKind == JsonValueKind.String => TryConvertDateTimeOffset(element.GetString()),
             JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var milliseconds) =>
-                DateTimeOffset.FromUnixTimeMilliseconds(milliseconds),
+                ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
             string stringValue when DateTimeOffset.TryParse(
                 stringValue,
                 CultureInfo.InvariantCulture,
@@ -706,8 +706,8 @@ internal sealed class GeoArrowQueryFormatter
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AllowWhiteSpaces,
                 out var parsedDateTime) => new DateTimeOffset(parsedDateTime, TimeSpan.Zero),
-            long milliseconds => DateTimeOffset.FromUnixTimeMilliseconds(milliseconds),
-            double milliseconds => DateTimeOffset.FromUnixTimeMilliseconds(Convert.ToInt64(milliseconds, CultureInfo.InvariantCulture)),
+            long milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
+            double milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
             _ => null
         };
     }

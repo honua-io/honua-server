@@ -10,6 +10,7 @@ using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
+using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
@@ -94,6 +95,17 @@ public sealed class GdalUntrustedInputHardeningTests
 
         ok.Should().BeFalse();
         reason.Should().Contain("/vsis3");
+    }
+
+    [UnitTheory]
+    [InlineData("/vsisubfile/0_100,/etc/passwd")]
+    [InlineData("/vsicrypt//key=abc,file=/etc/passwd")]
+    public void Guard_RejectsLocalIndirectionVsiHandlers(string payload)
+    {
+        var ok = GdalUntrustedInputGuard.IsAdmissible(Encoding.UTF8.GetBytes(payload), out var reason);
+
+        ok.Should().BeFalse();
+        reason.Should().Contain("/vsi");
     }
 
     [UnitTest]

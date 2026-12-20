@@ -257,6 +257,7 @@ internal enum EchoValueKind
 {
     Literal,
     Complex,
+    ComplexText,
     BoundingBox,
     Reference
 }

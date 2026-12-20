@@ -458,13 +458,12 @@ public sealed class MapServerIdentifyEndpointTests : MapServerEndpointTestBase
         var response = await Fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/find?searchText=test&layers={WebAppFixture.TestLayerId}&f=json");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().Contain("\"results\"");
-        }
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(content);
+        document.RootElement.TryGetProperty("results", out var results).Should().BeTrue(content);
+        results.ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     [IntegrationTest]
@@ -502,13 +501,12 @@ public sealed class MapServerIdentifyEndpointTests : MapServerEndpointTestBase
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/find",
             payload);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
-
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var content = await response.Content.ReadAsStringAsync();
-            content.Should().Contain("\"results\"");
-        }
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(content);
+        document.RootElement.TryGetProperty("results", out var results).Should().BeTrue(content);
+        results.ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     [IntegrationTest]

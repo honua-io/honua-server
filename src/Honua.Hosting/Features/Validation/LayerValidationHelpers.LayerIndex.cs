@@ -93,19 +93,21 @@ internal static partial class LayerValidationHelpers
             StorageCandidateLookup lookup,
             CancellationToken cancellationToken)
     {
-        if (!HasMultipleDistinctResources(lookup.Candidates))
+        var protocolCandidates = FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+        // Check accessibility whenever multiple protocol-matched publications exist, even for one resource,
+        // because one service policy may allow access while a preferred publication type does not.
+        if (protocolCandidates.Count <= 1)
         {
-            return SelectTripleFromCandidates(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+            return SelectTripleFromCandidates(lookup.Snapshot, protocolCandidates, lookup.RequiredProtocol);
         }
 
         var accessible = await FilterAccessiblePublicationsAsync(
-            context, (lookup.Snapshot, lookup.Candidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
-        var effective = accessible.Count > 0 ? accessible : lookup.Candidates;
-        var protocolMatched = FilterByRequiredProtocol(lookup.Snapshot, effective, lookup.RequiredProtocol);
-        var exactIndex = protocolMatched.Where(p => p.LayerIndex == lookup.LayerId).ToList();
+            context, (lookup.Snapshot, protocolCandidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
+        var effective = accessible.Count > 0 ? accessible : protocolCandidates;
+        var exactIndex = effective.Where(p => p.LayerIndex == lookup.LayerId).ToList();
         return SelectTripleFromCandidates(
             lookup.Snapshot,
-            exactIndex.Count > 0 ? exactIndex : protocolMatched,
+            exactIndex.Count > 0 ? exactIndex : effective,
             lookup.RequiredProtocol);
     }
 
@@ -183,7 +185,9 @@ internal static partial class LayerValidationHelpers
         return resource is not null
             && TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service)
             && await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                context, resource, service, operation, cancellationToken).ConfigureAwait(false);
+                context, resource, service, operation, cancellationToken).ConfigureAwait(false)
+            && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context, resource, cancellationToken).ConfigureAwait(false) is not null;
     }
 
     internal static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)

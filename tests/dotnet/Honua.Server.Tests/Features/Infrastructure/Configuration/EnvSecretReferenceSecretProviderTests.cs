@@ -98,6 +98,36 @@ public sealed class EnvSecretReferenceSecretProviderTests
         return services.BuildServiceProvider();
     }
 
+    [UnitTheory]
+    [InlineData("AzureKeyVault")]
+    [InlineData("AzureManagedIdentityMetadata")]
+    [InlineData("AwsSecretsManager")]
+    [InlineData("AwsMetadata")]
+    public void AddSecretManagement_SecretAndMetadataHttpClients_DisableRedirectsAndProxies(string clientName)
+    {
+        using var services = BuildServices(new CapturingLoggerProvider());
+        var options = services
+            .GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<Microsoft.Extensions.Http.HttpClientFactoryOptions>>()
+            .Get(clientName);
+        var builder = new StubHttpMessageHandlerBuilder();
+        foreach (var configure in options.HttpMessageHandlerBuilderActions)
+        {
+            configure(builder);
+        }
+
+        var handler = builder.PrimaryHandler.Should().BeOfType<SocketsHttpHandler>().Subject;
+        handler.AllowAutoRedirect.Should().BeFalse();
+        handler.UseProxy.Should().BeFalse();
+    }
+
+    private sealed class StubHttpMessageHandlerBuilder : Microsoft.Extensions.Http.HttpMessageHandlerBuilder
+    {
+        public override string? Name { get; set; }
+        public override HttpMessageHandler PrimaryHandler { get; set; } = new HttpClientHandler();
+        public override IList<DelegatingHandler> AdditionalHandlers { get; } = [];
+        public override HttpMessageHandler Build() => PrimaryHandler;
+    }
+
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _messages = new();

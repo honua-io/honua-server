@@ -79,7 +79,7 @@ public sealed class Wfs20HiddenFieldTests : IClassFixture<Wfs20HiddenFieldTestsF
     [Operation(Operations.Update)]
     [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
-    public async Task Transaction_HiddenFieldRemainsWritable()
+    public async Task Transaction_HiddenFieldIsPreservedOnUpdate()
     {
         const string body = """
             <wfs:Transaction service="WFS" version="2.0.0"
@@ -102,7 +102,7 @@ public sealed class Wfs20HiddenFieldTests : IClassFixture<Wfs20HiddenFieldTestsF
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT attributes->>'category' FROM features WHERE objectid = 1 AND layer_id = 0";
-        (await command.ExecuteScalarAsync()).Should().Be("private-update-5614");
+        (await command.ExecuteScalarAsync()).Should().Be("test");
     }
 
 }

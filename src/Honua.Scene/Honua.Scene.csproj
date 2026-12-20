@@ -39,7 +39,6 @@
   <ItemGroup>
     <PackageReference Include="Geospatial.Grpc" />
     <PackageReference Include="Google.Protobuf" />
-    <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="Grpc.Core.Api" />
   </ItemGroup>
 

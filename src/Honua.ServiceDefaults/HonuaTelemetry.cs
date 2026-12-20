@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Infrastructure.Monitoring;
 
 namespace Honua.ServiceDefaults;
@@ -80,10 +81,10 @@ public static class HonuaTelemetry
         "\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex KeyValuePattern = new(
-        "(?i)\\b(password|pwd|secret|token|api[-_]?key|access[-_]?key|client[-_]?secret|private[-_]?key|auth[-_]?token|session[-_]?id|refresh[-_]?token|database|connectionstring|connection[-_]?string)\\b\\s*([:=])\\s*([^;\\s]+)",
+        "(?i)\\b(password|pwd|secret|token|api[-_]?key|access[-_]?key|client[-_]?secret|private[-_]?key|auth[-_]?token|session[-_]?id|refresh[-_]?token|database|connectionstring|connection[-_]?string)\\b\\s*([:=])\\s*(?:\"[^\"]*\"|'[^']*'|[^;\\s]+)",
         RegexOptions.CultureInvariant);
     private static readonly Regex AuthorizationPattern = new(
-        "(?i)\\bauthorization\\b\\s*([:=])\\s*([^;\\s]+)",
+        "(?i)\\bauthorization\\b\\s*([:=])\\s*(?:(?:basic|bearer|digest|token|apikey)\\s+)?(?:\"[^\"]*\"|'[^']*'|[^;\\s,\"']+)",
         RegexOptions.CultureInvariant);
     private static readonly Regex BearerPattern = new(
         "(?i)\\bbearer\\s+[A-Za-z0-9-._~+/]+=*",
@@ -94,6 +95,10 @@ public static class HonuaTelemetry
     private static readonly Regex ConnectionStringPattern = new(
         "(?i)(server|host|database|uid|user\\s*id|pwd|password|trusted_connection)\\s*=\\s*[^;]+",
         RegexOptions.CultureInvariant);
+    private static readonly Regex UrlCredentialQueryPattern = new(
+        @"(?i)([?&](?:token|api[-_]?key|access[-_]?token|client[-_]?secret|refresh[-_]?token|auth[-_]?token|password|pwd|secret|sig|signature|x-amz-signature|x-amz-security-token)=)[^&#\s]+",
+        RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
 
     private static volatile bool _exportExceptionDetails;
     private static volatile bool _includeExceptionStackTraces;
@@ -194,7 +199,7 @@ public static class HonuaTelemetry
     }
 
     private static bool IsServingSample(string protocol, double durationMs)
-        => !string.IsNullOrWhiteSpace(protocol) && durationMs >= 0;
+        => !string.IsNullOrWhiteSpace(protocol) && durationMs >= 0 && double.IsFinite(durationMs);
 
     private static string ClassifyStatus(int statusCode) => statusCode switch
     {
@@ -492,6 +497,24 @@ public static class HonuaTelemetry
         activity.AddEvent(new ActivityEvent("exception", tags: tags));
     }
 
+    internal static string RedactUrlCredentials(string? value)
+    {
+        var redacted = CredentialPathRedaction.Redact(value);
+        if (string.IsNullOrEmpty(redacted))
+        {
+            return redacted;
+        }
+
+        try
+        {
+            return UrlCredentialQueryPattern.Replace(redacted, "$1" + CredentialPathRedaction.Redacted);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return CredentialPathRedaction.Redacted;
+        }
+    }
+
     internal static string SanitizeTelemetryText(string? value, int maxLength = DefaultMaxExceptionDetailLength)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -499,7 +522,7 @@ public static class HonuaTelemetry
             return string.Empty;
         }
 
-        var sanitized = value.Trim();
+        var sanitized = RedactUrlCredentials(value.Trim());
         sanitized = EmailPattern.Replace(sanitized, "***");
         sanitized = KeyValuePattern.Replace(sanitized, "$1$2***");
         sanitized = AuthorizationPattern.Replace(sanitized, "Authorization$1***");

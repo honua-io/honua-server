@@ -129,6 +129,14 @@ public static class I3sNodePageProjector
             return null;
         }
 
+        for (var i = 0; i < 6; i++)
+        {
+            if (!double.IsFinite(region[i]))
+            {
+                return null;
+            }
+        }
+
         var west = region[0];
         var south = region[1];
         var east = region[2];
@@ -196,7 +204,8 @@ public static class I3sNodePageProjector
         }
 
         var ratio = ServingScreenSpaceErrorPixels / effectiveError;
-        return Math.PI * radiusSquared * ratio * ratio;
+        var threshold = Math.PI * radiusSquared * ratio * ratio;
+        return double.IsFinite(threshold) ? threshold : double.MaxValue;
     }
 
     public static double[] ComputeEnuToEcefQuaternion(double longitudeRadians, double latitudeRadians)

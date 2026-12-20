@@ -222,6 +222,7 @@ public static partial class GeoParquetFeatureWriter
         Int32Type => FillNulls(new Int32Array.Builder(), length),
         Int64Type => FillNulls(new Int64Array.Builder(), length),
         BooleanType => FillNulls(new BooleanArray.Builder(), length),
+        BinaryType => FillNulls(new BinaryArray.Builder(), length),
         Date32Type => FillNulls(new Date32Array.Builder(), length),
         Time64Type => BuildNullTime64(length),
         TimestampType => FillNulls(new TimestampArray.Builder(TimeUnit.Microsecond, TimeZoneInfo.Utc), length),
@@ -244,6 +245,16 @@ public static partial class GeoParquetFeatureWriter
     }
 
     private static BooleanArray FillNulls(BooleanArray.Builder builder, int length)
+    {
+        for (var i = 0; i < length; i++)
+        {
+            builder.AppendNull();
+        }
+
+        return builder.Build();
+    }
+
+    private static BinaryArray FillNulls(BinaryArray.Builder builder, int length)
     {
         for (var i = 0; i < length; i++)
         {

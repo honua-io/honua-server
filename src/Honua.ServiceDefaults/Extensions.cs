@@ -428,7 +428,7 @@ public static partial class Extensions
         Message = "Prometheus endpoint '{Path}' was not mapped because no MeterProvider is registered.")]
     private static partial void LogPrometheusEndpointSkipped(ILogger logger, string path);
 
-    private sealed class SpanSanitizingProcessor : BaseProcessor<Activity>
+    internal sealed class SpanSanitizingProcessor : BaseProcessor<Activity>
     {
         private static readonly string[] _dbStatementTags =
         [
@@ -514,7 +514,7 @@ public static partial class Extensions
                 return;
             }
 
-            var redacted = CredentialPathRedaction.Redact(current);
+            var redacted = HonuaTelemetry.RedactUrlCredentials(current);
             if (!string.Equals(current, redacted, StringComparison.Ordinal))
             {
                 activity.SetTag(key, redacted);

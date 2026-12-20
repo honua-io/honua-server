@@ -10,7 +10,6 @@ using Honua.Core.Features.AnalysisContent.Abstractions;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Attachments.Services;
 using Honua.Core.Features.AuditLog.Abstractions;
-using Honua.Core.Features.AutoDocs;
 using Honua.Core.Features.Caching;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -570,10 +569,6 @@ internal static partial class ServiceCollectionExtensions
         // Register topology validator for geometry operations
         services.AddScoped<IGeometryTopologyValidator, PostgresGeometryTopologyValidator>();
 
-        // Register anomaly detection
-        services.AddScoped<Core.Features.AnomalyDetection.Abstractions.IAnomalyAnalyzer,
-            Honua.Db.Postgres.Features.AnomalyDetection.PostgresAnomalyAnalyzer>();
-
         // Register geometry operation service for buffer/simplify/project
         services.AddScoped<IGeometryOperationService, PostgresGeometryOperationService>();
 
@@ -726,6 +721,7 @@ internal static partial class ServiceCollectionExtensions
                         section["GeometryValidityMode"],
                         ignoreCase: true,
                         out var geometryValidityMode)
+                        && Enum.IsDefined(geometryValidityMode)
                             ? geometryValidityMode
                             : limits.GeometryValidityMode,
                     // The six keys below were declared on ImportLimits but never read
@@ -856,7 +852,6 @@ internal static partial class ServiceCollectionExtensions
 
         // Register Core-level services via their own extensions
         services.AddImportSuggestionsCore();
-        services.AddAutoDocsCore();
 
         // Register GeoServer REST client for GeoServer migration imports with resilience
         services.TryAddTransient<MigrationRequestCountingHandler>();

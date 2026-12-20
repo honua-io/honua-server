@@ -937,7 +937,7 @@ public static partial class GeoParquetFeatureWriter
                 {
                     onValue(value);
                 }
-                catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException)
+                catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException or ArgumentOutOfRangeException)
                 {
                     if (logger != null)
                     {
@@ -957,28 +957,28 @@ public static partial class GeoParquetFeatureWriter
     private static Int64Array BuildInt64AttributeArray(ImmutableArray<Feature> features, string fieldName, ILogger? logger = null)
     {
         var builder = new Int64Array.Builder();
-        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToInt64(v)), () => builder.AppendNull(), logger);
+        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToInt64(v, CultureInfo.InvariantCulture)), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
     private static Int32Array BuildInt32AttributeArray(ImmutableArray<Feature> features, string fieldName, ILogger? logger = null)
     {
         var builder = new Int32Array.Builder();
-        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToInt32(v)), () => builder.AppendNull(), logger);
+        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToInt32(v, CultureInfo.InvariantCulture)), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
     private static Int16Array BuildInt16AttributeArray(ImmutableArray<Feature> features, string fieldName, ILogger? logger = null)
     {
         var builder = new Int16Array.Builder();
-        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToInt16(v)), () => builder.AppendNull(), logger);
+        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToInt16(v, CultureInfo.InvariantCulture)), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
     private static FloatArray BuildFloatAttributeArray(ImmutableArray<Feature> features, string fieldName, ILogger? logger = null)
     {
         var builder = new FloatArray.Builder();
-        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToSingle(v)), () => builder.AppendNull(), logger);
+        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToSingle(v, CultureInfo.InvariantCulture)), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
@@ -992,7 +992,7 @@ public static partial class GeoParquetFeatureWriter
     private static BooleanArray BuildBooleanAttributeArray(ImmutableArray<Feature> features, string fieldName, ILogger? logger = null)
     {
         var builder = new BooleanArray.Builder();
-        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToBoolean(v)), () => builder.AppendNull(), logger);
+        ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToBoolean(v, CultureInfo.InvariantCulture)), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
@@ -1124,6 +1124,7 @@ public static partial class GeoParquetFeatureWriter
             Int32Type => BuildInt32AttributeArray(features, field.Name, logger),
             Int64Type => BuildInt64AttributeArray(features, field.Name, logger),
             BooleanType => BuildBooleanAttributeArray(features, field.Name, logger),
+            BinaryType => BuildBinaryAttributeArray(features, field.Name, logger),
             Date32Type => BuildDate32AttributeArray(features, field.Name, logger),
             Time64Type => BuildTime64AttributeArray(features, field.Name, logger),
             TimestampType => BuildTimestampAttributeArray(features, field.Name, logger),

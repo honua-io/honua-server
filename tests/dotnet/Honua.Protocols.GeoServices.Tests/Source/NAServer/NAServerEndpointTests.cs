@@ -8,6 +8,7 @@ using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -214,8 +215,7 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
         var response = await _fixture.Client.PostAsync("/rest/services/Routing/NAServer/Route/solve", payload);
 
         // Invalid input maps to the GeoServices error envelope, not a 500.
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(400);
     }
 
     [IntegrationTest]

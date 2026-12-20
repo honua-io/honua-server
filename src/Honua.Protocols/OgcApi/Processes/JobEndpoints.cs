@@ -606,6 +606,14 @@ internal static class JobEndpoints
             return Results.Bytes(values[0].Payload, values[0].MediaType);
         }
 
+        if (values.Any(static value => !IsSafeContentIdName(value.Name)))
+        {
+            return OgcProcessesResults.Error(
+                StatusCodes.Status500InternalServerError,
+                "Invalid process result",
+                "The process output declares an invalid output name.");
+        }
+
         var boundary = $"honua-{Guid.NewGuid():N}";
         var headers = values.Select(value => Encoding.UTF8.GetBytes(
             $"--{boundary}\r\nContent-Type: {value.MediaType}\r\nContent-ID: <{value.Name}>\r\n\r\n")).ToArray();
@@ -631,6 +639,13 @@ internal static class JobEndpoints
             await stream.WriteAsync(footer, context.RequestAborted).ConfigureAwait(false);
         }, $"multipart/related; boundary=\"{boundary}\"");
     }
+
+    private static readonly System.Buffers.SearchValues<char> InvalidContentIdChars =
+        System.Buffers.SearchValues.Create(['\r', '\n', '<', '>', '\0']);
+
+    private static bool IsSafeContentIdName(string name)
+        => !string.IsNullOrEmpty(name)
+            && name.AsSpan().IndexOfAny(InvalidContentIdChars) < 0;
 
     private static long GetMaxResponseBytes(HttpContext context)
         => context.RequestServices.GetService<IOptions<GeoprocessingExecutorOptions>>()?.Value.MaxArtifactBytes

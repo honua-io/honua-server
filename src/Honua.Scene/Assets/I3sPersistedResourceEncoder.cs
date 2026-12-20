@@ -230,6 +230,8 @@ internal static class I3sPersistedResourceEncoder
 
     private static bool IsExactlyRepresentable(object? value)
     {
+        if (value is double d) { return double.IsFinite(d); }
+        if (value is float f) { return float.IsFinite(f); }
         if (value is not long integer) { return true; }
         var number = (double)integer;
         return number < 9223372036854775808d && (long)number == integer;

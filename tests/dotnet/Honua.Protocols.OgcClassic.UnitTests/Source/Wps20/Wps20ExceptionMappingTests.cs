@@ -295,4 +295,77 @@ public sealed class Wps20ExceptionMappingTests
         using var reader = new StreamReader(context.Response.Body, Encoding.UTF8, leaveOpen: true);
         return await reader.ReadToEndAsync();
     }
+
+    [UnitTest]
+    public async Task ExecuteEcho_TextOnlyComplexInput_EscapesXmlContent()
+    {
+        var xml = """
+            <wps:Execute xmlns:wps="http://www.opengis.net/wps/2.0" xmlns:ows="http://www.opengis.net/ows/2.0"
+                         service="WPS" version="2.0.0" response="document" mode="sync">
+              <ows:Identifier>honua:conformance:echo</ows:Identifier>
+              <wps:Input id="complexInput">
+                <wps:Data mimeType="text/plain">&lt;/wps:Data&gt;&lt;injected/&gt;</wps:Data>
+              </wps:Input>
+            </wps:Execute>
+            """;
+
+        var context = await DispatchEchoPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        var body = await ReadBodyAsync(context);
+        body.Should().NotContain("<injected/>");
+        body.Should().Contain("&lt;injected/&gt;");
+    }
+
+    [UnitTest]
+    public async Task ExecuteEcho_TextOnlyBoundingBoxInput_ReturnsInvalidParameterValue400()
+    {
+        var xml = """
+            <wps:Execute xmlns:wps="http://www.opengis.net/wps/2.0" xmlns:ows="http://www.opengis.net/ows/2.0"
+                         service="WPS" version="2.0.0" response="document" mode="sync">
+              <ows:Identifier>honua:conformance:echo</ows:Identifier>
+              <wps:Input id="boundingBoxInput">
+                <wps:Data>hello &amp; world</wps:Data>
+              </wps:Input>
+            </wps:Execute>
+            """;
+
+        var context = await DispatchEchoPostXmlAsync(xml);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        var body = await ReadBodyAsync(context);
+        body.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+    }
+
+    private static async Task<DefaultHttpContext> DispatchEchoPostXmlAsync(string xml)
+    {
+        var bytes = Encoding.UTF8.GetBytes(xml);
+        await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.ContentType = "application/xml";
+        context.Request.Body = new MemoryStream(bytes);
+        context.Request.ContentLength = bytes.Length;
+        context.Response.Body = new MemoryStream();
+
+        var options = Substitute.For<IOptionsMonitor<Wps20Options>>();
+        options.CurrentValue.Returns(new Wps20Options
+        {
+            EnableConformanceEcho = true,
+            ConformanceEchoProcessId = "honua:conformance:echo"
+        });
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns("Test");
+        using var echo = new Wps20ConformanceEcho(options, environment);
+
+        var result = await Wps20Endpoint.DispatchAsync(
+            context,
+            new BuiltInProcessCatalog(),
+            Substitute.For<IGeoprocessingJobService>(),
+            echo,
+            NullLogger<Wps20Endpoint.Wps20EndpointLog>.Instance);
+        await result.ExecuteAsync(context);
+        return context;
+    }
 }

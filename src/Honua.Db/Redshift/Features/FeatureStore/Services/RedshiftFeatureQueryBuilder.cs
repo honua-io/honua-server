@@ -539,7 +539,7 @@ internal static partial class RedshiftFeatureQueryBuilder
         if (query.Limit.HasValue)
         {
             sb.Append(" LIMIT @p").Append(parameters.Count.ToString(CultureInfo.InvariantCulture));
-            parameters.Add(query.Limit.Value);
+            parameters.Add(Math.Max(0, query.Limit.Value));
         }
 
         var offset = query.Offset.GetValueOrDefault(0);

@@ -334,9 +334,13 @@ internal sealed partial class ZarrCoverageService
             return (null, null, planError);
         }
 
-        var (width, height) = request.ScaleSize ?? (
-            NativePixels(window.XMax - window.XMin, slice!.CellWidth),
-            NativePixels(window.YMax - window.YMin, slice!.CellHeight));
+        var dimensions = ResolveGeoTiffDimensions(request.ScaleSize, window, slice!);
+        if (dimensions is null)
+        {
+            return (null, null, "The GeoTIFF output dimensions are invalid or non-finite.");
+        }
+
+        var (width, height) = dimensions.Value;
         long bytes;
         try
         {
@@ -352,8 +356,31 @@ internal sealed partial class ZarrCoverageService
             : (slice, new ZarrGeoTiffOutput { Extent = window, Width = width, Height = height }, null);
     }
 
-    private static int NativePixels(double span, double cellSize)
-        => (int)Math.Clamp(Math.Round(span / cellSize), 1, int.MaxValue);
+    private static (int Width, int Height)? ResolveGeoTiffDimensions(
+        (int Width, int Height)? scaleSize, RasterExtent window, ZarrTileSlicePlan slice)
+    {
+        if (scaleSize is { } requested)
+        {
+            return requested;
+        }
+
+        var width = ComputeNativePixels(window.XMax - window.XMin, slice.CellWidth);
+        var height = ComputeNativePixels(window.YMax - window.YMin, slice.CellHeight);
+        return width is null || height is null ? null : (width.Value, height.Value);
+    }
+
+    internal static int? ComputeNativePixels(double span, double cellSize)
+    {
+        if (!double.IsFinite(span) || !double.IsFinite(cellSize) || span <= 0 || cellSize <= 0)
+        {
+            return null;
+        }
+
+        var pixels = Math.Round(span / cellSize);
+        return double.IsFinite(pixels)
+            ? (int)Math.Clamp(pixels, 1, int.MaxValue)
+            : null;
+    }
 
     private static void WriteGeoTiffHeaders(HttpContext context, RasterExtent extent)
     {

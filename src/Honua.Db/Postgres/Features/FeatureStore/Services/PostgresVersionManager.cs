@@ -128,13 +128,20 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         command.Parameters.AddWithValue("description_set", request.Description is not null);
         command.Parameters.AddWithValue("description", (object?)request.Description ?? DBNull.Value);
 
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
-            return null;
-        }
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
 
-        return ReadVersion(reader);
+            return ReadVersion(reader);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            throw new DuplicateVersionNameException(request.VersionName ?? string.Empty, ex);
+        }
     }
 
     public async Task<IReadOnlyList<GdbVersion>> ListAsync(CancellationToken cancellationToken = default)
@@ -173,15 +180,33 @@ internal sealed partial class PostgresVersionManager : IVersionManager
             return VersionContext.Default;
         }
 
-        var version = await FindByIdentityAsync(gdbVersion.Trim(), callerOwner, cancellationToken).ConfigureAwait(false);
+        var version = await FindByIdentityAsync(
+                new VersionIdentityLookup(gdbVersion.Trim(), callerOwner, VersionVisibilityScope.IncludePrivate),
+                cancellationToken)
+            .ConfigureAwait(false);
         return version is null ? null : VersionContext.ForVersion(version.Value);
     }
 
+    public Task<GdbVersion?> ResolveVisibleAsync(
+        VersionIdentityLookup lookup,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(lookup.GdbVersion) ||
+            lookup.GdbVersion.Trim().Equals(DefaultVersionSentinel, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult<GdbVersion?>(null);
+        }
+
+        return FindByIdentityAsync(
+            new VersionIdentityLookup(lookup.GdbVersion.Trim(), lookup.CallerOwner, lookup.Visibility),
+            cancellationToken);
+    }
+
     private async Task<GdbVersion?> FindByIdentityAsync(
-        string gdbVersion,
-        string? callerOwner,
+        VersionIdentityLookup lookup,
         CancellationToken cancellationToken)
     {
+        var gdbVersion = lookup.GdbVersion!;
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         // Accept an explicit version-id GUID, or the advertised owner.name identity (case-insensitive).
@@ -191,9 +216,11 @@ internal sealed partial class PostgresVersionManager : IVersionManager
                 SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
                 FROM honua.gdb_versions
                 WHERE version_id = @id AND state <> 3
+                  AND (@include_private OR access <> @private_access OR (@caller IS NOT NULL AND LOWER(owner) = LOWER(@caller)))
                 """;
             await using var byId = new NpgsqlCommand(byIdSql, connection);
             byId.Parameters.AddWithValue("id", versionId);
+            AddVisibilityParameters(byId, lookup);
             return await ReadSingleAsync(byId, cancellationToken).ConfigureAwait(false);
         }
 
@@ -213,6 +240,7 @@ internal sealed partial class PostgresVersionManager : IVersionManager
                        END AS wire_name
                 FROM honua.gdb_versions
                 WHERE state <> 3
+                  AND (@include_private OR access <> @private_access OR (@caller IS NOT NULL AND LOWER(owner) = LOWER(@caller)))
             ) AS versions
             WHERE LOWER(wire_name) = LOWER(@id)
                OR (position('.' IN @id) = 0 AND LOWER(version_name) = LOWER(@id))
@@ -224,8 +252,15 @@ internal sealed partial class PostgresVersionManager : IVersionManager
             """;
         await using var byName = new NpgsqlCommand(byNameSql, connection);
         byName.Parameters.AddWithValue("id", gdbVersion);
-        byName.Parameters.AddWithValue("caller", NpgsqlDbType.Text, (object?)callerOwner ?? DBNull.Value);
+        AddVisibilityParameters(byName, lookup);
         return await ReadSingleAsync(byName, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void AddVisibilityParameters(NpgsqlCommand command, VersionIdentityLookup lookup)
+    {
+        command.Parameters.AddWithValue("include_private", lookup.Visibility == VersionVisibilityScope.IncludePrivate);
+        command.Parameters.AddWithValue("private_access", (short)VersionAccess.Private);
+        command.Parameters.AddWithValue("caller", NpgsqlDbType.Text, (object?)lookup.CallerOwner ?? DBNull.Value);
     }
 
     private static async Task<GdbVersion?> ReadSingleAsync(NpgsqlCommand command, CancellationToken cancellationToken)

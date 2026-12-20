@@ -3,21 +3,11 @@ name: Nightly Slow Tier (Emulator)
 on:
   schedule:
     # Tier=Slow&Category=Emulator: LocalStack S3 + Azurite + Postgres-backed
-    # [EmulatorTest] coverage. Scale/Cloud/External slow subfamilies need
-    # dedicated workflows once their fixtures are wired up. See ADR-0037.
+    # [EmulatorTest] coverage. Only Honua.Server.Tests contains [EmulatorTest]
+    # methods. Category=Scale lives in scale-nightly.yml; Cloud/External slow
+    # subfamilies have dedicated workflows. See ADR-0037.
     - cron: '0 4 * * *'
   workflow_dispatch:
-    inputs:
-      project:
-        description: 'Test project to run (default: all slow-tier projects)'
-        type: choice
-        required: false
-        default: all
-        options:
-          - all
-          - Honua.Server.Tests
-          - Honua.Postgres.Tests
-          - Honua.Core.Tests
 
 permissions:
   contents: read
@@ -37,19 +27,9 @@ concurrency:
 
 jobs:
   slow-tier:
-    name: Slow Tier (${{ matrix.project }})
+    name: Slow Tier (Honua.Server.Tests)
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - project: Honua.Server.Tests
-            csproj: tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj
-          - project: Honua.Postgres.Tests
-            csproj: tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj
-          - project: Honua.Core.Tests
-            csproj: tests/dotnet/Honua.Core.Tests/Honua.Core.Tests.csproj
     services:
       postgres:
         image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
@@ -65,49 +45,33 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-      - name: Skip non-selected project (manual dispatch)
-        id: gate
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] \
-             && [ "${{ github.event.inputs.project }}" != "all" ] \
-             && [ "${{ github.event.inputs.project }}" != "${{ matrix.project }}" ]; then
-            echo "skipped=true" >> "$GITHUB_OUTPUT"
-            echo "Skipping ${{ matrix.project }} (selected: ${{ github.event.inputs.project }})"
-          else
-            echo "skipped=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.gate.outputs.skipped != 'true'
 
       - name: Setup .NET
-        if: steps.gate.outputs.skipped != 'true'
         uses: ./.github/actions/setup-dotnet-ci
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore
-        if: steps.gate.outputs.skipped != 'true'
-        run: dotnet restore Honua.sln
+        # Only Honua.Server.Tests contains [EmulatorTest] methods; scoping
+        # restore matches ci.yml's postgres-compat pattern and avoids pulling
+        # unrelated solution projects into the restore graph.
+        run: scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj
 
       - name: Build slow-tier test binaries
-        if: steps.gate.outputs.skipped != 'true'
         timeout-minutes: 25
-        run: dotnet build ${{ matrix.csproj }} --no-restore --configuration Release
+        run: dotnet build tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj --no-restore --configuration Release
 
       # EmulatorFixture (tests/dotnet/Honua.TestKit/EmulatorFixture.cs) starts LocalStack and
       # Azurite through Testcontainers, which reuses an image already tagged locally.
       - name: Prepare mirrored Testcontainers images
-        if: steps.gate.outputs.skipped != 'true'
         timeout-minutes: 12
         run: scripts/ci/prepare-testcontainer-images.sh ryuk localstack
 
       - name: Pre-pull Azurite
-        if: steps.gate.outputs.skipped != 'true'
         run: docker pull mcr.microsoft.com/azure-storage/azurite:3.31.0 || echo "::warning::could not pre-pull azurite"
 
       - name: Verify required nightly env vars are set
-        if: steps.gate.outputs.skipped != 'true'
         env:
           # PostgresFixture honors HONUA_TEST_DB_URL when set and skips its
           # own Testcontainer; the workflow's Postgres service container
@@ -126,31 +90,34 @@ jobs:
           echo "HONUA_TEST_DB_URL=${HONUA_TEST_DB_URL}" >> "$GITHUB_ENV"
 
       - name: Run slow tier (emulator family)
-        if: steps.gate.outputs.skipped != 'true'
         env:
           TESTCONTAINERS_RYUK_DISABLED: false
           TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ""
         run: |
           mkdir -p ./artifacts/test-results
           # Per ADR-0037 this workflow runs the emulator subfamily of Tier=Slow
-          # (LocalStack S3 + Azurite + Postgres). The Scale/Cloud/External
-          # subfamilies need additional fixtures (multi-node compose, real
-          # cloud credentials, GSR Geoportal) and are tracked as separate
-          # workflows. Filtering by Category=Emulator scopes execution to the
-          # subfamily this runner actually provisions.
-          dotnet test ${{ matrix.csproj }} \
+          # (LocalStack S3 + Azurite + Postgres). Category=Scale lives in
+          # scale-nightly.yml; Cloud/External subfamilies have separate lanes.
+          dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
             --no-build \
             --no-restore \
             --configuration Release \
             --filter "Tier=Slow&Category=Emulator" \
-            --logger "trx;LogFileName=slow-tier-${{ matrix.project }}.trx" \
+            --logger "trx;LogFileName=slow-tier-Honua.Server.Tests.trx" \
             --logger "console;verbosity=minimal" \
             --results-directory ./artifacts/test-results
 
+      - name: Verify emulator tests executed
+        run: |
+          python3 scripts/ci/assert-trx-executed.py \
+            --label "Nightly Slow Tier (Emulator)" \
+            --trx artifacts/test-results/slow-tier-Honua.Server.Tests.trx \
+            --min-passed 1
+
       - name: Upload slow-tier results
-        if: ${{ always() && steps.gate.outputs.skipped != 'true' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: slow-tier-${{ matrix.project }}-results
+          name: slow-tier-Honua.Server.Tests-results
           path: artifacts/test-results/
           retention-days: 14

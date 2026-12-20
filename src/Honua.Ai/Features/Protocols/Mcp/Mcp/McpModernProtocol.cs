@@ -151,10 +151,34 @@ internal static class McpModernProtocol
         return string.Equals(value, expected, StringComparison.Ordinal);
     }
 
-    internal static string? ReadString(JsonElement element, string name) =>
-        element.ValueKind == JsonValueKind.Object
-        && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString() : null;
+    internal static string? ReadString(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object
+            || !element.TryGetProperty(name, out var value))
+        {
+            return null;
+        }
+
+        return TryGetString(value);
+    }
+
+    internal static string? TryGetString(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            // JsonDocument accepts lone UTF-16 surrogates, then GetString throws InvalidOperationException.
+            return null;
+        }
+    }
 
     private static McpJsonRpcError Error(int code, string message) => new() { Code = code, Message = message };
 }

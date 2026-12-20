@@ -417,6 +417,22 @@ public sealed class VersionManagementServerEndpointTests
 
     [IntegrationTest]
     [Operation(Operations.VersionManagement)]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/alter")]
+    [InterfaceOperation(TestProtocols.VersionManagementServer, "alter")]
+    public async Task Alter_DuplicateVersionName_Returns409Conflict()
+    {
+        await CreateVersionAsync("admin.alter_dup_target");
+        var source = await CreateVersionAsync("admin.alter_dup_source");
+        var guid = source.GetProperty("versionGuid").GetString();
+
+        var response = await PostFormAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/versions/{guid}/alter",
+            ("versionName", "admin.alter_dup_target"), ("f", "json"));
+        await response.AssertGeoServicesErrorAsync(409);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/startReading")]
     [InterfaceOperation(TestProtocols.VersionManagementServer, "startReading")]
     public async Task StartReading_AcknowledgesSession()

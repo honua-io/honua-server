@@ -745,10 +745,9 @@ internal sealed class StacMappingService
                 new Dictionary<string, object?> { [fieldName] = element.GetString() },
                 fieldName),
             JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var milliseconds) =>
-                DateTimeOffset.FromUnixTimeMilliseconds(milliseconds),
-            long milliseconds => DateTimeOffset.FromUnixTimeMilliseconds(milliseconds),
-            double milliseconds => DateTimeOffset.FromUnixTimeMilliseconds(
-                Convert.ToInt64(milliseconds, CultureInfo.InvariantCulture)),
+                ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
+            long milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
+            double milliseconds => ExactAttributeValues.FromUnixTimeMillisecondsOrNull(milliseconds),
             _ => null
         };
     }

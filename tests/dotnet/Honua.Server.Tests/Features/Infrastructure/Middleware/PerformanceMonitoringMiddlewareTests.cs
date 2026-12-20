@@ -269,9 +269,56 @@ public class PerformanceMonitoringMiddlewareTests
     [Fact]
     public async Task PerformanceMiddleware_ShouldMaintainActiveRequestCount()
     {
-        // This test verifies that active request counting works correctly
-        // In a real implementation, we'd need access to the metric values
-        Assert.True(true, "Active request counting is handled by .NET Metrics API");
+        var deltas = new List<int>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await CreateInFlightAppAsync(deltas, entered, release);
+
+        var requestTask = app.GetTestClient().GetAsync("/in-flight");
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal([1], deltas);
+
+        release.SetResult();
+        var response = await requestTask;
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal([1, -1], deltas);
+    }
+
+    private static async Task<WebApplication> CreateInFlightAppAsync(
+        List<int> deltas,
+        TaskCompletionSource entered,
+        TaskCompletionSource release)
+    {
+        var performanceMonitor = Substitute.For<IPerformanceMonitor>();
+        var operationScope = Substitute.For<IOperationScope>();
+        performanceMonitor.StartOperation(Arg.Any<string>()).Returns(operationScope);
+        operationScope.WithTag(Arg.Any<string>(), Arg.Any<string>()).Returns(operationScope);
+        performanceMonitor
+            .When(m => m.RecordActiveHttpRequestDelta(Arg.Any<int>()))
+            .Do(call => deltas.Add(call.Arg<int>()));
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(performanceMonitor);
+        var metricsCollector = Substitute.For<ISystemMetricsCollector>();
+        metricsCollector.TrackRequest().Returns(Substitute.For<IDisposable>());
+        builder.Services.AddSingleton(metricsCollector);
+        builder.Services.Configure<PerformanceMonitoringOptions>(opt =>
+        {
+            opt.EnableMemoryTracking = false;
+            opt.SlowRequestThreshold = TimeSpan.FromSeconds(5);
+        });
+
+        var app = builder.Build();
+        app.UseMiddleware<PerformanceMonitoringMiddleware>();
+        app.MapGet("/in-flight", async () =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return Results.Ok();
+        });
+        await app.StartAsync();
+        return app;
     }
 
     private async Task<HttpClient> CreateTestAppAsync(

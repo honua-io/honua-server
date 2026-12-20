@@ -308,6 +308,59 @@ public sealed class SnowflakeWave3Tests
         Assert.Contains("SELECT ", select.Sql, StringComparison.Ordinal);
     }
 
+    [UnitTest]
+    public async Task QueryAsync_NegativeLimit_ReturnsEmptyPageWithoutThrowing()
+    {
+        var fakeFactory = new FakeSnowflakeConnectionFactory(scalarResult: 0L, extentRow: null);
+        var dataAccess = new SnowflakeFeatureDataAccess(
+            fakeFactory,
+            Options.Create(new SnowflakeOptions()),
+            NullLogger<SnowflakeFeatureDataAccess>.Instance);
+        var provider = new SnowflakeFeatureStore(dataAccess, new LayerReadSecurityResolver(null, null, null, null));
+
+        var binding = CreateBinding(provider, geometryColumn: "SHAPE", connectionId: null, connection: null);
+        var reader = ((IBindableFeatureDataProvider)provider).CreateReaderForBinding(binding);
+
+        var result = await reader.QueryAsync(TestLayerId, new FeatureQuery { Limit = -5 });
+
+        Assert.Empty(result.Items);
+        Assert.False(result.HasMoreResults);
+        Assert.Equal(0L, result.TotalCount);
+    }
+
+    [UnitTest]
+    public void FromStorage_InvalidCatalogNameFallback_ThrowsArgumentException()
+    {
+        var storage = new FeatureStorageMapping(
+            TableName: "PARCELS",
+            SchemaName: "PUBLIC",
+            CatalogName: "BAD; DROP TABLE x",
+            DatabaseName: null,
+            PrimaryKeyColumn: "OBJECTID",
+            GeometryColumn: "SHAPE",
+            StorageSrid: SpatialConstants.DefaultSrid);
+
+        Assert.Throws<ArgumentException>(() => SnowflakeLayerMapping.FromStorage(TestLayerId, storage));
+    }
+
+    [UnitTest]
+    public void FromStorage_WhitespaceDatabaseName_FallsBackToCatalogName()
+    {
+        var storage = new FeatureStorageMapping(
+            TableName: "PARCELS",
+            SchemaName: "PUBLIC",
+            CatalogName: "ANALYTICS",
+            DatabaseName: "   ",
+            PrimaryKeyColumn: "OBJECTID",
+            GeometryColumn: "SHAPE",
+            StorageSrid: SpatialConstants.DefaultSrid);
+
+        var mapping = SnowflakeLayerMapping.FromStorage(TestLayerId, storage);
+
+        Assert.Equal("ANALYTICS", mapping.DatabaseName);
+        Assert.Equal("\"ANALYTICS\".\"PUBLIC\".\"PARCELS\"", mapping.QuotedTableReference);
+    }
+
     private static SnowflakeLayerMapping CreateSpatialMapping()
         => SnowflakeLayerMapping.FromStorage(
             TestLayerId,

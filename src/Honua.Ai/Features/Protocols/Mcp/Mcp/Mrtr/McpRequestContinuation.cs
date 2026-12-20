@@ -150,7 +150,8 @@ internal sealed class McpRequestContinuation
         var parameters = request.Parameters;
         if (parameters.InputResponses is { ValueKind: not (JsonValueKind.Object or JsonValueKind.Undefined) }
             || parameters.RequestState is not { ValueKind: JsonValueKind.String } encoded
-            || codec.Read(encoded.GetString(), request.Binding) is not { } state)
+            || McpModernProtocol.TryGetString(encoded) is not { } rawState
+            || codec.Read(rawState, request.Binding) is not { } state)
         {
             return null;
         }

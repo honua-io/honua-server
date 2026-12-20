@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Xml;
 using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Features;
@@ -115,6 +116,7 @@ internal static class GpxFormatReader
         CancellationToken cancellationToken)
     {
         string? pendingName = null;
+        StringBuilder? pendingText = null;
 
         while (await reader.ReadAsync())
         {
@@ -123,6 +125,9 @@ internal static class GpxFormatReader
             switch (reader.NodeType)
             {
                 case XmlNodeType.Element:
+                    AddPendingAttribute(attributes, pendingName, pendingText);
+                    pendingName = null;
+                    pendingText = null;
                     if (reader.IsEmptyElement)
                     {
                         // A self-closing leaf (e.g. <name/>). The <extensions> wrapper carries no
@@ -131,8 +136,6 @@ internal static class GpxFormatReader
                         {
                             attributes.Add(reader.LocalName, string.Empty);
                         }
-
-                        pendingName = null;
                     }
                     else
                     {
@@ -148,16 +151,29 @@ internal static class GpxFormatReader
                 case XmlNodeType.CDATA:
                     if (pendingName != null && !attributes.Exists(pendingName))
                     {
-                        attributes.Add(pendingName, reader.Value);
+                        pendingText ??= new StringBuilder();
+                        pendingText.Append(reader.Value);
                     }
 
-                    pendingName = null;
                     break;
 
                 case XmlNodeType.EndElement:
+                    AddPendingAttribute(attributes, pendingName, pendingText);
                     pendingName = null;
+                    pendingText = null;
                     break;
             }
+        }
+    }
+
+    private static void AddPendingAttribute(
+        AttributesTable attributes,
+        string? pendingName,
+        StringBuilder? pendingText)
+    {
+        if (pendingName != null && pendingText != null && !attributes.Exists(pendingName))
+        {
+            attributes.Add(pendingName, pendingText.ToString());
         }
     }
 
@@ -195,6 +211,7 @@ internal static class GpxFormatReader
         var isTrack = pointElement == "trkpt";
         var gpxNamespace = reader.NamespaceURI;
         string? pendingName = null;
+        StringBuilder? pendingText = null;
         string? unreadablePoint = null;
 
         using var subtree = reader.ReadSubtree();
@@ -207,7 +224,9 @@ internal static class GpxFormatReader
             switch (subtree.NodeType)
             {
                 case XmlNodeType.Element:
+                    AddPendingAttribute(attributes, pendingName, pendingText);
                     pendingName = null;
+                    pendingText = null;
                     if (isTrack && subtree.Depth == 1 && subtree.NamespaceURI == gpxNamespace && subtree.LocalName == "trkseg")
                     {
                         AddSegment();
@@ -234,10 +253,10 @@ internal static class GpxFormatReader
                 case XmlNodeType.CDATA:
                     if (pendingName != null && !attributes.Exists(pendingName))
                     {
-                        attributes.Add(pendingName, subtree.Value);
+                        pendingText ??= new StringBuilder();
+                        pendingText.Append(subtree.Value);
                     }
 
-                    pendingName = null;
                     break;
 
                 case XmlNodeType.EndElement:
@@ -246,7 +265,9 @@ internal static class GpxFormatReader
                         AddSegment();
                     }
 
+                    AddPendingAttribute(attributes, pendingName, pendingText);
                     pendingName = null;
+                    pendingText = null;
                     break;
             }
         }

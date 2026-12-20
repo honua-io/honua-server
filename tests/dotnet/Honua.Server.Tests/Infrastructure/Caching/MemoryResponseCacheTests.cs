@@ -105,11 +105,13 @@ public class MemoryResponseCacheTests : IDisposable
         // observe the value it cached.
         var key = "stampede-key";
         var factoryCallCount = 0;
-        var releaseFactory = new TaskCompletionSource();
+        var factoryEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFactory = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         async Task<string> Factory()
         {
             Interlocked.Increment(ref factoryCallCount);
+            factoryEntered.TrySetResult();
             await releaseFactory.Task;
             return "stampede-value";
         }
@@ -118,8 +120,7 @@ public class MemoryResponseCacheTests : IDisposable
             .Select(_ => _cache.GetOrCreateAsync(key, Factory, TimeSpan.FromMinutes(5)))
             .ToArray();
 
-        // Give every caller a chance to reach the factory gate before releasing it.
-        await Task.Delay(50);
+        await factoryEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         releaseFactory.SetResult();
 
         var results = await Task.WhenAll(callers);

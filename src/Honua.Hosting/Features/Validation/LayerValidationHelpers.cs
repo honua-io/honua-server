@@ -100,6 +100,7 @@ internal static partial class LayerValidationHelpers
         AuthorizationOperation operation,
         CancellationToken cancellationToken)
     {
+        // honua-allow: HN0006b Shared ProblemJson access-policy wrapper; callers enforce field-mask policy.
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             context,
             resource,
@@ -661,6 +662,7 @@ internal static partial class LayerValidationHelpers
         MetadataV2ValidationResult candidate)
     {
         var resource = candidate.Resource!;
+        // honua-allow: HN0006b Shared storage access-policy helper; callers enforce field-mask policy or serve raster coverages.
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             access.Context, resource, candidate.Service, access.Operation, access.CancellationToken).ConfigureAwait(false);
         if (decision.IsAllowed)
@@ -719,7 +721,18 @@ internal static partial class LayerValidationHelpers
             AccessPolicyHelpers.DefaultOperationForScope(AccessScope.Read),
             cancellationToken).ConfigureAwait(false);
 
-        return new LayerReadAccessResult(NotFound: false, decision, resource, service);
+        var callerResource = decision.IsAllowed
+            ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                context,
+                resource!,
+                cancellationToken).ConfigureAwait(false)
+            : resource;
+        if (decision.IsAllowed && callerResource is null)
+        {
+            decision = AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage);
+        }
+
+        return new LayerReadAccessResult(NotFound: false, decision, callerResource, service);
     }
 
     public static IReadOnlyDictionary<int, MetadataV2Service> BuildPrimaryServiceMapV2(

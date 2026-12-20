@@ -52,6 +52,23 @@ public sealed class StacItemIdWhereBuilderTests
         Assert.Equal("stac_id = 'it''s-valid'", where);
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Trait("Category", "Unit")]
+    [Theory]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    [InlineData("1e500")]
+    public void TryBuildFieldMatch_NonFiniteFloatingPointId_SkipsLiteral(string itemId)
+    {
+        var field = new MetadataV2Field { Name = "score", Type = MetadataV2FieldType.Double };
+
+        var built = StacItemIdWhereBuilder.TryBuildFieldMatch(field, [itemId], out var where);
+
+        Assert.False(built);
+        Assert.Empty(where);
+    }
+
     [UnitTest]
     public void GetCandidateFields_UniqueCanonicalRole_IncludesPrimaryFallbackAndSkipsNonUniqueNames()
     {
