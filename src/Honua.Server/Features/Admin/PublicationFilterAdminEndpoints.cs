@@ -156,8 +156,20 @@ internal static class PublicationFilterAdminEndpoints
 
         var cacheInvalidator = context.RequestServices.GetRequiredService<OutputCacheInvalidationService>();
         var storageLayerId = target.Snapshot.ResolveStorageLayerId(updated);
-        var layerIds = storageLayerId.HasValue ? new[] { storageLayerId.Value } : Array.Empty<int>();
-        await cacheInvalidator.InvalidateServiceCatalogAsync(updated.ServiceId, layerIds, cancellationToken).ConfigureAwait(false);
+        var layerIds = new List<int>(2);
+        if (storageLayerId.HasValue)
+        {
+            layerIds.Add(storageLayerId.Value);
+        }
+
+        if (updated.LayerIndex.HasValue && updated.LayerIndex.Value != storageLayerId)
+        {
+            layerIds.Add(updated.LayerIndex.Value);
+        }
+
+        // Route cache keys use the public service name/alias rather than the metadata ServiceId,
+        // so pass null for serviceId to evict every matching service route and alias.
+        await cacheInvalidator.InvalidateServiceCatalogAsync(null, layerIds, cancellationToken).ConfigureAwait(false);
 
         return JsonOk(BuildResponse(updated));
     }

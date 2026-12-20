@@ -12,20 +12,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
-public readonly record struct LayerReadSecurityTarget(
-    MetadataV2Object Resource,
-    MetadataV2Layer? Layer = null)
-{
-    public void ValidateOwnership()
-    {
-        if (Layer is not null
-            && !string.Equals(Layer.ResourceId, Resource.Metadata.Id, StringComparison.Ordinal))
-        {
-            throw new ArgumentException("Layer publication does not belong to the supplied resource.");
-        }
-    }
-}
-
 public sealed class LayerReadSecurityResolver
 {
     private readonly IMetadataV2GraphProvider? _v2Provider;
@@ -83,7 +69,10 @@ public sealed class LayerReadSecurityResolver
         MetadataV2Object resource,
         FeatureQuery query,
         CancellationToken cancellationToken)
-        => ApplyAsync(new LayerReadSecurityTarget(resource), query, cancellationToken);
+        => ApplyAsync(
+            new LayerReadSecurityTarget(resource, LayerDefinitionFilterScope.CurrentFor(resource)),
+            query,
+            cancellationToken);
 
     public async Task<FeatureQuery> ApplyAsync(
         LayerReadSecurityTarget target,
@@ -184,7 +173,10 @@ public sealed class LayerReadSecurityResolver
             return;
         }
 
-        if (rejectPermanentFilter && !string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression))
+        var scopedLayer = LayerDefinitionFilterScope.CurrentFor(resource);
+        if (rejectPermanentFilter
+            && (!string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression)
+                || !string.IsNullOrWhiteSpace(scopedLayer?.PermanentFilter?.Expression)))
         {
             throw new NotSupportedException(
                 $"Layer {layerId} has a permanent (row-visibility) filter configured, but the {providerDisplayName} provider cannot enforce it: " +
@@ -281,7 +273,9 @@ public sealed class LayerReadSecurityResolver
     private Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)
-        => ResolveEnforcedSqlFilterAsync(new LayerReadSecurityTarget(resource), cancellationToken);
+        => ResolveEnforcedSqlFilterAsync(
+            new LayerReadSecurityTarget(resource, LayerDefinitionFilterScope.CurrentFor(resource)),
+            cancellationToken);
 
     private async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         LayerReadSecurityTarget target,

@@ -132,6 +132,59 @@ public sealed class PublicationFilterAdminEndpointTests
         }
     }
 
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/publications/{publicationId}/filter")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task PutPublicationFilter_FeatureServerQuery_EnforcesPublicationFilterOnReturnedRows()
+    {
+        await using var fixture = new WebAppFixture();
+        await fixture.InitializeAsync();
+        var adminClient = fixture.CreateAdminClient();
+        var anonymousClient = fixture.CreateClient();
+        var graphProvider = fixture.Services.GetRequiredService<IMetadataV2GraphProvider>();
+        var snapshot = await graphProvider.GetCurrentAsync(CancellationToken.None);
+        var publication = snapshot.Graph.Publications.First(p =>
+            p.PublicationType == MetadataV2LayerType.EsriFeatureLayer
+            && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId
+            && snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc)
+            && string.Equals(svc.Metadata.Name, WebAppFixture.TestServiceId, StringComparison.OrdinalIgnoreCase));
+        var publicationPath = $"/api/v1/admin/metadata/publications/{Uri.EscapeDataString(publication.Metadata.Id)}/filter";
+        var queryPath = $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?where=1%3D1&outFields=*&returnGeometry=false&f=json";
+
+        using var baselineResponse = await anonymousClient.GetAsync(queryPath);
+        baselineResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var baselineDoc = JsonDocument.Parse(await baselineResponse.Content.ReadAsStringAsync());
+        var baselineCount = baselineDoc.RootElement.GetProperty("features").GetArrayLength();
+        baselineCount.Should().BeGreaterThan(3);
+
+        try
+        {
+            using var setResponse = await adminClient.PutAsJsonAsync(
+                publicationPath,
+                new { permanentFilter = new { expression = "category = 'test'", language = "arcgis-sql" } });
+            setResponse.StatusCode.Should().Be(HttpStatusCode.OK, await setResponse.Content.ReadAsStringAsync());
+
+            using var filteredResponse = await anonymousClient.GetAsync(queryPath);
+            var filteredBody = await filteredResponse.Content.ReadAsStringAsync();
+            filteredResponse.StatusCode.Should().Be(HttpStatusCode.OK, filteredBody);
+            using var filteredDoc = JsonDocument.Parse(filteredBody);
+            var features = filteredDoc.RootElement.GetProperty("features").EnumerateArray().ToArray();
+            features.Should().HaveCount(3);
+            features.Select(f => f.GetProperty("attributes").GetProperty("category").GetString())
+                .Should().OnlyContain(c => c == "test");
+        }
+        finally
+        {
+            using var clear = await adminClient.PutAsJsonAsync(publicationPath, new { permanentFilter = (object?)null });
+            clear.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        using var restoredResponse = await anonymousClient.GetAsync(queryPath);
+        restoredResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var restoredDoc = JsonDocument.Parse(await restoredResponse.Content.ReadAsStringAsync());
+        restoredDoc.RootElement.GetProperty("features").GetArrayLength().Should().Be(baselineCount);
+    }
+
     private static WebAppFixture CreateHost()
     {
         var graph = new TestMetadataV2GraphBuilder()

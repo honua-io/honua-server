@@ -131,6 +131,53 @@ public sealed class LayerPermanentFilterTests
         await act.Should().ThrowAsync<ResourceAccessDeniedException>();
     }
 
+    [UnitTest]
+    public async Task ApplyAsync_ScopedPublicationFilter_AppliesOnlyToMatchingResource()
+    {
+        var resource = CreateResource("res-1", new MetadataV2PermanentFilter
+        {
+            Expression = "status = 'active'",
+            Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+        });
+        var other = CreateResource("res-2", filter: null);
+        var layer = CreateLayer("pub-1", "res-1", new MetadataV2PermanentFilter
+        {
+            Expression = "category = 'roads'",
+            Language = MetadataV2PermanentFilterLanguages.Cql2Text
+        });
+        var resolver = new LayerReadSecurityResolver(null, CreateStubFilterService(resource), null, null);
+
+        using (LayerDefinitionFilterScope.Push(layer))
+        {
+            var matched = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+            matched.EnforcedSqlFilter!.Sql.Should().Be("(status = @p0) AND (category = @p1)");
+            matched.EnforcedSqlFilter.Parameters.Should().Equal("active", "roads");
+
+            var unmatched = await resolver.ApplyAsync(other, new FeatureQuery(), CancellationToken.None);
+            unmatched.EnforcedSqlFilter.Should().BeNull();
+        }
+
+        LayerDefinitionFilterScope.Current.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task EnsureNoUnenforcedPolicyAsync_ScopedPublicationFilter_RejectsUnsupportedProvider()
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var layer = CreateLayer("pub-1", "res-1", new MetadataV2PermanentFilter
+        {
+            Expression = "category = 'roads'",
+            Language = MetadataV2PermanentFilterLanguages.Cql2Text
+        });
+        var resolver = new LayerReadSecurityResolver(null, null, null, null);
+
+        using (LayerDefinitionFilterScope.Push(layer))
+        {
+            var act = () => resolver.EnsureNoUnenforcedPolicyAsync("DuckDB", 1, resource, true, CancellationToken.None);
+            await act.Should().ThrowAsync<NotSupportedException>();
+        }
+    }
+
     private static MetadataV2Object CreateResource(string id, MetadataV2PermanentFilter? filter)
         => new()
         {
