@@ -62,7 +62,7 @@ Existing emulator touchpoints on `trunk`:
 | Telemetry | None required | On by default (`--telemetry off` supported) | None | None | N/A on frozen pin |
 | S3 | In-process (versioning, multipart, presigned, Object Lock, notifications) | Service crate `service-com-amazonaws-s3-amazons3` | Supported | Supported | Supported (current baseline) |
 | SQS | In-process (standard, FIFO, DLQ, visibility, batch, tagging) | Service crate `service-com-amazonaws-sqs-amazonsqs` | Supported | Supported | Supported |
-| Secrets Manager | In-process (versioning, resource policies, tagging) | Service crate `service-com-amazonaws-secretsmanager-secretsmanager` | Supported | Supported | Not in free Community tier |
+| Secrets Manager | In-process (versioning, resource policies, tagging) | Service crate `service-com-amazonaws-secretsmanager-secretsmanager` | Supported | Supported | Supported in OSS `v3.6.0` (creation, retrieval, versioning, resource policies) |
 | SSM Parameter Store | In-process (versions, labels, SecureString, tagging) | Service crate `service-com-amazonaws-ssm-amazonssm` | Supported | Supported | Partial in Community |
 | CloudWatch Metrics / Logs | In-process (custom metrics, stats, alarms, logs) | Service crates for CloudWatch & Logs | Supported | Supported | Partial in Community |
 | KMS | In-process (encrypt, decrypt, sign, verify, data keys, aliases) | Service crate `service-com-amazonaws-kms-trentservice` | Supported | Supported | Used by `TestAwsKmsContainer.cs` |
@@ -80,7 +80,11 @@ Existing emulator touchpoints on `trunk`:
   actively released (`2.7.0`, `2026-12-15`).
 - **Drop-in compatibility:** Listens on port `4566` with standard AWS endpoint
   overrides, matching every existing `honua-server` compose file, workflow, and
-  Testcontainer fixture.
+  Testcontainer fixture. Note: fixtures that execute `awslocal` inside the
+  container (`TestAwsKmsContainer.cs` and `scripts/ci/start-test-kms.sh`) require
+  either the Floci `-compat` image variant (which bundles AWS CLI tooling) or
+  switching readiness/key-creation checks to AWS SDK calls before replacing the
+  image.
 - **Broadest free coverage across Honua's AWS dependencies:** S3, SQS, KMS,
   Secrets Manager, SSM, CloudWatch Logs/Metrics, and CloudFront control-plane +
   viewer delivery all ship in-process with no feature gates.
@@ -127,9 +131,9 @@ Existing emulator touchpoints on `trunk`:
 | Suite / area | Target | Rationale |
 | --- | --- | --- |
 | `ImportObjectStoreLocalStackTests`, `AwsS3RangeReaderEndpointTests`, CNG/client-compat/multidim S3 fixtures | **Floci** (digest-pinned) | Replaces unmaintained `localstack/localstack:3.6.0` cleanly on port `4566` with no account/token. |
-| `TestAwsKmsContainer` / `compose-release-lifecycle.yml` KMS lane | **Floci** (digest-pinned) | Covers KMS encrypt/decrypt/sign/verify/data keys/aliases in-process. |
+| `TestAwsKmsContainer` / `compose-release-lifecycle.yml` KMS lane | **Floci** (digest-pinned `-compat` variant or SDK readiness) | Covers KMS encrypt/decrypt/sign/verify/data keys/aliases in-process; `TestAwsKmsContainer.cs:75` and `scripts/ci/start-test-kms.sh` invoke in-container `awslocal`, so use the `-compat` image variant or replace those calls with SDK checks. |
 | SQS publisher round-trips (`AwsSqsPublisherRequestTests` follow-on integration test) | **Floci** (digest-pinned) | Standard/FIFO queues, DLQ, visibility timeout, batch ops without paid AWS queues. |
-| Secrets Manager & SSM Parameter Store integration tests (`AwsSecretsManagerResolver*` non-live tests) | **Floci** (digest-pinned) | Previously unavailable in free LocalStack Community; now testable hermetically with versioning/SecureString. |
+| Secrets Manager & SSM Parameter Store integration tests (`AwsSecretsManagerResolver*` non-live tests) | **Floci** (digest-pinned) | LocalStack `3.6.0` already covers core Secrets Manager operations (create/get/versioning/resource policies); migrating consolidates on an actively maintained, no-token emulator across Secrets Manager and SSM (`SecureString`/labels) alongside S3/SQS/KMS/CloudFront. |
 | CloudWatch custom metrics / alarm wiring | **Floci** (digest-pinned) | Smoke-test metric emission and alarm state queries locally. |
 | CloudFront control-plane + origin-forwarding prototype (create distribution, verify path routing/headers/invalidation API call) | **Floci** (digest-pinned) | Verifies distribution config, cache-policy forwarding, custom headers, and invalidation API wiring. |
 | CloudFront stateful edge cache (`Miss -> Hit -> Invalidate -> Miss`), TTL, signed-URL revocation | **Real AWS** (`real-aws-certification.yml`) | No evaluated emulator implements stateful CloudFront edge eviction or real key-revocation parity. |
