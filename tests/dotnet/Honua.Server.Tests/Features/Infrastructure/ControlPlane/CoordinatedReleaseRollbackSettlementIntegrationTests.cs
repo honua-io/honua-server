@@ -46,14 +46,17 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         await RunScenarioAsync(priorRevisionAvailable: true, removeChildBeforeRestart: true);
     }
 
-    [UnitTest]
-    public async Task Reconcile_ContainerPlanBlocked_FailsTheStepWithTheReasonInsteadOfWaiting()
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reconcile_ContainerPlanBlocked_FailsTheStepWithTheReasonInsteadOfWaiting(bool targetRequiresApproval)
     {
         const string blockingReason = "Deployment alarm is firing.";
         var store = new InMemoryWorkflowOperationStore();
         var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
         var backend = new ReplicaPairDeployBackend(provider) { PlanBlockingReason = blockingReason };
-        var reconciler = CreateProductionReconciler(store, backend, new FaultingMetadataStep());
+        var reconciler = CreateProductionReconciler(
+            store, backend, new FaultingMetadataStep(), new LocalDeployTargetRegistry { TargetRequiresApproval = targetRequiresApproval });
         var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
 
         WorkflowOperationRecord? unwinding = null;
@@ -231,9 +234,10 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
     private static CoordinatedReleaseReconciler CreateProductionReconciler(
         InMemoryWorkflowOperationStore store,
         ReplicaPairDeployBackend backend,
-        FaultingMetadataStep metadata)
+        FaultingMetadataStep metadata,
+        LocalDeployTargetRegistry? registry = null)
     {
-        var registry = new LocalDeployTargetRegistry();
+        registry ??= new LocalDeployTargetRegistry();
         var deployService = new DeployWorkflowService(
             registry,
             [store],
@@ -491,9 +495,12 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
 
     private sealed class LocalDeployTargetRegistry : IDeployTargetRegistry
     {
-        private readonly DeployTargetDefinition _target = new()
+        public bool TargetRequiresApproval { get; init; }
+
+        private DeployTargetDefinition Target => new()
         {
             TargetId = TargetId,
+            RequiresApproval = TargetRequiresApproval,
             TargetKind = DeployTargetKind.AwsEcs,
             Backend = ReplicaPairDeployBackend.Name,
             Environment = "local",
@@ -506,10 +513,10 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         };
 
         public Task<IReadOnlyList<DeployTargetDefinition>> ListAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<DeployTargetDefinition>>([_target]);
+            => Task.FromResult<IReadOnlyList<DeployTargetDefinition>>([Target]);
 
         public Task<DeployTargetDefinition?> GetAsync(string targetId, CancellationToken cancellationToken = default)
-            => Task.FromResult<DeployTargetDefinition?>(targetId == TargetId ? _target : null);
+            => Task.FromResult<DeployTargetDefinition?>(targetId == TargetId ? Target : null);
     }
 
     private sealed class FaultingMetadataStep : ICoordinatedMetadataStepExecutor
