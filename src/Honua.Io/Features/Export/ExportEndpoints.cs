@@ -201,6 +201,14 @@ internal static partial class ExportEndpoints
         // streaming (O(1) memory) like the built-ins, so this stays bounded.
         if (count > AsyncThreshold && isBuiltInFormat)
         {
+            if (builtInFormat == BuiltInExportFormat.GeoJson && outputSrid != SpatialReference.WGS84.Wkid)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(
+                    StatusCodes.Status400BadRequest,
+                    ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                    ExportJobExecutor.GeoJsonCrsUnsupportedMessage);
+            }
+
             var exportJobService = httpContext.RequestServices.GetService<IExportJobService>();
             if (exportJobService is null)
             {
@@ -369,12 +377,7 @@ internal static partial class ExportEndpoints
         Activity? activity)
     {
         var response = httpContext.Response;
-        response.ContentType = format.MediaType;
-        if (string.Equals(format.FormatId, GeoJsonOutputFormat.Instance.FormatId, StringComparison.OrdinalIgnoreCase))
-        {
-            response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(outputSrid);
-        }
-
+        ApplyFeatureFormatHeaders(response, format, outputSrid);
         response.Headers.ContentDisposition = AttachmentContentDisposition.Create(
             $"{SanitizeExportFilename(serviceName, layerName)}.{format.FileExtension}");
         response.StatusCode = StatusCodes.Status200OK;
@@ -395,6 +398,15 @@ internal static partial class ExportEndpoints
         HonuaTelemetry.SetSuccess(activity, ToTelemetryFeatureCount(rowCount));
         HonuaTelemetry.CategorizeLatency(activity, sw.Elapsed.TotalMilliseconds);
         return Results.Empty;
+    }
+
+    private static void ApplyFeatureFormatHeaders(HttpResponse response, IFeatureOutputFormat format, int outputSrid)
+    {
+        response.ContentType = format.MediaType;
+        if (string.Equals(format.FormatId, GeoJsonOutputFormat.Instance.FormatId, StringComparison.OrdinalIgnoreCase))
+        {
+            response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(outputSrid);
+        }
     }
 
     private static async Task<IResult> WriteShapefileResponseAsync(

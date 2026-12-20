@@ -5,12 +5,16 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
-using NetTopologySuite.Algorithm;
-using NetTopologySuite.Geometries;
 
 namespace Honua.Io.Export.Writers;
+
+internal sealed record GeoJsonExportWriteRequest(
+    Stream Output,
+    IAsyncEnumerable<Feature> Features,
+    ExportField[] Fields);
 
 internal static class GeoJsonExportWriter
 {
@@ -23,16 +27,15 @@ internal static class GeoJsonExportWriter
     };
 
     public static async Task<int> WriteAsync(
-        Stream output,
-        IAsyncEnumerable<Feature> features,
-        ExportField[] fields,
+        GeoJsonExportWriteRequest request,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(output);
-        ArgumentNullException.ThrowIfNull(features);
-        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Output);
+        ArgumentNullException.ThrowIfNull(request.Features);
+        ArgumentNullException.ThrowIfNull(request.Fields);
 
-        await using var writer = new Utf8JsonWriter(output, WriterOptions);
+        await using var writer = new Utf8JsonWriter(request.Output, WriterOptions);
 
         // RFC 7946 §4 fixes GeoJSON coordinates to WGS 84 and forbids the deprecated crs member.
         writer.WriteStartObject();
@@ -40,9 +43,9 @@ internal static class GeoJsonExportWriter
         writer.WriteStartArray("features");
 
         var rowCount = 0;
-        await foreach (var feature in features.WithCancellation(cancellationToken).ConfigureAwait(false))
+        await foreach (var feature in request.Features.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            WriteFeature(writer, feature, fields);
+            WriteFeature(writer, feature, request.Fields);
 
             if (++rowCount % FlushInterval == 0)
             {
@@ -87,184 +90,7 @@ internal static class GeoJsonExportWriter
         }
 
         var geometry = WkbReaderCache.Get().Read(wkb);
-        WriteGeometryValue(writer, geometry);
-    }
-
-    private static void WriteGeometryValue(Utf8JsonWriter writer, Geometry geometry)
-    {
-        switch (geometry)
-        {
-            case Point point:
-                WritePoint(writer, point);
-                return;
-            case LineString lineString:
-                WriteLineString(writer, lineString);
-                return;
-            case Polygon polygon:
-                WritePolygon(writer, polygon);
-                return;
-            case MultiPoint multiPoint:
-                WriteMultiPoint(writer, multiPoint);
-                return;
-            case MultiLineString multiLineString:
-                WriteMultiLineString(writer, multiLineString);
-                return;
-            case MultiPolygon multiPolygon:
-                WriteMultiPolygon(writer, multiPolygon);
-                return;
-            case GeometryCollection collection:
-                WriteGeometryCollection(writer, collection);
-                return;
-            default:
-                throw new NotSupportedException($"Unsupported geometry type '{geometry.GetType().Name}'.");
-        }
-    }
-
-    private static void WritePoint(Utf8JsonWriter writer, Point point)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "Point");
-        writer.WritePropertyName("coordinates");
-        if (point.IsEmpty)
-        {
-            writer.WriteStartArray();
-            writer.WriteEndArray();
-        }
-        else
-        {
-            WriteCoordinate(writer, point.CoordinateSequence, 0);
-        }
-
-        writer.WriteEndObject();
-    }
-
-    private static void WriteLineString(Utf8JsonWriter writer, LineString lineString)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "LineString");
-        writer.WritePropertyName("coordinates");
-        WriteCoordinateSequence(writer, lineString.CoordinateSequence);
-        writer.WriteEndObject();
-    }
-
-    private static void WritePolygon(Utf8JsonWriter writer, Polygon polygon)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "Polygon");
-        writer.WritePropertyName("coordinates");
-        WritePolygonRings(writer, polygon);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteMultiPoint(Utf8JsonWriter writer, MultiPoint multiPoint)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "MultiPoint");
-        writer.WritePropertyName("coordinates");
-        writer.WriteStartArray();
-        for (var i = 0; i < multiPoint.NumGeometries; i++)
-        {
-            var point = (Point)multiPoint.GetGeometryN(i);
-            if (!point.IsEmpty)
-            {
-                WriteCoordinate(writer, point.CoordinateSequence, 0);
-            }
-        }
-
-        writer.WriteEndArray();
-        writer.WriteEndObject();
-    }
-
-    private static void WriteMultiLineString(Utf8JsonWriter writer, MultiLineString multiLineString)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "MultiLineString");
-        writer.WritePropertyName("coordinates");
-        writer.WriteStartArray();
-        for (var i = 0; i < multiLineString.NumGeometries; i++)
-        {
-            WriteCoordinateSequence(writer, ((LineString)multiLineString.GetGeometryN(i)).CoordinateSequence);
-        }
-
-        writer.WriteEndArray();
-        writer.WriteEndObject();
-    }
-
-    private static void WriteMultiPolygon(Utf8JsonWriter writer, MultiPolygon multiPolygon)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "MultiPolygon");
-        writer.WritePropertyName("coordinates");
-        writer.WriteStartArray();
-        for (var i = 0; i < multiPolygon.NumGeometries; i++)
-        {
-            WritePolygonRings(writer, (Polygon)multiPolygon.GetGeometryN(i));
-        }
-
-        writer.WriteEndArray();
-        writer.WriteEndObject();
-    }
-
-    private static void WriteGeometryCollection(Utf8JsonWriter writer, GeometryCollection collection)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("type", "GeometryCollection");
-        writer.WriteStartArray("geometries");
-        for (var i = 0; i < collection.NumGeometries; i++)
-        {
-            WriteGeometryValue(writer, collection.GetGeometryN(i));
-        }
-
-        writer.WriteEndArray();
-        writer.WriteEndObject();
-    }
-
-    private static void WritePolygonRings(Utf8JsonWriter writer, Polygon polygon)
-    {
-        writer.WriteStartArray();
-        if (!polygon.IsEmpty)
-        {
-            // RFC 7946 §3.1.6: exterior rings are counter-clockwise, interior rings are clockwise.
-            WriteOrientedRing(writer, polygon.ExteriorRing.CoordinateSequence, expectCcw: true);
-            for (var i = 0; i < polygon.NumInteriorRings; i++)
-            {
-                WriteOrientedRing(writer, polygon.GetInteriorRingN(i).CoordinateSequence, expectCcw: false);
-            }
-        }
-
-        writer.WriteEndArray();
-    }
-
-    private static void WriteOrientedRing(Utf8JsonWriter writer, CoordinateSequence sequence, bool expectCcw)
-    {
-        var reverse = sequence.Count >= 4 && expectCcw != Orientation.IsCCW(sequence);
-        WriteCoordinateSequence(writer, sequence, reverse ? -1 : 1);
-    }
-
-    private static void WriteCoordinateSequence(Utf8JsonWriter writer, CoordinateSequence sequence, int step = 1)
-    {
-        writer.WriteStartArray();
-        var start = step > 0 ? 0 : sequence.Count - 1;
-        var end = step > 0 ? sequence.Count : -1;
-        for (var i = start; i != end; i += step)
-        {
-            WriteCoordinate(writer, sequence, i);
-        }
-
-        writer.WriteEndArray();
-    }
-
-    private static void WriteCoordinate(Utf8JsonWriter writer, CoordinateSequence sequence, int index)
-    {
-        writer.WriteStartArray();
-        writer.WriteNumberValue(sequence.GetX(index));
-        writer.WriteNumberValue(sequence.GetY(index));
-        if (sequence.HasZ && double.IsFinite(sequence.GetZ(index)))
-        {
-            writer.WriteNumberValue(sequence.GetZ(index));
-        }
-
-        writer.WriteEndArray();
+        GeoJsonGeometryWriter.Write(writer, geometry);
     }
 
     private static void WritePropertyValue(Utf8JsonWriter writer, object? value, ExportFieldType fieldType)
@@ -275,12 +101,14 @@ internal static class GeoJsonExportWriter
             return;
         }
 
-        if (TryWriteTypedValue(writer, value, fieldType))
+        if (TryWriteTypedValue(writer, value, fieldType)
+            || TryWriteNumericValue(writer, value)
+            || TryWriteScalarValue(writer, value))
         {
             return;
         }
 
-        WriteFallbackValue(writer, value);
+        writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty);
     }
 
     private static bool TryWriteTypedValue(Utf8JsonWriter writer, object value, ExportFieldType fieldType)
@@ -341,101 +169,45 @@ internal static class GeoJsonExportWriter
         return false;
     }
 
-    private static void WriteFallbackValue(Utf8JsonWriter writer, object value)
+    private static bool TryWriteNumericValue(Utf8JsonWriter writer, object value)
+    {
+        switch (value)
+        {
+            case int i: writer.WriteNumberValue(i); return true;
+            case long l: writer.WriteNumberValue(l); return true;
+            case double d:
+                if (double.IsFinite(d)) writer.WriteNumberValue(d); else writer.WriteNullValue();
+                return true;
+            case float f:
+                if (float.IsFinite(f)) writer.WriteNumberValue(f); else writer.WriteNullValue();
+                return true;
+            case decimal dec: writer.WriteNumberValue(dec); return true;
+            case short s16: writer.WriteNumberValue(s16); return true;
+            case byte u8: writer.WriteNumberValue(u8); return true;
+            case sbyte s8: writer.WriteNumberValue(s8); return true;
+            case ushort u16: writer.WriteNumberValue(u16); return true;
+            case uint u32: writer.WriteNumberValue(u32); return true;
+            case ulong u64: writer.WriteNumberValue(u64); return true;
+            default: return false;
+        }
+    }
+
+    private static bool TryWriteScalarValue(Utf8JsonWriter writer, object value)
     {
         // Utf8JsonWriter serializes NUL as \u0000 and replaces unpaired surrogates with U+FFFD.
         switch (value)
         {
-            case JsonElement { ValueKind: JsonValueKind.Undefined }:
-                writer.WriteNullValue();
-                return;
-            case JsonElement element:
-                element.WriteTo(writer);
-                return;
-            case string s:
-                writer.WriteStringValue(s);
-                return;
-            case bool b:
-                writer.WriteBooleanValue(b);
-                return;
-            case int i:
-                writer.WriteNumberValue(i);
-                return;
-            case long l:
-                writer.WriteNumberValue(l);
-                return;
-            case double d:
-                WriteFiniteOrNull(writer, d);
-                return;
-            case float f:
-                WriteFiniteOrNull(writer, f);
-                return;
-            case decimal dec:
-                writer.WriteNumberValue(dec);
-                return;
-            case short s16:
-                writer.WriteNumberValue(s16);
-                return;
-            case byte u8:
-                writer.WriteNumberValue(u8);
-                return;
-            case sbyte s8:
-                writer.WriteNumberValue(s8);
-                return;
-            case ushort u16:
-                writer.WriteNumberValue(u16);
-                return;
-            case uint u32:
-                writer.WriteNumberValue(u32);
-                return;
-            case ulong u64:
-                writer.WriteNumberValue(u64);
-                return;
-            case DateTime dt:
-                writer.WriteStringValue(dt.ToString("O", CultureInfo.InvariantCulture));
-                return;
-            case DateTimeOffset dto:
-                writer.WriteStringValue(dto.ToString("O", CultureInfo.InvariantCulture));
-                return;
-            case DateOnly dateOnly:
-                writer.WriteStringValue(dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                return;
-            case TimeOnly timeOnly:
-                writer.WriteStringValue(timeOnly.ToString("O", CultureInfo.InvariantCulture));
-                return;
-            case Guid guid:
-                writer.WriteStringValue(guid);
-                return;
-            case byte[] bytes:
-                writer.WriteBase64StringValue(bytes);
-                return;
-            default:
-                writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty);
-                return;
-        }
-    }
-
-    private static void WriteFiniteOrNull(Utf8JsonWriter writer, double value)
-    {
-        if (double.IsFinite(value))
-        {
-            writer.WriteNumberValue(value);
-        }
-        else
-        {
-            writer.WriteNullValue();
-        }
-    }
-
-    private static void WriteFiniteOrNull(Utf8JsonWriter writer, float value)
-    {
-        if (float.IsFinite(value))
-        {
-            writer.WriteNumberValue(value);
-        }
-        else
-        {
-            writer.WriteNullValue();
+            case JsonElement { ValueKind: JsonValueKind.Undefined }: writer.WriteNullValue(); return true;
+            case JsonElement element: element.WriteTo(writer); return true;
+            case string s: writer.WriteStringValue(s); return true;
+            case bool b: writer.WriteBooleanValue(b); return true;
+            case DateTime dt: writer.WriteStringValue(dt.ToString("O", CultureInfo.InvariantCulture)); return true;
+            case DateTimeOffset dto: writer.WriteStringValue(dto.ToString("O", CultureInfo.InvariantCulture)); return true;
+            case DateOnly dateOnly: writer.WriteStringValue(dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)); return true;
+            case TimeOnly timeOnly: writer.WriteStringValue(timeOnly.ToString("O", CultureInfo.InvariantCulture)); return true;
+            case Guid guid: writer.WriteStringValue(guid); return true;
+            case byte[] bytes: writer.WriteBase64StringValue(bytes); return true;
+            default: return false;
         }
     }
 }

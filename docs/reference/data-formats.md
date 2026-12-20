@@ -111,7 +111,7 @@ JSON (`application/json`) responses by default; geometry is emitted as GeoJSON-s
 | Format | Notes |
 | --- | --- |
 | `csv` | Attribute + geometry text export. |
-| `geojson` | Streaming RFC 7946 `FeatureCollection` (`application/geo+json`). Defaults to WGS 84 (`OGC:CRS84`) when `outSR` is omitted; reports the written CRS in the `Content-Crs` header. |
+| `geojson` | Streaming RFC 7946 `FeatureCollection` (`application/geo+json`). Defaults to WGS 84 (`OGC:CRS84`) when `outSR` is omitted; reports the written CRS in the `Content-Crs` header. Background jobs support WGS 84 (`EPSG:4326`) only. |
 | `shapefile` | Zipped shapefile; rejected for mixed-geometry layers. |
 | `gpkg` | GeoPackage. |
 | `geoparquet` | GeoParquet 2.0: native Parquet `GEOMETRY` column with its CRS, geospatial statistics, `geo` metadata and a `bbox` covering column. |

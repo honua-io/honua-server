@@ -32,7 +32,9 @@ internal sealed class GeoJsonOutputFormat : IFeatureOutputFormat
             fields[i] = new ExportField(field.Name, ParseFieldType(field.TypeName), field.Nullable);
         }
 
-        var written = await GeoJsonExportWriter.WriteAsync(output, features, fields, cancellationToken).ConfigureAwait(false);
+        var written = await GeoJsonExportWriter.WriteAsync(
+            new GeoJsonExportWriteRequest(output, features, fields),
+            cancellationToken).ConfigureAwait(false);
         return written;
     }
 
