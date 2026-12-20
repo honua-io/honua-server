@@ -110,8 +110,8 @@ public static class RasterWarpPlanner
 
         var minCol = (int)Math.Floor(minX / grid.TileWidth);
         var minRow = (int)Math.Floor(minY / grid.TileHeight);
-        var maxCol = (int)Math.Floor((maxX - 1e-9) / grid.TileWidth);
-        var maxRow = (int)Math.Floor((maxY - 1e-9) / grid.TileHeight);
+        var maxCol = (int)Math.Ceiling(maxX / grid.TileWidth) - 1;
+        var maxRow = (int)Math.Ceiling(maxY / grid.TileHeight) - 1;
         var total = ((long)maxCol - minCol + 1) * ((long)maxRow - minRow + 1);
         if (total > options.MaxSourceTiles)
         {
@@ -152,7 +152,7 @@ public static class RasterWarpPlanner
         for (var i = 1; i < sorted.Length; i++)
         {
             var next = sorted[i];
-            if (next.Offset <= current.End + maxGapBytes)
+            if (next.Offset - current.End <= maxGapBytes)
             {
                 var newEnd = Math.Max(current.End, next.End);
                 current = new ByteRange(current.Offset, newEnd - current.Offset);

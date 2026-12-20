@@ -63,6 +63,16 @@ public static class RasterWarpResampler
         ArgumentNullException.ThrowIfNull(grid);
 
         var count = grid.OutputWidth * grid.OutputHeight;
+        if (grid.SourceX.Length < count || grid.SourceY.Length < count)
+        {
+            throw new ArgumentException("Coordinate grid arrays must contain at least OutputWidth * OutputHeight entries.", nameof(grid));
+        }
+
+        if (source.Samples.Length < source.Width * source.Height)
+        {
+            throw new ArgumentException("Source plane samples must contain at least Width * Height entries.", nameof(source));
+        }
+
         var values = new double[count];
         var mask = new byte[count];
         for (var i = 0; i < count; i++)

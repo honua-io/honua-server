@@ -73,6 +73,19 @@ public sealed class RasterWarpTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void PlanSourceTiles_LargeGridExactBoundary_DoesNotIncludePastEndTile()
+    {
+        var grid = new SourceGridSpec(33_554_432, 33_554_432, 256, 256);
+        var window = new SourcePixelWindow(33_554_176, 33_554_176, 33_554_432, 33_554_432);
+
+        var plan = RasterWarpPlanner.PlanSourceTiles(window, grid, maxSourceTiles: 1);
+
+        plan.ExceededBudget.Should().BeFalse();
+        plan.Tiles.Should().Equal(new SourceTileCoord(131_071, 131_071));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void CoalesceByteRanges_MergesWithinGapAndPreservesLargerGaps()
     {
         var ranges = new ByteRange[]
