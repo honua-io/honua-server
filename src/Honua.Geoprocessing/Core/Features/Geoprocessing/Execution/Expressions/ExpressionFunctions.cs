@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Geoprocessing.Execution.Expressions;
 
@@ -268,7 +269,9 @@ internal static class ExpressionFunctions
     {
         DateTimeOffset dto => dto,
         DateTime dt => new DateTimeOffset(dt, TimeSpan.Zero),
-        double ms => DateTimeOffset.FromUnixTimeMilliseconds((long)ms),
+        double ms when double.IsFinite(ms)
+            && ms is >= ExactAttributeValues.MinEpochMilliseconds and <= ExactAttributeValues.MaxUtcEpochMilliseconds
+            => DateTimeOffset.FromUnixTimeMilliseconds((long)ms),
         string s when DateTimeOffset.TryParse(
             s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
         _ => throw new ExpressionEvaluationException($"value '{ExpressionEngine.ToInvariantString(value)}' is not a date"),

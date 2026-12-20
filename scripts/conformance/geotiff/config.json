@@ -1,0 +1,219 @@
+{
+  "schema": "honua.geotiff11-cite-config/v1",
+  "mode": "diagnostic",
+  "releaseRequired": false,
+  "promotionCriteria": "Promote to release-required once applicability is confirmed on a live candidate run and governed exclusions are reviewed.",
+  "ets": {
+    "repository": "https://github.com/opengeospatial/ets-geotiff11",
+    "ref": "1.2",
+    "commitSha": "99267bfcbf35358d68d793c93953b2adf8551f94",
+    "specVersion": "1.1",
+    "specReference": "OGC 19-008r4",
+    "mainClass": "org.opengis.cite.geotiff11.TestNGController",
+    "runtimeDependencies": [
+      "libtiff-tools",
+      "java-17",
+      "maven-3"
+    ],
+    "conformanceClasses": [
+      {
+        "id": "Core",
+        "uri": "http://www.opengis.net/spec/GeoTIFF/1.1/conf/Core"
+      },
+      {
+        "id": "Raster2Model_CoordinateTransformation_GeoKey",
+        "uri": "http://www.opengis.net/spec/GeoTIFF/1.1/conf/Raster2Model_CoordinateTransformation_GeoKey"
+      }
+    ]
+  },
+  "fixture": {
+    "canonicalFixtureId": "canonical.webmercator.cog.tif",
+    "generator": "scripts/conformance/cng/generate-canonical-fixtures.py",
+    "citeSpecificDataPolicy": "Use the shared canonical Web Mercator raster fixture for Honua outputs; add CITE-specific data only where required by a GeoTIFF 1.1 ETS assertion."
+  },
+  "operations": [
+    {
+      "id": "wcs20.get-coverage.geotiff",
+      "surface": "WCS 2.0.1",
+      "routes": [
+        "/ogc/services/{serviceId}/wcs",
+        "/ogc/wcs/{serviceId}",
+        "/rest/services/{id}/ImageServer/WCS",
+        "/rest/services/{serviceId}/ImageServer/WCS"
+      ],
+      "targetFormat": "image/tiff",
+      "encoder": "NativeGeoTiffWriter (via RasterBlockCanvas)",
+      "applicability": "applicable",
+      "conformanceClasses": [
+        "Core",
+        "Raster2Model_CoordinateTransformation_GeoKey"
+      ],
+      "requestTemplate": "{baseUrl}/ogc/services/{serviceId}/wcs?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID={coverageId}&FORMAT=image/tiff",
+      "rationale": "Primary WCS GeoTIFF output backed by NativeGeoTiffWriter, emitting TIFF IFD plus ModelPixelScale, ModelTiepoint, and GeoKeyDirectoryTag."
+    },
+    {
+      "id": "ogcapi-coverages.get-coverage.geotiff",
+      "surface": "OGC API - Coverages 1.0",
+      "routes": [
+        "/ogc/coverages/collections/{collectionId}/coverage"
+      ],
+      "targetFormat": "image/tiff; application=geotiff",
+      "encoder": "GeoTiffStripEncoder (via ZarrGeoTiffRenderer / RasterBlockCanvas)",
+      "applicability": "applicable",
+      "conformanceClasses": [
+        "Core",
+        "Raster2Model_CoordinateTransformation_GeoKey"
+      ],
+      "requestTemplate": "{baseUrl}/ogc/coverages/collections/{collectionId}/coverage?f=geotiff",
+      "rationale": "Default GeoTIFF coverage response declares the ogcapi-coverages GeoTIFF conformance class and encodes CRS GeoKeys and affine transform tags."
+    },
+    {
+      "id": "imageserver.export-image.raster-data.tiff",
+      "surface": "GeoServices ImageServer",
+      "routes": [
+        "/rest/services/{id}/ImageServer/exportImage",
+        "/rest/services/{serviceId}/ImageServer/exportImage"
+      ],
+      "targetFormat": "image/tiff",
+      "encoder": "NativeGeoTiffWriter (raster_data path)",
+      "applicability": "applicable",
+      "conformanceClasses": [
+        "Core",
+        "Raster2Model_CoordinateTransformation_GeoKey"
+      ],
+      "requestTemplate": "{baseUrl}/rest/services/{id}/ImageServer/exportImage?f=image&format=tiff&bbox={bbox}&size=256,256",
+      "rationale": "PostgreSQL raster_data exportImage path emits georeferenced GeoTIFF output via NativeGeoTiffWriter."
+    },
+    {
+      "id": "cloud-raster.get-tile.tiff",
+      "surface": "Cloud-Native Raster (COG Tiles)",
+      "routes": [
+        "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.tif",
+        "/api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.cog",
+        "/rest/services/{id}/ImageServer/tile/{level}/{row}/{col}"
+      ],
+      "targetFormat": "image/tiff",
+      "encoder": "CogTiffTileEncoder (via CogTileDecoder)",
+      "applicability": "applicable",
+      "conformanceClasses": [
+        "Core",
+        "Raster2Model_CoordinateTransformation_GeoKey"
+      ],
+      "requestTemplate": "{baseUrl}/api/v1/cloud-rasters/{id}/tiles/WebMercatorQuad/0/0/0.tif",
+      "rationale": "CogTiffTileEncoder emits tiled GeoTIFF with ModelPixelScale, ModelTiepoint, GeoKeyDirectoryTag, and GDAL COG structural metadata for EPSG:3857 tiles."
+    },
+    {
+      "id": "cloud-raster.cog-artifact-proxy",
+      "surface": "Cloud-Native Raster (Published COG Proxy)",
+      "routes": [
+        "/api/v1/rasters/cog/{artifactId}"
+      ],
+      "targetFormat": "image/tiff; application=geotiff; profile=cloud-optimized",
+      "encoder": "CogArtifactService (published COG bytes)",
+      "applicability": "applicable",
+      "conformanceClasses": [
+        "Core",
+        "Raster2Model_CoordinateTransformation_GeoKey"
+      ],
+      "requestTemplate": "{baseUrl}/api/v1/rasters/cog/{artifactId}",
+      "rationale": "Range-proxied published COG artifact is served directly as image/tiff; application=geotiff; profile=cloud-optimized."
+    },
+    {
+      "id": "imageserver.export-image.multidim-slice.tiff",
+      "surface": "GeoServices ImageServer (Multidimensional Slice)",
+      "routes": [
+        "/rest/services/{id}/ImageServer/exportImage"
+      ],
+      "targetFormat": "image/tiff",
+      "encoder": "ImageServerRasterSliceEncoder.EncodeTiff",
+      "applicability": "excluded",
+      "conformanceClasses": [
+        "Core"
+      ],
+      "requestTemplate": null,
+      "rationale": "Governed exclusion: ImageServerRasterSliceEncoder.EncodeTiff currently emits 10 baseline TIFF tags (256-284) without ModelTiepoint (33922), ModelPixelScale (33550), or GeoKeyDirectoryTag (34735), so Raster2Model_CoordinateTransformation_GeoKey is not addressable until GeoKeys are written."
+    },
+    {
+      "id": "imageserver.export-image.cloud-cog.tiff",
+      "surface": "GeoServices ImageServer (Cloud COG Export)",
+      "routes": [
+        "/rest/services/{id}/ImageServer/exportImage"
+      ],
+      "targetFormat": "image/png or image/jpeg",
+      "encoder": "ImageServerCogExport",
+      "applicability": "not_applicable",
+      "conformanceClasses": [],
+      "requestTemplate": null,
+      "rationale": "Cloud COG layers export png or jpg only; pixel blocks and TIFF read raster_data only."
+    },
+    {
+      "id": "imageserver.export-tiles.tiff-zip",
+      "surface": "GeoServices ImageServer (exportTiles)",
+      "routes": [
+        "/rest/services/{id}/ImageServer/exportTiles",
+        "/rest/services/{serviceId}/ImageServer/exportTiles"
+      ],
+      "targetFormat": "application/zip",
+      "encoder": "ImageServerExportTilesHandler",
+      "applicability": "excluded",
+      "conformanceClasses": [],
+      "requestTemplate": null,
+      "rationale": "Governed exclusion at envelope level: exportTiles returns a ZIP archive container, not a standalone GeoTIFF stream. Individual .tif members inherit coverage from cloud-raster.get-tile.tiff when backed by CogTiffTileEncoder."
+    },
+    {
+      "id": "imageserver.catalog-item.raster-file",
+      "surface": "GeoServices ImageServer (Catalog Item Passthrough)",
+      "routes": [
+        "/rest/services/{id}/ImageServer/{rasterId}/rasterFile"
+      ],
+      "targetFormat": "source-dependent",
+      "encoder": "Source file passthrough",
+      "applicability": "excluded",
+      "conformanceClasses": [],
+      "requestTemplate": null,
+      "rationale": "Governed exclusion: passthrough returns verbatim source bytes whose format depends on uploaded/ingested catalog content rather than a Honua GeoTIFF encoder."
+    },
+    {
+      "id": "imageserver.wmts.get-tile.tiff",
+      "surface": "GeoServices ImageServer (WMTS)",
+      "routes": [
+        "/rest/services/{id}/ImageServer/WMTS"
+      ],
+      "targetFormat": "image/tiff",
+      "encoder": "ImageServerWmtsHandler (delegates to tile pipeline)",
+      "applicability": "excluded",
+      "conformanceClasses": [
+        "Core"
+      ],
+      "requestTemplate": null,
+      "rationale": "Governed exclusion: WMTS negotiates image/tiff across heterogeneous tile backends; direct GeoTIFF 1.1 conformance is validated at the underlying raster tile operation until a canonical WMTS KVP probe fixture is wired."
+    },
+    {
+      "id": "ogcapi-maps.styled-vector.tiff",
+      "surface": "OGC API - Maps (Styled Vector)",
+      "routes": [
+        "/ogc/maps/collections/{collectionId}/map"
+      ],
+      "targetFormat": "image/png or image/jpeg",
+      "encoder": "OgcMapsRenderingHandler (Skia vector renderer)",
+      "applicability": "not_applicable",
+      "conformanceClasses": [],
+      "requestTemplate": null,
+      "rationale": "Styled vector collections explicitly reject image/tiff because the Skia renderer has no GeoTIFF encoder."
+    },
+    {
+      "id": "cloud-native.non-tiff-formats",
+      "surface": "Cloud-Native Raster (Zarr / NetCDF / CoverageJSON)",
+      "routes": [
+        "/ogc/coverages/collections/{collectionId}/coverage",
+        "/ogc/edr/collections/{collectionId}"
+      ],
+      "targetFormat": "application/zarr, application/netcdf, application/prs.coverage+json",
+      "encoder": "Non-TIFF serializers",
+      "applicability": "not_applicable",
+      "conformanceClasses": [],
+      "requestTemplate": null,
+      "rationale": "Non-GeoTIFF serialization formats are governed by their own format conformance suites."
+    }
+  ]
+}

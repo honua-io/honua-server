@@ -500,21 +500,24 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
         }
     }
 
-    private static bool IsTransientConnectionError(Exception ex)
+    internal static bool IsTransientConnectionError(Exception ex)
     {
-        // IOException / SocketException covers physical-connection loss.
-        if (ex is System.IO.IOException)
+        if (PostgresPreflightFailureClassifier.IsTransient(ex))
         {
             return true;
         }
 
-        // NpgsqlException with a connection-class SQL state is a server-side connection error.
-        if (ex is NpgsqlException npgsql)
+        for (var current = ex; current is not null; current = current.InnerException)
         {
-            return npgsql.SqlState is "57P03"  // cannot_connect_now
-                or "08000"  // connection_exception
-                or "08003"  // connection_does_not_exist
-                or "08006"; // connection_failure
+            if (current is System.IO.IOException)
+            {
+                return true;
+            }
+
+            if (current is NpgsqlException { SqlState: "57014" })
+            {
+                return true;
+            }
         }
 
         return false;

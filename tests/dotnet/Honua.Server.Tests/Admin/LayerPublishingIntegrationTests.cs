@@ -1227,12 +1227,12 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         // The publish-time snapshot has exactly one row (the seeded "Test Feature").
         (await GetCanonicalSnapshotCountAsync(_layerId.Value)).Should().Be(1);
 
-        // The vector tile path serves data from that canonical snapshot. (200 with bytes when the
-        // tile holds features, 204 when empty; either confirms the MVT endpoint is reachable for
-        // the published collection — the load-bearing assertions below are the snapshot row count.)
+        // The vector tile path serves data from that canonical snapshot at tile 4/7/8,
+        // which covers the seeded point at (1, 1).
         var tilePath = $"/ogc/tiles/collections/{_layerId}/tiles/WebMercatorQuad/4/7/8";
         var staleTileResponse = await _client.GetAsync(tilePath);
-        staleTileResponse.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        staleTileResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await staleTileResponse.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
 
         // Update the live source table, as a re-import would.
         await InsertPostGisFeatureAsync("Reimported Feature", 250, 1.001d, 1.001d);
@@ -1269,7 +1269,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         (await GetCanonicalSnapshotCountAsync(_layerId.Value)).Should().Be(2);
 
         var rebuiltTileResponse = await _client.GetAsync(tilePath);
-        rebuiltTileResponse.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        rebuiltTileResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await rebuiltTileResponse.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
     }
 
     [IntegrationTest]
@@ -3370,7 +3371,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         var nonExistentConnectionId = Guid.NewGuid();
         var response = await _client.GetAsync($"/api/v1/admin/connections/{nonExistentConnectionId}/layers");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]
@@ -3433,7 +3434,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             $"/api/v1/admin/connections/{_connectionId}/layers",
             JsonContent.Create(publishRequest, options: _jsonOptions));
 
-        secondResponse.StatusCode.Should().BeOneOf(HttpStatusCode.Conflict, HttpStatusCode.BadRequest);
+        secondResponse.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [IntegrationTest]
@@ -3448,7 +3449,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
             $"/api/v1/admin/connections/{_connectionId}/layers/{nonExistentLayerId}/enabled?serviceName={_serviceName}",
             JsonContent.Create(toggleRequest, options: _jsonOptions));
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [IntegrationTest]

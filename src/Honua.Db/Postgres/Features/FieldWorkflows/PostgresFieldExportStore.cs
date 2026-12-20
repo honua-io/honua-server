@@ -258,12 +258,12 @@ internal sealed class PostgresFieldExportStore : IFieldExportStore
 
         if (request.SubmittedFrom is DateTimeOffset from)
         {
-            command.Parameters.AddWithValue("submitted_from", NpgsqlDbType.TimestampTz, from);
+            command.Parameters.AddWithValue("submitted_from", NpgsqlDbType.TimestampTz, from.ToUniversalTime());
         }
 
         if (request.SubmittedTo is DateTimeOffset to)
         {
-            command.Parameters.AddWithValue("submitted_to", NpgsqlDbType.TimestampTz, to);
+            command.Parameters.AddWithValue("submitted_to", NpgsqlDbType.TimestampTz, to.ToUniversalTime());
         }
     }
 
