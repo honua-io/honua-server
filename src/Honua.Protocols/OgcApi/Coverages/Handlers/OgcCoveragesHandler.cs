@@ -1805,12 +1805,14 @@ internal sealed partial class OgcCoveragesHandler
         var query = new Microsoft.AspNetCore.Http.Extensions.QueryBuilder();
         foreach (var (key, values) in context.Request.Query)
         {
-            if (!string.Equals(key, "f", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(key, "f", StringComparison.OrdinalIgnoreCase))
             {
-                foreach (var value in values)
-                {
-                    query.Add(key, value ?? string.Empty);
-                }
+                continue;
+            }
+
+            foreach (var value in values)
+            {
+                query.Add(key, value ?? string.Empty);
             }
         }
         query.Add("f", format);
