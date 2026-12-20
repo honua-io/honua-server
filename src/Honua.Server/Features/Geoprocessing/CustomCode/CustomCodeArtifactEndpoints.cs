@@ -44,6 +44,7 @@ internal static class CustomCodeArtifactEndpoints
             .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("UploadCustomCodeArtifact")
+            .WithMetadata(StreamedUploadEndpointMetadata.WithCeiling(MaximumArtifactBytes))
             .WithSummary("Upload an immutable output using a job and attempt bound callback credential")
             .Produces(StatusCodes.Status201Created)
             .Produces(StatusCodes.Status200OK)

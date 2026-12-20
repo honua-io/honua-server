@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Features.Metadata.Caching;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authorization;
@@ -153,7 +154,8 @@ internal sealed class LimitsEnforcementMiddleware(
             return ResolveReadOnlyCeiling(_limits);
         }
 
-        var classified = ImportPayloadSize.Resolve(context.Request.Path.Value, _limits);
+        var classified = endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>()?.MaxRequestBytes
+            ?? ImportPayloadSize.Resolve(context.Request.Path.Value, _limits);
         if (classified <= _limits.Edits.MaxPayloadSize)
         {
             return classified;
@@ -162,7 +164,7 @@ internal sealed class LimitsEnforcementMiddleware(
         // The larger ceiling belongs to the matched upload route, so a raw-body upload gets the same
         // ceiling as a multipart one. Urlencoded bodies are buffered whole by form parsing and no
         // upload route accepts one, so they keep the edit ceiling. Anonymous callers are clamped
-        // back to the edit ceiling after authentication.
+        // after authentication.
         return IsStreamedUpload(context, endpoint)
             ? classified
             : _limits.Edits.MaxPayloadSize;
@@ -261,7 +263,7 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (context.User?.Identity?.IsAuthenticated == true)
+        if (context.User?.Identity?.IsAuthenticated == true || HandlerValidatesUploadCredential(context.GetEndpoint()))
         {
             await _next(context).ConfigureAwait(false);
             return;
@@ -289,6 +291,11 @@ internal sealed class AnonymousImportPayloadClampMiddleware(
 
         await _next(context).ConfigureAwait(false);
     }
+
+    // The upload's own credential is checked by its handler before it reads the body, so the caller has no identity yet.
+    private static bool HandlerValidatesUploadCredential(Endpoint? endpoint)
+        => endpoint?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is not null
+           && endpoint.Metadata.GetMetadata<StreamedUploadEndpointMetadata>() is not null;
 
     private (long Ceiling, bool RejectImmediately)? ResolveClampedCeiling(HttpContext context)
     {

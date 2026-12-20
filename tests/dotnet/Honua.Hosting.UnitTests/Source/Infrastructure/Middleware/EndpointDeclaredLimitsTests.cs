@@ -6,9 +6,12 @@ using FluentAssertions;
 using Grpc.AspNetCore.Server;
 using Grpc.Core;
 using Honua.Core.Configuration;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -18,6 +21,8 @@ namespace Honua.Server.Tests.Infrastructure.Middleware;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class EndpointDeclaredLimitsTests
 {
+    private const long ArtifactCeiling = 64L * 1024 * 1024;
+
     public static TheoryData<string, object> UntimedEndpoints => new()
     {
         { "long-lived stream", LongLivedStreamEndpointMetadata.Instance },
@@ -55,6 +60,43 @@ public sealed class EndpointDeclaredLimitsTests
         observed.Should().BeTrue();
     }
 
+    [UnitTest]
+    public async Task DeclaredUploadCeiling_IsAppliedWhateverThePath()
+    {
+        var bodyLimit = new BodyLimitFeature();
+        var context = Request(
+            HttpMethods.Put, new AllowAnonymousAttribute(), StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling));
+        context.Features.Set<IHttpMaxRequestBodySizeFeature>(bodyLimit);
+        context.Request.ContentLength = ArtifactCeiling;
+        var called = false;
+
+        await Limits(new LimitsOptions(), _ => { called = true; return Task.CompletedTask; }).InvokeAsync(context);
+
+        called.Should().BeTrue();
+        bodyLimit.MaxRequestBodySize.Should().Be(ArtifactCeiling);
+    }
+
+    [UnitTheory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task AnonymousClamp_KeepsDeclaredUploadCeilingOnlyWhenTheHandlerValidatesTheCredential(
+        bool handlerValidatesCredential,
+        bool reachesHandler)
+    {
+        object[] metadata = handlerValidatesCredential
+            ? [new AllowAnonymousAttribute(), StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling), new EndpointValidatesApiKeyHeader()]
+            : [new AllowAnonymousAttribute(), StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling)];
+        var context = Request(HttpMethods.Put, metadata);
+        context.Request.ContentLength = ArtifactCeiling;
+        var called = false;
+
+        await new AnonymousImportPayloadClampMiddleware(
+            _ => { called = true; return Task.CompletedTask; },
+            Options.Create(new LimitsOptions())).InvokeAsync(context);
+
+        called.Should().Be(reachesHandler);
+    }
+
     private static async Task<bool> RunPastRequestTimeoutAsync(object metadata)
     {
         var limits = new LimitsOptions { Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) } };
@@ -90,5 +132,12 @@ public sealed class EndpointDeclaredLimitsTests
         return new GrpcMethodMetadata(
             typeof(EndpointDeclaredLimitsTests),
             new Method<byte[], byte[]>(type, "test.v1.TestService", "Call", marshaller, marshaller));
+    }
+
+    private sealed class BodyLimitFeature : IHttpMaxRequestBodySizeFeature
+    {
+        public bool IsReadOnly => false;
+
+        public long? MaxRequestBodySize { get; set; }
     }
 }

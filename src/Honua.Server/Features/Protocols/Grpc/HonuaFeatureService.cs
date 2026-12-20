@@ -127,15 +127,16 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         _editReceipts = editReceipts;
     }
 
-    internal static void ConfigureReadOnlyEndpoints(IEndpointConventionBuilder builder)
+    internal static void DeclareRequestKinds(IEndpointConventionBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Add(endpoint =>
         {
-            if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route }
-                && IsReadOnlyRpcRoute(route))
+            if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route })
             {
-                endpoint.Metadata.Add(ReadOnlyRequestMetadata.Instance);
+                endpoint.Metadata.Add(IsReadOnlyRpcRoute(route)
+                    ? ReadOnlyRequestMetadata.Instance
+                    : HandlerAuthorizedEndpointMetadata.Instance);
             }
         });
     }
