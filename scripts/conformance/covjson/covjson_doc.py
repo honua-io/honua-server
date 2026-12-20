@@ -24,35 +24,36 @@ def _err(code: str, detail: tuple[str, str]) -> dict[str, str]:
     return {"code": code, "path": path, "message": message}
 
 
-def _validate_i18n(value: Any, path: str, errors: list[dict[str, str]]) -> None:
+def _validate_i18n(value: Any, path: str) -> list[dict[str, str]]:
     if not isinstance(value, dict) or not value:
-        errors.append(_err("i18n_invalid", (path, "must be a non-empty BCP 47 language-tag object")))
-        return
+        return [_err("i18n_invalid", (path, "must be a non-empty BCP 47 language-tag object"))]
+    errors: list[dict[str, str]] = []
     for lang, text in value.items():
         if not isinstance(lang, str) or not BCP47_RE.fullmatch(lang):
             errors.append(_err("i18n_tag_invalid", (f"{path}.{lang}", f"invalid BCP 47 language tag: {lang!r}")))
         if not isinstance(text, str):
             errors.append(_err("i18n_value_invalid", (f"{path}.{lang}", "localized text must be a string")))
+    return errors
 
 
-def _validate_parameter(pair: tuple[str, Any], path: str, errors: list[dict[str, str]]) -> None:
+def _validate_parameter(pair: tuple[str, Any], path: str) -> list[dict[str, str]]:
     name, param = pair
     if not isinstance(param, dict):
-        errors.append(_err("parameter_invalid", (path, "parameter must be an object")))
-        return
+        return [_err("parameter_invalid", (path, "parameter must be an object"))]
+    errors: list[dict[str, str]] = []
     if param.get("type") != "Parameter":
         errors.append(_err("parameter_type_invalid", (f"{path}.type", "must equal 'Parameter'")))
     if "description" in param:
-        _validate_i18n(param["description"], f"{path}.description", errors)
+        errors.extend(_validate_i18n(param["description"], f"{path}.description"))
     observed = param.get("observedProperty")
     if not isinstance(observed, dict):
         errors.append(_err("observed_property_missing", (f"{path}.observedProperty", "must be an object")))
     elif "label" not in observed:
         errors.append(_err("observed_property_label_missing", (f"{path}.observedProperty.label", "is required")))
     else:
-        _validate_i18n(observed["label"], f"{path}.observedProperty.label", errors)
+        errors.extend(_validate_i18n(observed["label"], f"{path}.observedProperty.label"))
         if "description" in observed:
-            _validate_i18n(observed["description"], f"{path}.observedProperty.description", errors)
+            errors.extend(_validate_i18n(observed["description"], f"{path}.observedProperty.description"))
         if "id" in observed and not isinstance(observed["id"], str):
             errors.append(_err("observed_property_id_invalid", (f"{path}.observedProperty.id", "must be a string")))
     if "unit" in param:
@@ -60,40 +61,36 @@ def _validate_parameter(pair: tuple[str, Any], path: str, errors: list[dict[str,
         if not isinstance(unit, dict):
             errors.append(_err("unit_invalid", (f"{path}.unit", "must be an object")))
         elif "label" in unit:
-            _validate_i18n(unit["label"], f"{path}.unit.label", errors)
+            errors.extend(_validate_i18n(unit["label"], f"{path}.unit.label"))
     if not name:
         errors.append(_err("parameter_name_empty", (path, "parameter key must be non-empty")))
+    return errors
 
 
-def _axis_length(axis: Any, spec: tuple[str, str], errors: list[dict[str, str]]) -> int | None:
+def _axis_length(axis: Any, spec: tuple[str, str]) -> tuple[int | None, list[dict[str, str]]]:
     axis_path, axis_kind = spec
     if not isinstance(axis, dict):
-        errors.append(_err("axis_invalid", (axis_path, "axis must be an object")))
-        return None
+        return None, [_err("axis_invalid", (axis_path, "axis must be an object"))]
     if "values" in axis:
         values = axis["values"]
         if not isinstance(values, list) or not values:
-            errors.append(_err("axis_values_invalid", (f"{axis_path}.values", "must be a non-empty array")))
-            return None
+            return None, [_err("axis_values_invalid", (f"{axis_path}.values", "must be a non-empty array"))]
         valid = all(is_finite_number(v) for v in values) if axis_kind == "numeric" else all(isinstance(v, str) for v in values)
         if not valid:
-            errors.append(_err("axis_values_type", (f"{axis_path}.values", f"invalid {axis_kind} axis values")))
-            return None
-        return len(values)
+            return None, [_err("axis_values_type", (f"{axis_path}.values", f"invalid {axis_kind} axis values"))]
+        return len(values), []
     if axis_kind == "numeric" and {"start", "stop", "num"}.issubset(axis):
         if not (is_finite_number(axis["start"]) and is_finite_number(axis["stop"]) and is_real_int(axis["num"]) and axis["num"] >= 1):
-            errors.append(_err("axis_regular_invalid", (axis_path, "regular numeric axis requires finite start/stop and integer num >= 1")))
-            return None
-        return axis["num"]
-    errors.append(_err("axis_encoding_invalid", (axis_path, f"invalid {axis_kind} axis encoding")))
-    return None
+            return None, [_err("axis_regular_invalid", (axis_path, "regular numeric axis requires finite start/stop and integer num >= 1"))]
+        return axis["num"], []
+    return None, [_err("axis_encoding_invalid", (axis_path, f"invalid {axis_kind} axis encoding"))]
 
 
-def _validate_referencing(ref_ctx: tuple[Any, set[str], str], errors: list[dict[str, str]]) -> None:
+def _validate_referencing(ref_ctx: tuple[Any, set[str], str]) -> list[dict[str, str]]:
     referencing, axis_names, path = ref_ctx
     if not isinstance(referencing, list) or not referencing:
-        errors.append(_err("referencing_missing", (path, "must be a non-empty array")))
-        return
+        return [_err("referencing_missing", (path, "must be a non-empty array"))]
+    errors: list[dict[str, str]] = []
     for idx, entry in enumerate(referencing):
         ep = f"{path}[{idx}]"
         if not isinstance(entry, dict):
@@ -106,29 +103,30 @@ def _validate_referencing(ref_ctx: tuple[Any, set[str], str], errors: list[dict[
             for coord in coords:
                 if coord not in axis_names:
                     errors.append(_err("referencing_coordinate_unknown", (f"{ep}.coordinates", f"references undeclared axis {coord!r}")))
-        _validate_ref_system(entry.get("system"), f"{ep}.system", errors)
+        errors.extend(_validate_ref_system(entry.get("system"), f"{ep}.system"))
+    return errors
 
 
-def _validate_ref_system(system: Any, path: str, errors: list[dict[str, str]]) -> None:
+def _validate_ref_system(system: Any, path: str) -> list[dict[str, str]]:
     if not isinstance(system, dict):
-        errors.append(_err("referencing_system_missing", (path, "must be an object")))
-        return
+        return [_err("referencing_system_missing", (path, "must be an object"))]
     sys_type = system.get("type")
     if not is_nonempty_trimmed_str(sys_type):
-        errors.append(_err("referencing_system_type_invalid", (f"{path}.type", "must be a non-empty string")))
-    elif sys_type == "TemporalRS":
+        return [_err("referencing_system_type_invalid", (f"{path}.type", "must be a non-empty string"))]
+    if sys_type == "TemporalRS":
         cal = system.get("calendar")
         if not isinstance(cal, str) or (cal != "Gregorian" and not HTTP_URL_RE.fullmatch(cal)):
-            errors.append(_err("temporal_rs_calendar_invalid", (f"{path}.calendar", "TemporalRS requires 'calendar' equal to 'Gregorian' or an http(s) URI")))
+            return [_err("temporal_rs_calendar_invalid", (f"{path}.calendar", "TemporalRS requires 'calendar' equal to 'Gregorian' or an http(s) URI"))]
     elif sys_type in {"GeographicCRS", "ProjectedCRS", "VerticalCRS"} and not is_nonempty_trimmed_str(system.get("id")):
-        errors.append(_err("crs_id_missing", (f"{path}.id", f"{sys_type} requires a non-empty 'id'")))
+        return [_err("crs_id_missing", (f"{path}.id", f"{sys_type} requires a non-empty 'id'"))]
+    return []
 
 
-def _validate_ndarray_values(range_obj: dict[str, Any], path: str, errors: list[dict[str, str]]) -> None:
+def _validate_ndarray_values(range_obj: dict[str, Any], path: str) -> list[dict[str, str]]:
     data_type, shape, values = range_obj["dataType"], range_obj["shape"], range_obj.get("values")
     if not isinstance(values, list) or not values:
-        errors.append(_err("ndarray_values_invalid", (f"{path}.values", "must be a non-empty array")))
-        return
+        return [_err("ndarray_values_invalid", (f"{path}.values", "must be a non-empty array"))]
+    errors: list[dict[str, str]] = []
     expected_len = math.prod(shape) if shape else 1
     if len(values) != expected_len:
         errors.append(_err("ndarray_values_length_mismatch", (f"{path}.values", f"expected {expected_len} values for shape {shape}, found {len(values)}")))
@@ -142,37 +140,36 @@ def _validate_ndarray_values(range_obj: dict[str, Any], path: str, errors: list[
         )
         if not ok:
             errors.append(_err("ndarray_value_type", (f"{path}.values[{idx}]", f"expected {data_type} or null")))
-            return
+            return errors
+    return errors
 
 
-def _validate_ndarray(ctx: tuple[Any, dict[str, int], str], errors: list[dict[str, str]]) -> None:
+def _validate_ndarray(ctx: tuple[Any, dict[str, int], str]) -> list[dict[str, str]]:
     range_obj, axis_lengths, path = ctx
     if not isinstance(range_obj, dict) or range_obj.get("type") != "NdArray":
-        errors.append(_err("range_type_invalid", (f"{path}.type", "must equal 'NdArray'")))
-        return
+        return [_err("range_type_invalid", (f"{path}.type", "must equal 'NdArray'"))]
     if range_obj.get("dataType") not in {"float", "integer", "string"}:
-        errors.append(_err("ndarray_datatype_invalid", (f"{path}.dataType", "must be 'float', 'integer', or 'string'")))
-        return
+        return [_err("ndarray_datatype_invalid", (f"{path}.dataType", "must be 'float', 'integer', or 'string'"))]
     axis_names, shape = range_obj.get("axisNames"), range_obj.get("shape")
     if not isinstance(axis_names, list) or not all(isinstance(a, str) and a for a in axis_names) or len(set(axis_names)) != len(axis_names):
-        errors.append(_err("ndarray_axis_names_invalid", (f"{path}.axisNames", "must be unique non-empty strings")))
-        return
+        return [_err("ndarray_axis_names_invalid", (f"{path}.axisNames", "must be unique non-empty strings"))]
     if not isinstance(shape, list) or not all(is_real_int(s) and s >= 0 for s in shape) or len(shape) != len(axis_names):
-        errors.append(_err("ndarray_shape_invalid", (f"{path}.shape", "shape must match axisNames with non-negative integers")))
-        return
+        return [_err("ndarray_shape_invalid", (f"{path}.shape", "shape must match axisNames with non-negative integers"))]
+    errors: list[dict[str, str]] = []
     for axis_name, dim in zip(axis_names, shape):
         if axis_name not in axis_lengths:
             errors.append(_err("ndarray_axis_unknown", (f"{path}.axisNames", f"axis {axis_name!r} not declared in domain.axes")))
         elif axis_lengths[axis_name] != dim:
             errors.append(_err("ndarray_axis_length_mismatch", (f"{path}.shape", f"axis {axis_name!r} length mismatch")))
-    _validate_ndarray_values(range_obj, path, errors)
+    errors.extend(_validate_ndarray_values(range_obj, path))
+    return errors
 
 
-def _validate_domain(domain: Any, ctx: dict[str, Any], errors: list[dict[str, str]]) -> dict[str, int]:
+def _validate_domain(domain: Any, ctx: dict[str, Any]) -> tuple[dict[str, int], list[dict[str, str]]]:
     path = ctx["path"]
     if not isinstance(domain, dict):
-        errors.append(_err("domain_missing", (f"{path}.domain", "Coverage requires a domain object")))
-        return {}
+        return {}, [_err("domain_missing", (f"{path}.domain", "Coverage requires a domain object"))]
+    errors: list[dict[str, str]] = []
     if domain.get("type") != "Domain":
         errors.append(_err("domain_type_invalid", (f"{path}.domain.type", "must equal 'Domain'")))
     domain_type = domain.get("domainType")
@@ -183,14 +180,16 @@ def _validate_domain(domain: Any, ctx: dict[str, Any], errors: list[dict[str, st
     if not isinstance(axes, dict) or not axes:
         errors.append(_err("domain_axes_missing", (f"{path}.domain.axes", "must be a non-empty object")))
     else:
-        axis_lengths = _validate_axes(axes, (domain_type, f"{path}.domain.axes"), errors)
+        axis_lengths, axis_errors = _validate_axes(axes, (domain_type, f"{path}.domain.axes"))
+        errors.extend(axis_errors)
     if ctx["require_referencing"] or "referencing" in domain:
-        _validate_referencing((domain.get("referencing"), set(axes) if isinstance(axes, dict) else set(), f"{path}.domain.referencing"), errors)
-    return axis_lengths
+        errors.extend(_validate_referencing((domain.get("referencing"), set(axes) if isinstance(axes, dict) else set(), f"{path}.domain.referencing")))
+    return axis_lengths, errors
 
 
-def _validate_axes(axes: dict[str, Any], spec: tuple[Any, str], errors: list[dict[str, str]]) -> dict[str, int]:
+def _validate_axes(axes: dict[str, Any], spec: tuple[Any, str]) -> tuple[dict[str, int], list[dict[str, str]]]:
     domain_type, path = spec
+    errors: list[dict[str, str]] = []
     if domain_type in {"Grid", "PointSeries"}:
         for extra in set(axes) - {"x", "y", "z", "t"}:
             errors.append(_err("domain_axis_unexpected", (f"{path}.{extra}", f"unexpected axis for {domain_type}")))
@@ -200,20 +199,20 @@ def _validate_axes(axes: dict[str, Any], spec: tuple[Any, str], errors: list[dic
     lengths: dict[str, int] = {}
     for axis_name, axis_val in axes.items():
         kind = "string" if axis_name == "t" else "numeric"
-        length = _axis_length(axis_val, (f"{path}.{axis_name}", kind), errors)
+        length, axis_errors = _axis_length(axis_val, (f"{path}.{axis_name}", kind))
+        errors.extend(axis_errors)
         if length is not None:
             lengths[axis_name] = length
             if domain_type == "PointSeries" and axis_name in {"x", "y", "z"} and length != 1:
                 errors.append(_err("point_series_axis_not_singleton", (f"{path}.{axis_name}", "PointSeries spatial axis must have length 1")))
-    return lengths
+    return lengths, errors
 
 
-def _validate_coverage(cov: Any, ctx: dict[str, Any], errors: list[dict[str, str]]) -> None:
+def _validate_coverage(cov: Any, ctx: dict[str, Any]) -> list[dict[str, str]]:
     path = ctx["path"]
     if not isinstance(cov, dict) or cov.get("type") != "Coverage":
-        errors.append(_err("coverage_type_invalid", (f"{path}.type", "must equal 'Coverage'")))
-        return
-    axis_lengths = _validate_domain(cov.get("domain"), ctx, errors)
+        return [_err("coverage_type_invalid", (f"{path}.type", "must equal 'Coverage'"))]
+    axis_lengths, errors = _validate_domain(cov.get("domain"), ctx)
     parameters = cov.get("parameters")
     effective: dict[str, Any] = {}
     if parameters is not None:
@@ -221,7 +220,7 @@ def _validate_coverage(cov: Any, ctx: dict[str, Any], errors: list[dict[str, str
             errors.append(_err("parameters_invalid", (f"{path}.parameters", "must be a non-empty object")))
         else:
             for name, param in parameters.items():
-                _validate_parameter((name, param), f"{path}.parameters.{name}", errors)
+                errors.extend(_validate_parameter((name, param), f"{path}.parameters.{name}"))
             effective = parameters
     elif ctx.get("inherited_parameters"):
         effective = ctx["inherited_parameters"]
@@ -230,11 +229,12 @@ def _validate_coverage(cov: Any, ctx: dict[str, Any], errors: list[dict[str, str
     ranges = cov.get("ranges")
     if not isinstance(ranges, dict) or not ranges:
         errors.append(_err("ranges_missing", (f"{path}.ranges", "Coverage requires a non-empty ranges object")))
-        return
+        return errors
     for name, range_obj in ranges.items():
         if effective and name not in effective:
             errors.append(_err("range_parameter_unknown", (f"{path}.ranges.{name}", f"range {name!r} has no matching parameter")))
-        _validate_ndarray((range_obj, axis_lengths, f"{path}.ranges.{name}"), errors)
+        errors.extend(_validate_ndarray((range_obj, axis_lengths, f"{path}.ranges.{name}")))
+    return errors
 
 
 def validate_coveragejson_document(doc: Any, expectations: dict[str, Any] | None = None) -> list[dict[str, str]]:
@@ -251,7 +251,7 @@ def validate_coveragejson_document(doc: Any, expectations: dict[str, Any] | None
     if expected_type is not None and doc_type != expected_type:
         errors.append(_err("type_mismatch", ("$.type", f"expected {expected_type!r}, got {doc_type!r}")))
     if doc_type == "Coverage":
-        _validate_coverage(doc, {"path": "$", "expected_domain_type": expected_domain, "require_referencing": True}, errors)
+        errors.extend(_validate_coverage(doc, {"path": "$", "expected_domain_type": expected_domain, "require_referencing": True}))
         return errors
     if expected_domain is not None and doc.get("domainType") not in (None, expected_domain):
         errors.append(_err("collection_domain_type_mismatch", ("$.domainType", f"expected {expected_domain!r}, got {doc.get('domainType')!r}")))
@@ -260,13 +260,13 @@ def validate_coveragejson_document(doc: Any, expectations: dict[str, Any] | None
         errors.append(_err("parameters_invalid", ("$.parameters", "must be a non-empty object")))
     elif inherited:
         for name, param in inherited.items():
-            _validate_parameter((name, param), f"$.parameters.{name}", errors)
+            errors.extend(_validate_parameter((name, param), f"$.parameters.{name}"))
     coverages = doc.get("coverages")
     if not isinstance(coverages, list) or not coverages:
         errors.append(_err("coverages_missing", ("$.coverages", "CoverageCollection requires a non-empty coverages array")))
         return errors
     for idx, cov in enumerate(coverages):
-        _validate_coverage(cov, {"path": f"$.coverages[{idx}]", "expected_domain_type": expected_domain, "inherited_parameters": inherited, "require_referencing": "referencing" not in doc}, errors)
+        errors.extend(_validate_coverage(cov, {"path": f"$.coverages[{idx}]", "expected_domain_type": expected_domain, "inherited_parameters": inherited, "require_referencing": "referencing" not in doc}))
     return errors
 
 
