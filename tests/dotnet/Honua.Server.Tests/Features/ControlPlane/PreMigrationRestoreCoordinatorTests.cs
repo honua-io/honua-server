@@ -216,7 +216,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
         var harness = NewHarness();
         harness.JournalSnapshot = SchemaJournalSnapshot.Unknown;
         harness.Cell.Revisions.Clear();
-        var guard = Guard(harness.Coordinator, withDeployTarget: true);
+        var guard = GuardWithDeployTarget(harness.Coordinator);
         var request = Request() with { ExecutionPayload = Payload(backupId: null).Serialize() };
 
         var plan = await guard.PlanAsync(request, CancellationToken.None);
@@ -234,7 +234,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
     {
         var harness = NewHarness();
         harness.Cell.Revisions.Clear();
-        var guard = Guard(harness.Coordinator, withDeployTarget: true);
+        var guard = GuardWithDeployTarget(harness.Coordinator);
         var request = Request() with { ExecutionPayload = Payload(backupId: null).Serialize() };
 
         var plan = await guard.PlanAsync(request, CancellationToken.None);
@@ -252,7 +252,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
     {
         var harness = NewHarness();
         harness.Snapshot = harness.Snapshot with { SchemaVersion = 142 };
-        var guard = Guard(harness.Coordinator, withDeployTarget: true);
+        var guard = GuardWithDeployTarget(harness.Coordinator);
         var request = Request() with { ExecutionPayload = Payload(SnapshotId).Serialize() };
 
         var plan = await guard.PlanAsync(request, CancellationToken.None);
@@ -273,7 +273,7 @@ public sealed class PreMigrationRestoreCoordinatorTests
         harness.JournalSnapshot = SchemaJournalSnapshot.Unknown;
         harness.Cell.Revisions.Clear();
         var monitor = new StaticMonitor(harness);
-        var guard = Guard(harness.Coordinator, withDeployTarget: true, controlPlane: monitor);
+        var guard = GuardWithDeployTarget(harness.Coordinator, controlPlane: monitor);
         var request = Request() with { ExecutionPayload = Payload(backupId: null).Serialize() };
 
         var plan = await guard.PlanAsync(request, CancellationToken.None);
@@ -334,21 +334,26 @@ public sealed class PreMigrationRestoreCoordinatorTests
     }
 
     [UnitTheory]
-    [InlineData(PreMigrationRestoreCodes.ReadbackIncomplete, true, PreMigrationRestoreCodes.ReadbackIncomplete)]
-    [InlineData(PreMigrationRestoreCodes.BackupSchemaAhead + ": details", true, PreMigrationRestoreCodes.BackupSchemaAhead)]
-    [InlineData(PreMigrationRestoreCodes.BackupRequired + ": details", true, PreMigrationRestoreCodes.BackupRequired)]
-    [InlineData(PreMigrationRestoreCodes.RetargetUnsupported + ": details", true, PreMigrationRestoreCodes.RetargetUnsupported)]
-    [InlineData(PreMigrationRestoreCodes.ProviderFailed + ": provider down", false, "")]
-    [InlineData("Execution failed (InvalidOperationException).", false, "")]
-    [InlineData("", false, "")]
+    [InlineData(PreMigrationRestoreCodes.ReadbackIncomplete, PreMigrationRestoreCodes.ReadbackIncomplete)]
+    [InlineData(PreMigrationRestoreCodes.BackupSchemaAhead + ": details", PreMigrationRestoreCodes.BackupSchemaAhead)]
+    [InlineData(PreMigrationRestoreCodes.BackupRequired + ": details", PreMigrationRestoreCodes.BackupRequired)]
+    [InlineData(PreMigrationRestoreCodes.RetargetUnsupported + ": details", PreMigrationRestoreCodes.RetargetUnsupported)]
     [Operation(Operations.TestInfrastructure)]
-    public void PreMigrationRestoreCodes_TryReadRefusalCode_MatchesOnlyReadinessRefusals(
+    public void PreMigrationRestoreCodes_ReadRefusalCode_ReturnsCodeForReadinessRefusals(
         string message,
-        bool expected,
         string expectedCode)
     {
-        PreMigrationRestoreCodes.TryReadRefusalCode(message, out var code).Should().Be(expected);
-        code.Should().Be(expectedCode);
+        PreMigrationRestoreCodes.ReadRefusalCode(message).Should().Be(expectedCode);
+    }
+
+    [UnitTheory]
+    [InlineData(PreMigrationRestoreCodes.ProviderFailed + ": provider down")]
+    [InlineData("Execution failed (InvalidOperationException).")]
+    [InlineData("")]
+    [Operation(Operations.TestInfrastructure)]
+    public void PreMigrationRestoreCodes_ReadRefusalCode_ReturnsNullForNonReadinessMessages(string message)
+    {
+        PreMigrationRestoreCodes.ReadRefusalCode(message).Should().BeNull();
     }
 
     [UnitTest]
@@ -509,35 +514,41 @@ public sealed class PreMigrationRestoreCoordinatorTests
 
     private static RestoreGuardedDeployOperationExecutor Guard(
         PreMigrationRestoreCoordinator coordinator,
-        bool withDeployTarget = false,
+        IOptionsMonitor<ControlPlaneOptions>? controlPlane = null)
+        => CreateGuard(coordinator, (Substitute.For<IDeployTargetRegistry>(), []), controlPlane);
+
+    private static RestoreGuardedDeployOperationExecutor GuardWithDeployTarget(
+        PreMigrationRestoreCoordinator coordinator,
         IOptionsMonitor<ControlPlaneOptions>? controlPlane = null)
     {
         var registry = Substitute.For<IDeployTargetRegistry>();
-        var backends = new List<IDeployBackend>();
-        if (withDeployTarget)
+        var targetKind = controlPlane?.CurrentValue.DeployTargets.FirstOrDefault()?.TargetKind ?? DeployTargetKind.AwsEcs;
+        registry.GetAsync("cell", Arg.Any<CancellationToken>()).Returns(new DeployTargetDefinition
         {
-            var targetKind = controlPlane?.CurrentValue.DeployTargets.FirstOrDefault()?.TargetKind ?? DeployTargetKind.AwsEcs;
-            registry.GetAsync("cell", Arg.Any<CancellationToken>()).Returns(new DeployTargetDefinition
-            {
-                TargetId = "cell",
-                TargetKind = targetKind,
-                Backend = "test",
-                Environment = "cert",
-                TargetName = "cell",
-            });
-            var backend = Substitute.For<IDeployBackend>();
-            backend.BackendName.Returns("test");
-            backend.TargetKind.Returns(targetKind);
-            backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
-                .Returns(new DeployBackendCapabilities { SupportsRollback = true, SupportsProgressPolling = true });
-            backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
-                .Returns(new DeployPlan { IsReadyToSubmit = true });
-            backends.Add(backend);
-        }
+            TargetId = "cell",
+            TargetKind = targetKind,
+            Backend = "test",
+            Environment = "cert",
+            TargetName = "cell",
+        });
+        var backend = Substitute.For<IDeployBackend>();
+        backend.BackendName.Returns("test");
+        backend.TargetKind.Returns(targetKind);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(new DeployBackendCapabilities { SupportsRollback = true, SupportsProgressPolling = true });
+        backend.PlanAsync(Arg.Any<DeployOperationSpec>(), Arg.Any<CancellationToken>())
+            .Returns(new DeployPlan { IsReadyToSubmit = true });
+        return CreateGuard(coordinator, (registry, [backend]), controlPlane);
+    }
 
+    private static RestoreGuardedDeployOperationExecutor CreateGuard(
+        PreMigrationRestoreCoordinator coordinator,
+        (IDeployTargetRegistry Registry, List<IDeployBackend> Backends) deploy,
+        IOptionsMonitor<ControlPlaneOptions>? controlPlane)
+    {
         var store = Substitute.For<IWorkflowOperationStore>();
         var approval = Substitute.For<IOperatorApprovalEvaluator>();
-        var workflow = new DeployWorkflowService(registry, [store], backends, approval, NullLogger<DeployWorkflowService>.Instance);
+        var workflow = new DeployWorkflowService(deploy.Registry, [store], deploy.Backends, approval, NullLogger<DeployWorkflowService>.Instance);
         return new RestoreGuardedDeployOperationExecutor(new DeployOperationExecutor(workflow), coordinator, controlPlane: controlPlane);
     }
 

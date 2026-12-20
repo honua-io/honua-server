@@ -285,7 +285,7 @@ internal static partial class ProposalEndpoints
     {
         if (resolved.Status != OperationProposalStatus.Failed
             || resolved.Kind != OperationClass.Deploy
-            || !PreMigrationRestoreCodes.TryReadRefusalCode(resolved.ResolutionReason, out var code))
+            || PreMigrationRestoreCodes.ReadRefusalCode(resolved.ResolutionReason) is not { } code)
         {
             return null;
         }

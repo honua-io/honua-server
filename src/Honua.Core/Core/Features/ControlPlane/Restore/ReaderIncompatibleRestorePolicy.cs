@@ -36,23 +36,16 @@ public static class PreMigrationRestoreCodes
             or BackupImageMismatch or BackupSchemaAhead or ScopeViolation
             or ReadbackIncomplete or RetargetUnsupported or TargetUnknown;
 
-    public static bool TryReadRefusalCode(string? message, out string code)
+    public static string? ReadRefusalCode(string? message)
     {
-        code = string.Empty;
         if (string.IsNullOrWhiteSpace(message))
         {
-            return false;
+            return null;
         }
 
         var separator = message.IndexOf(':', StringComparison.Ordinal);
         var candidate = (separator >= 0 ? message[..separator] : message).Trim();
-        if (!IsRefusalCode(candidate))
-        {
-            return false;
-        }
-
-        code = candidate;
-        return true;
+        return IsRefusalCode(candidate) ? candidate : null;
     }
 }
 
