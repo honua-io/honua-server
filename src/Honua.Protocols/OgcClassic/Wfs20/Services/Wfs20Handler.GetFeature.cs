@@ -535,23 +535,7 @@ internal sealed partial class Wfs20Handler
         PlanFormatOptions options,
         CancellationToken cancellationToken)
     {
-        var formatted = options.NormalizedFormat switch
-        {
-            Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
-            Wfs20Utilities.OutputFormats.Shapefile
-                or Wfs20Utilities.OutputFormats.GeoPackage
-                or Wfs20Utilities.OutputFormats.FlatGeobuf => await BuildBinaryExportResultAsync(planSet, options, cancellationToken),
-            Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
-                planSet,
-                new JsonResultFormat(options.NormalizedFormat, options.ResponseMetadata.PagingLinks),
-                cancellationToken),
-            _ => await BuildGmlResultAsync(
-                planSet,
-                options.ResponseMetadata.SchemaLocation,
-                options.ResponseMetadata.PagingLinks.Next,
-                options.ResponseMetadata.PagingLinks.Previous,
-                cancellationToken)
-        };
+        var formatted = await BuildFormattedPlanResultAsync(planSet, options, cancellationToken);
 
         if (options.SingleResourceContext is { } responseContext &&
             formatted.ReturnedCount == 1 &&
@@ -573,6 +557,28 @@ internal sealed partial class Wfs20Handler
 
         return formatted.Result;
     }
+
+    private async Task<FormattedPlanResult> BuildFormattedPlanResultAsync(
+        LayerQueryPlanSet planSet,
+        PlanFormatOptions options,
+        CancellationToken cancellationToken)
+        => options.NormalizedFormat switch
+        {
+            Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
+            Wfs20Utilities.OutputFormats.Shapefile
+                or Wfs20Utilities.OutputFormats.GeoPackage
+                or Wfs20Utilities.OutputFormats.FlatGeobuf => await BuildBinaryExportResultAsync(planSet, options, cancellationToken),
+            Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
+                planSet,
+                new JsonResultFormat(options.NormalizedFormat, options.ResponseMetadata.PagingLinks),
+                cancellationToken),
+            _ => await BuildGmlResultAsync(
+                planSet,
+                options.ResponseMetadata.SchemaLocation,
+                options.ResponseMetadata.PagingLinks.Next,
+                options.ResponseMetadata.PagingLinks.Previous,
+                cancellationToken)
+        };
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all
     // of them), so the resolved total is bounded like map layers.
