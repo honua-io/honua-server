@@ -16,6 +16,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
@@ -314,47 +315,14 @@ internal static partial class MapServerEndpoints
     }
 
     // The tile-cache key includes the row-level-security predicate and its bound claim values, so one principal's tile is never served to a principal with different visibility.
-    internal static async Task<string> BuildTileRlsFingerprintAsync(
+    internal static Task<string> BuildTileRlsFingerprintAsync(
         IRowLevelSecurityFilterSource? rlsFilterSource,
         TileLayerDescriptor[] renderResources,
         CancellationToken cancellationToken)
-    {
-        if (rlsFilterSource is null || renderResources.Length == 0)
-        {
-            return "none";
-        }
-
-        var parts = new List<string>(renderResources.Length);
-        foreach (var layer in renderResources.OrderBy(static l => l.StorageLayerId))
-        {
-            var fragment = await rlsFilterSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
-            if (fragment is null)
-            {
-                parts.Add($"{layer.StorageLayerId.ToString(CultureInfo.InvariantCulture)}:none");
-                continue;
-            }
-
-            // Length-prefix both SQL and each parameter value (distinguishing null from non-null)
-            // so literal commas, pipes, colons, or nulls in claim values cannot collide across
-            // parameter or layer boundaries.
-            var encodedParams = string.Concat(fragment.Parameters.Select(static p =>
-            {
-                if (p is null)
-                {
-                    return "n;";
-                }
-
-                var formatted = Convert.ToString(p, CultureInfo.InvariantCulture) ?? string.Empty;
-                return $"v:{formatted.Length.ToString(CultureInfo.InvariantCulture)}:{formatted};";
-            }));
-            var sql = fragment.Sql ?? string.Empty;
-            parts.Add(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{layer.StorageLayerId}:sql:{sql.Length}:{sql}:p:{fragment.Parameters.Count}:{encodedParams}"));
-        }
-
-        return GeoServicesCloudTileCache.Hash(string.Join('|', parts));
-    }
+        => CloudTileCache.BuildRlsFingerprintAsync(
+            rlsFilterSource,
+            Array.ConvertAll(renderResources, static l => new TileCacheLayerPolicyTarget(l.StorageLayerId, l.Resource)),
+            cancellationToken);
 
     internal static async Task<string> BuildTileFieldMaskFingerprintAsync(
         IFieldMaskSource? fieldMaskSource,
@@ -368,143 +336,47 @@ internal static partial class MapServerEndpoints
         TileLayerDescriptor[] renderResources,
         CancellationToken cancellationToken)
     {
-        var renderLayers = new List<RenderLayerDescriptor>(renderResources.Length);
-        foreach (var layer in renderResources)
+        var targets = Array.ConvertAll(renderResources, static l => new TileCacheLayerPolicyTarget(l.StorageLayerId, l.Resource));
+        var snapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(fieldMaskSource, targets, cancellationToken)
+            .ConfigureAwait(false);
+        var renderLayers = new RenderLayerDescriptor[renderResources.Length];
+        for (var i = 0; i < renderResources.Length; i++)
         {
-            var fields = fieldMaskSource is null
-                ? ImmutableArray<string>.Empty
-                : await fieldMaskSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
             // Pin even an empty set: the provider must not resolve a newer policy while
             // rendering or paging bytes that will be cached under this snapshot's key.
-            renderLayers.Add(BuildTileRenderDescriptor(layer) with { EnforcedMaskedFields = fields });
+            renderLayers[i] = BuildTileRenderDescriptor(renderResources[i]) with
+            {
+                EnforcedMaskedFields = snapshot.MaskedFields[i]
+            };
         }
 
-        var parts = new List<string>(renderResources.Length);
-        foreach (var layer in renderLayers.OrderBy(static layer => layer.LayerId))
-        {
-            var normalized = layer.EnforcedMaskedFields!.Value
-                .Where(static field => !string.IsNullOrWhiteSpace(field))
-                .Select(static field => field.Trim())
-                .OrderBy(static field => field, StringComparer.Ordinal)
-                .ToArray();
-            // Length prefixes keep literal commas, pipes and colons inside field names
-            // distinct from boundaries between fields and layers.
-            var encoded = string.Concat(normalized.Select(static field =>
-                $"{field.Length.ToString(CultureInfo.InvariantCulture)}:{field}"));
-            parts.Add($"{layer.LayerId.ToString(CultureInfo.InvariantCulture)}:{normalized.Length.ToString(CultureInfo.InvariantCulture)}:{encoded}");
-        }
-
-        return (GeoServicesCloudTileCache.Hash(string.Join('|', parts)), [.. renderLayers]);
+        return (snapshot.Fingerprint, renderLayers);
     }
-
-    private readonly record struct TileGenerationObservation(long Generation, long ObservedTicks);
-
-    private const int MaxCachedTileGenerationScopes = 1024;
-
-    private static readonly TimeSpan TileGenerationFreshness = TimeSpan.FromSeconds(2);
-
-    private static readonly object TileGenerationGate = new();
-
-    private static readonly Dictionary<string, TileGenerationObservation> TileGenerationByScope =
-        new(StringComparer.Ordinal);
 
     internal static (string TenantId, string ActiveSchema) ResolveTileScope(HttpContext context)
-    {
-        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context) ?? string.Empty;
-        var activeSchema = SchemaContext.AmbientCurrentSchema
-            ?? context.RequestServices?.GetService<ISchemaContext>()?.CurrentSchema
-            ?? string.Empty;
-        return (tenantId, activeSchema);
-    }
+        => CloudTileGenerationCache.ResolveScope(context);
 
     internal static string FormatTileScopePartitionKey(string? tenantId, string? activeSchema)
-    {
-        var normalizedTenant = tenantId ?? string.Empty;
-        var normalizedSchema = activeSchema ?? string.Empty;
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"t:{normalizedTenant.Length}:{normalizedTenant}|s:{normalizedSchema.Length}:{normalizedSchema}");
-    }
+        => CloudTileCache.FormatScopeKey(tenantId, activeSchema);
 
     internal static void ResetTileGenerationCacheForTests()
-    {
-        lock (TileGenerationGate)
-        {
-            TileGenerationByScope.Clear();
-        }
-    }
+        => CloudTileGenerationCache.ResetForTests();
 
     // A failed generation read keeps the last observation for that scope, or zero when this process has never seen one, and does not fail the tile request.
-    internal static async Task<long> ResolveTileCacheGenerationAsync(
+    internal static Task<long> ResolveTileCacheGenerationAsync(
         ICloudFileStorage? storage,
         CloudStorageOptions? storageOptions,
         IChangeTracker? changeTracker,
         TimeProvider timeProvider,
         CancellationToken cancellationToken,
         string? scopeKey = null)
-    {
-        if (storage is null || storageOptions?.Enabled == false || changeTracker is null)
-        {
-            return 0;
-        }
-
-        var normalizedScopeKey = scopeKey ?? FormatTileScopePartitionKey(null, null);
-        var nowTicks = timeProvider.GetUtcNow().UtcTicks;
-        lock (TileGenerationGate)
-        {
-            if (TileGenerationByScope.TryGetValue(normalizedScopeKey, out var cached)
-                && nowTicks - cached.ObservedTicks < TileGenerationFreshness.Ticks)
+        => CloudTileGenerationCache.ResolveAsync(
+            new TileGenerationRequest(storage, storageOptions, changeTracker)
             {
-                return cached.Generation;
-            }
-        }
-
-        try
-        {
-            var generation = await changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
-            lock (TileGenerationGate)
-            {
-                StoreTileGenerationObservationLocked(normalizedScopeKey, generation, nowTicks);
-            }
-
-            return generation;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
-        {
-            lock (TileGenerationGate)
-            {
-                // Remember the failed attempt for this scope so the next tiles do not each wait on a down database.
-                // A process that has never observed a generation for this scope keeps the stable 0 key.
-                var heldGeneration = TileGenerationByScope.TryGetValue(normalizedScopeKey, out var previous)
-                    ? previous.Generation
-                    : 0;
-                StoreTileGenerationObservationLocked(normalizedScopeKey, heldGeneration, nowTicks);
-                return heldGeneration;
-            }
-        }
-    }
-
-    private static void StoreTileGenerationObservationLocked(string scopeKey, long generation, long observedTicks)
-    {
-        if (!TileGenerationByScope.ContainsKey(scopeKey) && TileGenerationByScope.Count >= MaxCachedTileGenerationScopes)
-        {
-            var expiredKeys = TileGenerationByScope
-                .Where(pair => observedTicks - pair.Value.ObservedTicks >= TileGenerationFreshness.Ticks)
-                .Select(static pair => pair.Key)
-                .ToArray();
-            foreach (var expiredKey in expiredKeys)
-            {
-                TileGenerationByScope.Remove(expiredKey);
-            }
-
-            if (TileGenerationByScope.Count >= MaxCachedTileGenerationScopes)
-            {
-                TileGenerationByScope.Clear();
-            }
-        }
-
-        TileGenerationByScope[scopeKey] = new TileGenerationObservation(generation, observedTicks);
-    }
+                TimeProvider = timeProvider,
+                ScopeKey = scopeKey
+            },
+            cancellationToken);
 
     // Part of every cached tile key: raise it when the way a tile is drawn changes, so tiles drawn
     // the previous way are not served from the cache.

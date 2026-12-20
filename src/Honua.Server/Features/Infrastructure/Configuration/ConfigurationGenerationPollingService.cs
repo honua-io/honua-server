@@ -70,15 +70,27 @@ internal sealed partial class ConfigurationGenerationPollingService(
         }
     }
 
-    private async Task PollOnceAsync(ConfigurationRuntimeRefresh refresh, CancellationToken stoppingToken)
+    private Task PollOnceAsync(ConfigurationRuntimeRefresh refresh, CancellationToken stoppingToken)
+        => ExecutePollOnceAsync(refresh.RefreshAsync, stoppingToken);
+
+    internal async Task ExecutePollOnceAsync(
+        Func<CancellationToken, Task<long>> poll,
+        CancellationToken stoppingToken)
     {
         try
         {
-            _ = await refresh.RefreshAsync(stoppingToken).ConfigureAwait(false);
+            _ = await poll(stoppingToken).ConfigureAwait(false);
             _failing = false;
         }
-        catch (Exception exception) when (!stoppingToken.IsCancellationRequested && exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is not OutOfMemoryException
+            && !(exception is OperationCanceledException && stoppingToken.IsCancellationRequested))
         {
+            if (stoppingToken.IsCancellationRequested)
+            {
+                LogPollStoppedOnFailure(logger, exception);
+                return;
+            }
+
             if (!_failing)
             {
                 LogPollFailed(logger, exception);
@@ -94,4 +106,8 @@ internal sealed partial class ConfigurationGenerationPollingService(
 
     [LoggerMessage(EventId = 10431, Level = LogLevel.Debug, Message = "Configuration generation polling stopped.")]
     private static partial void LogPollingStopped(ILogger logger);
+
+    [LoggerMessage(EventId = 10432, Level = LogLevel.Debug,
+        Message = "Configuration generation poll failed while stopping; ignoring shutdown error.")]
+    private static partial void LogPollStoppedOnFailure(ILogger logger, Exception exception);
 }

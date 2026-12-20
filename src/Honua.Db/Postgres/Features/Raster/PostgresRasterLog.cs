@@ -133,4 +133,16 @@ internal static partial class PostgresRasterLog
         Message = "Catalog query pushdown for layer {LayerId}: scanned={RowsScanned}, returned={RowsReturned}, {DurationMs}ms")]
     public static partial void CatalogQueryExecuted(
         ILogger logger, int layerId, long rowsScanned, long rowsReturned, double durationMs);
+
+    [LoggerMessage(
+        EventId = 7828,
+        Level = LogLevel.Information,
+        Message = "Active IZarrStore implementation: {Implementation}")]
+    public static partial void ZarrStoreSelected(ILogger logger, string implementation);
+
+    [LoggerMessage(
+        EventId = 7829,
+        Level = LogLevel.Information,
+        Message = "Invalidated cached Zarr metadata for registration {RegistrationId} after root version change")]
+    public static partial void ZarrMetadataInvalidated(ILogger logger, long registrationId);
 }

@@ -48,4 +48,10 @@ internal static partial class ZarrLog
         Level = LogLevel.Debug,
         Message = "Rendered datacube tile for layer {LayerId} variable '{Variable}' at {Z}/{X}/{Y} ({Bytes} bytes)")]
     public static partial void DatacubeTileRendered(ILogger logger, int layerId, string variable, int z, int x, int y, int bytes);
+
+    [LoggerMessage(
+        EventId = 7927,
+        Level = LogLevel.Information,
+        Message = "Active IZarrStore implementation: {Implementation}")]
+    public static partial void ZarrStoreSelected(ILogger logger, string implementation);
 }

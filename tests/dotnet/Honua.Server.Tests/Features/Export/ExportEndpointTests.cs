@@ -36,7 +36,6 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
     private readonly HttpClient _client = fixture.Client;
 
     [IntegrationTheory]
-    [InlineData("geojson")]
     [InlineData("gpx")]
     [InlineData("kml")]
     [InlineData("gml")]
@@ -58,7 +57,7 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("detail").GetString().Should()
-            .Be($"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet, geoparquet-1.1");
+            .Be($"Invalid export format '{format}'. Valid formats: csv, geojson, shapefile, gpkg, geoparquet, geoparquet-1.1");
     }
 
     [IntegrationTest]
@@ -70,7 +69,7 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("detail").GetString().Should()
-            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet, geoparquet-1.1");
+            .Be("Invalid export format ''. Valid formats: csv, geojson, shapefile, gpkg, geoparquet, geoparquet-1.1");
     }
 
     [IntegrationTest]
@@ -96,6 +95,57 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
 
         // Data rows should contain POINT geometry as WKT
         lines[1].Should().Contain("POINT");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
+    public async Task Export_GeoJsonFormat_ReturnsValidRfc7946FeatureCollection()
+    {
+        var registry = new CapabilityRegistry();
+        var descriptor = registry.Find("format.write.geojson");
+        descriptor.Should().NotBeNull();
+        descriptor!.ImplementationStatus.Should().Be(CapabilityImplementationStatus.Served);
+        registry.Resolve(descriptor.Id, CapabilityGateContext.Default).Enabled.Should().BeTrue();
+
+        var response = await _client.GetAsync(
+            "/api/v1/admin/services/test/layers/0/export?format=geojson");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/geo+json");
+        response.Content.Headers.ContentDisposition?.FileName.Should().Contain("test_").And.EndWith(".geojson");
+        response.Headers.GetValues("Content-Crs").Should().ContainSingle()
+            .Which.Should().Be("<http://www.opengis.net/def/crs/OGC/1.3/CRS84>");
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        root.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        root.TryGetProperty("crs", out _).Should().BeFalse();
+
+        var features = root.GetProperty("features").EnumerateArray().ToArray();
+        features.Should().NotBeEmpty();
+        features[0].GetProperty("type").GetString().Should().Be("Feature");
+        features[0].GetProperty("geometry").GetProperty("type").GetString().Should().Be("Point");
+        features[0].GetProperty("properties").ValueKind.Should().Be(JsonValueKind.Object);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
+    public async Task Export_GeoJsonFormatWithOutSr_ReportsRequestedContentCrs()
+    {
+        var response = await _client.GetAsync(
+            "/api/v1/admin/services/test/layers/0/export?format=geojson&outSR=3857");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/geo+json");
+        response.Headers.GetValues("Content-Crs").Should().ContainSingle()
+            .Which.Should().Be("<http://www.opengis.net/def/crs/EPSG/0/3857>");
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        root.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        root.GetProperty("features").GetArrayLength().Should().BeGreaterThanOrEqualTo(1);
     }
 
     [IntegrationTest]

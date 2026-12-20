@@ -138,6 +138,8 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/admin/proposals/{id}/reject"),
         new("GET", "/api/v1/admin/services"),
         new("GET", "/api/v1/admin/services/{serviceName}/settings"),
+        new("GET", "/api/v1/admin/services/{serviceName}/settings-caps"),
+        new("PUT", "/api/v1/admin/services/{serviceName}/settings-caps"),
         new("PUT", "/api/v1/admin/services/{serviceName}/protocols"),
         new("PUT", "/api/v1/admin/services/{serviceName}/mapserver"),
         new("PUT", "/api/v1/admin/services/{serviceName}/access-policy"),

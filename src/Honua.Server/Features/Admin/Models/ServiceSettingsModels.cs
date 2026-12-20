@@ -229,3 +229,55 @@ internal sealed class ServiceSummary
 
     public string[]? EnabledProtocols { get; init; }
 }
+
+internal sealed class ServiceSettingsCapsResponse
+{
+    public required string ServiceName { get; init; }
+
+    public int? MaxRecordCount { get; init; }
+
+    public int? DefaultRecordCount { get; init; }
+
+    public int? MaxFeaturesPerLayer { get; init; }
+
+    public int? QueryTimeoutMs { get; init; }
+
+    public int? MaxEditsPerTransaction { get; init; }
+
+    public long? MaxPayloadBytes { get; init; }
+
+    public IReadOnlyList<string> SupportedFormats { get; init; } = Array.Empty<string>();
+
+    public string? DefaultFormat { get; init; }
+
+    public string? DefaultTileMatrixSet { get; init; }
+
+    public bool SupportsAttachments { get; init; }
+
+    public long? MaxAttachmentSizeBytes { get; init; }
+}
+
+internal sealed class UpdateServiceSettingsCapsRequest
+{
+    public int? MaxRecordCount { get; init; }
+
+    public int? DefaultRecordCount { get; init; }
+
+    public int? MaxFeaturesPerLayer { get; init; }
+
+    public int? QueryTimeoutMs { get; init; }
+
+    public int? MaxEditsPerTransaction { get; init; }
+
+    public long? MaxPayloadBytes { get; init; }
+
+    public IReadOnlyList<string>? SupportedFormats { get; init; }
+
+    public string? DefaultFormat { get; init; }
+
+    public string? DefaultTileMatrixSet { get; init; }
+
+    public bool? SupportsAttachments { get; init; }
+
+    public long? MaxAttachmentSizeBytes { get; init; }
+}

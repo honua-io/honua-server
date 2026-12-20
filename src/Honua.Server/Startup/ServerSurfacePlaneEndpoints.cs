@@ -37,6 +37,7 @@ using Honua.Server.Features.Infrastructure.Monitoring;
 using Honua.Server.Features.Mobile.Auth;
 using Honua.Server.Features.Mobile.Diagnostics;
 using Honua.Server.Features.Mobile.FieldCollection;
+using Honua.Server.Features.Mobile.ScopedChangeFeed;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Operations.Status;
 using Honua.Server.Features.Realtime;
@@ -254,6 +255,7 @@ internal static class ServerSurfacePlaneEndpoints
         }
 
         app.MapObservabilityAuditEndpoints();
+        Honua.Server.Features.Admin.LayerUsage.LayerUsageEndpoints.MapLayerUsageEndpoints(app);
         app.MapObservabilityEventEndpoints();
         app.MapInvestigationEndpoints();
         app.MapOperateObservabilityFixtureEndpoints();
@@ -265,6 +267,7 @@ internal static class ServerSurfacePlaneEndpoints
         if (options.OfflineSyncEnabled)
         {
             app.MapFieldCollectionSyncEndpoints();
+            app.MapScopedChangeFeedEndpoints();
         }
         app.MapMetricsEndpoints();
         app.MapDatabasePerformanceEndpoints();

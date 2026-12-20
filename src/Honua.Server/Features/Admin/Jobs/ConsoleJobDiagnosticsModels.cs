@@ -151,3 +151,27 @@ internal sealed record ConsoleJobDiagnosticEvidence
     public required string[] Truncated { get; init; }
     public required string[] Notes { get; init; }
 }
+
+internal sealed record ConsoleJobDiagnosticBundleRequest
+{
+    public bool? IncludeInputData { get; init; }
+    public string[]? InputIds { get; init; }
+    public string? BundleJson { get; init; }
+    public string? ContentClassification { get; init; }
+    public bool RedactionAcknowledged { get; init; }
+    public bool ShareWithSupport { get; init; }
+}
+
+internal sealed record ConsoleJobDiagnosticBundleExportParams
+{
+    public required string JobId { get; init; }
+    public required ConsoleJobDiagnosticBundleRequest Request { get; init; }
+}
+
+internal sealed record ConsoleJobDiagnosticBundleExportResult
+{
+    public required string BundleJson { get; init; }
+    public string? CorrelationId { get; init; }
+    public required bool InputDataIncluded { get; init; }
+    public required int IncludedInputCount { get; init; }
+}
