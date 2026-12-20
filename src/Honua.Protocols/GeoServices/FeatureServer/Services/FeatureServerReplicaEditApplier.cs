@@ -35,13 +35,14 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         ImmutableArray<ReplicaUploadEdit> edits,
         bool rollbackOnFailure,
         ImmutableArray<FeatureEditPrecondition> preconditions = default,
+        string? withheldEditsFailure = null,
         CancellationToken cancellationToken = default)
     {
         if (ReceiptTracker is not null && !_trackingLayer)
         {
             return await ExecuteTrackedAsync(
                 publicLayerId,
-                () => ApplyAsync(serviceId, publicLayerId, edits, rollbackOnFailure, preconditions, cancellationToken),
+                () => ApplyAsync(serviceId, publicLayerId, edits, rollbackOnFailure, preconditions, withheldEditsFailure, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -95,7 +96,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         var appliedAdds = CountSuccessful(response.AddResults);
         var appliedUpdates = CountSuccessful(response.UpdateResults);
         var appliedDeletes = CountSuccessful(response.DeleteResults);
-        var failed = !response.Success
+        var failed = withheldEditsFailure is not null
+            || !response.Success
             || HasFailure(response.AddResults)
             || HasFailure(response.UpdateResults)
             || HasFailure(response.DeleteResults);
@@ -112,12 +114,14 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             appliedUpdates,
             appliedDeletes,
             Failed: failed,
-            FailureMessage: failed ? "Uploaded replica edits failed to apply." : null,
+            FailureMessage: withheldEditsFailure ?? (failed ? "Uploaded replica edits failed to apply." : null),
             CommittedEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: true),
             IndeterminateEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: false))
         {
             OperationEvidence = evidence.ToImmutable(),
-            FailureDetails = failed ? ReplicaEditFailureDetails.FromResponse(response) : []
+            FailureDetails = withheldEditsFailure is null
+                ? failed ? ReplicaEditFailureDetails.FromResponse(response) : []
+                : [.. ReplicaEditFailureDetails.FromResponse(response), withheldEditsFailure]
         };
     }
 

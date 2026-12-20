@@ -345,6 +345,7 @@ public sealed partial class ReplicaSyncService
             }
 
             var preconditions = ImmutableArray<FeatureEditPrecondition>.Empty;
+            string? withheldEditsFailure = null;
             if (bindManualReviewEdits && editsToApply.Count > 0)
             {
                 // Two kinds of edit cannot share the ordinary state-token binding used for uploaded
@@ -371,8 +372,9 @@ public sealed partial class ReplicaSyncService
                     editsToApply.Clear();
                     editsToApply.AddRange(guarded);
                     anyFailure = true;
-                    firstFailure ??=
-                        "Some uploaded edits could not be applied under manual conflict review because they could not be bound to the state conflict detection observed: their target no longer exists, or the upload carries several operations for the same feature. Re-synchronize to have them detected again.";
+                    withheldEditsFailure =
+                        "Some uploaded edits could not be applied under manual conflict review because they could not be bound to the state conflict detection observed: their target no longer exists, or the upload carries several operations for the same feature. Upload them again with one operation per feature, leaving out features that no longer exist.";
+                    firstFailure ??= withheldEditsFailure;
                 }
 
                 preconditions = editsToApply
@@ -425,6 +427,7 @@ public sealed partial class ReplicaSyncService
                         editsToApply.ToImmutable(),
                         request.RollbackOnFailure,
                         preconditions,
+                        withheldEditsFailure,
                         cancellationToken)
                     .ConfigureAwait(false);
 

@@ -14,5 +14,6 @@ public interface IReplicaEditApplier
         ImmutableArray<ReplicaUploadEdit> edits,
         bool rollbackOnFailure,
         ImmutableArray<FeatureEditPrecondition> preconditions = default,
+        string? withheldEditsFailure = null,
         CancellationToken cancellationToken = default);
 }
