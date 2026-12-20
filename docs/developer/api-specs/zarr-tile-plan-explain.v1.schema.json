@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://honua.io/spec/zarr/tile-plan-explain/v1.schema.json",
+  "title": "Honua Zarr Tile Plan and Explain Contract v1",
+  "description": "Server-authored plan and explain payload for Zarr tile and window requests (#9892). Disambiguates multi-store selection, bounds chunk and byte estimates to documented serving limits, and never exposes storage paths, bucket URIs, or credentials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "request",
+    "store_selection",
+    "decision",
+    "reads",
+    "totals"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "honua.zarr-tile-plan-explain/v1"
+    },
+    "request": {
+      "$ref": "#/$defs/requestDescriptor"
+    },
+    "store_selection": {
+      "$ref": "#/$defs/storeSelection"
+    },
+    "decision": {
+      "$ref": "#/$defs/decision"
+    },
+    "reads": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/arrayRead"
+      }
+    },
+    "totals": {
+      "$ref": "#/$defs/totals"
+    }
+  },
+  "$defs": {
+    "requestDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layer_id", "request_kind"],
+      "properties": {
+        "layer_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "request_kind": { "type": "string", "enum": ["tile", "window"] },
+        "tile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tile_matrix_set_id", "z", "x", "y"],
+          "properties": {
+            "tile_matrix_set_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "z": { "type": "integer", "minimum": 0 },
+            "x": { "type": "integer", "minimum": 0 },
+            "y": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bbox", "crs"],
+          "properties": {
+            "bbox": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number" }
+            },
+            "crs": { "type": "string", "minLength": 1, "maxLength": 128 }
+          }
+        },
+        "variable": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "datetime": { "type": "string", "maxLength": 128 },
+        "elevation": { "type": "string", "maxLength": 128 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "request_kind": { "const": "tile" } } },
+          "then": { "required": ["tile"] }
+        },
+        {
+          "if": { "properties": { "request_kind": { "const": "window" } } },
+          "then": { "required": ["window"] }
+        }
+      ]
+    },
+    "storeSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store_id", "zarr_format", "selection_reason", "candidate_store_ids"],
+      "properties": {
+        "store_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "description": "Opaque registered store identifier echoed on both the plan and the tile route."
+        },
+        "zarr_format": { "type": "string", "enum": ["v2", "v3"] },
+        "selection_reason": {
+          "type": "string",
+          "enum": ["explicit-store-id", "single-store", "default-primary"]
+        },
+        "candidate_store_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          }
+        }
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "refusal_reasons"],
+      "properties": {
+        "outcome": { "type": "string", "enum": ["allow", "refuse"] },
+        "refusal_reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "chunk_limit_exceeded",
+                  "decoded_byte_limit_exceeded",
+                  "compressed_byte_limit_exceeded",
+                  "unsupported_codec",
+                  "crs_mismatch",
+                  "ambiguous_store",
+                  "variable_not_found",
+                  "axis_out_of_range",
+                  "not_found"
+                ]
+              },
+              "message": { "type": "string", "minLength": 1, "maxLength": 256 }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "outcome": { "const": "refuse" } } },
+          "then": {
+            "properties": {
+              "refusal_reasons": { "minItems": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "arrayRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "array_name",
+        "dtype",
+        "chunk_shape",
+        "chunk_ranges",
+        "chunk_count",
+        "estimated_decoded_bytes",
+        "estimated_compressed_bytes"
+      ],
+      "properties": {
+        "array_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dtype": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "chunk_shape": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "chunk_ranges": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["axis", "start", "stop"],
+            "properties": {
+              "axis": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "start": { "type": "integer", "minimum": 0 },
+              "stop": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "chunk_count": { "type": "integer", "minimum": 0 },
+        "estimated_decoded_bytes": { "type": "integer", "minimum": 0 },
+        "estimated_compressed_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chunk_count",
+        "estimated_decoded_bytes",
+        "estimated_compressed_bytes",
+        "estimated_output_bytes",
+        "max_chunks",
+        "max_decoded_bytes",
+        "max_compressed_bytes",
+        "max_concurrent_reads"
+      ],
+      "properties": {
+        "chunk_count": { "type": "integer", "minimum": 0 },
+        "estimated_decoded_bytes": { "type": "integer", "minimum": 0 },
+        "estimated_compressed_bytes": { "type": "integer", "minimum": 0 },
+        "estimated_output_bytes": { "type": "integer", "minimum": 0 },
+        "max_chunks": { "type": "integer", "const": 4096 },
+        "max_decoded_bytes": { "type": "integer", "const": 268435456 },
+        "max_compressed_bytes": { "type": "integer", "const": 269484032 },
+        "max_concurrent_reads": { "type": "integer", "const": 8 }
+      }
+    }
+  }
+}
