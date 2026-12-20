@@ -218,4 +218,18 @@ public sealed class AdminApiKeyPermissionTests
         AdminApiKeyPermission.HasCredentialManagementAuthority(principal, "POST", "/api/v1/admin/api-keys")
             .Should().BeFalse();
     }
+
+    [UnitTheory]
+    [InlineData("ADMIN:OPERATION:POST:/api/v1/admin/connections")]
+    [InlineData("Admin:Operation:PUT:/api/v1/admin/users")]
+    public void ResolveAccessLevel_MixedCaseApprovedOperationGrant_IsNoneAndDeniedSafeMethods(string grant)
+    {
+        var principal = AdminPrincipal(grant);
+
+        AdminApiKeyPermission.IsApprovedOperationGrant(grant).Should().BeTrue();
+        AdminApiKeyPermission.ResolveAccessLevel(principal)
+            .Should().Be(AdminApiKeyPermission.AdminAccessLevel.None);
+        AdminApiKeyPermission.IsAuthorized(principal, "GET", "/api/v1/admin/connections")
+            .Should().BeFalse();
+    }
 }

@@ -189,7 +189,7 @@ internal static class AdminApiKeyPermission
     }
 
     internal static bool IsApprovedOperationGrant(string? grant)
-        => grant?.Trim().StartsWith(ApprovedOperationGrantPrefix, StringComparison.Ordinal) == true;
+        => grant?.Trim().StartsWith(ApprovedOperationGrantPrefix, StringComparison.OrdinalIgnoreCase) == true;
 
     public static bool HasApproveGrant(ClaimsPrincipal principal)
     {

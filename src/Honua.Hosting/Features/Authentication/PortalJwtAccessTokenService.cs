@@ -74,7 +74,7 @@ internal sealed class PortalJwtAccessTokenService(
         var now = DateTime.UtcNow;
         var descriptor = new SecurityTokenDescriptor
         {
-            Issuer = string.IsNullOrWhiteSpace(options.Issuer) ? PortalOAuthJwtOptions.DefaultIssuer : options.Issuer,
+            Issuer = ResolveIssuer(options),
             Audience = string.IsNullOrWhiteSpace(options.Audience) ? null : options.Audience,
             Subject = new ClaimsIdentity(claims),
             NotBefore = now,
@@ -105,8 +105,8 @@ internal sealed class PortalJwtAccessTokenService(
             ValidateIssuerSigningKey = true,
             IssuerSigningKey = new SymmetricSecurityKey(ResolveKeyBytes(options)),
             ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
-            ValidateIssuer = !string.IsNullOrWhiteSpace(options.Issuer),
-            ValidIssuer = options.Issuer,
+            ValidateIssuer = true,
+            ValidIssuer = ResolveIssuer(options),
             ValidateAudience = !string.IsNullOrWhiteSpace(options.Audience),
             ValidAudience = options.Audience,
             ValidateLifetime = true,
@@ -122,6 +122,9 @@ internal sealed class PortalJwtAccessTokenService(
 
         return result.ClaimsIdentity?.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
     }
+
+    private static string ResolveIssuer(PortalOAuthJwtOptions options)
+        => string.IsNullOrWhiteSpace(options.Issuer) ? PortalOAuthJwtOptions.DefaultIssuer : options.Issuer;
 
     private static bool HasUsableKey(PortalOAuthJwtOptions options)
     {

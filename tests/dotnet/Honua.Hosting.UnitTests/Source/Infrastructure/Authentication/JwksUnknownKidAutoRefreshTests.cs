@@ -187,6 +187,63 @@ public sealed class JwksUnknownKidAutoRefreshTests
         fetchCount[0].Should().Be(1, "neither forged known-kid tokens nor unknown issuers should trigger JWKS refresh");
     }
 
+    [UnitTest]
+    public async Task ValidateTokenAsync_UnknownKidRefreshWithoutPreboundResolver_DoesNotAcceptCrossIssuerSigningKey()
+    {
+        using var rsaA = RSA.Create(2048);
+        using var rsaB = RSA.Create(2048);
+        var keyA = new RsaSecurityKey(rsaA) { KeyId = "a-1" };
+        var keyB = new RsaSecurityKey(rsaB) { KeyId = "b-1" };
+
+        var manager = new MultiAuthorityConfigurationManager(
+            [
+                (IssuerA, _ => Task.FromResult(CreateDiscovery(IssuerA, keyA))),
+                (IssuerB, _ => Task.FromResult(CreateDiscovery(IssuerB, keyB))),
+            ],
+            RefreshOptions(CreateClock()));
+
+        await manager.GetConfigurationAsync(CancellationToken.None);
+        var parameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuers = [IssuerA, IssuerB],
+            ValidateAudience = true,
+            ValidAudiences = [AudienceA, AudienceB],
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(2),
+            IssuerSigningKeys = [keyA],
+        };
+        var handler = new JwksAutoRefreshTokenHandler(manager);
+        var crossSigned = CreateSignedToken(IssuerA, AudienceA, keyB);
+        var result = await handler.ValidateTokenAsync(crossSigned, parameters);
+
+        result.IsValid.Should().BeFalse("post-refresh retry must never validate issuer A using issuer B's signing key");
+    }
+
+    [UnitTest]
+    public async Task ValidateTokenAsync_UnknownKidRefresh_DoesNotAcceptIssuerBKeyWhenIssuerAClaimsIssuerBKid()
+    {
+        using var rsaA = RSA.Create(2048);
+        using var rsaB = RSA.Create(2048);
+        var keyA = new RsaSecurityKey(rsaA) { KeyId = "a-1" };
+        var keyB = new RsaSecurityKey(rsaB) { KeyId = "b-1" };
+
+        var manager = new MultiAuthorityConfigurationManager(
+            [
+                (IssuerA, _ => Task.FromResult(CreateDiscovery(IssuerA, keyA))),
+                (IssuerB, _ => Task.FromResult(CreateDiscovery(IssuerB, keyB))),
+            ],
+            RefreshOptions(CreateClock()));
+
+        var parameters = CreateMultiIssuerParameters(manager, await manager.GetConfigurationAsync(CancellationToken.None));
+        var handler = new JwksAutoRefreshTokenHandler(manager);
+
+        var crossSigned = CreateSignedToken(IssuerA, AudienceA, keyB);
+        var result = await handler.ValidateTokenAsync(crossSigned, parameters);
+
+        result.IsValid.Should().BeFalse("an unknown kid for issuer A must never fall back to issuer B's key");
+    }
+
     [UnitTheory]
     [InlineData(1)]
     [InlineData(30)]

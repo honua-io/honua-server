@@ -300,6 +300,9 @@ internal static class SamlTestAssertions
             """;
     }
 
+    internal static string SignAssertionForTest(string responseXml, X509Certificate2 certificate)
+        => SignAssertion(responseXml, certificate);
+
     private static string SignAssertion(string responseXml, X509Certificate2 certificate)
         => SignElement(responseXml, "_assertion1", new SigningParameters(certificate));
 
