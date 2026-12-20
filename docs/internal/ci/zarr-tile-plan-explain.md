@@ -1,3 +1,8 @@
+---
+type: reference
+title: "Zarr tile plan explain contract"
+description: "Versioned JSON schema and validator contract for Zarr tile plan explain responses."
+---
 # Zarr Tile Plan and Explain Contract (v1)
 
 Tracking issue: `#9892`.
