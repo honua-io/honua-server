@@ -23,6 +23,8 @@ internal readonly record struct CapabilitiesOmissionRecorder(
     ICapabilitiesOmissionStore? Store,
     TimeProvider? TimeProvider = null);
 
+internal readonly record struct CapabilitiesLayerBuildTarget(string PublicationId, ILogger Logger);
+
 internal static class CapabilitiesLayerBuilder
 {
     private static readonly Counter<long> OmittedLayers =
@@ -30,16 +32,15 @@ internal static class CapabilitiesLayerBuilder
 
     internal static Task<T?> TryBuildAsync<T>(Func<Task<T>> build, string publicationId, ILogger logger)
         where T : class
-        => TryBuildAsync(build, publicationId, logger, omission: null);
+        => TryBuildAsync(build, new CapabilitiesLayerBuildTarget(publicationId, logger), omission: null);
 
     internal static Task<T?> TryBuildAsync<T>(Func<Task<T>> build, CapabilitiesLayerOmissionContext context)
         where T : class
-        => TryBuildAsync(build, context.PublicationId, context.Logger, omission: context);
+        => TryBuildAsync(build, new CapabilitiesLayerBuildTarget(context.PublicationId, context.Logger), omission: context);
 
     private static async Task<T?> TryBuildAsync<T>(
         Func<Task<T>> build,
-        string publicationId,
-        ILogger logger,
+        CapabilitiesLayerBuildTarget target,
         CapabilitiesLayerOmissionContext? omission)
         where T : class
     {
@@ -50,10 +51,10 @@ internal static class CapabilitiesLayerBuilder
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
             var errorClass = CapabilitiesOmissionSanitizer.SanitizeErrorClass(exception);
-            OmittedLayers.Add(1, new(HonuaTelemetry.Tags.LayerId, publicationId), new("error.type", errorClass));
-            OgcClassicLog.LayerOmitted(logger, publicationId, errorClass);
+            OmittedLayers.Add(1, new(HonuaTelemetry.Tags.LayerId, target.PublicationId), new("error.type", errorClass));
+            OgcClassicLog.LayerOmitted(target.Logger, target.PublicationId, errorClass);
             CapabilitiesBuildDegradation.Mark();
-            await RecordOmissionBestEffortAsync(omission, errorClass, logger).ConfigureAwait(false);
+            await RecordOmissionBestEffortAsync(omission, errorClass, target.Logger).ConfigureAwait(false);
             return null;
         }
     }

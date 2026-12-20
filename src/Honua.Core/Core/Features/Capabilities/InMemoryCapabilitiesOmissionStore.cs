@@ -65,64 +65,60 @@ public sealed class InMemoryCapabilitiesOmissionStore : ICapabilitiesOmissionSto
         ArgumentNullException.ThrowIfNull(query);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var protocol = CapabilitiesOmissionSanitizer.NormalizeProtocolFilter(query.Protocol);
-        var scope = CapabilitiesOmissionSanitizer.NormalizeFilter(query.Scope);
-        var resourceId = CapabilitiesOmissionSanitizer.NormalizeFilter(query.ResourceId);
+        var filter = NormalizeFilter(query);
         var limit = CapabilitiesOmissionSanitizer.ClampLimit(query.Limit);
-        var now = _timeProvider.GetUtcNow();
-
-        List<CapabilitiesOmissionEntry> snapshot;
-        lock (_gate)
-        {
-            EvictExpired(now);
-            snapshot = new List<CapabilitiesOmissionEntry>(Math.Min(_entries.Count, limit));
-            foreach (var entry in _entries.Values)
-            {
-                if (protocol is not null && !string.Equals(entry.Protocol, protocol, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (scope is not null && !string.Equals(entry.Scope, scope, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (resourceId is not null && !string.Equals(entry.ResourceId, resourceId, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                snapshot.Add(entry);
-            }
-        }
-
-        snapshot.Sort(static (left, right) =>
-        {
-            var observedComparison = right.ObservedAt.CompareTo(left.ObservedAt);
-            if (observedComparison != 0)
-            {
-                return observedComparison;
-            }
-
-            var resourceComparison = string.CompareOrdinal(left.ResourceId, right.ResourceId);
-            if (resourceComparison != 0)
-            {
-                return resourceComparison;
-            }
-
-            var protocolComparison = string.CompareOrdinal(left.Protocol, right.Protocol);
-            return protocolComparison != 0
-                ? protocolComparison
-                : string.CompareOrdinal(left.Scope, right.Scope);
-        });
-
+        var snapshot = CollectMatches(filter, _timeProvider.GetUtcNow());
+        snapshot.Sort(CompareEntries);
         if (snapshot.Count > limit)
         {
             snapshot.RemoveRange(limit, snapshot.Count - limit);
         }
 
         return Task.FromResult<IReadOnlyList<CapabilitiesOmissionEntry>>(snapshot);
+    }
+
+    private readonly record struct NormalizedFilter(string? Protocol, string? Scope, string? ResourceId);
+
+    private static NormalizedFilter NormalizeFilter(CapabilitiesOmissionQuery query)
+        => new(
+            CapabilitiesOmissionSanitizer.NormalizeProtocolFilter(query.Protocol),
+            CapabilitiesOmissionSanitizer.NormalizeFilter(query.Scope),
+            CapabilitiesOmissionSanitizer.NormalizeFilter(query.ResourceId));
+
+    private List<CapabilitiesOmissionEntry> CollectMatches(NormalizedFilter filter, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            EvictExpired(now);
+            return _entries.Values
+                .Where(entry => MatchesFilter(entry, filter))
+                .ToList();
+        }
+    }
+
+    private static bool MatchesFilter(CapabilitiesOmissionEntry entry, NormalizedFilter filter)
+        => (filter.Protocol is null || string.Equals(entry.Protocol, filter.Protocol, StringComparison.Ordinal))
+            && (filter.Scope is null || string.Equals(entry.Scope, filter.Scope, StringComparison.Ordinal))
+            && (filter.ResourceId is null || string.Equals(entry.ResourceId, filter.ResourceId, StringComparison.Ordinal));
+
+    private static int CompareEntries(CapabilitiesOmissionEntry left, CapabilitiesOmissionEntry right)
+    {
+        var observedComparison = right.ObservedAt.CompareTo(left.ObservedAt);
+        if (observedComparison != 0)
+        {
+            return observedComparison;
+        }
+
+        var resourceComparison = string.CompareOrdinal(left.ResourceId, right.ResourceId);
+        if (resourceComparison != 0)
+        {
+            return resourceComparison;
+        }
+
+        var protocolComparison = string.CompareOrdinal(left.Protocol, right.Protocol);
+        return protocolComparison != 0
+            ? protocolComparison
+            : string.CompareOrdinal(left.Scope, right.Scope);
     }
 
     private void EvictExpired(DateTimeOffset now)

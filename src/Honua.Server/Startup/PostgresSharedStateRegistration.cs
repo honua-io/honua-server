@@ -92,8 +92,14 @@ internal static class PostgresSharedStateRegistration
         services.AddSharedOrLocal<IVersionJobStore, PostgresVersionJobStore>(static () => new InMemoryVersionJobStore());
         services.AddSharedOrLocal<ITileCacheGenerationCheckpointStore, PostgresTileCacheGenerationCheckpointStore>(
             static () => new InMemoryTileCacheGenerationCheckpointStore());
-        services.AddSharedOrLocal<ICapabilitiesOmissionStore, PostgresCapabilitiesOmissionStore>(
-            static () => new InMemoryCapabilitiesOmissionStore());
+        services.TryAddSingleton<PostgresCapabilitiesOmissionStore>();
+        services.RemoveAll<ICapabilitiesOmissionStore>();
+        services.AddSingleton<ICapabilitiesOmissionStore>(static provider =>
+            provider.GetService<NpgsqlDataSource>() is not null
+                ? provider.GetRequiredService<PostgresCapabilitiesOmissionStore>()
+                : new InMemoryCapabilitiesOmissionStore(
+                    provider.GetService<Microsoft.Extensions.Options.IOptions<CapabilitiesOmissionStoreOptions>>(),
+                    provider.GetService<TimeProvider>()));
         services.TryAddSingleton<PostgresMcpSessionStore>();
         // Without a system database there is no shared session store (deliberately null), and the
         // MCP session manager keeps sessions in process.
