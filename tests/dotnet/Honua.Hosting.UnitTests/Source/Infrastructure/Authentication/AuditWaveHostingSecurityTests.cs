@@ -567,31 +567,28 @@ public sealed class AuditWaveHostingSecurityTests
         var tokenIssuer = new PortalTokenIssuer(
             new InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
         var jwtService = new PortalJwtAccessTokenService(tokenIssuer, tokenOptions);
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey));
-        var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
+        var credentials = new SigningCredentials(
+            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256);
 
-        var foreignJwt = handler.CreateToken(new SecurityTokenDescriptor
-        {
-            Issuer = "https://other-service.example/issuer",
-            Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Jti, "ref-1")]),
-            NotBefore = DateTime.UtcNow.AddMinutes(-1),
-            IssuedAt = DateTime.UtcNow.AddMinutes(-1),
-            Expires = DateTime.UtcNow.AddMinutes(5),
-            SigningCredentials = credentials,
-        });
-        var defaultIssuerJwt = handler.CreateToken(new SecurityTokenDescriptor
-        {
-            Issuer = PortalOAuthJwtOptions.DefaultIssuer,
-            Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Jti, "ref-2")]),
-            NotBefore = DateTime.UtcNow.AddMinutes(-1),
-            IssuedAt = DateTime.UtcNow.AddMinutes(-1),
-            Expires = DateTime.UtcNow.AddMinutes(5),
-            SigningCredentials = credentials,
-        });
+        var foreignJwt = CreatePortalJwt("https://other-service.example/issuer", "ref-1", credentials);
+        var defaultIssuerJwt = CreatePortalJwt(PortalOAuthJwtOptions.DefaultIssuer, "ref-2", credentials);
 
         (await jwtService.TryReadReferenceAsync(foreignJwt)).Should().BeNull();
         (await jwtService.TryReadReferenceAsync(defaultIssuerJwt)).Should().Be("ref-2");
+    }
+
+    private static string CreatePortalJwt(string issuer, string jti, SigningCredentials credentials)
+    {
+        var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
+        return handler.CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = issuer,
+            Subject = new ClaimsIdentity([new Claim(JwtRegisteredClaimNames.Jti, jti)]),
+            NotBefore = DateTime.UtcNow.AddMinutes(-1),
+            IssuedAt = DateTime.UtcNow.AddMinutes(-1),
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = credentials,
+        });
     }
 
     private sealed class TestTimeProvider(DateTimeOffset start) : TimeProvider
