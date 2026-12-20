@@ -1225,7 +1225,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         if (RequiresCheckpoint(operation) && spec.TrafficExposedAt is null)
         {
-            return await ExposeCheckpointedCandidateAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
+            return await DeferOnTransientAwsErrorAsync(
+                    () => ExposeCheckpointedCandidateAsync(operation, spec, target, cancellationToken), "ECS traffic exposure")
+                .ConfigureAwait(false);
         }
 
         if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&

@@ -184,6 +184,10 @@ internal sealed partial class DeployWorkflowReconciler(
             Log.DeployAdmissionRefused(logger, operationId, ex.Message);
             await RecordAdmissionRefusalAsync(reconciledVersion, ex, reconciliationCancellation.Token).ConfigureAwait(false);
         }
+        catch (DeployProviderTransientException ex)
+        {
+            Log.TransientProviderErrorDeferred(logger, operationId, ex.Message);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!cancellationToken.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
@@ -1222,6 +1226,9 @@ internal sealed partial class DeployWorkflowReconciler(
 
         [LoggerMessage(9024, LogLevel.Warning, "Deploy workflow reconciliation poll loop failed")]
         public static partial void WorkflowOperationPollLoopFailed(ILogger logger, Exception exception);
+
+        [LoggerMessage(9029, LogLevel.Warning, "Deploy workflow operation {OperationId} will be retried next pass: {Reason}")]
+        public static partial void TransientProviderErrorDeferred(ILogger logger, string operationId, string reason);
 
         [LoggerMessage(9026, LogLevel.Debug, "Deploy workflow reconciliation lease was lost for operation {OperationId}; another node may continue processing.")]
         public static partial void WorkflowOperationLeaseLost(ILogger logger, string operationId);

@@ -85,6 +85,19 @@ internal sealed partial class AwsEcsAlbDeployBackend
         }
     }
 
+    // Each step re-reads provider state before it writes, so repeating it on the next pass is safe.
+    private static async Task<DeployObservation> DeferOnTransientAwsErrorAsync(Func<Task<DeployObservation>> step, string stepName)
+    {
+        try
+        {
+            return await step().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsAwsRuntimeException(ex) && IsTransientAwsException(ex))
+        {
+            throw new DeployProviderTransientException($"{stepName} hit a transient AWS error.", ex);
+        }
+    }
+
     private async Task<DeployObservation> ExposeCheckpointedCandidateAsync(
         WorkflowOperationRecord operation, DeployOperationSpec spec, AwsEcsAlbDeployTarget target, CancellationToken cancellationToken)
     {
@@ -281,7 +294,10 @@ internal sealed partial class AwsEcsAlbDeployBackend
         };
     }
 
-    public async Task<DeployObservation> ActivateCheckpointAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
+    public Task<DeployObservation> ActivateCheckpointAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
+        => DeferOnTransientAwsErrorAsync(() => ActivateCheckpointCoreAsync(operation, cancellationToken), "ECS candidate activation");
+
+    private async Task<DeployObservation> ActivateCheckpointCoreAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
     {
         var spec = operation.Deploy ?? throw new InvalidOperationException("Deploy metadata is missing.");
         var target = ResolveTarget(spec);
@@ -354,7 +370,10 @@ internal sealed partial class AwsEcsAlbDeployBackend
         };
     }
 
-    public async Task<DeployObservation> CompleteProtectionAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
+    public Task<DeployObservation> CompleteProtectionAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
+        => DeferOnTransientAwsErrorAsync(() => CompleteProtectionCoreAsync(operation, cancellationToken), "ECS stable-service handoff");
+
+    private async Task<DeployObservation> CompleteProtectionCoreAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken)
     {
         var spec = operation.Deploy ?? throw new InvalidOperationException("Deploy metadata is missing.");
         if (!RequiresCheckpoint(operation))

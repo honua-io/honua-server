@@ -323,6 +323,38 @@ public sealed class ReleaseImageConvergenceTests
     }
 
     [Fact]
+    public async Task EcsActivation_TransientServiceUpdateFailure_DefersTheStepForRetry()
+    {
+        var ecs = new DigestEcsClient { UpdateServiceException = TransientEcsError() };
+        var alb = new DigestAlbClient();
+        var backend = Backend(alb, ecs);
+        var operation = EcsOperation(Digest);
+        var checkpoint = await backend.PrepareCheckpointAsync(operation, CancellationToken.None);
+
+        var act = () => backend.ActivateCheckpointAsync(Checkpointed(operation, checkpoint), CancellationToken.None);
+
+        await act.Should().ThrowAsync<DeployProviderTransientException>();
+        alb.UpdateCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EcsProtection_TransientStableUpdateFailure_DefersTheHandoffForRetry()
+    {
+        var ecs = new DigestEcsClient();
+        var backend = Backend(new DigestAlbClient(), ecs);
+        var operation = EcsOperation(Digest);
+        var persisted = Checkpointed(operation, await backend.PrepareCheckpointAsync(operation, CancellationToken.None));
+        await backend.ActivateCheckpointAsync(persisted, CancellationToken.None);
+        await backend.PromoteAsync(persisted);
+        ecs.UpdateServiceException = TransientEcsError();
+
+        var act = () => backend.CompleteProtectionAsync(persisted);
+
+        await act.Should().ThrowAsync<DeployProviderTransientException>();
+        ecs.StableTaskDefinition.Should().Be(CurrentTaskDef);
+    }
+
+    [Fact]
     public async Task EcsDigest_RunsMigrationBeforeServiceUpdate_AndBlocksOnNonZeroExit()
     {
         var ecs = new DigestEcsClient { MigrationExitCode = 1 };
@@ -508,6 +540,9 @@ public sealed class ReleaseImageConvergenceTests
         });
         lambdaObserved.Status.Should().NotBe(WorkflowOperationStatus.ManualInterventionRequired);
     }
+
+    private static AmazonECSException TransientEcsError()
+        => new("Rate exceeded") { StatusCode = System.Net.HttpStatusCode.ServiceUnavailable, ErrorCode = "ThrottlingException" };
 
     private static WorkflowOperationRecord Checkpointed(WorkflowOperationRecord operation, Honua.Core.Features.ControlPlane.Abstractions.DeployCheckpoint checkpoint)
         => operation with
@@ -696,7 +731,7 @@ public sealed class ReleaseImageConvergenceTests
 
         public Exception? RegisterException { get; init; }
 
-        public Exception? UpdateServiceException { get; init; }
+        public Exception? UpdateServiceException { get; set; }
 
         public int MigrationExitCode { get; init; }
 
