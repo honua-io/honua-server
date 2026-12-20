@@ -68,6 +68,39 @@ public sealed class ScopedChangeFeedServiceTests
     }
 
     [Fact]
+    public async Task PullAsync_NullCursorWhenChangeLogCompacted_ReturnsResyncRequired()
+    {
+        var tracker = new FakeChangeTracker(currentGen: 50, compactedThrough: 10);
+        var service = new ScopedChangeFeedService(tracker, new FakeFeatureSource());
+
+        var response = await service.PullAsync(
+            new ScopedChangeFeedRequest { LayerId = 1, Cursor = null },
+            new FakeAccess(canReadLayer: true));
+
+        response.Status.Should().Be(ScopedChangeFeedStatus.ResyncRequired);
+        response.ResyncFloorGeneration.Should().Be(10);
+        response.Entries.Should().BeEmpty();
+        response.NextCursor.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PullAsync_ZeroLayerId_IsAllowedAndTracksLayerZero()
+    {
+        var tracker = new FakeChangeTracker(currentGen: 1, compactedThrough: 0);
+        tracker.AddChange(1, layerId: 0, objectId: 7, FeatureChangeOperation.Insert);
+        var source = new FakeFeatureSource();
+        source.Put(7, -122.4, 37.8);
+        var service = new ScopedChangeFeedService(tracker, source);
+
+        var response = await service.PullAsync(
+            new ScopedChangeFeedRequest { LayerId = 0 },
+            new FakeAccess(canReadLayer: true));
+
+        response.Status.Should().Be(ScopedChangeFeedStatus.Ok);
+        response.Entries.Should().ContainSingle().Which.ObjectId.Should().Be(7);
+    }
+
+    [Fact]
     public async Task PullAsync_ConcurrentWritesDuringPaging_ProducesNoGapOrDuplicate()
     {
         var tracker = new FakeChangeTracker(currentGen: 3, compactedThrough: 0);

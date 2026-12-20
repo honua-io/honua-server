@@ -45,7 +45,7 @@ public sealed class ScopedChangeFeedService
         var compactedThrough = await _changeTracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
         var resyncFloor = ComputeResyncFloor(currentGen, compactedThrough);
 
-        if (cursor is { } parsed && IsCursorStale(parsed, resyncFloor, currentGen))
+        if (IsCursorStale(cursor, resyncFloor, currentGen))
         {
             return new ScopedChangeFeedResponse
             {
@@ -173,9 +173,9 @@ public sealed class ScopedChangeFeedService
 
     private (ScopedChangeFeedCursor? Cursor, int PageSize) ValidateAndParseRequest(ScopedChangeFeedRequest request)
     {
-        if (request.LayerId <= 0)
+        if (request.LayerId < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(request), "LayerId must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(request), "LayerId cannot be negative.");
         }
 
         if (request.AreaScope is { } bounds && !bounds.IsValid())
@@ -212,10 +212,17 @@ public sealed class ScopedChangeFeedService
         return Math.Max(compactedThrough, retentionFloor);
     }
 
-    private static bool IsCursorStale(ScopedChangeFeedCursor cursor, long resyncFloor, long currentGen)
-        => cursor.AfterGeneration < resyncFloor
-           || (cursor.PinnedThroughGeneration is { } pinned && pinned > currentGen)
-           || cursor.AfterGeneration > currentGen;
+    private static bool IsCursorStale(ScopedChangeFeedCursor? cursor, long resyncFloor, long currentGen)
+    {
+        if (cursor is not { } parsed)
+        {
+            return resyncFloor > 0;
+        }
+
+        return parsed.AfterGeneration < resyncFloor
+               || (parsed.PinnedThroughGeneration is { } pinned && pinned > currentGen)
+               || parsed.AfterGeneration > currentGen;
+    }
 
     private static void ValidateOptions(ScopedChangeFeedOptions options)
     {
