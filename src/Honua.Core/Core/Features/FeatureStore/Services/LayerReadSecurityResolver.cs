@@ -314,6 +314,9 @@ public sealed class LayerReadSecurityResolver
         IFilterExpressionService? filterExpressionService)
         => PermanentFilterResolver.ParseSavedExpression(target, filterExpressionService);
 
+    public Task<MetadataV2Object?> ResolveResourceAsync(int layerId, CancellationToken cancellationToken)
+        => FindResourceAsync(layerId, cancellationToken);
+
     private async Task<MetadataV2Object?> FindResourceAsync(int layerId, CancellationToken cancellationToken)
     {
         if (_v2Provider is null)

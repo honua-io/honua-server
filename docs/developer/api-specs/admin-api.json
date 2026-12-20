@@ -15678,7 +15678,7 @@
           "Services"
         ],
         "summary": "Export Layer Data",
-        "description": "Exports layer features as CSV, Shapefile (zipped), GeoPackage, GeoParquet, or a licensed plugin-contributed output format. Small exports stream the file directly with a `Content-Disposition` attachment header. When more than 50,000 features match and a built-in format is requested, the export is queued as a background job and a 202 with a status URL is returned instead.",
+        "description": "Exports layer features as CSV, GeoJSON, Shapefile (zipped), GeoPackage, GeoParquet, or a licensed plugin-contributed output format. Small exports stream the file directly with a `Content-Disposition` attachment header. When more than 50,000 features match and a built-in format is requested, the export is queued as a background job and a 202 with a status URL is returned instead.",
         "operationId": "exportServiceLayer",
         "parameters": [
           {
@@ -15704,7 +15704,7 @@
             "name": "format",
             "in": "query",
             "required": true,
-            "description": "Output format: `csv`, `shapefile`, `gpkg`, `geoparquet` (alias `parquet`), or the id of an active licensed plugin output format.",
+            "description": "Output format: `csv`, `geojson`, `shapefile`, `gpkg`, `geoparquet` (alias `parquet`), or the id of an active licensed plugin output format.",
             "schema": {
               "type": "string",
               "example": "gpkg"
