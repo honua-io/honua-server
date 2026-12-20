@@ -1,0 +1,252 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Honua.Core.Features.Raster.Domain;
+
+namespace Honua.Core.Features.Raster.Rendering;
+
+public enum RasterResampling
+{
+    Nearest,
+    Bilinear
+}
+
+public enum RasterOutputFormat
+{
+    Png,
+    Jpeg,
+    Webp,
+    Tif,
+    Npy
+}
+
+public readonly record struct RasterRescaleRange(double Min, double Max);
+
+public sealed record RasterRenderSpec
+{
+    public const int MaxBands = 16;
+    public const int MaxRescaleEntries = 16;
+
+    private string? _canonicalHash;
+
+    public IReadOnlyList<int>? Bands { get; init; }
+
+    public RasterExpression? Expression { get; init; }
+
+    public IReadOnlyList<RasterRescaleRange>? Rescale { get; init; }
+
+    public string? ColormapName { get; init; }
+
+    public RasterColormap? Colormap { get; init; }
+
+    public double? NoData { get; init; }
+
+    public RasterResampling Resampling { get; init; } = RasterResampling.Nearest;
+
+    public bool ReturnMask { get; init; } = true;
+
+    public string? Algorithm { get; init; }
+
+    public JsonElement? AlgorithmParams { get; init; }
+
+    public RasterOutputFormat Format { get; init; } = RasterOutputFormat.Png;
+
+    public bool IsDefault { get; init; } = true;
+
+    public string? CanonicalHash
+    {
+        get
+        {
+            if (IsDefault)
+            {
+                return null;
+            }
+
+            return _canonicalHash ??= ComputeCanonicalHash();
+        }
+    }
+
+    public static RasterRenderSpec Default { get; } = new() { IsDefault = true };
+
+    public string ToCanonicalJson()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            WriteCanonicalJson(writer);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    private string ComputeCanonicalHash()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            WriteCanonicalJson(writer);
+        }
+
+        var hash = SHA256.HashData(stream.GetBuffer().AsSpan(0, (int)stream.Length));
+        return Convert.ToHexStringLower(hash);
+    }
+
+    private void WriteCanonicalJson(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        WriteBands(writer);
+        WriteExpression(writer);
+        WriteRescale(writer);
+        WriteColormap(writer);
+        WriteOptions(writer);
+        WriteAlgorithm(writer);
+        if (Format != RasterOutputFormat.Png)
+        {
+            writer.WriteString("format", Format.ToString().ToLowerInvariant());
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private void WriteBands(Utf8JsonWriter writer)
+    {
+        if (Bands is not { Count: > 0 } bands)
+        {
+            return;
+        }
+
+        writer.WriteStartArray("bands");
+        foreach (var band in bands)
+        {
+            writer.WriteNumberValue(band);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private void WriteExpression(Utf8JsonWriter writer)
+    {
+        if (Expression is null)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("expression");
+        Expression.WriteCanonicalJson(writer);
+    }
+
+    private void WriteRescale(Utf8JsonWriter writer)
+    {
+        if (Rescale is not { Count: > 0 } rescale)
+        {
+            return;
+        }
+
+        writer.WriteStartArray("rescale");
+        foreach (var range in rescale)
+        {
+            writer.WriteStartArray();
+            RasterLiteralNode.WriteCanonicalNumber(writer, range.Min);
+            RasterLiteralNode.WriteCanonicalNumber(writer, range.Max);
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private void WriteColormap(Utf8JsonWriter writer)
+    {
+        if (!string.IsNullOrWhiteSpace(ColormapName))
+        {
+            writer.WriteString("colormapName", ColormapName.Trim().ToLowerInvariant());
+            return;
+        }
+
+        if (Colormap is null)
+        {
+            return;
+        }
+
+        writer.WriteStartArray("colormap");
+        foreach (var entry in Colormap.Entries.OrderBy(static e => e.Value))
+        {
+            writer.WriteStartArray();
+            RasterLiteralNode.WriteCanonicalNumber(writer, entry.Value);
+            writer.WriteNumberValue(entry.Red);
+            writer.WriteNumberValue(entry.Green);
+            writer.WriteNumberValue(entry.Blue);
+            writer.WriteNumberValue(entry.Alpha);
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private void WriteOptions(Utf8JsonWriter writer)
+    {
+        if (NoData is { } noData)
+        {
+            writer.WritePropertyName("nodata");
+            RasterLiteralNode.WriteCanonicalNumber(writer, noData);
+        }
+
+        if (Resampling != RasterResampling.Nearest)
+        {
+            writer.WriteString("resampling", Resampling.ToString().ToLowerInvariant());
+        }
+
+        if (!ReturnMask)
+        {
+            writer.WriteBoolean("returnMask", false);
+        }
+    }
+
+    private void WriteAlgorithm(Utf8JsonWriter writer)
+    {
+        if (!string.IsNullOrWhiteSpace(Algorithm))
+        {
+            writer.WriteString("algorithm", Algorithm.Trim().ToLowerInvariant());
+        }
+
+        if (AlgorithmParams is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } algParams)
+        {
+            writer.WritePropertyName("algorithmParams");
+            WriteSortedJsonElement(writer, algParams);
+        }
+    }
+
+    private static void WriteSortedJsonElement(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject().OrderBy(static p => p.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteSortedJsonElement(writer, property.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteSortedJsonElement(writer, item);
+                }
+
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.Number when element.TryGetDouble(out var number):
+                RasterLiteralNode.WriteCanonicalNumber(writer, number);
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
+        }
+    }
+}
