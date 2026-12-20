@@ -537,17 +537,8 @@ internal sealed partial class ExecutionJobReconciler(
 
             if (existing != null && existing.WorkflowStatus != GeoprocessingWorkflowStatus.AwaitingExecution)
             {
-                var bridged = existing with
-                {
-                    WorkflowStatus = GeoprocessingWorkflowStatus.AwaitingExecution,
-                    CurrentStageStatus = GeoprocessingStageStatus.Pending,
-                    CurrentPhase = job.CurrentPhase ?? existing.CurrentPhase,
-                    StepsCompleted = 0,
-                    ErrorMessage = null,
-                    CompletedAt = null
-                };
                 await progressStore
-                    .SetProgressAsync(job.OperationId, bridged, ProgressRetention, cancellationToken)
+                    .SetProgressAsync(job.OperationId, existing.AwaitingRetry(job.CurrentPhase), ProgressRetention, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
