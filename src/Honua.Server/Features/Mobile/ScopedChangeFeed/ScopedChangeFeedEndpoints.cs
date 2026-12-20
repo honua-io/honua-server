@@ -33,13 +33,16 @@ internal static class ScopedChangeFeedEndpoints
             return;
         }
 
-        app.MapGroup("/api/v{version:apiVersion}/fieldcollection")
+        var group = app.MapGroup("/api/v{version:apiVersion}/fieldcollection")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Mobile", "FieldCollection")
             .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
+
+        _ = group.MapGet("/layers/{layerId:int}/change-feed", HandleGetChangeFeedAsync)
+            .RequireAdminAuthorization()
             .RequirePlatformAdminAuthority()
-            .MapGet("/layers/{layerId:int}/change-feed", HandleGetChangeFeedAsync)
             .WithName("GetScopedLayerChangeFeed")
             .WithSummary("Pull permission- and bbox-scoped canonical feature changes for a layer");
     }
