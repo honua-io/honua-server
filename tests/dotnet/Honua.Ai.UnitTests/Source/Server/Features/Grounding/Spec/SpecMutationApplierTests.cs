@@ -43,6 +43,62 @@ public sealed class SpecMutationApplierTests
         literal.Number.Should().Be(expectedValue);
     }
 
+    [Theory]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    [InlineData("1e500")]
+    [InlineData("-1e500")]
+    public void Apply_AddComputeMutation_DoesNotAcceptNonFiniteNumbers(string rawValue)
+    {
+        var applier = new SpecMutationApplier();
+        var document = applier.Apply(
+            CreateEmptySpecDocument(),
+            new SpecMutation[]
+            {
+                new AddComputeMutation(
+                    "derived",
+                    "buffer",
+                    new Dictionary<string, string>(StringComparer.Ordinal),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["factor"] = rawValue
+                    })
+            });
+
+        var literal = document.Compute.Single().Parameters!.Fields.Single(field => field.Key == "factor").Value
+            .Should().BeOfType<LiteralNode>().Subject;
+
+        literal.Kind.Should().Be(SpecTypeKind.String);
+        literal.String.Should().Be(rawValue);
+    }
+
+    [Fact]
+    public void Apply_AddComputeMutation_DoesNotAcceptOverflowedUnitLiteral()
+    {
+        var rawValue = "1" + new string('0', 400) + ".km";
+        var applier = new SpecMutationApplier();
+        var document = applier.Apply(
+            CreateEmptySpecDocument(),
+            new SpecMutation[]
+            {
+                new AddComputeMutation(
+                    "derived",
+                    "buffer",
+                    new Dictionary<string, string>(StringComparer.Ordinal),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["distance"] = rawValue
+                    })
+            });
+
+        var literal = document.Compute.Single().Parameters!.Fields.Single(field => field.Key == "distance").Value
+            .Should().BeOfType<LiteralNode>().Subject;
+
+        literal.Kind.Should().Be(SpecTypeKind.String);
+        literal.String.Should().Be(rawValue);
+    }
+
     private static SpecDocument CreateEmptySpecDocument()
         => new(
             SourceSpan.Synthetic,

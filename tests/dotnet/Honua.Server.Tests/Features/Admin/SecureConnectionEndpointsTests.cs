@@ -406,26 +406,39 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
     [Endpoint("POST /api/v1/admin/connections/test")]
     public async Task TestDraftConnection_WithValidRequest_ReturnsResultOrBadRequest()
     {
-        await InitializeDefaultApplicationAsync();
-
-        var request = new CreateSecureConnectionRequest
+        var driver = new FailingConnectionDriver(ConnectionFailureReason.ConnectionRefused);
+        var localFixture = CreateFixtureWithDriver(driver);
+        try
         {
-            Name = $"draft-test-{Guid.NewGuid():N}",
-            Host = "localhost",
-            Port = 5432,
-            DatabaseName = "testdb",
-            Username = "testuser",
-            Password = "testpassword123",
-            SslRequired = true,
-            SslMode = "Require"
-        };
+            await localFixture.InitializeAsync();
+            using var client = localFixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+            var request = new CreateSecureConnectionRequest
+            {
+                Name = $"draft-test-{Guid.NewGuid():N}",
+                Host = "localhost",
+                Port = 5432,
+                DatabaseName = "testdb",
+                Username = "testuser",
+                Password = "testpassword123",
+                SslRequired = true,
+                SslMode = "Require"
+            };
+            using var content = new StringContent(JsonSerializer.Serialize(request, _jsonOptions), Encoding.UTF8, "application/json");
+            var response = await client.PostAsync("/api/v1/admin/connections/test", content);
 
-        var jsonContent = JsonSerializer.Serialize(request, _jsonOptions);
-        using var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
-
-        var response = await _client.PostAsync("/api/v1/admin/connections/test", content);
-
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.BadRequest);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var payload = await response.Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(payload);
+            document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(payload);
+            var data = document.RootElement.GetProperty("data");
+            data.GetProperty("connectionName").GetString().Should().Be(request.Name);
+            data.GetProperty("isHealthy").GetBoolean().Should().BeFalse(payload);
+            data.GetProperty("failureCode").GetString().Should().Be("connection-refused");
+        }
+        finally
+        {
+            await localFixture.DisposeAsync();
+        }
     }
 
     [IntegrationTest]
@@ -1293,6 +1306,31 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
             LastProbedPort = 0;
             LastProbedSslMode = null;
         }
+    }
+
+    private static WebAppFixture CreateFixtureWithDriver(IConnectionDriver driver) => CreateFixture()
+        .ConfigureServices(services =>
+        {
+            services.RemoveAll<IConnectionDriverRegistry>();
+            services.AddSingleton<IConnectionDriverRegistry>(new ConnectionDriverRegistry([driver]));
+        });
+
+    private sealed class FailingConnectionDriver(ConnectionFailureReason reason) : IConnectionDiagnosingDriver
+    {
+        public string Provider => DataProviderNames.Postgis;
+
+        public string BuildConnectionString(ConnectionTarget target)
+            => $"Host={target.Host};Port={target.Port};Database={target.Database};Username={target.Username};Password={target.Password};SslMode={target.SslMode}";
+
+        public Task<ConnectionHealthStatus> TestConnectionAsync(
+            string connectionString,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(ConnectionHealthStatus.Unhealthy);
+
+        public Task<ConnectionTestOutcome> DiagnoseConnectionAsync(
+            string connectionString,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(ConnectionTestOutcome.Failed(reason));
     }
 
     private sealed class AlwaysHealthyConnectionTester : IConnectionHealthTester

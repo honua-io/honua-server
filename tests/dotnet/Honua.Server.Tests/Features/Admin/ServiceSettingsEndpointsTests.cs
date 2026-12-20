@@ -91,7 +91,10 @@ public sealed partial class ServiceSettingsEndpointsTests
     {
         var response = await _client.GetAsync("/api/v1/admin/services/test/settings");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payload = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.GetProperty("data").GetProperty("enabledProtocols").GetArrayLength().Should().BeGreaterThan(0);
     }
 
     [IntegrationTest]
@@ -152,7 +155,12 @@ public sealed partial class ServiceSettingsEndpointsTests
 
         var response = await _client.PutAsync("/api/v1/admin/services/test/protocols", content);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payload = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.GetProperty("data").GetProperty("enabledProtocols")
+            .EnumerateArray().Select(p => p.GetString())
+            .Should().BeEquivalentTo(["FeatureServer", "MapServer", "OgcFeatures", "OData"]);
     }
 
     [IntegrationTest]
@@ -205,7 +213,11 @@ public sealed partial class ServiceSettingsEndpointsTests
 
         var response = await _client.PutAsync("/api/v1/admin/services/test/access-policy", content);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var payload = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.GetProperty("data").GetProperty("accessPolicy")
+            .GetProperty("allowAnonymous").GetBoolean().Should().BeTrue();
     }
 
     [IntegrationTest]
@@ -239,7 +251,7 @@ public sealed partial class ServiceSettingsEndpointsTests
 
         var response = await _client.PutAsync("/api/v1/admin/services/test/layers/1/metadata", content);
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [IntegrationTest]

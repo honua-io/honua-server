@@ -177,6 +177,35 @@ is an alternative to MCP. Native functions use the same discovery and job
 lifecycle after a native worker is available. AWS Batch and Kubernetes are
 execution targets selected by deployment configuration, not different agent tools.
 
+## Analysis profile status (post-ADR-0081)
+
+The six `geospatial-mcp` `analysis`-profile direct verbs (`honua_buffer_features`,
+`honua_overlay_features`, `honua_summarize_statistics`, `honua_reproject_features`,
+`honua_join_features`, `honua_export_dataset`) are **not implemented or advertised**
+on `/mcp` or in `docs/gis/data/mcp-tool-roster.v1.json`. Setting `Mcp:Profiles` to
+include `analysis` does not register them.
+
+- **Consumers:** The formerly planned Studio binding is retired under
+  [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).
+  The remaining consumer of any future `analysis`-profile verbs is an external
+  MCP client on `/mcp`, while application-building agents use compile-gated SDK skills.
+- **Live MCP surface today:** Use the shipped `base` workflow tools
+  (`honua_plan_analysis`, `honua_validate_plan`, `honua_dry_run_plan`,
+  `honua_execute_plan`, `honua_list_jobs`, `honua_cancel_job`,
+  `honua_get_job_results`, `honua_publish_result`).
+
+Mapping from the deferred `geospatial-mcp` `analysis`-profile verbs to verified
+`BuiltInProcessCatalog` entries on `trunk`:
+
+| Deferred MCP verb | Current status | Verified `BuiltInProcessCatalog` process IDs | Notes |
+| --- | --- | --- | --- |
+| `buffer_features` | Not shipped | `geometry.buffer`, `analytics.buffer-aggregate`, `analytics.buffer-aggregate-managed` | Available today via plan tools. |
+| `overlay_features` | Not shipped | `geometry.intersect`, `geometry.union`, `geometry.difference`, `geometry.clip` | Available today via plan tools. |
+| `summarize_statistics` | Not shipped | `statistics.summarize`, `statistics.frequency`, `statistics.calculate` | `analytics.summarize-within` is not a registered catalog ID on `trunk`. |
+| `reproject_features` | Not shipped | `conversion.feature-project`, `geometry.project` | Available today via plan tools. |
+| `join_features` | Not shipped | `analytics.spatial-join`, `analytics.spatial-join-managed` | Available today via plan tools. |
+| `export_dataset` | Not shipped | — | No `export.*` process ID exists in `BuiltInProcessCatalog`; format conversion uses `conversion.geometry-format` and `conversion.raster-format`. |
+
 ## Troubleshoot
 
 | Symptom | Action |

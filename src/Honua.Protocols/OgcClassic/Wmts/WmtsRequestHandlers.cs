@@ -724,11 +724,11 @@ internal static partial class WmtsRequestHandlers
         }
 
         var maxRowIndex = isBuiltInGrid
-            ? GetWmtsMaxTileRowIndex(tileMatrix)
-            : (int)(customLevel!.Value.MatrixHeight - 1);
+            ? (long)GetWmtsMaxTileRowIndex(tileMatrix)
+            : MaxValidTileIndex(customLevel!.Value.MatrixHeight);
         var maxColIndex = isBuiltInGrid
-            ? GetWmtsMaxTileColIndex(tileGrid, tileMatrix)
-            : (int)(customLevel!.Value.MatrixWidth - 1);
+            ? (long)GetWmtsMaxTileColIndex(tileGrid, tileMatrix)
+            : MaxValidTileIndex(customLevel!.Value.MatrixWidth);
         if (tileRow > maxRowIndex)
         {
             return CreateWmtsExceptionReport(context, "TileOutOfRange", "TileRow", "TILEROW is outside the valid range for TILEMATRIX.");
@@ -929,8 +929,8 @@ internal static partial class WmtsRequestHandlers
         // The gridset's own matrix dimensions bound the valid TILEROW/TILECOL ranges. For the
         // built-in WebMercatorQuad pyramid this is the same 2^z square as before; WorldCRS84Quad
         // (2*2^z cols x 2^z rows) and custom grids use their configured matrix dimensions.
-        var maxTileRowIndex = (int)(gridLevel.MatrixHeight - 1);
-        var maxTileColIndex = (int)(gridLevel.MatrixWidth - 1);
+        var maxTileRowIndex = MaxValidTileIndex(gridLevel.MatrixHeight);
+        var maxTileColIndex = MaxValidTileIndex(gridLevel.MatrixWidth);
         if (tileRow > maxTileRowIndex)
         {
             return CreateWmtsExceptionReport(context, "TileOutOfRange", "TileRow", "TILEROW is outside the valid range for TILEMATRIX.");
@@ -2225,6 +2225,9 @@ internal static partial class WmtsRequestHandlers
         grid = TileGridKind.WebMercatorQuad;
         return false;
     }
+
+    private static long MaxValidTileIndex(long matrixSize)
+        => matrixSize <= 0 ? -1 : matrixSize - 1;
 
     private static int GetWmtsMaxTileRowIndex(int tileMatrix)
         => tileMatrix < 0 ? 0 : (int)((1L << tileMatrix) - 1);

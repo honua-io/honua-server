@@ -154,19 +154,11 @@ public sealed class RedisOffDirectPublishHostTests : IAsyncLifetime
 
         var (status, payload) = await PostToolCallAsync(writer, PublishArguments("writer-parcels"));
 
-        if (status == HttpStatusCode.OK)
-        {
-            using var document = JsonDocument.Parse(payload);
-            var root = document.RootElement;
-            var refused = root.TryGetProperty("error", out _)
-                || (root.GetProperty("result").TryGetProperty("isError", out var isError) && isError.GetBoolean())
-                || root.GetProperty("result").GetProperty("structuredContent").GetProperty("status").GetString() == "Denied";
-            refused.Should().BeTrue($"a layer write key must not publish: {payload}");
-        }
-        else
-        {
-            status.Should().BeOneOf([HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden], payload);
-        }
+        status.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        var root = document.RootElement;
+        root.GetProperty("result").GetProperty("isError").GetBoolean()
+            .Should().BeTrue($"a layer write key must not publish: {payload}");
 
         await _publishing.DidNotReceive().PublishLayerAsync(
             Arg.Any<string>(),

@@ -145,20 +145,15 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
             return (-1, "", "", false);
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
         try
         {
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch
         {
-            SubprocessEnvironmentScrubber.TryKill(process);
-            if (!string.IsNullOrWhiteSpace(containerName))
-            {
-                await TryForceRemoveContainerAsync(executable, containerName).ConfigureAwait(false);
-            }
+            await CleanupFailedProcessAsync(process, executable, containerName).ConfigureAwait(false);
             throw;
         }
 
@@ -167,6 +162,28 @@ internal sealed partial class ProcessDockerCommandInvoker(ILogger<ProcessDockerC
 
         var result = BoundedProcessOutputBuffer.BuildCommandResult(process.ExitCode, stdout, stderr);
         return (result.ExitCode, result.StandardOutput, result.StandardError, result.StandardOutputTruncated);
+    }
+
+    private static async Task CleanupFailedProcessAsync(
+        Process process,
+        string executable,
+        string? containerName)
+    {
+        SubprocessEnvironmentScrubber.TryKill(process);
+        try
+        {
+            await process.WaitForExitAsync(CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
+        {
+            // Bounded reap; proceed to container removal regardless.
+        }
+
+        if (!string.IsNullOrWhiteSpace(containerName))
+        {
+            await TryForceRemoveContainerAsync(executable, containerName).ConfigureAwait(false);
+        }
     }
 
     private static async Task TryForceRemoveContainerAsync(string executable, string containerName)

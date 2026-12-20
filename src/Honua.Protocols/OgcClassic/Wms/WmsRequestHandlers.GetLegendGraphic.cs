@@ -251,7 +251,7 @@ internal static partial class WmsRequestHandlers
         }
 
         if (!double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var scale) ||
-            scale <= 0 || double.IsInfinity(scale))
+            !double.IsFinite(scale) || scale <= 0)
         {
             error = "SCALE must be a positive scale denominator.";
             return false;
