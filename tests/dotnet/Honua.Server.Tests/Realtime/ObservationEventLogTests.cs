@@ -95,14 +95,20 @@ public sealed class ObservationEventLogTests(DatabaseFixtureAdapter database) : 
     }
 
     [IntegrationTest]
-    public async Task Insert_OversizedSingleObservationRejectsWholeStatement()
+    public async Task Insert_OversizedSingleObservationStoresRowAndOmitsResultFromEvent()
     {
         await using var harness = await CreateHarnessAsync();
-        var insert = () => InsertAsync(harness, 1, null, null, 65536);
+        await InsertAsync(harness, 1, null, null, 65536);
 
-        (await insert.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("54000");
-        (await harness.ScalarAsync<long>($"SELECT count(*) FROM {harness.Table("sta_observation")}")).Should().Be(0);
-        (await harness.ReadSequencesAsync("observations")).Should().BeEmpty();
+        (await harness.ScalarAsync<long>($"SELECT count(*) FROM {harness.Table("sta_observation")}")).Should().Be(1);
+        (await harness.ReadSequencesAsync("observations")).Should().Equal(1);
+        (await harness.ScalarAsync<bool>($"""
+            SELECT payload->'observations'->0->'id' = '1'::jsonb
+                AND payload->'observations'->0->'result' = 'null'::jsonb
+                AND payload->'observations'->0->'resultOmitted' = 'true'::jsonb
+                AND octet_length(payload::text) <= 65536
+            FROM {harness.Table("realtime_events")}
+            """)).Should().BeTrue();
     }
 
     [IntegrationTest]
@@ -110,6 +116,7 @@ public sealed class ObservationEventLogTests(DatabaseFixtureAdapter database) : 
     {
         await using var harness = await CreateHarnessAsync();
         await harness.ApplyMigrationAsync("Honua.Server.Migrations.171_CaptureObservationRealtimeEvents.sql");
+        await harness.ApplyMigrationAsync("Honua.Server.Migrations.284_OmitOversizedObservationEventResults.sql");
         await InsertAsync(harness, 1, null, null);
 
         (await harness.ReadSequencesAsync("observations")).Should().Equal(1);
@@ -176,6 +183,7 @@ public sealed class ObservationEventLogTests(DatabaseFixtureAdapter database) : 
             CREATE TABLE {harness.Table("sta_observation_default")} PARTITION OF {harness.Table("sta_observation")} DEFAULT;
             """);
         await harness.ApplyMigrationAsync("Honua.Server.Migrations.171_CaptureObservationRealtimeEvents.sql");
+        await harness.ApplyMigrationAsync("Honua.Server.Migrations.284_OmitOversizedObservationEventResults.sql");
         return harness;
     }
 
