@@ -27176,6 +27176,85 @@
           }
         }
       }
+    },
+    "/usage/layers": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Get Sampled Layer Usage Rollup",
+        "description": "Returns per-layer sampled request counts, error counts, total bytes, total duration, and last-seen timestamps within the configured retention window.",
+        "operationId": "getLayerUsageRollup",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound on the sampled request timestamp (ISO-8601).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sampled layer usage rollup."
+          },
+          "400": {
+            "description": "Invalid since timestamp."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Platform administrator authorization required."
+          }
+        }
+      }
+    },
+    "/usage/layers/export": {
+      "get": {
+        "tags": [
+          "Observability"
+        ],
+        "summary": "Export Sampled Layer Usage Log",
+        "description": "Streams sampled layer usage records as JSON Lines (application/x-ndjson) with X-Content-Type-Options: nosniff.",
+        "operationId": "exportLayerUsageLog",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound on the sampled request timestamp (ISO-8601).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newline-delimited JSON stream of sampled layer usage records.",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid since timestamp."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Platform administrator authorization required."
+          }
+        }
+      }
     }
   },
   "components": {
