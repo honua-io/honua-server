@@ -76,6 +76,7 @@ internal static class AdminMutationInventory
         new("discoverGeoServerService", Classification.ReadOnlyPost, "Read-only GeoServer discovery; persists no state."),
         new("discoverGeoservicesService", Classification.ReadOnlyPost, "Read-only GeoServices discovery; persists no state."),
         new("evaluateResidencyPolicy", Classification.ReadOnlyPost, "Read-only residency policy evaluation; persists no state."),
+        new("exportConsoleJobDiagnosticBundle", Classification.ReadOnlyPost, "Read-only GP diagnostic bundle export with server-enforced authorization; persists no state."),
         new("exportOgcTileCache", Classification.MigrationBacklog, "Pending ADR 0089 migration (Import family)."),
         new("generateScene", Classification.MigrationBacklog, "Pending ADR 0089 migration (Scenes family)."),
         new("goLiveFormDraft", Classification.MigrationBacklog, "Pending ADR 0089 migration (Forms family)."),
