@@ -5,6 +5,7 @@ description: "Hosted OGC 3D Tiles serving, scene discovery, the admin scene regi
 resource: "honua://capability/serve.3d-tiles-scene"
 resources:
   - "honua://capability/serve.i3s-scene"
+  - "honua://capability/serve.3d-geovolumes"
   - "honua://capability/scene.bim-ingest"
   - "honua://capability/scene.pointcloud-ingest"
 ---
@@ -30,6 +31,7 @@ with its environment variable, then restart the server:
 | `scene.catalog` | `Capabilities__Experimental__scene.catalog__Enabled=true` | [Scene discovery](#scene-discovery-public-sdk-compatible) (`/api/scenes*`), the [admin scene registry](#scene-dataset-registry-admin) (`/api/v1/admin/scenes*` except generate, ingest, jobs and assets), gRPC `SceneService` |
 | `serve.3d-tiles-scene` | `Capabilities__Experimental__serve.3d-tiles-scene__Enabled=true` | [Hosted 3D Tiles serving](#hosted-3d-tiles-serving) (`/scenes/{sceneId}/tileset.json`, assets, `access-envelope`, OpenUSD export), `POST /api/v1/admin/scenes/generate`, [archive and model import](#scene-import-admin-community) (`POST /api/v1/admin/scenes/ingest/{archive,model}`), gRPC `TileService` |
 | `serve.i3s-scene` | `Capabilities__Experimental__serve.i3s-scene__Enabled=true` | I3S `SceneServer` routes under `/rest/services/{sceneId}/SceneServer` and the `/scenes/{sceneId}/SceneServer` alias |
+| `serve.3d-geovolumes` | `Capabilities__Experimental__serve.3d-geovolumes__Enabled=true` | [OGC API - 3D GeoVolumes](#ogc-api---3d-geovolumes) (`/ogc/geovolumes*`) |
 | `scene.bim-ingest` | `Capabilities__Experimental__scene.bim-ingest__Enabled=true` | `POST /api/v1/admin/scenes/ingest/citygml` |
 | `scene.pointcloud-ingest` | `Capabilities__Experimental__scene.pointcloud-ingest__Enabled=true` | `POST /api/v1/admin/scenes/ingest/pointcloud` |
 
@@ -122,6 +124,10 @@ All routes require admin authorization and return `application/problem+json` err
 
 Key record fields: `id` (URL slug), `name` (globally unique), `assetRoot` (server-side directory; traversal and shell metacharacters rejected), `tilesetFileName` (default `tileset.json`), `datasetType` (`hosted_tiles` or `terrain`), `extent` (WGS 84 bbox, all four bounds or none), `crs`, `cachePolicy`, `requiresAuth`/`isPublic` (exactly one true), `allowedRoles`, `status`, `revision`.
 
+`extent` holds `xMin`, `yMin`, `xMax` and `yMax` in WGS84 degrees, and optionally `zMin`
+and `zMax` in metres above the WGS84 ellipsoid. An update
+replaces the whole extent, so an update that sends an extent without heights clears them.
+
 In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/admin/scenes` with `{"id":"downtown","name":"Downtown massing model","assetRoot":"/data/scenes/downtown","isPublic":true}`.
 
 ## Scene import (admin, Community)
@@ -190,14 +196,71 @@ A lifecycle view reports the scene id and dataset id, source kind, lifecycle and
 
 `SceneService`, `TileService`, and `ElevationService` expose the same scene/tile/elevation reads over gRPC — see [gRPC](grpc.md). `SceneService` needs `scene.catalog` and `TileService` needs `serve.3d-tiles-scene` ([enable the 3D surfaces](#enable-the-3d-surfaces)); `ElevationService` is always on.
 
+## OGC API - 3D GeoVolumes
+
+**Experimental.** This surface lets an OGC client discover published 3D scenes and
+follow links to the 3D Tiles and I3S routes on this page. It is a read-only view of the
+same scene registry: it stores nothing and serves no 3D content itself.
+
+It follows OGC 22-029, *OGC API - 3D GeoVolumes*, edition 1.0.0, in the candidate
+draft text dated 2026-09-30. That document is not an adopted OGC Standard, so paths,
+link relations and conformance URIs here can change with it.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/ogc/geovolumes` | Landing page. |
+| GET | `/ogc/geovolumes/openapi.json` | API definition. |
+| GET | `/ogc/geovolumes/conformance` | Conformance classes in effect. |
+| GET | `/ogc/geovolumes/collections` | 3D GeoVolumes the caller can read. Parameters: `bbox` (4 or 6 numbers), `limit`, `offset`, `f`. |
+| GET | `/ogc/geovolumes/collections/{collectionId}` | One 3D GeoVolume. The collection id is the scene id. |
+
+The draft defines its resources as `/collections` under an API root. Honua publishes
+each OGC API family under its own root, `/ogc/{family}`, so the root here is
+`/ogc/geovolumes`. This keeps the draft's relative paths intact and keeps scenes out of
+the feature collections at `/ogc/features/collections`.
+
+### Which scenes appear
+
+A scene appears when the caller can read it, its edition gate is met, and both of these
+are true:
+
+- It has a horizontal extent and both heights. The draft requires a three-dimensional
+  bounding box, so Honua omits a scene without heights instead of guessing them.
+- At least one representation can be served to this caller: 3D Tiles while
+  `serve.3d-tiles-scene` is on, or I3S while `serve.i3s-scene` is on and entitled.
+
+Terrain and COPC datasets, and scenes defined only in configuration, do not appear.
+Requesting an omitted scene by id returns `404`; a scene that needs sign-in or another
+role returns `401` or `403`.
+
+Publishing from a Layer, CityGML, a model or a point cloud records the heights. Scenes
+published before heights were recorded appear after you publish them again or set
+`extent.zMin` and `extent.zMax` in the [scene registry](#scene-dataset-registry-admin).
+Archive imports need the heights set in the same way.
+
+The listing reads the registry and does not open scene files. A scene whose files are
+missing or damaged can therefore be listed while its tileset link fails.
+
+### GeoVolumes conformance
+
+| Conformance class | Claimed |
+| --- | --- |
+| `core` | While 3D Tiles or I3S can be served |
+| `3d-tiles` | While `serve.3d-tiles-scene` is on |
+| `i3s` | No. The draft requires the `application/vnd.esri.i3s.json` media type on the content, and SceneServer answers `application/json`. The link is still provided and carries the draft's type. |
+| Tile matrix set classes, OpenAPI 3.0 class | No |
+
+These claims are covered by Honua's own tests. No OGC compliance test suite has been run
+against this surface.
+
 ## Conformance
 
-Hosted tilesets follow the OGC 3D Tiles 1.x content format; the serving routes themselves are Honua surfaces and not CITE-covered. I3S SceneServer is a GeoServices REST-compatibility adapter (Enterprise-gated). Standards status: [API standards summary](../compatibility/ogc-conformance.md).
+Hosted tilesets follow the OGC 3D Tiles 1.x content format; the serving routes themselves are Honua surfaces and not CITE-covered. I3S SceneServer is a GeoServices REST-compatibility adapter (Enterprise-gated). OGC API - 3D GeoVolumes follows a candidate draft, and its claimed classes are listed [above](#geovolumes-conformance). Standards status: [API standards summary](../compatibility/ogc-conformance.md).
 
 ## Capability truth table
 
 The routes stay shipped, but the 2026.1 release claim defers the 3D slice to 2027.1;
-this table records runtime truth without promoting it. The five scene
+this table records runtime truth without promoting it. The six scene
 capabilities also need their [experimental switch](#enable-the-3d-surfaces);
 without it their routes return `404` whatever the edition.
 
@@ -205,6 +268,7 @@ without it their routes return `404` whatever the edition.
 |---|---|---|---|
 | `serve.3d-tiles-scene` | Community | `/scenes/{sceneId}/tileset.json` and assets; archive and model import | Not edition-gated (experimental switch required) |
 | `serve.i3s-scene` | Enterprise | Canonical and alias `SceneServer` descriptors and persisted node geometry/attribute/texture/statistics resources | `402` |
+| `serve.3d-geovolumes` | Community | `/ogc/geovolumes*` | Not edition-gated (experimental switch required); the I3S link is omitted without the Enterprise entitlement |
 | `scene.catalog` | Community | `/api/scenes*` | Not edition-gated (experimental switch required) |
 | `scene.bim-ingest` | Enterprise | `/api/v1/admin/scenes/ingest/citygml` | `402` entitlement response |
 | `scene.pointcloud-ingest` | Enterprise | `/api/v1/admin/scenes/ingest/pointcloud` | `402` entitlement response |

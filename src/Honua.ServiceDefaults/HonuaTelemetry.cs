@@ -348,6 +348,8 @@ public static class HonuaTelemetry
 
         public const string OgcRecords = "OGC-Records";
 
+        public const string OgcGeoVolumes = "OGC-GeoVolumes";
+
         public const string MapServer = "MapServer";
 
         public const string ImageServer = "ImageServer";

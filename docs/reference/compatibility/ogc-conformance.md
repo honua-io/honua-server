@@ -32,6 +32,10 @@ the canonical passed/total counts and pass rate per suite, including the WFS
 - **OGC API - EDR** — Preview surface in release 2026.1. Its remaining CRS,
   temporal-selection, output-format, and MULTIPOINT coordinate behavior is deferred
   to release 2027.1 and is not a GA conformance claim.
+- **OGC API - 3D GeoVolumes** — Experimental and off by default. It follows the
+  candidate draft OGC 22-029, which is not an adopted Standard, and no OGC compliance
+  suite has been run against it. See
+  [the classes it claims](../protocols/3d-tiles-and-scenes.md#geovolumes-conformance).
 - **WFS 1.0 / 1.1 / 2.0** — the `basic` profile: capabilities, DescribeFeatureType,
   GetFeature, spatial/temporal filters, paging, and managed stored queries. The
   separate WFS 2.0 Transactional leg covers Transaction. LockFeature is not
@@ -70,12 +74,13 @@ Each OGC API surface declares its implemented conformance classes at runtime:
 | OGC API Coverages | `GET /ogc/coverages/conformance` |
 | OGC API Records | `GET /ogc/records/conformance` |
 | OGC API Styles | `GET /ogc/styles/conformance` |
+| OGC API - 3D GeoVolumes (experimental, off by default) | `GET /ogc/geovolumes/conformance` |
 | STAC API | `GET /stac/conformance` |
 
 Five runtime OpenAPI documents carry the CITE totals in an
 `x-honua-cite-compliance` vendor extension on the `info` object: `/openapi.json` and
-`/ogc/{tiles,maps,processes,coverages}/openapi.json`. The Records, Styles and STAC
-OpenAPI documents do not carry it. A build gate keeps the suite totals in those five
+`/ogc/{tiles,maps,processes,coverages}/openapi.json`. The Records, Styles,
+3D GeoVolumes and STAC OpenAPI documents do not carry it. A build gate keeps the suite totals in those five
 documents in step with the [CITE status page](../../cite-status.md). The gate does not
 check the extension's `lastEvidenceRun` date or evidence run links, so read the date
 and run of the current evidence from the CITE status page.

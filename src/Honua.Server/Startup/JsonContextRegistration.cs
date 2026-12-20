@@ -92,6 +92,7 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.Models.ScenePointCloudIngestJsonContext.Default,
 #if !HONUA_EXCLUDE_SCENE
         Honua.Protocols.Scene.Models.PublicSceneDiscoveryJsonContext.Default,
+        Honua.Protocols.Scene.GeoVolumes.GeoVolumesJsonContext.Default,
 #endif
         Honua.Server.Features.Admin.Models.RateLimitJsonContext.Default,
         Honua.Server.Features.Admin.Models.SettingsRevisionJsonContext.Default,

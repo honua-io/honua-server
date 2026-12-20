@@ -56,6 +56,7 @@ public sealed class CapabilityRegistryConformanceTests
         "temporal.animation-api",
         "serve.3d-tiles-scene",
         "serve.i3s-scene",
+        "serve.3d-geovolumes",
         "serve.ogc-api-edr",
         "scene.catalog",
         "scene.bim-ingest",

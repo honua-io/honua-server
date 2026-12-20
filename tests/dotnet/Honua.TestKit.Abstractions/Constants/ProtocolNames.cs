@@ -21,6 +21,8 @@ public static class ProtocolNames
 
     public const string OgcApiRecords = "OGC-API-Records";
 
+    public const string OgcApiGeoVolumes = "OGC-API-3D-GeoVolumes";
+
     public const string OgcApiTiles = "OGC-API-Tiles";
 
     public const string ODataV4 = "OData-v4";

@@ -9,11 +9,11 @@
     "adjudication": "docs/gis/data/capability-manifest-adjudication.v1.json"
   },
   "summary": {
-    "manifestIdCount": 49,
-    "resolvedCount": 40,
+    "manifestIdCount": 50,
+    "resolvedCount": 41,
     "byResolution": {
       "declared-gap": 1,
-      "direct": 21,
+      "direct": 22,
       "entitlement": 8,
       "mapped": 7,
       "not-licensable": 8,
@@ -238,6 +238,13 @@
       "kind": "Feature",
       "capability": "identity.mtls-client-certificate",
       "resolution": "entitlement"
+    },
+    {
+      "manifestId": "serve.3d-geovolumes",
+      "category": "scene",
+      "kind": "ProtocolOperation",
+      "capability": "serve.3d-geovolumes",
+      "resolution": "direct"
     },
     {
       "manifestId": "serve.3d-tiles-scene",

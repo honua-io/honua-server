@@ -524,6 +524,11 @@ none GET /ogc/features/collections/{collectionId}/items/{featureId}
 none GET /ogc/features/collections/{collectionId}/queryables
 none GET /ogc/features/conformance
 none GET /ogc/features/schemas/honua-ogcapi-features.xsd
+none GET /ogc/geovolumes
+none GET /ogc/geovolumes/collections
+none GET /ogc/geovolumes/collections/{collectionId}
+none GET /ogc/geovolumes/conformance
+none GET /ogc/geovolumes/openapi.json
 none GET /ogc/maps/
 none GET /ogc/maps/collections
 none GET /ogc/maps/collections/{collectionId}
