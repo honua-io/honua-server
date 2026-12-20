@@ -173,7 +173,7 @@ internal static partial class ImageServerSoapEndpoints
         // computeHistograms request and must reach that handler instead of being dropped.
         if (!HasComputeHistogramArguments(operation))
         {
-            var revalidation = await RevalidateMetadataAsync(request, cancellationToken).ConfigureAwait(false);
+            var revalidation = await RevalidateAsync(request, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
             if (revalidation.Error is not null)
             {
                 return revalidation.Error;
@@ -197,7 +197,7 @@ internal static partial class ImageServerSoapEndpoints
             return CreateSoapFault(error!, StatusCodes.Status400BadRequest, request.SoapNamespace);
         }
 
-        var computeRevalidation = await RevalidateMetadataAsync(request, cancellationToken).ConfigureAwait(false);
+        var computeRevalidation = await RevalidateAsync(request, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
         if (computeRevalidation.Error is not null)
         {
             return computeRevalidation.Error;
@@ -1017,15 +1017,21 @@ internal static partial class ImageServerSoapEndpoints
             : await ImageServerCatalogSecurity.ResolveMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<(int LayerId, IResult? Error)> RevalidateMetadataAsync(
+    private static Task<(int LayerId, IResult? Error)> RevalidateMetadataAsync(
         SoapRasterRequestContext request,
+        CancellationToken cancellationToken)
+        => RevalidateAsync(request, AuthorizationOperation.Metadata, cancellationToken);
+
+    private static async Task<(int LayerId, IResult? Error)> RevalidateAsync(
+        SoapRasterRequestContext request,
+        AuthorizationOperation operation,
         CancellationToken cancellationToken)
     {
         var revalidation = await RevalidateRasterPublicationAsync(
             request.Resolution,
             request.HttpContext,
             request.HttpContext.RequestServices.GetRequiredService<IImageServerLayerResolver>(),
-            AuthorizationOperation.Metadata,
+            operation,
             request.SoapNamespace,
             cancellationToken).ConfigureAwait(false);
         return revalidation.ErrorResult is null

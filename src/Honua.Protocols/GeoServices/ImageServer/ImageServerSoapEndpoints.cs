@@ -87,10 +87,11 @@ internal static partial class ImageServerSoapEndpoints
         var authorizationOperation = operationName switch
         {
             "ExportImage" or "GetImage" or "GetImageTile" => AuthorizationOperation.Export,
-            "GetCatalogItemCount" or "GetCatalogItemIDs" or "GetCatalogItems" => AuthorizationOperation.Query,
+            "GetCatalogItemCount" or "GetCatalogItemIDs" or "GetCatalogItems"
+                or "ComputeHistograms" => AuthorizationOperation.Query,
             "GetVersion" or "IsFixedScaleImage" or "GetServiceInfo" or "GetView" or "GetFields"
                 or "GetKeyProperties" or "GetKeyPropertiesX" or "GetRasterKeyProperties"
-                or "GetMetadata" or "GetMultidimensionalInfo" or "ComputeHistograms"
+                or "GetMetadata" or "GetMultidimensionalInfo"
                 or "GetCacheDescriptionInfo" or "GetTileCacheInfo" or "GetTileImageInfo"
                 or "ExecuteAISRequest" => AuthorizationOperation.Metadata,
             _ => (AuthorizationOperation?)null
