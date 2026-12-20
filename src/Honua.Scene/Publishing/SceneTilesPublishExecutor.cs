@@ -161,10 +161,15 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
 
             var extrusion = generationOptions.ExtrusionOverride ?? resource.Extrusion;
             var symbology = resource.Symbology3D;
+            var renderingFields = ResolveRenderingFields(resource, extrusion);
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
             var collected = await CollectFeaturesAsync(
                 source,
-                generationOptions with { MaxFeatureCount = maxFeatures },
+                generationOptions with
+                {
+                    MaxFeatureCount = maxFeatures,
+                    IncludeAttributes = includeAttributes.Count == 0 ? [] : [.. includeAttributes, .. renderingFields]
+                },
                 cancellationToken).ConfigureAwait(false);
 
             var bounds = collected.Bounds;
@@ -239,7 +244,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // attribute-driven 3D Tiles Styling expressions at runtime. The
                 // sidecar is shared across all tiles in an LOD hierarchy.
                 TilesetStyleReference? styleReference = null;
-                if (symbology is not null)
+                var unpublishedRuleFields = FindUnpublishedRuleFields(symbology, attributeSchemas);
+                if (unpublishedRuleFields.Count > 0)
+                {
+                    collected.Warnings.Add(
+                        $"Symbology uses field(s) left out of includeAttributes ({string.Join(", ", unpublishedRuleFields)}); " +
+                        "colors are baked into the tiles and no style sidecar is written.");
+                }
+                else if (symbology is not null)
                 {
                     var styleSpec = TileStyleSpecWriter.Build(symbology, attributeSchemas);
                     var styleBytes = TileStyleSpecWriter.Serialize(styleSpec);

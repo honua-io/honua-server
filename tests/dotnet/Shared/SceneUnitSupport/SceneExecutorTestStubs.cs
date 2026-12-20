@@ -28,7 +28,12 @@ internal sealed class StubFeatureSource : ISceneFeatureSource
         foreach (var feature in Features)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return feature;
+            yield return includeAttributes.Count == 0 ? feature : feature with
+            {
+                Attributes = feature.Attributes
+                    .Where(attribute => includeAttributes.Contains(attribute.Key, StringComparer.OrdinalIgnoreCase))
+                    .ToDictionary(StringComparer.Ordinal)
+            };
             await Task.Yield();
         }
     }

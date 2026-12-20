@@ -1361,6 +1361,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
                 _ => MetadataV2FieldType.Unknown
             },
             Nullable = field.Nullable,
+            Hidden = field.Hidden,
             Length = field.Length
         }).ToArray();
     }
