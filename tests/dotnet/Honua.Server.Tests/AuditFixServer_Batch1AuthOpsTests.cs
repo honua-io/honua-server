@@ -630,49 +630,10 @@ public sealed class AuditFixServer_Batch1AuthOpsTests
         access.Delegated.Should().BeTrue();
     }
 
-    private static async Task<IHost> StartTenantBoundAdminHostAsync(
+    private static Task<IHost> StartTenantBoundAdminHostAsync(
         Action<IServiceCollection> configureServices,
-        Action<IEndpointRouteBuilder> mapEndpoints)
-    {
-        var host = new HostBuilder()
-            .ConfigureWebHost(webHost =>
-            {
-                webHost.UseTestServer()
-                    .ConfigureServices(services =>
-                    {
-                        services.AddRouting();
-                        services.AddLogging();
-                        services.AddApiVersioning();
-                        services.AddAuthorization(options =>
-                        {
-                            options.AddPolicy(AuthenticationExtensions.AdminPolicy, policy => policy.RequireAuthenticatedUser());
-                        });
-                        services.AddSingleton<IOptions<TenantContextOptions>>(
-                            Options.Create(new TenantContextOptions { Enabled = true }));
-                        configureServices(services);
-                    })
-                    .Configure(app =>
-                    {
-                        app.Use(async (context, next) =>
-                        {
-                            context.User = new ClaimsPrincipal(new ClaimsIdentity(
-                            [
-                                new Claim(ClaimTypes.NameIdentifier, "tenant-admin-1"),
-                                new Claim(ClaimTypes.Role, "admin"),
-                                new Claim("tenant_id", "tenant-a"),
-                            ], "Bearer"));
-                            await next().ConfigureAwait(false);
-                        });
-                        app.UseRouting();
-                        app.UseAuthorization();
-                        app.UseEndpoints(mapEndpoints);
-                    });
-            })
-            .Build();
-
-        await host.StartAsync();
-        return host;
-    }
+        Action<IEndpointRouteBuilder> mapEndpoints) =>
+        AdminEndpointTestHost.StartAsync(AdminTestCallerScope.TenantBoundAdmin, configureServices, mapEndpoints);
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {

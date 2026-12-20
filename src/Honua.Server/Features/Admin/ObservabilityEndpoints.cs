@@ -99,7 +99,7 @@ internal static class ObservabilityEndpoints
             LogsEnabled = telemetryPipelineConfigured,
             OtlpConfigured = otlpConfigured,
             OtlpEndpointValid = otlpEndpointValid,
-            OtlpEndpoint = otlpConfigured ? otlpEndpoint : null,
+            OtlpEndpoint = otlpConfigured ? RedactOtlpEndpoint(otlpEndpoint) : null,
             OtlpHeadersConfigured = !string.IsNullOrWhiteSpace(otlpHeaders),
             OtlpExporterState = otlpExporterState,
             TraceExportState = tracingOptions.Enabled ? otlpExporterState : ExporterStateDisabled,
@@ -227,6 +227,31 @@ internal static class ObservabilityEndpoints
     {
         var tracingSection = configuration.GetSection(TracingOptions.SectionName);
         return tracingSection.Exists() || tracingSection.GetValue<bool>(nameof(TracingOptions.Enabled));
+    }
+
+    // Strips userinfo, query strings, and fragments from absolute OTLP endpoint URIs.
+    private static string? RedactOtlpEndpoint(string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint) || !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri))
+        {
+            return endpoint;
+        }
+
+        if (string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment))
+        {
+            return endpoint;
+        }
+
+        var builder = new UriBuilder(uri)
+        {
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty
+        };
+        return uri.AbsolutePath == "/" && !endpoint.Contains("://", StringComparison.Ordinal)
+            ? builder.Uri.AbsoluteUri
+            : builder.Uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
     }
 
     private static bool IsValidOtlpEndpoint(string? otlpEndpoint)

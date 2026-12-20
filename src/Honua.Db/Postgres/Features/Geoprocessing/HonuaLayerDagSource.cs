@@ -252,7 +252,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*\\z", RegexOptions.CultureInvariant)]
     private static partial Regex WatermarkFieldPattern();
 
-    private static SpatialFilter? BuildSpatialFilter(DagSourceRequest request)
+    internal static SpatialFilter? BuildSpatialFilter(DagSourceRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Bbox))
         {
@@ -264,9 +264,15 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
             || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var minX)
             || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var minY)
             || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var maxX)
-            || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var maxY))
+            || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var maxY)
+            || !double.IsFinite(minX)
+            || !double.IsFinite(minY)
+            || !double.IsFinite(maxX)
+            || !double.IsFinite(maxY)
+            || minX > maxX
+            || minY > maxY)
         {
-            throw new InvalidOperationException("source.honua-layer bbox must be 'minX,minY,maxX,maxY'.");
+            throw new InvalidOperationException("source.honua-layer bbox must be finite 'minX,minY,maxX,maxY' with min <= max.");
         }
 
         var srid = request.OutputSrid ?? 4326;

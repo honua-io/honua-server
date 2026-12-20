@@ -1031,7 +1031,9 @@ internal sealed partial class ComposeProjectController : IDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         try
         {
-            using var response = await _http.GetAsync(url, timeout.Token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 return (false, null);
@@ -1042,13 +1044,8 @@ internal sealed partial class ComposeProjectController : IDisposable
                 return (true, null);
             }
 
-            var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return (false, null);
-            }
-
-            return (true, Cap(text));
+            var text = await ReadBoundedBodyAsync(response.Content, timeout.Token).ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(text) ? (false, null) : (true, text);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
@@ -1212,12 +1209,24 @@ internal sealed partial class ComposeProjectController : IDisposable
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
-    private static string Cap(string body)
+    private static async Task<string> ReadBoundedBodyAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        var bytes = Encoding.UTF8.GetBytes(body);
-        return bytes.Length <= CustomerBodyCapBytes
-            ? body
-            : Encoding.UTF8.GetString(bytes, 0, CustomerBodyCapBytes);
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[CustomerBodyCapBytes];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), cancellationToken)
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        return Encoding.UTF8.GetString(buffer, 0, total);
     }
 
     private static IEnumerable<ComposePsRow> ParseComposePs(string stdout)

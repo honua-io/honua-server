@@ -112,6 +112,8 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
     public const string HttpClientName = "control-plane-azure-batch";
 
     private const string ApiVersion = "2024-07-01.20.0";
+    private const int MaxErrorBodyBytes = 64 * 1024;
+    private const int MaxJsonBodyBytes = 1024 * 1024;
     private static readonly TimeSpan IncompleteJobCleanupTimeout = TimeSpan.FromSeconds(5);
     private static readonly Uri DataPlaneScope = new("https://batch.core.windows.net/.default");
 
@@ -159,7 +161,9 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
             .ConfigureAwait(false);
 
         using var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var jobResponse = await client.SendAsync(jobRequest, cancellationToken).ConfigureAwait(false);
+        using var jobResponse = await client
+            .SendAsync(jobRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
 
         // A prior attempt may have created the job but crashed before the task POST; proceed
         // to task creation so the reconciler does not observe perpetual 404s on the task.
@@ -189,7 +193,9 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            using var taskResponse = await client.SendAsync(taskRequest, cancellationToken).ConfigureAwait(false);
+            using var taskResponse = await client
+                .SendAsync(taskRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
             taskStatus = taskResponse.StatusCode;
             if (taskResponse.StatusCode == HttpStatusCode.Conflict)
             {
@@ -231,7 +237,9 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
             .ConfigureAwait(false);
 
         using var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -244,8 +252,7 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
 
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var document = await ReadBoundedJsonAsync(response.Content, cancellationToken).ConfigureAwait(false);
         return ParseTaskState(jobId, document.RootElement);
     }
 
@@ -262,7 +269,9 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
             .ConfigureAwait(false);
 
         using var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
 
         // A job that is already terminal (completed/deleted) returns 404 or 409;
         // treat both as no-op successes because the desired post-state is satisfied.
@@ -289,11 +298,12 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
             .ConfigureAwait(false);
 
         using var client = _httpClientFactory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
         await EnsureSuccessAsync(response, cancellationToken).ConfigureAwait(false);
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        using var document = await ReadBoundedJsonAsync(response.Content, cancellationToken).ConfigureAwait(false);
         return ParsePoolState(poolId, document.RootElement);
     }
 
@@ -310,7 +320,9 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
                     cleanupCancellation.Token)
                 .ConfigureAwait(false);
 
-            using var response = await client.SendAsync(request, cleanupCancellation.Token).ConfigureAwait(false);
+            using var response = await client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cleanupCancellation.Token)
+                .ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict)
             {
                 Log.IncompleteJobCleanupNoOp(_logger, jobId, (int)response.StatusCode);
@@ -389,11 +401,59 @@ internal sealed partial class AzureBatchDataPlaneClient : IAzureBatchClient
             return;
         }
 
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var body = await ReadBoundedErrorBodyAsync(response.Content, cancellationToken).ConfigureAwait(false);
         throw new HttpRequestException(
             $"Azure Batch data-plane request failed with status {(int)response.StatusCode}: {ProviderErrorBodyRedactor.Redact(body)}",
             null,
             response.StatusCode);
+    }
+
+    private static async Task<string> ReadBoundedErrorBodyAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var buffer = new byte[MaxErrorBodyBytes];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), cancellationToken)
+                .ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        return Encoding.UTF8.GetString(buffer, 0, total);
+    }
+
+    private static async Task<JsonDocument> ReadBoundedJsonAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is { } contentLength && contentLength > MaxJsonBodyBytes)
+        {
+            throw new InvalidOperationException($"Azure Batch response exceeded the {MaxJsonBodyBytes}-byte limit.");
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        while (true)
+        {
+            var maxRead = Math.Min(chunk.Length, MaxJsonBodyBytes - (int)buffer.Length + 1);
+            var read = await stream.ReadAsync(chunk.AsMemory(0, maxRead), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return JsonDocument.Parse(buffer.ToArray());
+            }
+
+            if (buffer.Length + read > MaxJsonBodyBytes)
+            {
+                throw new InvalidOperationException($"Azure Batch response exceeded the {MaxJsonBodyBytes}-byte limit.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
     }
 
     internal static AzureBatchJobState ParseTaskState(string jobId, JsonElement root)

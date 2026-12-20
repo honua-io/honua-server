@@ -1037,16 +1037,17 @@ internal static class AlertAdminEndpoints
         return false;
     }
 
-    private static bool TryReadDouble(JsonElement value, out double parsed)
+    internal static bool TryReadDouble(JsonElement value, out double parsed)
     {
         if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out parsed))
         {
-            return true;
+            return double.IsFinite(parsed);
         }
 
         if (value.ValueKind == JsonValueKind.String)
         {
-            return double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed);
+            return double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+                   && double.IsFinite(parsed);
         }
 
         parsed = 0;

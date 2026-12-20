@@ -92,6 +92,23 @@ public sealed class GeoParquetNestedAttributeReaderTests
         values.Should().Equal("{\"a\":1,\"b\":null}", "{}", null);
     }
 
+    [UnitTheory]
+    [InlineData(long.MaxValue)]
+    [InlineData(long.MinValue)]
+    public async Task ReadRowGroupAsync_ListOfOutOfRangeTimestamps_ThrowsInvalidData(long rawTimestamp)
+    {
+        var raw = new ArrowBuffer.Builder<long>().Append(rawTimestamp).Build();
+        var badElements = new TimestampArray(
+            new ArrayData(new TimestampType(TimeUnit.Millisecond, "UTC"), 1, 0, 0, [ArrowBuffer.Empty, raw]));
+        var offsets = new ArrowBuffer.Builder<int>().Append(0).Append(1).Build();
+        var list = new ListArray(new ListType(new TimestampType(TimeUnit.Millisecond, "UTC")), 1, offsets, badElements, ArrowBuffer.Empty, nullCount: 0);
+        await using var stream = WriteArrowColumn(list);
+
+        var act = () => ReadValuesAsync(stream);
+
+        await act.Should().ThrowAsync<InvalidDataException>();
+    }
+
     [UnitTest]
     public async Task ReadRowGroupAsync_MapWithDuplicateKeys_Rejects()
     {

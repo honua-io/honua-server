@@ -146,7 +146,7 @@ internal sealed partial class ODataBatchHandler
         }
         // Intentional broad catch: a single batch sub-request must not abort the whole batch;
         // already logged (Log.BatchSingleRequestFailed) and mapped to a per-request error.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (IsHandledBatchException(ex, cancellationToken))
         {
             Log.BatchSingleRequestFailed(_logger, request.Id, ex);
             if (ExceptionMapper.IsLayerSourceRefusal(ex))
@@ -160,6 +160,10 @@ internal sealed partial class ODataBatchHandler
             return CreateErrorResponse(request.Id, 500, "InternalError", "An error occurred while processing the request.");
         }
     }
+
+    private static bool IsHandledBatchException(Exception ex, CancellationToken cancellationToken)
+        => ex is not OutOfMemoryException
+            && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested);
 
     private static string NormalizeRequestUrlForParsing(string url)
         => NormalizeBatchTargetUrl(url);

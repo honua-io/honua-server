@@ -250,12 +250,14 @@ public sealed class AuditFixGeoServicesBatch1Tests
 
         var versionManager = Substitute.For<IVersionManager>();
         versionManager.SupportsVersioning.Returns(true);
-        versionManager.ResolveAsync("alice.edit_branch", Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns(versionContext);
-        versionManager.ResolveAsync("nonexistent.branch", Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns((VersionContext?)null);
-        versionManager.ListAsync(Arg.Any<CancellationToken>())
-            .Returns([branchVersion]);
+        versionManager.ResolveVisibleAsync(
+                Arg.Is<VersionIdentityLookup>(l => l.GdbVersion == "alice.edit_branch"),
+                Arg.Any<CancellationToken>())
+            .Returns(branchVersion);
+        versionManager.ResolveVisibleAsync(
+                Arg.Is<VersionIdentityLookup>(l => l.GdbVersion == "nonexistent.branch"),
+                Arg.Any<CancellationToken>())
+            .Returns((GdbVersion?)null);
 
         var capturedQueries = new List<FeatureQuery>();
         var featureReader = Substitute.For<IFeatureReader>();

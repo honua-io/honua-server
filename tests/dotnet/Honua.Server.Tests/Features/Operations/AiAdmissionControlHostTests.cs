@@ -71,7 +71,7 @@ public sealed class AiAdmissionControlHostTests
         {
             using var anonymous = fixture.CreateClient();
             using var response = await PostControlAsync(anonymous, "initialize", PolicyParameters());
-            response.StatusCode.Should().BeOneOf(HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             using var admin = Admin(fixture);
             using var create = await admin.PostAsync("/api/v1/admin/api-keys", JsonContent("""{"name":"admission-reader","permissions":["admin:read"]}"""));
             create.StatusCode.Should().Be(HttpStatusCode.Created);

@@ -123,6 +123,44 @@ public sealed class LocationAllocationSolverTests
     }
 
     [Fact]
+    public void Solve_MinimizeImpedance_PrefersServingLargeCostDemandOverEmptyFacility()
+    {
+        var matrix = new[]
+        {
+            new[] { 2_000_000.0 },
+            new[] { double.PositiveInfinity },
+        };
+        var request = Request(2, [1.0], LocationAllocationProblemType.MinimizeImpedance, facilitiesToFind: 1);
+
+        var result = LocationAllocationSolver.Solve(request, matrix);
+
+        result.ChosenFacilityIds.Should().ContainSingle().Which.Should().Be(0);
+        result.Allocations.Should().ContainSingle().Which.AllocatedFacilityId.Should().Be(0);
+        result.TotalWeightCovered.Should().Be(1.0);
+        result.TotalWeightedImpedance.Should().Be(2_000_000.0);
+    }
+
+    [Fact]
+    public void Solve_MinimizeImpedance_PrefersServingUnservedDemandOverImprovingHeavyServedDemand()
+    {
+        // Pick 1 chooses facility 0 (covers demand 0 weight 100 and demand 2 weight 1000).
+        // Pick 2 compares facility 1 (improves demand 0 by 2,500,000 weighted impedance, > 1,000,000 penalty)
+        // against facility 2 (newly serves unserved demand 1 weight 1 at cost 10).
+        var matrix = new[]
+        {
+            new[] { 30_000.0, double.PositiveInfinity, 1.0 },
+            new[] { 5_000.0, double.PositiveInfinity, double.PositiveInfinity },
+            new[] { double.PositiveInfinity, 10.0, double.PositiveInfinity },
+        };
+        var request = Request(3, [100.0, 1.0, 1000.0], LocationAllocationProblemType.MinimizeImpedance, facilitiesToFind: 2);
+
+        var result = LocationAllocationSolver.Solve(request, matrix);
+
+        result.ChosenFacilityIds.Should().Equal(0, 2);
+        result.TotalWeightCovered.Should().Be(1101.0);
+    }
+
+    [Fact]
     public void Solve_CancelledRequest_ThrowsBeforeOptimization()
     {
         var request = Request(

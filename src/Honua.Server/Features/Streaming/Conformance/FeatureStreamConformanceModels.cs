@@ -37,6 +37,8 @@ internal readonly record struct FeatureStreamConformanceMarker(Guid RunId, DateT
     public const string Prefix = "honua-conformance";
 
     private const char Separator = ':';
+    private const long MinUnixSeconds = -62_135_596_800L;
+    private const long MaxUnixSeconds = 253_402_300_799L;
 
     public string Format()
         => string.Join(
@@ -64,7 +66,8 @@ internal readonly record struct FeatureStreamConformanceMarker(Guid RunId, DateT
             return false;
         }
 
-        if (!long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var expiresAtUnix))
+        if (!long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var expiresAtUnix)
+            || expiresAtUnix is < MinUnixSeconds or > MaxUnixSeconds)
         {
             return false;
         }

@@ -71,6 +71,8 @@ public class MySqlOptionsValidatorTests
     [InlineData("polygons")]  // plural typo
     [InlineData("Curve")]     // unsupported type
     [InlineData("xyz")]
+    [InlineData("999")]
+    [InlineData("-1")]
     public void ThrowIfInvalid_InvalidGeometryType_Throws(string geometryType)
     {
         // Reject unknown GeometryType values before mapping construction can select
@@ -131,6 +133,8 @@ public class MySqlOptionsValidatorTests
     [InlineData("postgres")]    // wrong engine entirely
     [InlineData("mssql")]
     [InlineData("xyz")]
+    [InlineData("999")]
+    [InlineData("-1")]
     public void ThrowIfInvalid_InvalidEngineFlavor_Throws(string flavor)
     {
         // EngineFlavor controls per-engine WKB axis-order handling. An unknown value would

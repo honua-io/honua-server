@@ -257,3 +257,5 @@ capability key:
    (`python3 scripts/ci/generate-capability-matrix.py`).
 5. Run `dotnet test tests/dotnet/Honua.Architecture.Tests/Honua.Architecture.Tests.csproj`
    to confirm the drift gates pass.
+
+See also [SDK capability crosswalk and raster/GP profiles](capability-crosswalk-and-profiles.md).

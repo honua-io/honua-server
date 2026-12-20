@@ -34,7 +34,7 @@ internal static class AuditHttpResultMapper
         ArgumentNullException.ThrowIfNull(exception);
         var message = string.Create(
             CultureInfo.InvariantCulture,
-            $"{sinkType} transport error: {exception.Message}");
+            $"{sinkType} transport error.");
         return AuditSinkResult.TransientFailure(message);
     }
 }

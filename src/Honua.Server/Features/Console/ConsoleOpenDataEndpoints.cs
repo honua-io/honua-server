@@ -108,7 +108,7 @@ internal static class ConsoleOpenDataEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found."));
 
             if (request.Distributions is { } distributions &&
-                distributions.Any(distribution => string.IsNullOrWhiteSpace(distribution.AccessUrl)))
+                distributions.Any(distribution => distribution is null || string.IsNullOrWhiteSpace(distribution.AccessUrl)))
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure("Each distribution must have a non-empty accessUrl."));
             }

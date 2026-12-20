@@ -136,4 +136,28 @@ public sealed class ODataComputeServiceTests
 
         Assert.Equal(1d, payload["PopBin"]);
     }
+
+    [Theory]
+    [InlineData("1e500 as r")]
+    [InlineData("floor(1e500) as r")]
+    [InlineData("x mul 1e500 as r")]
+    public void TryParse_NonFiniteLiteral_Fails(string expression)
+    {
+        Assert.False(ODataComputeService.TryParse(expression, out _, out var error));
+        Assert.NotNull(error);
+    }
+
+    [Theory]
+    [InlineData("x add x as r", 1e308d)]
+    [InlineData("x mul x as r", 1e308d)]
+    [InlineData("x sub -1e308 as r", 1e308d)]
+    [InlineData("x div 1e-308 as r", 1e308d)]
+    [InlineData("x as r", double.NaN)]
+    [InlineData("x as r", double.PositiveInfinity)]
+    [InlineData("x as r", double.NegativeInfinity)]
+    public void Evaluate_NonFiniteOperandOrOverflow_ReturnsNull(string expression, double input)
+    {
+        var result = EvaluateSingle(expression, new Dictionary<string, object?> { ["x"] = input });
+        Assert.Null(result);
+    }
 }

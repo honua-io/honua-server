@@ -467,16 +467,13 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
 
             if (IsTemporalDimension(metadata, selection.Dimension))
             {
-                try
-                {
-                    var instant = DateTimeOffset.FromUnixTimeMilliseconds((long)selection.Coordinate);
-                    datetime = (instant, instant);
-                }
-                catch (ArgumentOutOfRangeException)
+                if (ZarrDimensionSliceResolver.TryConvertUnixMilliseconds(selection.Coordinate) is not { } instant)
                 {
                     error = "The selected time coordinate is outside the supported instant range.";
                     return false;
                 }
+
+                datetime = (instant, instant);
             }
             else
             {

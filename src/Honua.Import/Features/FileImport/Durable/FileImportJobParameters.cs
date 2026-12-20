@@ -269,7 +269,7 @@ internal static class FileImportJobParameters
             return (ImportLoadMode.CreateOnly, null);
         }
 
-        if (!Enum.TryParse(loadModeText, ignoreCase: false, out ImportLoadMode loadMode))
+        if (!Enum.TryParse(loadModeText, ignoreCase: false, out ImportLoadMode loadMode) || !Enum.IsDefined(loadMode))
         {
             return (ImportLoadMode.CreateOnly, $"'{LoadMode}' value '{loadModeText}' is not a known load mode.");
         }
