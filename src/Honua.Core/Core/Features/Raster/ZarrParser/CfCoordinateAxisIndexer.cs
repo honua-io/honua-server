@@ -6,29 +6,32 @@ using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
+public readonly record struct AxisIndexRangeResult(
+    bool Succeeded,
+    int LowInclusive,
+    int HighInclusive,
+    string? Error);
+
 public static class CfCoordinateAxisIndexer
 {
-    public static bool TryResolveIndexRange(
+    public static AxisIndexRangeResult ResolveIndexRange(
         ZarrAxis axis,
         double? reqLow,
-        double? reqHigh,
-        out int lowInclusive,
-        out int highInclusive,
-        out string? error)
+        double? reqHigh)
     {
         ArgumentNullException.ThrowIfNull(axis);
-        lowInclusive = 0;
-        highInclusive = 0;
-        error = null;
 
-        if (!TryValidateAxisAndBounds(axis, reqLow, reqHigh, out error))
+        if (!TryValidateAxisAndBounds(axis, reqLow, reqHigh, out var error))
         {
-            return false;
+            return new AxisIndexRangeResult(false, 0, 0, error);
         }
 
-        return axis.Coordinates is { Length: > 0 } coords
+        int lowInclusive;
+        int highInclusive;
+        var ok = axis.Coordinates is { Length: > 0 } coords
             ? ResolveExplicit(axis, coords, reqLow, reqHigh, out lowInclusive, out highInclusive, out error)
             : ResolveEvenlySpaced(axis, reqLow, reqHigh, out lowInclusive, out highInclusive, out error);
+        return new AxisIndexRangeResult(ok, lowInclusive, highInclusive, error);
     }
 
     private static bool TryValidateAxisAndBounds(
