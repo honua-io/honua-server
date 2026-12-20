@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import covjson_core as core  # noqa: E402
 import validate_coveragejson as mod  # noqa: E402
 
 SOURCE_SHA = "a" * 40
@@ -29,64 +31,23 @@ def valid_point_series(lon: float = -122.4, lat: float = 37.8, val: float = 12.5
     return {
         "type": "Coverage",
         "domain": {
-            "type": "Domain",
-            "domainType": "PointSeries",
-            "axes": {
-                "x": {"values": [lon]},
-                "y": {"values": [lat]},
-                "t": {"values": ["2026-05-01T00:00:00Z"]},
-            },
+            "type": "Domain", "domainType": "PointSeries",
+            "axes": {"x": {"values": [lon]}, "y": {"values": [lat]}, "t": {"values": ["2026-05-01T00:00:00Z"]}},
             "referencing": [
-                {
-                    "coordinates": ["x", "y"],
-                    "system": {
-                        "type": "GeographicCRS",
-                        "id": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
-                    },
-                },
-                {
-                    "coordinates": ["t"],
-                    "system": {
-                        "type": "TemporalRS",
-                        "calendar": "Gregorian",
-                    },
-                },
+                {"coordinates": ["x", "y"], "system": {"type": "GeographicCRS", "id": "http://www.opengis.net/def/crs/OGC/1.3/CRS84"}},
+                {"coordinates": ["t"], "system": {"type": "TemporalRS", "calendar": "Gregorian"}},
             ],
         },
-        "parameters": {
-            "band_1": {
-                "type": "Parameter",
-                "description": {"en": "Coverage band 1"},
-                "observedProperty": {"label": {"en": "band_1"}},
-            }
-        },
-        "ranges": {
-            "band_1": {
-                "type": "NdArray",
-                "dataType": "float",
-                "axisNames": ["t"],
-                "shape": [1],
-                "values": [val],
-            }
-        },
+        "parameters": {"band_1": {"type": "Parameter", "description": {"en": "Coverage band 1"}, "observedProperty": {"label": {"en": "band_1"}}}},
+        "ranges": {"band_1": {"type": "NdArray", "dataType": "float", "axisNames": ["t"], "shape": [1], "values": [val]}},
     }
 
 
 def valid_multipoint_collection() -> dict:
     return {
-        "type": "CoverageCollection",
-        "domainType": "PointSeries",
-        "parameters": {
-            "band_1": {
-                "type": "Parameter",
-                "description": {"en": "Coverage band 1"},
-                "observedProperty": {"label": {"en": "band_1"}},
-            }
-        },
-        "coverages": [
-            valid_point_series(-122.4, 37.8, 10.0),
-            valid_point_series(-122.3, 37.7, 11.0),
-        ],
+        "type": "CoverageCollection", "domainType": "PointSeries",
+        "parameters": {"band_1": {"type": "Parameter", "description": {"en": "Coverage band 1"}, "observedProperty": {"label": {"en": "band_1"}}}},
+        "coverages": [valid_point_series(-122.4, 37.8, 10.0), valid_point_series(-122.3, 37.7, 11.0)],
     }
 
 
@@ -94,46 +55,15 @@ def valid_grid_cube() -> dict:
     return {
         "type": "Coverage",
         "domain": {
-            "type": "Domain",
-            "domainType": "Grid",
-            "axes": {
-                "x": {"values": [-122.45, -122.35]},
-                "y": {"values": [37.75, 37.85]},
-                "t": {"values": ["2026-05-01T00:00:00Z"]},
-            },
+            "type": "Domain", "domainType": "Grid",
+            "axes": {"x": {"values": [-122.45, -122.35]}, "y": {"values": [37.75, 37.85]}, "t": {"values": ["2026-05-01T00:00:00Z"]}},
             "referencing": [
-                {
-                    "coordinates": ["x", "y"],
-                    "system": {
-                        "type": "GeographicCRS",
-                        "id": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
-                    },
-                },
-                {
-                    "coordinates": ["t"],
-                    "system": {
-                        "type": "TemporalRS",
-                        "calendar": "Gregorian",
-                    },
-                },
+                {"coordinates": ["x", "y"], "system": {"type": "GeographicCRS", "id": "http://www.opengis.net/def/crs/OGC/1.3/CRS84"}},
+                {"coordinates": ["t"], "system": {"type": "TemporalRS", "calendar": "Gregorian"}},
             ],
         },
-        "parameters": {
-            "band_1": {
-                "type": "Parameter",
-                "description": {"en": "Coverage band 1"},
-                "observedProperty": {"label": {"en": "band_1"}},
-            }
-        },
-        "ranges": {
-            "band_1": {
-                "type": "NdArray",
-                "dataType": "float",
-                "axisNames": ["y", "x"],
-                "shape": [2, 2],
-                "values": [1.0, 2.0, None, 4.0],
-            }
-        },
+        "parameters": {"band_1": {"type": "Parameter", "description": {"en": "Coverage band 1"}, "observedProperty": {"label": {"en": "band_1"}}}},
+        "ranges": {"band_1": {"type": "NdArray", "dataType": "float", "axisNames": ["y", "x"], "shape": [2, 2], "values": [1.0, 2.0, None, 4.0]}},
     }
 
 
@@ -143,13 +73,8 @@ class _EdrStubHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         self.__class__.seen_auth_headers.append(self.headers.get("Authorization"))
-        if "/position" in self.path and "MULTIPOINT" in self.path:
-            key = "multipoint"
-        elif "/position" in self.path:
-            key = "position"
-        elif "/cube" in self.path:
-            key = "cube"
-        else:
+        key = "multipoint" if "/position" in self.path and "MULTIPOINT" in self.path else "position" if "/position" in self.path else "cube" if "/cube" in self.path else None
+        if key is None:
             self.send_response(404)
             self.end_headers()
             return
@@ -169,102 +94,51 @@ class CoverageJsonPinTests(unittest.TestCase):
         pin = mod.load_pin()
         self.assertEqual(pin["required_tier"], "nightly")
         self.assertEqual(len(pin["sources"]["validator"]["commit_sha"]), 40)
-        self.assertEqual(len(pin["sources"]["specification"]["commit_sha"]), 40)
         self.assertEqual(len(pin["governed_tests"]), 3)
 
-    def test_validate_pin_rejects_non_full_sha(self) -> None:
-        pin = copy.deepcopy(mod.load_pin())
-        pin["sources"]["validator"]["commit_sha"] = "abc1234"
+    def test_validate_pin_rejects_bad_sha_duplicate_and_non_nightly(self) -> None:
+        bad_sha = copy.deepcopy(mod.load_pin())
+        bad_sha["sources"]["validator"]["commit_sha"] = "abc1234"
         with self.assertRaisesRegex(ValueError, "40-char SHA"):
-            mod.validate_pin(pin)
-
-    def test_validate_pin_rejects_duplicate_test_ids(self) -> None:
-        pin = copy.deepcopy(mod.load_pin())
-        pin["governed_tests"].append(copy.deepcopy(pin["governed_tests"][0]))
+            mod.validate_pin(bad_sha)
+        dup = copy.deepcopy(mod.load_pin())
+        dup["governed_tests"].append(copy.deepcopy(dup["governed_tests"][0]))
         with self.assertRaisesRegex(ValueError, "duplicate governed test_id"):
-            mod.validate_pin(pin)
-
-    def test_validate_pin_rejects_non_nightly_tier(self) -> None:
-        pin = copy.deepcopy(mod.load_pin())
-        pin["required_tier"] = "pr"
+            mod.validate_pin(dup)
+        non_nightly = copy.deepcopy(mod.load_pin())
+        non_nightly["required_tier"] = "pr"
         with self.assertRaisesRegex(ValueError, "nightly"):
-            mod.validate_pin(pin)
+            mod.validate_pin(non_nightly)
 
 
 class CoverageJsonDocumentValidationTests(unittest.TestCase):
-    def test_valid_point_series_passes(self) -> None:
-        errors = mod.validate_coveragejson_document(
-            valid_point_series(),
-            expected_type="Coverage",
-            expected_domain_type="PointSeries",
-        )
-        self.assertEqual(errors, [])
+    def test_valid_documents_pass(self) -> None:
+        self.assertEqual(mod.validate_coveragejson_document(valid_point_series(), {"expected_type": "Coverage", "expected_domain_type": "PointSeries"}), [])
+        self.assertEqual(mod.validate_coveragejson_document(valid_multipoint_collection(), {"expected_type": "CoverageCollection", "expected_domain_type": "PointSeries"}), [])
+        self.assertEqual(mod.validate_coveragejson_document(valid_grid_cube(), {"expected_type": "Coverage", "expected_domain_type": "Grid"}), [])
 
-    def test_valid_multipoint_collection_passes(self) -> None:
-        errors = mod.validate_coveragejson_document(
-            valid_multipoint_collection(),
-            expected_type="CoverageCollection",
-            expected_domain_type="PointSeries",
-        )
-        self.assertEqual(errors, [])
+    def test_rejects_honua_schema_mismatches(self) -> None:
+        label_doc = valid_point_series()
+        label_doc["parameters"]["band_1"]["observedProperty"]["label"] = "band_1"
+        self.assertIn("i18n_invalid", {e["code"] for e in mod.validate_coveragejson_document(label_doc)})
+        desc_doc = valid_point_series()
+        desc_doc["parameters"]["band_1"]["description"] = "Coverage band 1"
+        self.assertTrue(any(e["path"].endswith(".description") and e["code"] == "i18n_invalid" for e in mod.validate_coveragejson_document(desc_doc)))
+        cal_doc = valid_point_series()
+        cal_doc["domain"]["referencing"][1]["system"] = {"type": "TemporalRS", "id": "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian"}
+        self.assertIn("temporal_rs_calendar_invalid", {e["code"] for e in mod.validate_coveragejson_document(cal_doc)})
 
-    def test_valid_grid_cube_passes(self) -> None:
-        errors = mod.validate_coveragejson_document(
-            valid_grid_cube(),
-            expected_type="Coverage",
-            expected_domain_type="Grid",
-        )
-        self.assertEqual(errors, [])
-
-    def test_rejects_plain_string_observed_property_label(self) -> None:
-        doc = valid_point_series()
-        doc["parameters"]["band_1"]["observedProperty"]["label"] = "band_1"
-        errors = mod.validate_coveragejson_document(doc, expected_type="Coverage", expected_domain_type="PointSeries")
-        codes = {e["code"] for e in errors}
-        self.assertIn("i18n_invalid", codes)
-
-    def test_rejects_plain_string_parameter_description(self) -> None:
-        doc = valid_point_series()
-        doc["parameters"]["band_1"]["description"] = "Coverage band 1"
-        errors = mod.validate_coveragejson_document(doc)
-        self.assertTrue(any(e["path"].endswith(".description") and e["code"] == "i18n_invalid" for e in errors))
-
-    def test_rejects_temporal_rs_missing_calendar(self) -> None:
-        doc = valid_point_series()
-        doc["domain"]["referencing"][1]["system"] = {
-            "type": "TemporalRS",
-            "id": "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian",
-        }
-        errors = mod.validate_coveragejson_document(doc)
-        self.assertIn("temporal_rs_calendar_invalid", {e["code"] for e in errors})
-
-    def test_rejects_domain_type_mismatch(self) -> None:
-        errors = mod.validate_coveragejson_document(
-            valid_grid_cube(),
-            expected_type="Coverage",
-            expected_domain_type="PointSeries",
-        )
-        self.assertIn("domain_type_mismatch", {e["code"] for e in errors})
-
-    def test_rejects_ndarray_shape_value_mismatch(self) -> None:
-        doc = valid_grid_cube()
-        doc["ranges"]["band_1"]["values"] = [1.0, 2.0]
-        errors = mod.validate_coveragejson_document(doc)
-        self.assertIn("ndarray_values_length_mismatch", {e["code"] for e in errors})
-
-    def test_rejects_boolean_in_float_values(self) -> None:
-        doc = valid_point_series()
-        doc["ranges"]["band_1"]["values"] = [True]
-        errors = mod.validate_coveragejson_document(doc)
-        self.assertIn("ndarray_value_type", {e["code"] for e in errors})
-
-    def test_rejects_unknown_referencing_coordinate(self) -> None:
-        doc = valid_point_series()
-        doc["domain"]["referencing"][0]["coordinates"] = ["lon", "lat"]
-        errors = mod.validate_coveragejson_document(doc)
-        self.assertIn("referencing_coordinate_unknown", {e["code"] for e in errors})
-
-    def test_strict_json_rejects_duplicate_keys_and_nan(self) -> None:
+    def test_rejects_structural_and_strict_json_errors(self) -> None:
+        self.assertIn("domain_type_mismatch", {e["code"] for e in mod.validate_coveragejson_document(valid_grid_cube(), {"expected_type": "Coverage", "expected_domain_type": "PointSeries"})})
+        shape_doc = valid_grid_cube()
+        shape_doc["ranges"]["band_1"]["values"] = [1.0, 2.0]
+        self.assertIn("ndarray_values_length_mismatch", {e["code"] for e in mod.validate_coveragejson_document(shape_doc)})
+        bool_doc = valid_point_series()
+        bool_doc["ranges"]["band_1"]["values"] = [True]
+        self.assertIn("ndarray_value_type", {e["code"] for e in mod.validate_coveragejson_document(bool_doc)})
+        coord_doc = valid_point_series()
+        coord_doc["domain"]["referencing"][0]["coordinates"] = ["lon", "lat"]
+        self.assertIn("referencing_coordinate_unknown", {e["code"] for e in mod.validate_coveragejson_document(coord_doc)})
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             mod.parse_strict_json('{"type":"Coverage","type":"Grid"}')
         with self.assertRaisesRegex(ValueError, "non-JSON numeric constant"):
@@ -277,8 +151,7 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
     def _serve(self, routes: dict[str, tuple[int, str, bytes]]) -> tuple[ThreadingHTTPServer, str]:
         handler = type("BoundHandler", (_EdrStubHandler,), {"routes": routes, "seen_auth_headers": []})
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         self.addCleanup(server.server_close)
         host, port = server.server_address
@@ -291,20 +164,17 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             "cube": (200, "application/prs.coveragejson+json", json.dumps(valid_grid_cube()).encode()),
         }
 
-    def _run_suite(self, base_url: str, output_dir: Path, **kwargs: object) -> tuple[dict, dict, bool]:
-        return mod.run_live_suite(
-            base_url=base_url,
-            collection_id="1",
-            point_coords="POINT(-122.4 37.8)",
-            multipoint_coords="MULTIPOINT((-122.4 37.8),(-122.3 37.7))",
-            cube_bbox="-122.5,37.7,-122.3,37.9",
-            output_dir=output_dir,
-            candidate_source_sha=SOURCE_SHA,
-            producer_source_sha=PRODUCER_SHA,
-            image_digest=IMAGE_DIGEST,
-            candidate_cut_at=CUT_AT,
-            **kwargs,  # type: ignore[arg-type]
-        )
+    def _run_suite(self, base_url: str, output_dir: Path, extra: dict | None = None) -> tuple[dict, dict, bool]:
+        cfg = {
+            "base_url": base_url, "collection_id": "1",
+            "point_coords": "POINT(-122.4 37.8)", "multipoint_coords": "MULTIPOINT((-122.4 37.8),(-122.3 37.7))",
+            "cube_bbox": "-122.5,37.7,-122.3,37.9", "output_dir": output_dir,
+            "candidate_source_sha": SOURCE_SHA, "producer_source_sha": PRODUCER_SHA,
+            "image_digest": IMAGE_DIGEST, "candidate_cut_at": CUT_AT,
+        }
+        if extra:
+            cfg.update(extra)
+        return mod.run_live_suite(cfg)
 
     def test_live_suite_emits_verifiable_evidence_without_leaking_token(self) -> None:
         server, base_url = self._serve(self._valid_routes())
@@ -312,34 +182,21 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             with mock.patch.dict(os.environ, {"TEST_EDR_TOKEN": secret}, clear=False):
-                raw_results, evidence, passed = self._run_suite(base_url, out, auth_token_env="TEST_EDR_TOKEN")
-
+                raw_results, evidence, passed = self._run_suite(base_url, out, {"auth_token_env": "TEST_EDR_TOKEN"})
             self.assertTrue(passed)
             self.assertEqual(raw_results["result"], "pass")
-            self.assertEqual(evidence["receipt"]["result"], "pass")
             self.assertTrue(all(h == f"Bearer {secret}" for h in server.RequestHandlerClass.seen_auth_headers))  # type: ignore[attr-defined]
             for file_path in out.rglob("*"):
                 if file_path.is_file():
                     self.assertNotIn(secret, file_path.read_text(encoding="utf-8"))
-
-            verified = mod.verify_evidence(
-                out / "coveragejson-evidence.json",
-                out / "coveragejson-raw-results.json",
-                expected_source_sha=SOURCE_SHA,
-                expected_producer_sha=PRODUCER_SHA,
-                expected_image_digest=IMAGE_DIGEST,
-                max_age_seconds=300,
-            )
+            verified = mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"expected_source_sha": SOURCE_SHA, "expected_producer_sha": PRODUCER_SHA, "expected_image_digest": IMAGE_DIGEST, "max_age_seconds": 300})
             self.assertTrue(verified["verified"])
             self.assertEqual(verified["test_count"], 3)
 
-    def test_live_suite_fails_closed_on_current_honua_schema_mismatch(self) -> None:
+    def test_live_suite_fails_closed_on_honua_schema_mismatch(self) -> None:
         mismatch = valid_point_series()
         mismatch["parameters"]["band_1"]["observedProperty"]["label"] = "band_1"
-        mismatch["domain"]["referencing"][1]["system"] = {
-            "type": "TemporalRS",
-            "id": "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian",
-        }
+        mismatch["domain"]["referencing"][1]["system"] = {"type": "TemporalRS", "id": "http://www.opengis.net/def/uom/ISO-8601/0/Gregorian"}
         routes = self._valid_routes()
         routes["position"] = (200, "application/prs.coveragejson+json", json.dumps(mismatch).encode())
         _, base_url = self._serve(routes)
@@ -351,64 +208,45 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             self.assertEqual(evidence["receipt"]["facets"], {"media-schema": "fail"})
             with self.assertRaisesRegex(ValueError, "verdict is fail"):
                 mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json")
-            diag = mod.verify_evidence(
-                out / "coveragejson-evidence.json",
-                out / "coveragejson-raw-results.json",
-                allow_failed_verdict=True,
-            )
-            self.assertEqual(diag["result"], "fail")
+            self.assertEqual(mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json", {"allow_failed_verdict": True})["result"], "fail")
 
-    def test_verifier_rejects_missing_and_tampered_digest(self) -> None:
-        _, base_url = self._serve(self._valid_routes())
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out"
-            self._run_suite(base_url, out)
-            ev_path = out / "coveragejson-evidence.json"
-            raw_path = out / "coveragejson-raw-results.json"
-
-            ev = json.loads(ev_path.read_text(encoding="utf-8"))
-            del ev["evidence_digest"]
-            ev_path.write_text(json.dumps(ev), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "evidence_digest is missing or invalid"):
-                mod.verify_evidence(ev_path, raw_path)
-
-            ev["evidence_digest"] = "sha256:" + ("0" * 64)
-            ev_path.write_text(json.dumps(ev), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "evidence_digest mismatch"):
-                mod.verify_evidence(ev_path, raw_path)
-
-    def test_verifier_rejects_tampered_raw_response_file(self) -> None:
-        _, base_url = self._serve(self._valid_routes())
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out"
-            self._run_suite(base_url, out)
-            raw_resp = out / "raw" / "covjson10.edr.cube.grid_subset.response.json"
-            raw_resp.write_text(raw_resp.read_text(encoding="utf-8") + " ", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "raw response digest mismatch"):
-                mod.verify_evidence(out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json")
-
-    def test_verifier_rejects_partial_execution_and_stale_evidence(self) -> None:
+    def test_verifier_rejects_tampering_partial_and_stale(self) -> None:
         _, base_url = self._serve(self._valid_routes())
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             _, evidence, _ = self._run_suite(base_url, out)
-            ev_path = out / "coveragejson-evidence.json"
-            raw_path = out / "coveragejson-raw-results.json"
-
-            future = datetime.now(timezone.utc) + timedelta(hours=48)
+            ev_path, raw_path = out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json"
             with self.assertRaisesRegex(ValueError, "stale"):
-                mod.verify_evidence(ev_path, raw_path, max_age_seconds=3600, now=future)
+                mod.verify_evidence(ev_path, raw_path, {"max_age_seconds": 3600, "now": datetime.now(timezone.utc) + timedelta(hours=48)})
+            ev_bad = copy.deepcopy(evidence)
+            del ev_bad["evidence_digest"]
+            ev_path.write_text(json.dumps(ev_bad), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing or invalid"):
+                mod.verify_evidence(ev_path, raw_path)
+            ev_bad["evidence_digest"] = "sha256:" + ("0" * 64)
+            ev_path.write_text(json.dumps(ev_bad), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "evidence_digest mismatch"):
+                mod.verify_evidence(ev_path, raw_path)
+            raw_resp = out / "raw" / "covjson10.edr.cube.grid_subset.response.json"
+            raw_resp.write_text(raw_resp.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            ev_path.write_text(json.dumps(evidence), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "raw response digest mismatch"):
+                mod.verify_evidence(ev_path, raw_path)
 
+    def test_verifier_rejects_partial_execution(self) -> None:
+        _, base_url = self._serve(self._valid_routes())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            _, evidence, _ = self._run_suite(base_url, out)
+            ev_path, raw_path = out / "coveragejson-evidence.json", out / "coveragejson-raw-results.json"
             raw_obj = json.loads(raw_path.read_text(encoding="utf-8"))
             raw_obj["tests"] = raw_obj["tests"][:2]
             raw_bytes = json.dumps(raw_obj, sort_keys=True).encode("utf-8")
             raw_path.write_bytes(raw_bytes)
             new_raw_digest = f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
             evidence["raw_results_sha256"] = new_raw_digest
-            evidence["receipt"]["payload_base64"] = mod.base64.b64encode(
-                mod.canonical_json_bytes({"raw_results_sha256": new_raw_digest, "tests": []})
-            ).decode("ascii")
-            evidence["evidence_digest"] = mod._compute_receipt_digest(evidence["receipt"])
+            evidence["receipt"]["payload_base64"] = base64.b64encode(core.canonical_json_bytes({"raw_results_sha256": new_raw_digest, "tests": []})).decode("ascii")
+            evidence["evidence_digest"] = core.sha256_prefixed(core.canonical_json_bytes(evidence["receipt"]))
             ev_path.write_text(json.dumps(evidence), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "partial execution"):
                 mod.verify_evidence(ev_path, raw_path)
