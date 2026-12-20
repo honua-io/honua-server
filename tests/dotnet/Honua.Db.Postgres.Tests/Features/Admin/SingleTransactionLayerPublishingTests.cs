@@ -18,7 +18,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Admin;
 
 [Collection("Database")]
-public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly string _environment = $"single_tx_{Guid.NewGuid():N}";
     private readonly string _serviceName = $"single_tx_svc_{Guid.NewGuid():N}";

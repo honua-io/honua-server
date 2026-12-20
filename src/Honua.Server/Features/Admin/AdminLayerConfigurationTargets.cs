@@ -14,10 +14,32 @@ internal static class AdminLayerConfigurationTargets
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var target = snapshot.ResolveStorageResource(storageLayerId);
-        return target.IsAmbiguous || target.Resource?.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table
-            ? target
-            : default;
+        return target.IsAmbiguous || IsLayer(target.Resource) ? target : default;
     }
+
+    // A draft, retired or archived layer is not served, so only its storage binding still names it.
+    internal static MetadataV2StorageResourceResolution ResolveServedOrNot(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        var served = Resolve(snapshot, storageLayerId);
+        if (served.IsAmbiguous || served.Resource is not null)
+        {
+            return served;
+        }
+
+        var layers = snapshot.Graph.StorageBindings
+            .Where(binding => binding.StorageLayerId == storageLayerId)
+            .Select(binding => snapshot.Index.ResourcesById.GetValueOrDefault(binding.ResourceId))
+            .OfType<MetadataV2Object>()
+            .Where(resource => IsLayer(resource) && snapshot.Index.PublicationsByResource[resource.Metadata.Id].Any())
+            .DistinctBy(static resource => resource.Metadata.Id)
+            .ToArray();
+        return layers.Length > 1
+            ? new(null, $"Storage layer {storageLayerId} belongs to more than one resource. Correct its storage bindings before updating its status.")
+            : new(layers.FirstOrDefault(), null);
+    }
+
+    private static bool IsLayer(MetadataV2Object? resource)
+        => resource?.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table;
 
     internal static async Task<MetadataV2StorageResourceResolution> WriteAsync(
         IMetadataV2GraphStore graphStore,
@@ -74,6 +96,7 @@ internal static class AdminLayerConfigurationTargets
     }
 
     private static bool IsEtagMismatch(Exception exception) =>
-        exception is InvalidOperationException
-        && exception.Message.Contains("etag mismatch", StringComparison.OrdinalIgnoreCase);
+        exception is MetadataV2GraphConcurrencyException
+        || (exception is InvalidOperationException
+            && exception.Message.Contains("etag mismatch", StringComparison.OrdinalIgnoreCase));
 }

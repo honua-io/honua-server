@@ -43,7 +43,7 @@ Geometry Z values are read as ellipsoidal heights (WGS 84) in metres. If the lay
 
 ### 2. Extrude flat footprints (optional)
 
-2D layers produce flat geometry unless the layer's catalog metadata declares extrusion. Add an `extrusion` block to the layer metadata:
+2D layers produce flat geometry unless the layer's catalog metadata declares extrusion. Set an `extrusion` block on the layer with `PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion`:
 
 ```json
 {
@@ -56,7 +56,28 @@ Geometry Z values are read as ellipsoidal heights (WGS 84) in metres. If the lay
 }
 ```
 
-`heightField` must be a numeric field; `unit` is `meters` (default), `feet`, or `usSurveyFeet` and applies to the height and base fields only. Without `baseHeightField`, a footprint with Z values is extruded upward from its lowest vertex Z; a footprint without Z starts at 0. The configuration also surfaces to clients as an `extrusionInfo` block on the FeatureServer layer metadata (`GET /rest/services/{serviceId}/FeatureServer/{layerId}`), and the generation pipeline consumes it to produce extruded GLB tiles. Misconfiguration returns `422` with stable codes such as `EXTRUSION_HEIGHT_FIELD_NOT_FOUND`. A later PUT without `extrusion` keeps the stored block; send a new block to change it. FeatureServer omits `extrusionInfo` when the height or base field is hidden.
+`heightField` must be a numeric field; `unit` is `meters` (default), `feet`, or `usSurveyFeet` and applies to the height and base fields only. Without `baseHeightField`, a footprint with Z values is extruded upward from its lowest vertex Z; a footprint without Z starts at 0. The configuration also surfaces to clients as an `extrusionInfo` block on the FeatureServer layer metadata (`GET /rest/services/{serviceId}/FeatureServer/{layerId}`), and the generation pipeline consumes it to produce extruded GLB tiles. Misconfiguration returns `422` with stable codes such as `EXTRUSION_HEIGHT_FIELD_NOT_FOUND`. A later PUT without `extrusion` keeps the stored block; send a new block to change it, or `"clearExtrusion": true` to remove it. FeatureServer omits `extrusionInfo` when the height or base field is hidden.
+
+The same route stores the layer's 3D symbology. Generated tiles use the color, opacity and visibility of the first rule that matches a feature, and the defaults when none does:
+
+```json
+{
+  "symbology3D": {
+    "defaultColor": { "red": 200, "green": 200, "blue": 200 },
+    "defaultOpacity": 1.0,
+    "rules": [
+      {
+        "attribute": "building_height_m",
+        "comparison": "greaterThan",
+        "value": 100,
+        "color": { "red": 220, "green": 60, "blue": 40 }
+      }
+    ]
+  }
+}
+```
+
+`comparison` is `equals` (default), `notEquals`, `greaterThan`, `greaterThanOrEqual`, `lessThan` or `lessThanOrEqual`. Values are returned as text. `"clearSymbology3D": true` removes the stored symbology, and an invalid block returns `422` with code `SYMBOLOGY3D_INVALID`. Scenes that are already generated keep their look until you generate them again.
 
 ### 3. Host an existing tileset (alternative to generation)
 

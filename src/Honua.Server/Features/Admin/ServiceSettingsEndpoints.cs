@@ -416,12 +416,12 @@ internal static partial class ServiceSettingsEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Invalid source governance: {governanceError}"));
             }
 
-            if (RefuseInvalidExtrusion(request.Extrusion, resource) is { } extrusionRefusal)
+            if (LayerExtrusionAuthoring.RefuseInvalidExtrusion(request.Extrusion, resource) is { } extrusionRefusal)
             {
                 return extrusionRefusal;
             }
 
-            var extrusion = NormalizeExtrusionUnit(request.Extrusion);
+            var extrusion = LayerExtrusionAuthoring.NormalizeExtrusionUnit(request.Extrusion);
 
             var connections = context.RequestServices.GetRequiredService<IAdoNetDatabaseConnectionProvider>();
             var mutation = await MutateResourceByIdAsync(
@@ -693,43 +693,6 @@ internal static partial class ServiceSettingsEndpoints
                 TrackIdField = timeInfo.TrackIdField
             } : null,
             Extrusion = resource.Extrusion
-        };
-    }
-
-    // Validates an incoming extrusion block against the layer's fields, as the scene guide documents:
-    // an invalid block is refused with 422 and the validator's stable codes, never silently dropped.
-    private static ProblemHttpResult? RefuseInvalidExtrusion(MetadataV2ExtrusionInfo? extrusion, MetadataV2Object resource)
-    {
-        if (extrusion is null)
-        {
-            return null;
-        }
-
-        var errors = MetadataV2ExtrusionValidator.Validate(extrusion, resource.SchemaFields);
-        return errors.Count == 0
-            ? null
-            : TypedResults.Problem(
-                title: "Invalid extrusion",
-                detail: $"The extrusion block is invalid: {string.Join(", ", errors)}.",
-                statusCode: StatusCodes.Status422UnprocessableEntity,
-                extensions: new Dictionary<string, object?>
-                {
-                    ["code"] = errors[0]
-                });
-    }
-
-    private static MetadataV2ExtrusionInfo? NormalizeExtrusionUnit(MetadataV2ExtrusionInfo? extrusion)
-    {
-        if (extrusion is null)
-        {
-            return null;
-        }
-
-        MetadataV2VerticalUnits.TryNormalize(extrusion.Unit, out var unit);
-        return extrusion with
-        {
-            Unit = unit,
-            AdditionalProperties = null
         };
     }
 

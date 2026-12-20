@@ -200,9 +200,9 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
         // and the store queries by storage id — so the gate would have cleared one resource and
         // the executor read another.
         if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var storageResource)
-            || LayerValidationHelpers.IsRetired(storageResource))
+            || !storageResource.IsServed())
         {
-            // Unresolvable layer ids (unknown, retired, or not a storage layer at all) return the
+            // Unresolvable layer ids (unknown, not served, or not a storage layer at all) return the
             // SAME denial as a permission failure so the check cannot be used to enumerate which
             // layer ids exist.
             return AccessDecision.Forbidden(DenialReason);

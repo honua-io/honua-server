@@ -540,7 +540,7 @@ internal static partial class ServiceCollectionExtensions
                 static options => LayerPublishingOptions.IsValidMaterializationTimeout(options.ValidationTimeoutSeconds),
                 $"{LayerPublishingOptions.SectionName}:ValidationTimeoutSeconds must be between 1 and {LayerPublishingOptions.MaximumMaterializationTimeoutSeconds}.")
             .ValidateOnStart();
-        services.AddScoped<ILayerPublishingService>(serviceProvider =>
+        services.AddScoped(serviceProvider =>
             new PostgreSqlLayerPublishingService(
                 serviceProvider.GetRequiredService<ITableDiscoveryService>(),
                 serviceProvider.GetRequiredService<IMetadataV2GraphStore>(),
@@ -553,6 +553,10 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<ISchemaContext>(),
                 serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+        services.AddScoped<ILayerPublishingService>(static serviceProvider =>
+            serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
+        services.AddScoped<ILayerStatusWriter>(static serviceProvider =>
+            serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
 
         services.AddScoped<IImportedTableDeletionService>(serviceProvider =>
             new PostgresImportedTableDeletionService(

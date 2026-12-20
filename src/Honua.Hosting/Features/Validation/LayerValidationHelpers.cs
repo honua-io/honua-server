@@ -837,10 +837,6 @@ internal static partial class LayerValidationHelpers
             : null;
     }
 
-    // A retired publication is missing, so a disabled layer answers 404 instead of being served.
-    internal static bool IsRetired(MetadataV2Object resource)
-        => resource.Status.Lifecycle == MetadataV2LifecycleStatus.Retired;
-
     private static async Task<MetadataV2GraphSnapshot> GetV2SnapshotAsync(
         HttpContext context,
         CancellationToken cancellationToken)

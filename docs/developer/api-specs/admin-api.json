@@ -25152,6 +25152,216 @@
         }
       }
     },
+    "/metadata/layers/{storageLayerId}/extrusion": {
+      "get": {
+        "tags": [
+          "Metadata",
+          "Layers"
+        ],
+        "description": "Read the layer's 3D extrusion and 3D symbology.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted layer extrusion and 3D symbology",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerExtrusionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The storage layer identifier resolves to more than one feature or table resource."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Get Layer Extrusion",
+        "operationId": "getAdminLayerExtrusion"
+      },
+      "put": {
+        "tags": [
+          "Metadata",
+          "Layers"
+        ],
+        "description": "Set or clear the layer's 3D extrusion and 3D symbology. An omitted section is unchanged; a clear flag removes it. Scenes use the change the next time they are generated.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted layer extrusion and 3D symbology",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerExtrusionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The storage layer identifier resolves to more than one feature or table resource, or the layer's metadata kept changing while it was being saved."
+          },
+          "422": {
+            "description": "The extrusion or 3D symbology is invalid. The problem's `code` is the first stable EXTRUSION_* code, or SYMBOLOGY3D_INVALID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Update Layer Extrusion",
+        "operationId": "setAdminLayerExtrusion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayerExtrusionUpdateRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metadata/layers/{storageLayerId}/status": {
+      "get": {
+        "tags": [
+          "Metadata",
+          "Layers"
+        ],
+        "description": "Read the layer's lifecycle and operational state, whether or not the layer is served.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted layer status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The storage layer identifier resolves to more than one feature or table resource."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Get Layer Status",
+        "operationId": "getAdminLayerStatus"
+      },
+      "put": {
+        "tags": [
+          "Metadata",
+          "Layers"
+        ],
+        "description": "Set the layer's lifecycle, operational state or both. Only active and deprecated layers are served. A service that disabled the layer on its own stays disabled, unless every service has. The state describes the layer and does not change whether it is served.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminAuthoringLayerId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted layer status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponseLayerStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The storage layer identifier resolves to more than one feature or table resource, or the layer's metadata kept changing while it was being saved."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "summary": "Update Layer Status",
+        "operationId": "setAdminLayerStatus",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayerStatusUpdateRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/coordinate-systems": {
       "get": {
         "tags": [
@@ -57696,6 +57906,231 @@
           },
           "data": {
             "$ref": "#/components/schemas/LayerDisplayResponse"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LayerRgbColor": {
+        "type": "object",
+        "nullable": true,
+        "required": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "properties": {
+          "red": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "green": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "blue": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      },
+      "LayerSymbology3DRule": {
+        "type": "object",
+        "required": [
+          "attribute"
+        ],
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "description": "Layer field the rule compares."
+          },
+          "comparison": {
+            "type": "string",
+            "enum": [
+              "equals",
+              "notEquals",
+              "greaterThan",
+              "greaterThanOrEqual",
+              "lessThan",
+              "lessThanOrEqual"
+            ],
+            "default": "equals"
+          },
+          "value": {
+            "type": "string",
+            "nullable": true,
+            "description": "Compared value. A JSON number or boolean is also accepted and is returned as text; numeric text is compared as a number."
+          },
+          "color": {
+            "$ref": "#/components/schemas/LayerRgbColor"
+          },
+          "opacity": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true
+          },
+          "visible": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
+      "LayerSymbology3D": {
+        "type": "object",
+        "nullable": true,
+        "description": "3D symbology for scene generation. The first matching rule applies.",
+        "properties": {
+          "defaultColor": {
+            "$ref": "#/components/schemas/LayerRgbColor"
+          },
+          "defaultOpacity": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "maximum": 1,
+            "nullable": true
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayerSymbology3DRule"
+            }
+          }
+        }
+      },
+      "LayerExtrusionUpdateRequest": {
+        "type": "object",
+        "description": "An omitted or null section is unchanged. A section cannot be sent together with its clear flag.",
+        "properties": {
+          "extrusion": {
+            "$ref": "#/components/schemas/LayerExtrusion"
+          },
+          "clearExtrusion": {
+            "type": "boolean",
+            "default": false,
+            "description": "Remove the stored extrusion."
+          },
+          "symbology3D": {
+            "$ref": "#/components/schemas/LayerSymbology3D"
+          },
+          "clearSymbology3D": {
+            "type": "boolean",
+            "default": false,
+            "description": "Remove the stored 3D symbology."
+          }
+        }
+      },
+      "LayerExtrusionResponse": {
+        "type": "object",
+        "properties": {
+          "storageLayerId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "extrusion": {
+            "$ref": "#/components/schemas/LayerExtrusion"
+          },
+          "symbology3D": {
+            "$ref": "#/components/schemas/LayerSymbology3D"
+          }
+        }
+      },
+      "LayerStatusUpdateRequest": {
+        "type": "object",
+        "description": "Send lifecycle, state or both. An omitted or null value is unchanged.",
+        "properties": {
+          "lifecycle": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "deprecated",
+              "retired",
+              "archived"
+            ],
+            "nullable": true
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "ready",
+              "pending",
+              "degraded",
+              "failed"
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "LayerStatusResponse": {
+        "type": "object",
+        "properties": {
+          "storageLayerId": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "lifecycle": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "deprecated",
+              "retired",
+              "archived"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "ready",
+              "pending",
+              "degraded",
+              "failed"
+            ]
+          }
+        }
+      },
+      "ApiResponseLayerExtrusionResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerExtrusionResponse"
+          },
+          "message": {
+            "type": "string"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApiResponseLayerStatusResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LayerStatusResponse"
           },
           "message": {
             "type": "string"
