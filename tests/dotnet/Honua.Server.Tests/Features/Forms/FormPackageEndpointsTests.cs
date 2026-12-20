@@ -619,7 +619,8 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
         string title,
         bool includeAttachment = false,
         string[]? attachmentAllowedContentTypes = null,
-        string[]? fieldAttachmentAllowedContentTypes = null)
+        string[]? fieldAttachmentAllowedContentTypes = null,
+        string allowedOperation = FormSubmissionOperations.Create)
         => new()
         {
             Title = title,
@@ -653,7 +654,7 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
                 : [CreateNameField(privateField: false)],
             SubmitPolicy = new FormSubmitPolicy
             {
-                AllowedOperations = [FormSubmissionOperations.Create],
+                AllowedOperations = [allowedOperation],
                 RequiresGeometry = true,
                 AllowAttachments = includeAttachment
             },

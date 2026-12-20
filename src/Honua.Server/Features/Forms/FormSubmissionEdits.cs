@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -8,6 +9,7 @@ using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Validation;
 
@@ -24,7 +26,34 @@ internal sealed class FormSubmissionEdits(
     private const string EventProtocol = "forms";
     private const string RejectedMessage = "The submission was rejected by the target layer's edit rules.";
 
-    public async Task<FormEditPreparation> PrepareAsync(
+    // An update is guarded by the stored row it was checked against. When another writer commits first,
+    // nothing was written, so the submission is checked again on the new row and written again.
+    public async Task<FormEditAttempt> SubmitAsync(
+        HttpContext context,
+        FormSubmissionEdit submission,
+        FormEditDispatch dispatch,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var (prepared, refusal) = await PrepareAsync(context, submission, cancellationToken).ConfigureAwait(false);
+            if (prepared is null)
+            {
+                return new FormEditAttempt(null, default, refusal);
+            }
+
+            var result = await ApplyAsync(prepared, dispatch, cancellationToken).ConfigureAwait(false);
+            if (!StaleSnapshotRetry.ShouldRetry(attempt, result))
+            {
+                return new FormEditAttempt(prepared, result, null);
+            }
+
+            dispatch.MayHaveCommitted = false;
+            await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<FormEditPreparation> PrepareAsync(
         HttpContext context,
         FormSubmissionEdit submission,
         CancellationToken cancellationToken)
@@ -46,7 +75,10 @@ internal sealed class FormSubmissionEdits(
         if (await FormTargetAttributeValidation.FindErrorAsync(
                 features, new FormTargetEdit(resource, storageLayerId, edit), cancellationToken).ConfigureAwait(false) is { } fieldError)
         {
-            return FormEditPreparation.Refuse(FormEditRefusal.TargetFieldRuleViolated, fieldError);
+            // The field error can describe the stored row, so only a caller allowed to edit that row sees it.
+            return await IsOwnerDeniedAsync(context, submission, cancellationToken).ConfigureAwait(false)
+                ? await RefuseDeniedAsync(storageLayerId, edit, cancellationToken).ConfigureAwait(false)
+                : FormEditPreparation.Refuse(FormEditRefusal.TargetFieldRuleViolated, fieldError);
         }
 
         var gateTarget = new ProtocolEditGate.Target(context, resource)
@@ -66,7 +98,7 @@ internal sealed class FormSubmissionEdits(
         if (gate.Ended is not null)
         {
             return gate.Rejections.Count == 0
-                ? FormEditPreparation.Refuse(FormEditRefusal.OwnerEditDenied, "Edit not permitted.")
+                ? await RefuseDeniedAsync(storageLayerId, edit, cancellationToken).ConfigureAwait(false)
                 : FormEditPreparation.Refuse(FormEditRefusal.TargetEditRejected, gate.Rejections[0].Message);
         }
 
@@ -82,11 +114,57 @@ internal sealed class FormSubmissionEdits(
         return new FormEditPreparation(new PreparedFormEdit(submission, gateTarget, gate.Batch) { OutboxScope = outboxScope }, null);
     }
 
-    public async Task<FeatureEditResult> ApplyAsync(PreparedFormEdit prepared, CancellationToken cancellationToken)
+    private async Task<FeatureEditResult> ApplyAsync(
+        PreparedFormEdit prepared,
+        FormEditDispatch dispatch,
+        CancellationToken cancellationToken)
     {
         using var outboxScope = FeatureMutationOutboxScope.BeginIfNotNull(prepared.OutboxScope);
-        return await writer.ApplyEditsAsync(prepared.GateTarget.LayerId, prepared.Batch, cancellationToken).ConfigureAwait(false);
+        dispatch.MayHaveCommitted = true;
+        try
+        {
+            return await writer.ApplyEditsAsync(prepared.GateTarget.LayerId, prepared.Batch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ReadOnlyFeatureWriteException)
+        {
+            // This provider contract guarantees that no mutation was dispatched.
+            dispatch.MayHaveCommitted = false;
+            throw;
+        }
     }
+
+    private async Task<bool> IsOwnerDeniedAsync(
+        HttpContext context,
+        FormSubmissionEdit submission,
+        CancellationToken cancellationToken)
+    {
+        var targetFeatureId = TargetFeatureId(submission.Edit);
+        var decision = await OwnerEditPolicyFieldAccess.AuthorizeAsync(
+            features,
+            submission.Target.StorageLayerId!.Value,
+            targetFeatureId,
+            submission.Target.Resource!.OwnerEditPolicy,
+            targetFeatureId is null ? AttributeRuleEditEvent.Insert : AttributeRuleEditEvent.Update,
+            ServiceDataEditorAuthorization.ResolveEditPrincipal(context),
+            cancellationToken).ConfigureAwait(false);
+        return !decision.IsAllowed;
+    }
+
+    // The edit gate and the owner policy deny an unreadable row and another user's row alike. A row hidden
+    // by row security reads as missing.
+    private async Task<FormEditPreparation> RefuseDeniedAsync(
+        int storageLayerId,
+        UnifiedEditRequest edit,
+        CancellationToken cancellationToken)
+        => TargetFeatureId(edit) is { } featureId &&
+           await features.GetAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false) is null
+            ? FormEditPreparation.Refuse(FormEditRefusal.TargetFeatureNotFound, "The target feature was not found.")
+            : FormEditPreparation.Refuse(FormEditRefusal.OwnerEditDenied, "Edit not permitted.");
+
+    private static long? TargetFeatureId(UnifiedEditRequest edit)
+        => edit.Updates is { IsDefaultOrEmpty: false } updates ? updates[0].ObjectId
+            : edit.Deletes is { IsDefaultOrEmpty: false } deletes ? deletes[0]
+            : null;
 
     // The row is already saved, so nothing here is cancelled with the request or allowed to fail the submission.
     public async Task NotifyCommittedAsync(PreparedFormEdit prepared, FeatureEditResult result, long? featureId)
@@ -159,8 +237,24 @@ internal sealed record FormEditRefusal(string Code, string Message)
     public const string TargetFieldRuleViolated = "targetFieldRuleViolated";
     public const string TargetEditRejected = "targetEditRejected";
     public const string OwnerEditDenied = "ownerEditDenied";
+    public const string TargetFeatureNotFound = "targetFeatureNotFound";
 
     public bool IsPermissionDenied => Code == OwnerEditDenied;
+}
+
+// Tells the submission's error handling whether a write may have been saved, even when the edit throws.
+internal sealed class FormEditDispatch
+{
+    public bool MayHaveCommitted { get; set; }
+}
+
+// Edit is the batch that was last sent to the writer; it is null when the submission was refused.
+internal sealed record FormEditAttempt(PreparedFormEdit? Edit, FeatureEditResult Result, FormEditRefusal? Refusal)
+{
+    public bool LostToConcurrentWrite
+        => !Result.MayHaveCommitted &&
+           (EditOperationResult.AnyPreconditionFailure(Result.UpdateResults) ||
+            EditOperationResult.AnyPreconditionFailure(Result.DeleteResults));
 }
 
 internal sealed record FormEditPreparation(PreparedFormEdit? Edit, FormEditRefusal? Refusal)

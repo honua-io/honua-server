@@ -687,6 +687,8 @@ public sealed partial class FormSubmissionServiceTests
 
         public MetadataV2FieldDomain? NameDomain { get; init; }
 
+        public MetadataV2Subtypes? Subtypes { get; init; }
+
         public IFeatureChangeEventPublisher? EventPublisher { get; init; }
     }
 
@@ -707,7 +709,7 @@ public sealed partial class FormSubmissionServiceTests
         ServiceDependencies? dependencies = null)
     {
         var targetMetadataResolver = new FormTargetMetadataResolver(
-            CreateMetadataProvider(dependencies?.OwnerPolicy, dependencies?.Editing, dependencies?.NameDomain));
+            CreateMetadataProvider(dependencies?.OwnerPolicy, dependencies?.Editing, dependencies?.NameDomain, dependencies?.Subtypes));
         return new FormSubmissionService(
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
@@ -725,17 +727,19 @@ public sealed partial class FormSubmissionServiceTests
 
     private static IFeatureReader ReaderWithOwner(string owner)
     {
+        var stored = Feature.Create(101, null, ImmutableDictionary<string, object?>.Empty.Add("owner", owner));
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(TargetLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
-            .Returns(QueryResult<Feature>.Create(1,
-            [Feature.Create(101, null, ImmutableDictionary<string, object?>.Empty.Add("owner", owner))]));
+            .Returns(QueryResult<Feature>.Create(1, [stored]));
+        reader.GetAsync(TargetLayerId, stored.Id, Arg.Any<CancellationToken>()).Returns(stored);
         return reader;
     }
 
     private static TestMetadataV2GraphProvider CreateMetadataProvider(
         MetadataV2OwnerEditPolicy? ownerPolicy = null,
         MetadataV2ObjectEditing? editing = null,
-        MetadataV2FieldDomain? nameDomain = null)
+        MetadataV2FieldDomain? nameDomain = null,
+        MetadataV2Subtypes? subtypes = null)
     {
         var builder = new TestMetadataV2GraphBuilder()
             .AddConnection("managed", "Managed")
@@ -785,6 +789,11 @@ public sealed partial class FormSubmissionServiceTests
                 layerIndex: TargetLayerId,
                 storageBindingId: "binding-inspections",
                 publicationType: MetadataV2LayerType.EsriFeatureLayer);
+        if (subtypes is not null)
+        {
+            builder.WithSubtypes("resource-inspections", subtypes);
+        }
+
         return WithTargetSettings(builder, ownerPolicy, editing).BuildProvider();
     }
 
@@ -804,7 +813,7 @@ public sealed partial class FormSubmissionServiceTests
     private static JsonElement JsonArray(IEnumerable<string> values)
         => JsonSerializer.SerializeToElement(values);
 
-    private static ServiceProvider CreateRequestServices()
+    private static ServiceProvider CreateRequestServices(IFeatureEditHooks? editHooks = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions
@@ -812,6 +821,11 @@ public sealed partial class FormSubmissionServiceTests
             DataEditorRoles = ["data-editor"]
         }));
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        if (editHooks is not null)
+        {
+            services.AddSingleton(editHooks);
+        }
+
         return services.BuildServiceProvider();
     }
 
@@ -1266,7 +1280,10 @@ public sealed partial class FormSubmissionServiceTests
                     : ImmutableArray<Feature>.Empty,
                 updates: editRequest.Updates is { } updates
                     ? updates.Select(static feature => Feature.Create(feature.ObjectId!.Value, feature.Geometry,
-                        feature.Attributes ?? ImmutableDictionary<string, object?>.Empty))
+                        feature.Attributes ?? ImmutableDictionary<string, object?>.Empty) with
+                    {
+                        PreserveOmittedMaskedAttributes = feature.UpdateMode != EditUpdateMode.Replace,
+                    })
                         .ToImmutableArray()
                     : ImmutableArray<Feature>.Empty,
                 deletes: editRequest.Deletes ?? ImmutableArray<long>.Empty);
@@ -1292,6 +1309,8 @@ public sealed partial class FormSubmissionServiceTests
 
         public Action? OnApplyEdits { get; init; }
 
+        public Queue<FeatureEditResult> ResultsBeforeFinal { get; init; } = [];
+
         public FeatureEditResult Result { get; init; } = FeatureEditResult.Success(1, 0, 0, ImmutableArray.Create(101L));
 
         public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
@@ -1311,7 +1330,7 @@ public sealed partial class FormSubmissionServiceTests
             ApplyEditsCalls++;
             LastBatch = editBatch;
             OnApplyEdits?.Invoke();
-            return Task.FromResult(Result);
+            return Task.FromResult(ResultsBeforeFinal.TryDequeue(out var earlier) ? earlier : Result);
         }
     }
 

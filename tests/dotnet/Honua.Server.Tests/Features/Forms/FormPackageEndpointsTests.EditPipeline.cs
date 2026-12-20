@@ -125,6 +125,23 @@ public sealed partial class FormPackageEndpointsTests
         await AssertNothingWrittenAsync("Reserved");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/forms/{formId}/submissions")]
+    public async Task SubmitForm_UpdateToAMissingFeature_IsRejectedAsNotFound()
+    {
+        const long missingFeatureId = 987_654_321;
+        var published = await PublishPackageAsync(
+            CreatePackage("Missing target", allowedOperation: FormSubmissionOperations.Update));
+        var submission = CreateSubmission(
+            "pipeline-missing-1", "Missing target row", FormSubmissionOperations.Update, targetFeatureId: missingFeatureId);
+
+        var rejected = await SubmitAsync(published, submission, HttpStatusCode.BadRequest);
+
+        rejected.ValidationIssues.Should().ContainSingle(issue => issue.Code == "targetFeatureNotFound");
+        await AssertNothingWrittenAsync("Missing target row");
+    }
+
     private async Task AssertNothingWrittenAsync(string name)
     {
         (await ScalarAsync($"SELECT count(*) FROM \"{_fixture.CurrentSchema}\".features WHERE attributes->>'name' = '{name}'"))

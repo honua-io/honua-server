@@ -156,7 +156,9 @@ internal sealed partial class FormSubmissionService
                 requestHash).ConfigureAwait(false);
         }
 
-        var editMayHaveCommitted = false;
+        // Once an edit is dispatched it may have committed even when the writer throws (for example, when
+        // the commit acknowledgement is lost), so the idempotency claim is kept unless nothing was written.
+        var dispatch = new FormEditDispatch();
         FeatureEditResult? committedEditResult = null;
         long? committedTargetFeatureId = null;
         try
@@ -201,33 +203,19 @@ internal sealed partial class FormSubmissionService
                 submissionId,
                 targetMetadata,
                 BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource));
-            var (preparedEdit, refusal) = await _edits.PrepareAsync(context, submissionEdit, postClaimToken).ConfigureAwait(false);
-            if (preparedEdit is null)
+            var editAttempt = await _edits.SubmitAsync(context, submissionEdit, dispatch, postClaimToken).ConfigureAwait(false);
+            if (editAttempt.Edit is not { } submittedEdit)
             {
-                return await RejectEditAsync(context, new(submissionId, packageVersion, request), refusal!).ConfigureAwait(false);
+                return await RejectEditAsync(context, new(submissionId, packageVersion, request), editAttempt.Refusal!).ConfigureAwait(false);
             }
 
-            // From this point onward the writer may have committed even when it throws (for
-            // example, when the commit acknowledgement is lost). Retain the idempotency
-            // claim unless the provider explicitly guarantees that no write occurred.
-            editMayHaveCommitted = true;
-            FeatureEditResult editResult;
-            try
-            {
-                editResult = await _edits.ApplyAsync(preparedEdit, postClaimToken).ConfigureAwait(false);
-            }
-            catch (ReadOnlyFeatureWriteException)
-            {
-                // This provider contract guarantees that no mutation was dispatched.
-                editMayHaveCommitted = false;
-                throw;
-            }
+            var editResult = editAttempt.Result;
             committedEditResult = editResult;
             var targetFeatureId = ResolveTargetFeatureId(request, editResult);
             committedTargetFeatureId = targetFeatureId;
             if (editResult.IsSuccess)
             {
-                await _edits.NotifyCommittedAsync(preparedEdit, editResult, targetFeatureId).ConfigureAwait(false);
+                await _edits.NotifyCommittedAsync(submittedEdit, editResult, targetFeatureId).ConfigureAwait(false);
             }
 
             var attachmentOutcomes = ShouldUploadAttachments(request, editResult)
@@ -238,7 +226,15 @@ internal sealed partial class FormSubmissionService
                 new ClaimedSubmission(submissionId, packageVersion, request),
                 editResult,
                 new AppliedAttachments(targetFeatureId, attachmentOutcomes));
-            await CompleteSubmissionAsync(submissionId, response, editResult.IsSuccess ? AcceptedStatus : FailedStatus).ConfigureAwait(false);
+            if (editAttempt.LostToConcurrentWrite)
+            {
+                await DeleteSubmissionForRetryAsync(submissionId).ConfigureAwait(false);
+            }
+            else
+            {
+                await CompleteSubmissionAsync(submissionId, response, editResult.IsSuccess ? AcceptedStatus : FailedStatus).ConfigureAwait(false);
+            }
+
             await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, editResult.IsSuccess ? AuditOutcome.Success : AuditOutcome.Failure, $"{{\"version\":{packageVersion.Version},\"operation\":\"{request.Operation}\"}}", CancellationToken.None)
                 .ConfigureAwait(false);
             if (editResult.IsSuccess)
@@ -255,8 +251,8 @@ internal sealed partial class FormSubmissionService
         catch (OperationCanceledException ex)
         {
             FormSubmissionLog.SubmissionFailed(_logger, ex, packageVersion.FormId, packageVersion.Version, submissionId);
-            var timeoutResponse = BuildFailedResponse(submissionId, packageVersion, request, "The server could not complete the submission before the post-claim timeout.", editMayHaveCommitted, committedEditResult, committedTargetFeatureId);
-            await PreserveOrReleaseClaimAsync(submissionId, timeoutResponse, editMayHaveCommitted).ConfigureAwait(false);
+            var timeoutResponse = BuildFailedResponse(submissionId, packageVersion, request, "The server could not complete the submission before the post-claim timeout.", dispatch.MayHaveCommitted, committedEditResult, committedTargetFeatureId);
+            await PreserveOrReleaseClaimAsync(submissionId, timeoutResponse, dispatch.MayHaveCommitted).ConfigureAwait(false);
             await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, AuditOutcome.Failure, $"{{\"version\":{packageVersion.Version},\"timeout\":true}}", CancellationToken.None)
                 .ConfigureAwait(false);
             return Results.Json(timeoutResponse, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status500InternalServerError);
@@ -265,10 +261,10 @@ internal sealed partial class FormSubmissionService
         {
             FormSubmissionLog.SubmissionFailed(_logger, ex, packageVersion.FormId, packageVersion.Version, submissionId);
             // When nothing was dispatched, resending cannot succeed until the target layer is republished.
-            var refused = editMayHaveCommitted
-                ? BuildFailedResponse(submissionId, packageVersion, request, ReadOnlyTargetReason, editMayHaveCommitted, committedEditResult, committedTargetFeatureId)
+            var refused = dispatch.MayHaveCommitted
+                ? BuildFailedResponse(submissionId, packageVersion, request, ReadOnlyTargetReason, dispatch.MayHaveCommitted, committedEditResult, committedTargetFeatureId)
                 : BuildReadOnlyRefusal(submissionId, packageVersion, request);
-            await PreserveOrReleaseClaimAsync(submissionId, refused, editMayHaveCommitted).ConfigureAwait(false);
+            await PreserveOrReleaseClaimAsync(submissionId, refused, dispatch.MayHaveCommitted).ConfigureAwait(false);
             await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, AuditOutcome.Failure, $"{{\"version\":{packageVersion.Version},\"readOnly\":true}}", CancellationToken.None).ConfigureAwait(false);
             return Results.Json(refused, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status405MethodNotAllowed);
         }
@@ -278,8 +274,8 @@ internal sealed partial class FormSubmissionService
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             FormSubmissionLog.SubmissionFailed(_logger, ex, packageVersion.FormId, packageVersion.Version, submissionId);
-            var errorResponse = BuildFailedResponse(submissionId, packageVersion, request, "The server could not complete the submission.", editMayHaveCommitted, committedEditResult, committedTargetFeatureId);
-            await PreserveOrReleaseClaimAsync(submissionId, errorResponse, editMayHaveCommitted).ConfigureAwait(false);
+            var errorResponse = BuildFailedResponse(submissionId, packageVersion, request, "The server could not complete the submission.", dispatch.MayHaveCommitted, committedEditResult, committedTargetFeatureId);
+            await PreserveOrReleaseClaimAsync(submissionId, errorResponse, dispatch.MayHaveCommitted).ConfigureAwait(false);
             await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, AuditOutcome.Failure, $"{{\"version\":{packageVersion.Version}}}", CancellationToken.None)
                 .ConfigureAwait(false);
             return Results.Json(errorResponse, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: StatusCodes.Status500InternalServerError);
