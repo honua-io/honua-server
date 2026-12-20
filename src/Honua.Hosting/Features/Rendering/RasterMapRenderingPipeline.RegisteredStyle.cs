@@ -9,7 +9,7 @@ namespace Honua.Infrastructure.Rendering;
 
 internal static partial class RasterMapRenderingPipeline
 {
-    internal readonly record struct PreparedRasterStyle(RasterStylePlan Plan, FeatureProviderQueryRouter.StyledQuery? Query);
+    internal sealed record PreparedRasterStyle(RasterStylePlan Plan, FeatureProviderQueryRouter.StyledQuery? Query);
 
     internal static async ValueTask<PreparedRasterStyle> PrepareRasterStyleAsync(
         RasterStyleSources sources, MetadataV2ServiceLayerTriple layer, CancellationToken cancellationToken)
