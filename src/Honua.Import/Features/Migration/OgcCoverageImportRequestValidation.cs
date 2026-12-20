@@ -6,13 +6,20 @@ using Microsoft.AspNetCore.Http;
 
 namespace Honua.Migration;
 
-internal sealed record OgcCoverageImportValidationInput(
-    string? ServiceUrl,
-    bool HasInventory,
-    int? TimeoutSeconds,
-    bool? DryRun,
-    bool? ApplyMode,
-    string ApplyModeErrorMessage);
+internal sealed record OgcCoverageImportValidationInput
+{
+    public string? ServiceUrl { get; init; }
+
+    public bool HasInventory { get; init; }
+
+    public int? TimeoutSeconds { get; init; }
+
+    public bool? DryRun { get; init; }
+
+    public bool? ApplyMode { get; init; }
+
+    public required string ApplyModeErrorMessage { get; init; }
+}
 
 internal static class OgcCoverageImportRequestValidation
 {

@@ -48,13 +48,15 @@ internal static partial class OgcWcsImportEndpoints
 
         var validatedMode = await OgcCoverageImportRequestValidation.ValidateAndResolveModeAsync(
             context,
-            new OgcCoverageImportValidationInput(
-                request.ServiceUrl,
-                request.Inventory != null,
-                request.TimeoutSeconds,
-                request.DryRun,
-                request.ApplyMode,
-                "Non-dry-run WCS coverage imports require applyMode=true to acknowledge that coverage data will be written to the Honua raster store."))
+            new OgcCoverageImportValidationInput
+            {
+                ServiceUrl = request.ServiceUrl,
+                HasInventory = request.Inventory != null,
+                TimeoutSeconds = request.TimeoutSeconds,
+                DryRun = request.DryRun,
+                ApplyMode = request.ApplyMode,
+                ApplyModeErrorMessage = "Non-dry-run WCS coverage imports require applyMode=true to acknowledge that coverage data will be written to the Honua raster store."
+            })
             .ConfigureAwait(false);
         if (validatedMode is not { } mode)
         {
