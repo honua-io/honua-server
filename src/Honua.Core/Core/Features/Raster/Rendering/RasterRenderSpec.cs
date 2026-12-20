@@ -25,12 +25,12 @@ public enum RasterOutputFormat
 
 public readonly record struct RasterRescaleRange(double Min, double Max);
 
+public readonly record struct RasterColormapInterval(double Min, double Max, byte Red, byte Green, byte Blue, byte Alpha);
+
 public sealed record RasterRenderSpec
 {
     public const int MaxBands = 16;
     public const int MaxRescaleEntries = 16;
-
-    private string? _canonicalHash;
 
     public IReadOnlyList<int>? Bands { get; init; }
 
@@ -41,6 +41,8 @@ public sealed record RasterRenderSpec
     public string? ColormapName { get; init; }
 
     public RasterColormap? Colormap { get; init; }
+
+    public IReadOnlyList<RasterColormapInterval>? ColormapIntervals { get; init; }
 
     public double? NoData { get; init; }
 
@@ -56,18 +58,7 @@ public sealed record RasterRenderSpec
 
     public bool IsDefault { get; init; } = true;
 
-    public string? CanonicalHash
-    {
-        get
-        {
-            if (IsDefault)
-            {
-                return null;
-            }
-
-            return _canonicalHash ??= ComputeCanonicalHash();
-        }
-    }
+    public string? CanonicalHash => IsDefault ? null : ComputeCanonicalHash();
 
     public static RasterRenderSpec Default { get; } = new() { IsDefault = true };
 
@@ -165,6 +156,25 @@ public sealed record RasterRenderSpec
             return;
         }
 
+        if (ColormapIntervals is { Count: > 0 } intervals)
+        {
+            writer.WriteStartArray("colormapIntervals");
+            foreach (var entry in intervals.OrderBy(static e => e.Min).ThenBy(static e => e.Max))
+            {
+                writer.WriteStartArray();
+                RasterLiteralNode.WriteCanonicalNumber(writer, entry.Min);
+                RasterLiteralNode.WriteCanonicalNumber(writer, entry.Max);
+                writer.WriteNumberValue(entry.Red);
+                writer.WriteNumberValue(entry.Green);
+                writer.WriteNumberValue(entry.Blue);
+                writer.WriteNumberValue(entry.Alpha);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+            return;
+        }
+
         if (Colormap is null)
         {
             return;
@@ -216,6 +226,17 @@ public sealed record RasterRenderSpec
             writer.WritePropertyName("algorithmParams");
             WriteSortedJsonElement(writer, algParams);
         }
+    }
+
+    internal static string CanonicalizeJson(JsonElement element)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            WriteSortedJsonElement(writer, element);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
     }
 
     private static void WriteSortedJsonElement(Utf8JsonWriter writer, JsonElement element)

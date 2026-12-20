@@ -13,7 +13,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void TryBind_NoRenderParameters_ReturnsDefaultWithNullHash()
     {
-        // protects=default cache key compatibility; fails_when=absent params compute a hash; no_claim=tile route cache wiring.
         var query = new Dictionary<string, IReadOnlyList<string>> { ["tile"] = ["0/0/0"] };
 
         var result = RasterRenderSpecQueryBinder.TryBind(query);
@@ -26,7 +25,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void TryBind_ExplicitDefaultValuedParameter_IsNotDefaultAndHashes()
     {
-        // protects=presence semantics for IsDefault; fails_when=explicit default omits hash; no_claim=HTTP response rendering.
         var query = new Dictionary<string, IReadOnlyList<string>> { ["resampling"] = ["nearest"] };
 
         var result = RasterRenderSpecQueryBinder.TryBind(query);
@@ -37,9 +35,18 @@ public sealed class RasterRenderSpecTests
     }
 
     [UnitTest]
+    public void CanonicalHash_RecordCopyAfterHashRead_RecomputesForNewOptions()
+    {
+        var original = Bind(new() { ["format"] = ["png"] });
+        var originalHash = original.CanonicalHash;
+        var copied = original with { Format = RasterOutputFormat.Jpeg };
+
+        copied.CanonicalHash.Should().NotBe(originalHash);
+    }
+
+    [UnitTest]
     public void TryBind_BandsAndBidxAliases_ProduceIdenticalCanonicalHash()
     {
-        // protects=alias hash stability; fails_when=canonical and TiTiler aliases diverge; no_claim=Skia encoding output.
         var canonical = Bind(new() { ["bands"] = ["3,2,1"] });
         var alias = Bind(new() { ["bidx"] = ["3", "2", "1"] });
 
@@ -51,7 +58,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void TryBind_ConflictingCanonicalAndAlias_FailsNamingBoth()
     {
-        // protects=fail-closed alias conflicts; fails_when=one alias silently wins; no_claim=HTTP status mapping.
         var result = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
         {
             ["bands"] = ["1"],
@@ -63,13 +69,31 @@ public sealed class RasterRenderSpecTests
         result.Error.Message.Should().Contain("bands").And.Contain("bidx");
     }
 
+    [UnitTest]
+    public void TryBind_AlgorithmParamsAliases_ComparesCaseSensitiveJsonSemantics()
+    {
+        var equivalent = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["algorithmParams"] = ["""{"b":2,"a":1}"""],
+            ["algorithm_params"] = ["""{"a": 1, "b": 2}"""],
+        });
+        var conflicting = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["algorithmParams"] = ["""{"label":"A"}"""],
+            ["algorithm_params"] = ["""{"label":"a"}"""],
+        });
+
+        equivalent.IsSuccess.Should().BeTrue();
+        conflicting.IsSuccess.Should().BeFalse();
+        conflicting.Error!.Code.Should().Be("conflicting_parameter");
+    }
+
     [UnitTheory]
     [InlineData("color_formula")]
     [InlineData("unscale")]
     [InlineData("reproject")]
     public void TryBind_UnsupportedTiTilerParameter_ReturnsUnsupportedParameter(string parameter)
     {
-        // protects=no silent drop of unsupported params; fails_when=unsupported param is ignored; no_claim=future implementation.
         var result = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
         {
             [parameter] = ["gamma RGB 3.5"],
@@ -82,7 +106,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void TryBind_RescaleOver16Entries_ReturnsUnsupportedParameter()
     {
-        // protects=bounded rescale count; fails_when=over-limit rescale is accepted; no_claim=per-band rescale math.
         var values = Enumerable.Range(0, 17).Select(static i => $"{i},{i + 1}").ToArray();
         var result = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
         {
@@ -96,7 +119,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void TryBind_MutuallyExclusiveParameters_ReturnConflictingParameter()
     {
-        // protects=spec mutual exclusion; fails_when=bands+expression or colormapName+colormap both accepted; no_claim=route binding.
         var bandsAndExpr = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
         {
             ["bands"] = ["1"],
@@ -115,7 +137,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void CanonicalHash_NormalizesWhitespaceCaseColormapOrderAndAlgorithmParamsKeys()
     {
-        // protects=canonical hash determinism; fails_when=formatting changes hash; no_claim=cache storage eviction.
         var first = Bind(new()
         {
             ["expression"] = ["(b4 - b3) / (b4 + b3)"],
@@ -136,26 +157,29 @@ public sealed class RasterRenderSpecTests
     }
 
     [UnitTest]
-    public void TryBind_InlineColormapBothTiTilerFormats_SortsEntriesDeterministically()
+    public void TryBind_InlineColormapBothTiTilerFormats_SortsAndPreservesIntervalBounds()
     {
-        // protects=inline colormap normalization; fails_when=entry order changes hash; no_claim=palette rendering.
         var dictOrderA = Bind(new() { ["colormap"] = ["""{"10":[255,0,0,255],"0":[0,0,0]}"""] });
         var dictOrderB = Bind(new() { ["colormap"] = ["""{"0":[0,0,0,255],"10":[255,0,0,255]}"""] });
-        var rangeForm = Bind(new() { ["colormap"] = ["""[[[0,5],[0,0,0,255]],[[5,10],[255,0,0,255]]]"""] });
+        var narrowInterval = Bind(new() { ["colormap"] = ["""[[[0,5],[0,0,0,255]],[[5,10],[255,0,0,255]]]"""] });
+        var wideInterval = Bind(new() { ["colormap"] = ["""[[[0,500],[0,0,0,255]],[[5,10],[255,0,0,255]]]"""] });
 
         dictOrderA.CanonicalHash.Should().Be(dictOrderB.CanonicalHash);
-        rangeForm.Colormap!.Entries.Should().HaveCount(2);
+        narrowInterval.ColormapIntervals.Should().HaveCount(2);
+        narrowInterval.ColormapIntervals![0].Max.Should().Be(5);
+        narrowInterval.CanonicalHash.Should().NotBe(wideInterval.CanonicalHash);
     }
 
     [UnitTheory]
     [InlineData("[[]]")]
     [InlineData("[[[],[0,0,0]]]")]
     [InlineData("[[[1]]]")]
+    [InlineData("[[[1],[0,0,0]]]")]
+    [InlineData("[[[10,5],[0,0,0]]]")]
     [InlineData("""{"NaN":[0,0,0]}""")]
     [InlineData("""{"1e500":[0,0,0]}""")]
     public void TryBind_MalformedOrNonFiniteInlineColormap_ReturnsInvalidParameter(string rawColormap)
     {
-        // protects=colormap parser fail-closed; fails_when=malformed array or non-finite key throws/binds; no_claim=LUT rendering.
         var result = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
         {
             ["colormap"] = [rawColormap],
@@ -172,7 +196,6 @@ public sealed class RasterRenderSpecTests
     [InlineData("format", "42")]
     public void TryBind_NumericEnumValue_ReturnsInvalidParameter(string parameter, string rawValue)
     {
-        // protects=strict enum allowlist; fails_when=numeric string binds undefined enum; no_claim=encoder selection.
         var result = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
         {
             [parameter] = [rawValue],
@@ -185,7 +208,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void ParseAndEvaluate_NdviAndMultiBandAndFunctions_MatchExpectedValues()
     {
-        // protects=expression evaluation semantics; fails_when=precedence or function math wrong; no_claim=Skia image encoding.
         var ndvi = RasterExpression.Parse("(b4-b3)/(b4+b3)");
         var ndviValue = RasterExpressionEvaluator.EvaluatePixel(ndvi, (_, band) => band == 4 ? 0.8 : 0.2);
         ndviValue.Should().ContainSingle().Which.Should().BeApproximately(0.6, 1e-12);
@@ -196,22 +218,22 @@ public sealed class RasterRenderSpecTests
     }
 
     [UnitTest]
-    public void EvaluatePixel_DivisionByZeroLogNonPositiveAndSqrtNegative_ReturnNaNMask()
+    public void EvaluatePixel_DivisionByZeroLogSqrtAndReversedClip_ReturnNaNMask()
     {
-        // protects=masking invalid math results; fails_when=Inf or NaN leaks as finite value; no_claim=alpha channel byte packing.
         var divZero = RasterExpressionEvaluator.EvaluatePixel(RasterExpression.Parse("b1/b2"), (_, b) => b == 1 ? 5 : 0);
         var badLog = RasterExpressionEvaluator.EvaluatePixel(RasterExpression.Parse("log(b1)"), (_, _) => 0);
         var badSqrt = RasterExpressionEvaluator.EvaluatePixel(RasterExpression.Parse("sqrt(b1)"), (_, _) => -1);
+        var badClip = RasterExpressionEvaluator.EvaluatePixel(RasterExpression.Parse("clip(b1,10,0)"), (_, _) => 5);
 
         double.IsNaN(divZero[0]).Should().BeTrue();
         double.IsNaN(badLog[0]).Should().BeTrue();
         double.IsNaN(badSqrt[0]).Should().BeTrue();
+        double.IsNaN(badClip[0]).Should().BeTrue();
     }
 
     [UnitTest]
     public void Parse_NonChainingComparisonAndAssetBand_BehaveAsSpecified()
     {
-        // protects=non-chaining comparisons and asset refs; fails_when=a<b<c accepted or asset ref lost; no_claim=STAC asset loading.
         var chained = () => RasterExpression.Parse("b1<b2<b3");
         chained.Should().Throw<RasterExpressionException>().Which.Code.Should().Be("expression_invalid");
 
@@ -223,7 +245,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void Parse_ExpressionLimits_ThrowWithPosition()
     {
-        // protects=parse-time resource bounds; fails_when=oversized AST or input parses; no_claim=runtime memory cap.
         var tooLong = new string('1', RasterExpressionLimits.MaxInfixLength + 1);
         var tooDeep = new string('(', 17) + "1" + new string(')', 17);
         var tooManyOutputs = "b1;b2;b3;b4;b5";
@@ -242,7 +263,6 @@ public sealed class RasterRenderSpecTests
     [UnitTest]
     public void Parse_DeterministicFuzzInputs_NeverThrowUnexpectedOrExceedBudget()
     {
-        // protects=parser robustness; fails_when=unexpected exception or slow parse occurs; no_claim=exhaustive formal proof.
         var rng = new Random(6911);
         var tokens = new[] { "b1", "b2", "b3", "1", "2.5", "pi", "+", "-", "*", "/", "**", "%", "<", "==", "&", "|", "~", "(", ")", ",", ";", "abs(", "where(", "clip(" };
         var sw = new Stopwatch();

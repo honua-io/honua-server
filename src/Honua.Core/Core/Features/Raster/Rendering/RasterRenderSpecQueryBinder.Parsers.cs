@@ -9,19 +9,18 @@ namespace Honua.Core.Features.Raster.Rendering;
 
 public static partial class RasterRenderSpecQueryBinder
 {
-    private static bool TryParseRescale(IReadOnlyList<string> raw, out IReadOnlyList<RasterRescaleRange>? rescale, out RasterRenderSpecBindError? error)
+    private static ParseValue<IReadOnlyList<RasterRescaleRange>?> ParseRescale(IReadOnlyList<string> raw)
     {
-        rescale = null;
-        error = null;
         if (raw.Count == 0)
         {
-            return true;
+            return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Ok(null);
         }
 
         if (raw.Count > RasterRenderSpec.MaxRescaleEntries)
         {
-            error = new("unsupported_parameter", $"Parameter 'rescale' supports at most {RasterRenderSpec.MaxRescaleEntries} entries.");
-            return false;
+            return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Fail(
+                "unsupported_parameter",
+                $"Parameter 'rescale' supports at most {RasterRenderSpec.MaxRescaleEntries} entries.");
         }
 
         var list = new RasterRescaleRange[raw.Count];
@@ -33,44 +32,38 @@ public static partial class RasterRenderSpecQueryBinder
                 !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var max) ||
                 !double.IsFinite(min) || !double.IsFinite(max))
             {
-                error = new("invalid_parameter", $"Invalid rescale range '{raw[i]}'.");
-                return false;
+                return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Fail("invalid_parameter", $"Invalid rescale range '{raw[i]}'.");
             }
 
             list[i] = new RasterRescaleRange(min, max);
         }
 
-        rescale = list;
-        return true;
+        return ParseValue<IReadOnlyList<RasterRescaleRange>?>.Ok(list);
     }
 
-    private static bool TryParseColormap(string? raw, out RasterColormap? colormap, out RasterRenderSpecBindError? error)
+    private static ParseValue<ParsedColormap> ParseColormap(string? raw)
     {
-        colormap = null;
-        error = null;
         if (raw is null)
         {
-            return true;
+            return ParseValue<ParsedColormap>.Ok(default);
         }
 
         try
         {
             using var doc = JsonDocument.Parse(raw);
-            colormap = new RasterColormap { Entries = ParseColormapEntries(doc.RootElement) };
-            return true;
+            return ParseValue<ParsedColormap>.Ok(ParseColormapRoot(doc.RootElement));
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
         {
-            error = new("invalid_parameter", "Invalid inline colormap JSON.");
-            return false;
+            return ParseValue<ParsedColormap>.Fail("invalid_parameter", "Invalid inline colormap JSON.");
         }
     }
 
-    private static List<RasterColormapEntry> ParseColormapEntries(JsonElement root)
+    private static ParsedColormap ParseColormapRoot(JsonElement root)
     {
-        var entries = new List<RasterColormapEntry>();
         if (root.ValueKind == JsonValueKind.Object)
         {
+            var points = new List<RasterColormapEntry>();
             foreach (var prop in root.EnumerateObject())
             {
                 if (!double.TryParse(prop.Name, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ||
@@ -79,34 +72,42 @@ public static partial class RasterRenderSpecQueryBinder
                     throw new FormatException("Colormap key must be a finite number.");
                 }
 
-                entries.Add(ReadRgba(value, prop.Value));
+                points.Add(ReadRgba(value, prop.Value));
             }
 
-            return entries;
+            return new ParsedColormap(new RasterColormap { Entries = points }, null);
         }
 
         if (root.ValueKind == JsonValueKind.Array)
         {
+            var intervals = new List<RasterColormapInterval>();
             foreach (var item in root.EnumerateArray())
             {
-                if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() != 2 ||
-                    item[0].ValueKind != JsonValueKind.Array || item[0].GetArrayLength() is < 1 or > 2)
-                {
-                    throw new FormatException("Colormap interval entry must be [[min, max], [r, g, b, a]].");
-                }
-
-                if (!item[0][0].TryGetDouble(out var minValue) || !double.IsFinite(minValue))
-                {
-                    throw new FormatException("Colormap interval value must be a finite number.");
-                }
-
-                entries.Add(ReadRgba(minValue, item[1]));
+                intervals.Add(ReadInterval(item));
             }
 
-            return entries;
+            return new ParsedColormap(null, intervals);
         }
 
         throw new FormatException("Unsupported colormap JSON shape.");
+    }
+
+    private static RasterColormapInterval ReadInterval(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() != 2 ||
+            item[0].ValueKind != JsonValueKind.Array || item[0].GetArrayLength() != 2)
+        {
+            throw new FormatException("Colormap interval entry must be [[min, max], [r, g, b, a]].");
+        }
+
+        if (!item[0][0].TryGetDouble(out var min) || !double.IsFinite(min) ||
+            !item[0][1].TryGetDouble(out var max) || !double.IsFinite(max) || max < min)
+        {
+            throw new FormatException("Colormap interval bounds must be finite with max >= min.");
+        }
+
+        var color = ReadRgba(min, item[1]);
+        return new RasterColormapInterval(min, max, color.Red, color.Green, color.Blue, color.Alpha);
     }
 
     private static RasterColormapEntry ReadRgba(double value, JsonElement rgba)
@@ -120,123 +121,83 @@ public static partial class RasterRenderSpecQueryBinder
         return new RasterColormapEntry(value, rgba[0].GetByte(), rgba[1].GetByte(), rgba[2].GetByte(), alpha);
     }
 
-    private static bool TryParseNoData(string? raw, out double? noData, out RasterRenderSpecBindError? error)
+    private static ParseValue<double?> ParseNoData(string? raw)
     {
-        noData = null;
-        error = null;
         if (raw is null)
         {
-            return true;
+            return ParseValue<double?>.Ok(null);
         }
 
         if (string.Equals(raw.Trim(), "nan", StringComparison.OrdinalIgnoreCase))
         {
-            noData = double.NaN;
-            return true;
+            return ParseValue<double?>.Ok(double.NaN);
         }
 
-        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
-        {
-            error = new("invalid_parameter", $"Invalid nodata value '{raw}'.");
-            return false;
-        }
-
-        noData = value;
-        return true;
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? ParseValue<double?>.Ok(value)
+            : ParseValue<double?>.Fail("invalid_parameter", $"Invalid nodata value '{raw}'.");
     }
 
-    private static bool TryParseResampling(string? raw, out RasterResampling resampling, out RasterRenderSpecBindError? error)
+    private static ParseValue<RasterResampling> ParseResampling(string? raw)
     {
-        resampling = RasterResampling.Nearest;
-        error = null;
         if (raw is null)
         {
-            return true;
+            return ParseValue<RasterResampling>.Ok(RasterResampling.Nearest);
         }
 
-        switch (raw.Trim().ToLowerInvariant())
+        return raw.Trim().ToLowerInvariant() switch
         {
-            case "nearest":
-                resampling = RasterResampling.Nearest;
-                return true;
-            case "bilinear":
-                resampling = RasterResampling.Bilinear;
-                return true;
-            default:
-                error = new("invalid_parameter", $"Invalid resampling value '{raw}'.");
-                return false;
-        }
+            "nearest" => ParseValue<RasterResampling>.Ok(RasterResampling.Nearest),
+            "bilinear" => ParseValue<RasterResampling>.Ok(RasterResampling.Bilinear),
+            _ => ParseValue<RasterResampling>.Fail("invalid_parameter", $"Invalid resampling value '{raw}'."),
+        };
     }
 
-    private static bool TryParseReturnMask(IReadOnlyList<string> raw, out bool returnMask, out RasterRenderSpecBindError? error)
+    private static ParseValue<bool> ParseReturnMask(IReadOnlyList<string> raw)
     {
-        returnMask = true;
-        error = null;
         if (raw.Count == 0)
         {
-            return true;
+            return ParseValue<bool>.Ok(true);
         }
 
-        if (!bool.TryParse(raw[0].Trim(), out returnMask))
-        {
-            error = new("invalid_parameter", $"Invalid returnMask value '{raw[0]}'.");
-            return false;
-        }
-
-        return true;
+        return bool.TryParse(raw[0].Trim(), out var parsed)
+            ? ParseValue<bool>.Ok(parsed)
+            : ParseValue<bool>.Fail("invalid_parameter", $"Invalid returnMask value '{raw[0]}'.");
     }
 
-    private static bool TryParseAlgorithmParams(IReadOnlyList<string> raw, out JsonElement? parsed, out RasterRenderSpecBindError? error)
+    private static ParseValue<JsonElement?> ParseAlgorithmParams(IReadOnlyList<string> raw)
     {
-        parsed = null;
-        error = null;
         if (raw.Count == 0)
         {
-            return true;
+            return ParseValue<JsonElement?>.Ok(null);
         }
 
         try
         {
             using var doc = JsonDocument.Parse(raw[0]);
-            parsed = doc.RootElement.Clone();
-            return true;
+            return ParseValue<JsonElement?>.Ok(doc.RootElement.Clone());
         }
         catch (JsonException)
         {
-            error = new("invalid_parameter", "Invalid algorithmParams JSON.");
-            return false;
+            return ParseValue<JsonElement?>.Fail("invalid_parameter", "Invalid algorithmParams JSON.");
         }
     }
 
-    private static bool TryParseFormat(string? raw, out RasterOutputFormat format, out RasterRenderSpecBindError? error)
+    private static ParseValue<RasterOutputFormat> ParseFormat(string? raw)
     {
-        format = RasterOutputFormat.Png;
-        error = null;
         if (raw is null)
         {
-            return true;
+            return ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Png);
         }
 
-        switch (raw.Trim().ToLowerInvariant())
+        return raw.Trim().ToLowerInvariant() switch
         {
-            case "png":
-                format = RasterOutputFormat.Png;
-                return true;
-            case "jpeg":
-                format = RasterOutputFormat.Jpeg;
-                return true;
-            case "webp":
-                format = RasterOutputFormat.Webp;
-                return true;
-            case "tif":
-                format = RasterOutputFormat.Tif;
-                return true;
-            case "npy":
-                format = RasterOutputFormat.Npy;
-                return true;
-            default:
-                error = new("invalid_parameter", $"Invalid format value '{raw}'.");
-                return false;
-        }
+            "png" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Png),
+            "jpeg" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Jpeg),
+            "webp" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Webp),
+            "tif" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Tif),
+            "npy" => ParseValue<RasterOutputFormat>.Ok(RasterOutputFormat.Npy),
+            _ => ParseValue<RasterOutputFormat>.Fail("invalid_parameter", $"Invalid format value '{raw}'."),
+        };
     }
 }

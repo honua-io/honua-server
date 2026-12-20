@@ -130,7 +130,7 @@ public static class RasterExpressionEvaluator
         "arctan2" => Math.Atan2(args[0], args[1]),
         "min" => Math.Min(args[0], args[1]),
         "max" => Math.Max(args[0], args[1]),
-        "clip" => Math.Clamp(args[0], args[1], args[2]),
+        "clip" => args[1] > args[2] ? double.NaN : Math.Clamp(args[0], args[1], args[2]),
         _ => double.NaN,
     };
 }
