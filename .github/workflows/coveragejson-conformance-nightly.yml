@@ -1,0 +1,229 @@
+name: CoverageJSON 1.0 Conformance (Nightly)
+
+# Tier: nightly diagnostic observation lane (not PR CI; promote to required
+# release gate after stabilization, see #3400). Validates live EDR position and
+# cube responses from the shared candidate against the pinned CoverageJSON 1.0
+# validator and emits raw + digest-bound normalized evidence.
+
+on:
+  schedule:
+    - cron: '45 5 * * *'
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Live shared candidate base URL (e.g. https://candidate.internal)
+        required: true
+        type: string
+      collection_id:
+        description: EDR collection ID backed by the seeded raster/coverage fixture
+        required: true
+        type: string
+      point_coords:
+        description: WKT POINT(lon lat) within collection spatial extent
+        required: true
+        type: string
+      multipoint_coords:
+        description: WKT MULTIPOINT((lon lat),(lon lat)) within collection spatial extent
+        required: true
+        type: string
+      cube_bbox:
+        description: Cube subset bbox minLon,minLat,maxLon,maxLat
+        required: true
+        type: string
+      server_image:
+        description: Exact immutable candidate digest (image@sha256:...)
+        required: true
+        type: string
+      source_sha:
+        description: Full 40-character candidate source commit SHA
+        required: true
+        type: string
+      candidate_cut_at:
+        description: Timezone-aware ISO-8601 candidate cut timestamp
+        required: true
+        type: string
+      fixture_revision:
+        description: Optional explicit fixture revision (defaults to pin template)
+        required: false
+        type: string
+        default: ''
+      auth_policy_revision:
+        description: Optional auth policy revision (defaults to pin value)
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      base_url:
+        required: true
+        type: string
+      collection_id:
+        required: true
+        type: string
+      point_coords:
+        required: true
+        type: string
+      multipoint_coords:
+        required: true
+        type: string
+      cube_bbox:
+        required: true
+        type: string
+      server_image:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      candidate_cut_at:
+        required: true
+        type: string
+      fixture_revision:
+        required: false
+        type: string
+        default: ''
+      auth_policy_revision:
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  coveragejson:
+    name: CoverageJSON 1.0 live EDR validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Validate pin metadata and unit tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/conformance/covjson -p 'test_*.py' -v
+
+      - name: Reject missing or mutable candidate inputs
+        if: github.event_name != 'schedule'
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CANDIDATE_CUT_AT: ${{ inputs.candidate_cut_at }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BASE_URL" =~ ^https?:// ]]; then
+            echo '::error::base_url must be an http(s) URL pointing to the live shared candidate'
+            exit 1
+          fi
+          if [[ ! "$SERVER_IMAGE" =~ ^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::server_image must be a canonical lowercase immutable image@sha256 digest reference'
+            exit 1
+          fi
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::source_sha must be a full lowercase 40-character commit SHA'
+            exit 1
+          fi
+          if [[ -z "$CANDIDATE_CUT_AT" ]]; then
+            echo '::error::candidate_cut_at is required'
+            exit 1
+          fi
+
+      - name: Read pinned validator SHA
+        id: pin
+        if: github.event_name != 'schedule'
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import json
+          pin = json.load(open("scripts/conformance/covjson/suite-pin.v1.json"))
+          print("validator_sha=" + pin["sources"]["validator"]["commit_sha"])
+          ' >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned covjson/covjson-validator
+        if: github.event_name != 'schedule'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: covjson/covjson-validator
+          ref: ${{ steps.pin.outputs.validator_sha }}
+          path: .coveragejson-validator
+
+      - name: Install validator schema runtime
+        if: github.event_name != 'schedule'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'jsonschema==4.26.0' 'referencing==0.37.0'
+
+      - name: Run live CoverageJSON 1.0 conformance lane
+        if: github.event_name != 'schedule'
+        id: run_suite
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          COLLECTION_ID: ${{ inputs.collection_id }}
+          POINT_COORDS: ${{ inputs.point_coords }}
+          MULTIPOINT_COORDS: ${{ inputs.multipoint_coords }}
+          CUBE_BBOX: ${{ inputs.cube_bbox }}
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CANDIDATE_CUT_AT: ${{ inputs.candidate_cut_at }}
+          FIXTURE_REVISION: ${{ inputs.fixture_revision }}
+          AUTH_POLICY_REVISION: ${{ inputs.auth_policy_revision }}
+        run: |
+          set -euo pipefail
+          IMAGE_DIGEST="${SERVER_IMAGE##*@}"
+          ARGS=(
+            run
+            --base-url "$BASE_URL"
+            --collection-id "$COLLECTION_ID"
+            --point-coords "$POINT_COORDS"
+            --multipoint-coords "$MULTIPOINT_COORDS"
+            --cube-bbox "$CUBE_BBOX"
+            --candidate-source-sha "$SOURCE_SHA"
+            --producer-source-sha "$GITHUB_SHA"
+            --image-digest "$IMAGE_DIGEST"
+            --candidate-cut-at "$CANDIDATE_CUT_AT"
+            --validator-dir .coveragejson-validator
+            --output-dir coveragejson-conformance-results
+          )
+          if [[ -n "$FIXTURE_REVISION" ]]; then
+            ARGS+=(--fixture-revision "$FIXTURE_REVISION")
+          fi
+          if [[ -n "$AUTH_POLICY_REVISION" ]]; then
+            ARGS+=(--auth-policy-revision "$AUTH_POLICY_REVISION")
+          fi
+          python3 scripts/conformance/covjson/validate_coveragejson.py "${ARGS[@]}"
+
+      - name: Verify emitted digest-bound evidence
+        if: always() && github.event_name != 'schedule' && hashFiles('coveragejson-conformance-results/coveragejson-evidence.json') != ''
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          IMAGE_DIGEST="${SERVER_IMAGE##*@}"
+          python3 scripts/conformance/covjson/validate_coveragejson.py verify \
+            --evidence coveragejson-conformance-results/coveragejson-evidence.json \
+            --raw-results coveragejson-conformance-results/coveragejson-raw-results.json \
+            --expected-source-sha "$SOURCE_SHA" \
+            --expected-producer-sha "$GITHUB_SHA" \
+            --expected-image-digest "$IMAGE_DIGEST"
+
+      - name: Explain scheduled observation awaiting candidate target wiring
+        if: github.event_name == 'schedule'
+        run: |
+          echo '::notice::Scheduled CoverageJSON 1.0 nightly run validates the pin metadata and unit suite until the shared candidate orchestrator supplies base_url/server_image via workflow_call (see #3400).'
+
+      - name: Upload CoverageJSON 1.0 raw and normalized evidence
+        if: always() && hashFiles('coveragejson-conformance-results/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coveragejson-conformance-${{ github.run_id }}
+          path: coveragejson-conformance-results/
+          if-no-files-found: warn
+          retention-days: 30
