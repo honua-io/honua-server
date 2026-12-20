@@ -5,6 +5,7 @@ using Honua.Core.Features.Configuration;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.DependencyInjection;
@@ -314,7 +315,7 @@ internal static class GeoservicesCredentialResolution
 
         var credentials = await ResolveSecretReferencesAsync(
             request.Credentials,
-            new SecretResolutionContext(serviceProvider, Scope: null),
+            new SecretResolutionContext(serviceProvider, Scope: null, SecretDestinations(request.ServiceUrl, request.Credentials)),
             cancellationToken).ConfigureAwait(false);
 
         return ReferenceEquals(credentials, request.Credentials)
@@ -334,7 +335,7 @@ internal static class GeoservicesCredentialResolution
             : new GeoservicesSecretScope(request.JobId, request.Credentials?.SecretPrincipalId, request.TenantId);
         var credentials = await ResolveSecretReferencesAsync(
             request.Credentials,
-            new SecretResolutionContext(serviceProvider, scope),
+            new SecretResolutionContext(serviceProvider, scope, SecretDestinations(request.ServiceUrl, request.Credentials)),
             cancellationToken).ConfigureAwait(false);
 
         return ReferenceEquals(credentials, request.Credentials)
@@ -342,7 +343,22 @@ internal static class GeoservicesCredentialResolution
             : request with { Credentials = credentials };
     }
 
-    private readonly record struct SecretResolutionContext(IServiceProvider Services, GeoservicesSecretScope? Scope);
+    private readonly record struct SecretResolutionContext(
+        IServiceProvider Services, GeoservicesSecretScope? Scope, IReadOnlyList<Uri> SecretDestinations);
+
+    // A generated-token sign-in sends the password to the token URL and the token it returns to the service.
+    private static Uri[] SecretDestinations(string serviceUrl, GeoservicesCredentialDescriptor? credentials)
+    {
+        string?[] urls = credentials?.GetNormalizedMode() == GeoservicesAuthenticationModes.GeneratedToken &&
+                         !string.IsNullOrWhiteSpace(credentials.TokenUrl)
+            ? [serviceUrl, credentials.TokenUrl]
+            : [serviceUrl];
+        var destinations = urls
+            .Select(static url => Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var destination) ? destination : null)
+            .OfType<Uri>()
+            .ToArray();
+        return destinations.Length == urls.Length ? destinations : [];
+    }
 
     private static async Task<GeoservicesCredentialDescriptor?> ResolveSecretReferencesAsync(
         GeoservicesCredentialDescriptor? credentials,
@@ -370,9 +386,16 @@ internal static class GeoservicesCredentialResolution
             AccessToken = resolvedToken,
             Password = resolvedPassword,
             AccessTokenOperationSecretId = null,
-            PasswordOperationSecretId = null
+            PasswordOperationSecretId = null,
+            ResolvedSecretOrigins = UsesSecretReference(credentials)
+                ? resolution.SecretDestinations.Select(RequestSecretDestination.OriginOf).ToArray()
+                : []
         };
     }
+
+    private static bool UsesSecretReference(GeoservicesCredentialDescriptor credentials)
+        => !string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference) ||
+           !string.IsNullOrWhiteSpace(credentials.PasswordSecretReference);
 
     private static Task<string?> ResolveAccessTokenAsync(
         GeoservicesCredentialDescriptor credentials,
@@ -381,7 +404,10 @@ internal static class GeoservicesCredentialResolution
     {
         if (!string.IsNullOrWhiteSpace(credentials.AccessTokenSecretReference))
         {
-            return ResolveRequiredSecretAsync(resolution.Services, credentials.AccessTokenSecretReference, "ArcGIS access token", cancellationToken);
+            return ResolveRequiredSecretAsync(
+                resolution.Services,
+                new RequiredRequestSecret(credentials.AccessTokenSecretReference, "ArcGIS access token", resolution.SecretDestinations),
+                cancellationToken);
         }
 
         if (!string.IsNullOrWhiteSpace(credentials.AccessTokenOperationSecretId))
@@ -401,7 +427,10 @@ internal static class GeoservicesCredentialResolution
     {
         if (!string.IsNullOrWhiteSpace(credentials.PasswordSecretReference))
         {
-            return ResolveRequiredSecretAsync(resolution.Services, credentials.PasswordSecretReference, "ArcGIS password", cancellationToken);
+            return ResolveRequiredSecretAsync(
+                resolution.Services,
+                new RequiredRequestSecret(credentials.PasswordSecretReference, "ArcGIS password", resolution.SecretDestinations),
+                cancellationToken);
         }
 
         if (!string.IsNullOrWhiteSpace(credentials.PasswordOperationSecretId))
@@ -447,12 +476,12 @@ internal static class GeoservicesCredentialResolution
 
     private static async Task<string?> ResolveRequiredSecretAsync(
         IServiceProvider serviceProvider,
-        string secretReference,
-        string secretDescription,
+        RequiredRequestSecret secret,
         CancellationToken cancellationToken)
-        => await RequestSecretReferenceValidation.ResolveRequiredAsync(
-            serviceProvider,
-            secretReference,
-            secretDescription,
-            cancellationToken).ConfigureAwait(false);
+    {
+        var resolved = await RequestSecretReferenceValidation
+            .ResolveRequiredAsync(serviceProvider, secret, cancellationToken)
+            .ConfigureAwait(false);
+        return resolved.RevealFor(secret.Destinations[0]);
+    }
 }

@@ -137,6 +137,7 @@ internal sealed partial class GeoServicesRestClient
         {
             Content = new FormUrlEncodedContent(BuildGenerateTokenForm(mintRequest.Credentials))
         };
+        EnsureSecretPermittedFor(request, mintRequest.Credentials);
         using var response = await _httpClient
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
             .ConfigureAwait(false);

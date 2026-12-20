@@ -166,6 +166,52 @@ public sealed class GeoservicesCredentialResolutionTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(null, new[] { "https://services.example.com" }, true)]
+    [InlineData(null, new[] { "https://portal.example.com" }, false)]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com", "https://portal.example.com" }, true)]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com" }, false)]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://portal.example.com" }, false)]
+    public async Task ResolveSecretReferencesAsync_RequiresABindingForTheServiceAndTheTokenUrl(
+        string? tokenUrl, string[] destinations, bool permitted)
+    {
+        const string variable = "HONUA_FIXTURE_BOUND_PASSWORD";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, "bound-value");
+        try
+        {
+            using var services = CreateServices(variable, destinations);
+            var request = new GeoservicesDiscoveryRequest
+            {
+                ServiceUrl = "https://services.example.com/arcgis/rest/services/Parcels/FeatureServer",
+                Credentials = new GeoservicesCredentialDescriptor
+                {
+                    Mode = GeoservicesAuthenticationModes.GeneratedToken,
+                    Username = "reader",
+                    PasswordSecretReference = $"env:{variable}",
+                    TokenUrl = tokenUrl
+                }
+            };
+
+            var act = () => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+
+            if (permitted)
+            {
+                var resolved = (await act()).Credentials!;
+                resolved.Password.Should().Be("bound-value");
+                resolved.ResolvedSecretOrigins.Should().Equal(destinations.Select(static origin => new Uri(origin)));
+            }
+            else
+            {
+                (await act.Should().ThrowAsync<SecretNotFoundException>()).Which.Message.Should().NotContain("bound-value");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+        }
+    }
+
     [UnitTest]
     public void ValidateQueuedCredentialRequest_WithInlineTokenAndAvailableSecretStore_ReturnsSuccess()
     {
@@ -277,9 +323,12 @@ public sealed class GeoservicesCredentialResolutionTests
             .AddSingleton<IOperationSecretStore>(new VolatileOperationSecretStore())
             .BuildServiceProvider();
 
-    private static ServiceProvider CreateServices(string? allowedEnvironmentVariable)
+    private static ServiceProvider CreateServices(string? allowedEnvironmentVariable, params string[] destinations)
     {
-        var settings = new Dictionary<string, string?>();
+        var settings = destinations.Select(static (destination, index) => (destination, index)).ToDictionary(
+            static entry => $"Security:RequestSecretReferences:DestinationBindings:0:Destinations:{entry.index}",
+            static entry => (string?)entry.destination);
+        settings["Security:RequestSecretReferences:DestinationBindings:0:ReferencePrefix"] = "env:HONUA_FIXTURE_";
         if (allowedEnvironmentVariable is not null)
         {
             settings["Security:RequestSecretReferences:AllowedEnvironmentVariables:0"] = allowedEnvironmentVariable;

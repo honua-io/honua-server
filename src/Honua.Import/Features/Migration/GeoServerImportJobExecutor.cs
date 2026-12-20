@@ -257,21 +257,17 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         var resolvedPassword = request.Password;
         if (!string.IsNullOrWhiteSpace(request.PasswordSecretReference))
         {
-            resolvedPassword = await RequestSecretReferenceValidation.ResolveRequiredAsync(
-                serviceProvider,
-                request.PasswordSecretReference,
-                "GeoServer password",
-                cancellationToken).ConfigureAwait(false);
+            resolvedPassword = await ResolveSecretForAsync(
+                new Uri(request.GeoServerRestUrl, UriKind.Absolute), request.PasswordSecretReference, "GeoServer password")
+                .ConfigureAwait(false);
         }
 
         var resolvedHonuaApiKey = request.HonuaApiKey;
         if (!string.IsNullOrWhiteSpace(request.HonuaApiKeySecretReference))
         {
-            resolvedHonuaApiKey = await RequestSecretReferenceValidation.ResolveRequiredAsync(
-                serviceProvider,
-                request.HonuaApiKeySecretReference,
-                "Honua API key",
-                cancellationToken).ConfigureAwait(false);
+            resolvedHonuaApiKey = await ResolveSecretForAsync(
+                new Uri(request.TargetHonuaUrl, UriKind.Absolute), request.HonuaApiKeySecretReference, "Honua API key")
+                .ConfigureAwait(false);
         }
 
         return request with
@@ -279,6 +275,15 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
             Password = resolvedPassword,
             HonuaApiKey = resolvedHonuaApiKey
         };
+
+        async Task<string> ResolveSecretForAsync(Uri destination, string reference, string description)
+        {
+            var secret = await RequestSecretReferenceValidation.ResolveRequiredAsync(
+                serviceProvider,
+                new RequiredRequestSecret(reference, description, [destination]),
+                cancellationToken).ConfigureAwait(false);
+            return secret.RevealFor(destination);
+        }
     }
 
     private static partial class Log

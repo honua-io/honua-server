@@ -24,7 +24,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
         {
             var secrets = Substitute.For<IRequestSecretReferenceResolver>();
             secrets.Evaluate(Arg.Any<string>()).Returns(RequestSecretReferenceDecision.Permitted());
-            secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            secrets.ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns("Host=localhost;Port=6432;Database=test;Username=test;Password=test;SSL Mode=Require");
             _application = CreateAllowlistFixture(["localhost"], false, out _)
                 .ConfigureServices(services =>
