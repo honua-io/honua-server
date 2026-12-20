@@ -89,14 +89,16 @@ public sealed class CapabilitiesLayerBuilderTests
     {
         var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 2, 30, 0, TimeSpan.Zero));
         var store = new InMemoryCapabilitiesOmissionStore(timeProvider: clock);
-        var context = new CapabilitiesLayerOmissionContext(
-            "pub-projected",
-            "res-projected",
-            "WFS",
-            "svc-extents",
-            new CapturingLogger(),
-            store,
-            TimeProvider: clock);
+        var context = new CapabilitiesLayerOmissionContext
+        {
+            PublicationId = "pub-projected",
+            ResourceId = "res-projected",
+            Protocol = "WFS",
+            Scope = "svc-extents",
+            Logger = new CapturingLogger(),
+            Store = store,
+            TimeProvider = clock,
+        };
 
         var result = await CapabilitiesLayerBuilder.TryBuildAsync(
             () => Task.FromException<string>(new InvalidOperationException("SECRET_SQL_PATH_/etc/passwd")),
@@ -117,13 +119,15 @@ public sealed class CapabilitiesLayerBuilderTests
     public async Task TryBuildAsync_OmissionStoreThrows_StillOmitsLayerAndNeverPropagatesStoreFailure()
     {
         var logger = new CapturingLogger();
-        var context = new CapabilitiesLayerOmissionContext(
-            "pub-projected",
-            "res-projected",
-            "wms",
-            "svc-extents",
-            logger,
-            new ThrowingOmissionStore());
+        var context = new CapabilitiesLayerOmissionContext
+        {
+            PublicationId = "pub-projected",
+            ResourceId = "res-projected",
+            Protocol = "wms",
+            Scope = "svc-extents",
+            Logger = logger,
+            Store = new ThrowingOmissionStore(),
+        };
 
         var result = await CapabilitiesLayerBuilder.TryBuildAsync(
             () => Task.FromException<string>(new IOException("private details")),
@@ -142,14 +146,16 @@ public sealed class CapabilitiesLayerBuilderTests
     {
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
-        var context = new CapabilitiesLayerOmissionContext(
-            "pub-projected",
-            "res-projected",
-            "wfs",
-            "svc-extents",
-            new CapturingLogger(),
-            new CancellingOmissionStore(),
-            CancellationToken: cts.Token);
+        var context = new CapabilitiesLayerOmissionContext
+        {
+            PublicationId = "pub-projected",
+            ResourceId = "res-projected",
+            Protocol = "wfs",
+            Scope = "svc-extents",
+            Logger = new CapturingLogger(),
+            Store = new CancellingOmissionStore(),
+            CancellationToken = cts.Token,
+        };
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             CapabilitiesLayerBuilder.TryBuildAsync(

@@ -41,15 +41,15 @@ public sealed class CapabilitiesOmissionStoreTests
             }),
             clock);
 
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-a", "WMS", "svc-1", "IOException", clock.GetUtcNow()));
+        await store.RecordAsync(NewRecord("res-a", "WMS", "svc-1", "IOException", clock.GetUtcNow()));
         clock.Advance(TimeSpan.FromMinutes(1));
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-b", "WFS", "svc-2", "TimeoutException", clock.GetUtcNow()));
+        await store.RecordAsync(NewRecord("res-b", "WFS", "svc-2", "TimeoutException", clock.GetUtcNow()));
 
         var all = await store.ListAsync(new CapabilitiesOmissionQuery());
         all.Select(static e => (e.ResourceId, e.Protocol, e.Scope, e.ErrorClass))
             .Should().Equal(("res-b", "wfs", "svc-2", "TimeoutException"), ("res-a", "wms", "svc-1", "IOException"));
 
-        var filtered = await store.ListAsync(new CapabilitiesOmissionQuery(Protocol: "WMS", Scope: "svc-1"));
+        var filtered = await store.ListAsync(new CapabilitiesOmissionQuery { Protocol = "WMS", Scope = "svc-1" });
         filtered.Should().ContainSingle(e => e.ResourceId == "res-a");
 
         // Advance past res-a expiry while res-b remains active.
@@ -75,11 +75,11 @@ public sealed class CapabilitiesOmissionStoreTests
             }),
             clock);
 
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-1", "wfs", "svc", "IOException", clock.GetUtcNow()));
+        await store.RecordAsync(NewRecord("res-1", "wfs", "svc", "IOException", clock.GetUtcNow()));
         clock.Advance(TimeSpan.FromMinutes(1));
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-2", "wfs", "svc", "IOException", clock.GetUtcNow()));
+        await store.RecordAsync(NewRecord("res-2", "wfs", "svc", "IOException", clock.GetUtcNow()));
         clock.Advance(TimeSpan.FromMinutes(1));
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-3", "wfs", "svc", "TimeoutException", clock.GetUtcNow()));
+        await store.RecordAsync(NewRecord("res-3", "wfs", "svc", "TimeoutException", clock.GetUtcNow()));
 
         var entries = await store.ListAsync(new CapabilitiesOmissionQuery());
         entries.Select(static e => e.ResourceId).Should().Equal("res-3", "res-2");
@@ -94,15 +94,15 @@ public sealed class CapabilitiesOmissionStoreTests
             Options.Create(new CapabilitiesOmissionStoreOptions { EntryTtl = TimeSpan.FromMinutes(5) }),
             clock);
 
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-1", "wms", "svc", "IOException", start.AddMinutes(1)));
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-1", "wms", "svc", "TimeoutException", start));
+        await store.RecordAsync(NewRecord("res-1", "wms", "svc", "IOException", start.AddMinutes(1)));
+        await store.RecordAsync(NewRecord("res-1", "wms", "svc", "TimeoutException", start));
 
         var afterStale = await store.ListAsync(new CapabilitiesOmissionQuery());
         afterStale.Should().ContainSingle();
         afterStale[0].ErrorClass.Should().Be("IOException");
         afterStale[0].ObservedAt.Should().Be(start.AddMinutes(1));
 
-        await store.RecordAsync(new CapabilitiesOmissionRecord("res-1", "wms", "svc", "InvalidOperationException", start.AddMinutes(2)));
+        await store.RecordAsync(NewRecord("res-1", "wms", "svc", "InvalidOperationException", start.AddMinutes(2)));
 
         var afterRefresh = await store.ListAsync(new CapabilitiesOmissionQuery());
         afterRefresh.Should().ContainSingle();
@@ -122,6 +122,21 @@ public sealed class CapabilitiesOmissionStoreTests
         validator.Validate(null, new CapabilitiesOmissionStoreOptions { MaxEntries = 100_001 }).Failed.Should().BeTrue();
         validator.Validate(null, new CapabilitiesOmissionStoreOptions()).Succeeded.Should().BeTrue();
     }
+
+    private static CapabilitiesOmissionRecord NewRecord(
+        string resourceId,
+        string protocol,
+        string scope,
+        string errorClass,
+        DateTimeOffset observedAt) =>
+        new()
+        {
+            ResourceId = resourceId,
+            Protocol = protocol,
+            Scope = scope,
+            ErrorClass = errorClass,
+            ObservedAt = observedAt,
+        };
 
     private sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
     {

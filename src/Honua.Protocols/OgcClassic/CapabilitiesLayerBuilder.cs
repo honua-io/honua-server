@@ -9,15 +9,17 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Protocols.Ogc.Classic;
 
-internal readonly record struct CapabilitiesLayerOmissionContext(
-    string PublicationId,
-    string ResourceId,
-    string Protocol,
-    string Scope,
-    ILogger Logger,
-    ICapabilitiesOmissionStore? Store,
-    TimeProvider? TimeProvider = null,
-    CancellationToken CancellationToken = default);
+internal readonly record struct CapabilitiesLayerOmissionContext
+{
+    public required string PublicationId { get; init; }
+    public required string ResourceId { get; init; }
+    public required string Protocol { get; init; }
+    public required string Scope { get; init; }
+    public required ILogger Logger { get; init; }
+    public ICapabilitiesOmissionStore? Store { get; init; }
+    public TimeProvider? TimeProvider { get; init; }
+    public CancellationToken CancellationToken { get; init; }
+}
 
 internal readonly record struct CapabilitiesOmissionRecorder(
     ICapabilitiesOmissionStore? Store,
@@ -72,12 +74,14 @@ internal static class CapabilitiesLayerBuilder
         try
         {
             var observedAt = (context.TimeProvider ?? TimeProvider.System).GetUtcNow();
-            var record = new CapabilitiesOmissionRecord(
-                context.ResourceId,
-                context.Protocol,
-                context.Scope,
-                errorClass,
-                observedAt);
+            var record = new CapabilitiesOmissionRecord
+            {
+                ResourceId = context.ResourceId,
+                Protocol = context.Protocol,
+                Scope = context.Scope,
+                ErrorClass = errorClass,
+                ObservedAt = observedAt,
+            };
             await store.RecordAsync(record, context.CancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)

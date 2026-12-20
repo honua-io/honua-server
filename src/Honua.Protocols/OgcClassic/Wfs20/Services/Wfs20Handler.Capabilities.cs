@@ -98,9 +98,7 @@ internal sealed partial class Wfs20Handler
     {
         var metadata = PublishedMetadataProjection.ForCapabilities(input.Snapshot.Graph, service: null);
         var wfsUrl = BaseUrlResolver.PreserveToken(context.Request, $"{input.BaseUrl}/wfs");
-        var omissionRecorder = new CapabilitiesOmissionRecorder(
-            context.RequestServices.GetService<ICapabilitiesOmissionStore>(),
-            context.RequestServices.GetService<TimeProvider>());
+        var omissionRecorder = CreateOmissionRecorder(context);
         var builtTypes = ShouldIncludeCapabilitiesSection(input.RequestedSections, "FeatureTypeList")
             ? await BuildFeatureTypesAsync(input.FeatureTypes, omissionRecorder, cancellationToken).ConfigureAwait(false)
             : [];
@@ -132,6 +130,11 @@ internal sealed partial class Wfs20Handler
 
         return capabilities;
     }
+
+    private static CapabilitiesOmissionRecorder CreateOmissionRecorder(HttpContext context) =>
+        new(
+            context.RequestServices.GetService<ICapabilitiesOmissionStore>(),
+            context.RequestServices.GetService<TimeProvider>());
 
     private static WfsFeatureCountLimits ResolveCountLimits(HttpContext context)
     {
@@ -597,15 +600,17 @@ internal sealed partial class Wfs20Handler
             featureTypes,
             (featureType, typeCancellation) => CapabilitiesLayerBuilder.TryBuildAsync(
                 () => BuildFeatureTypeAsync(featureType, typeCancellation),
-                new CapabilitiesLayerOmissionContext(
-                    featureType.Publication.Metadata.Id,
-                    featureType.Resource.Metadata.Id,
-                    "wfs",
-                    featureType.Service?.Metadata.Id ?? featureType.NamespacePrefix,
-                    _logger,
-                    omissionRecorder.Store,
-                    omissionRecorder.TimeProvider,
-                    typeCancellation)),
+                new CapabilitiesLayerOmissionContext
+                {
+                    PublicationId = featureType.Publication.Metadata.Id,
+                    ResourceId = featureType.Resource.Metadata.Id,
+                    Protocol = "wfs",
+                    Scope = featureType.Service?.Metadata.Id ?? featureType.NamespacePrefix,
+                    Logger = _logger,
+                    Store = omissionRecorder.Store,
+                    TimeProvider = omissionRecorder.TimeProvider,
+                    CancellationToken = typeCancellation,
+                }),
             cancellationToken).ConfigureAwait(false);
         return built.OfType<FeatureType>().ToArray();
     }

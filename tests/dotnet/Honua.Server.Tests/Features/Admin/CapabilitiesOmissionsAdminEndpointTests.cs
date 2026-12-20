@@ -23,6 +23,7 @@ using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using NSubstitute;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -118,20 +119,22 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
         var start = new DateTimeOffset(2026, 12, 20, 2, 0, 0, TimeSpan.Zero);
         var clockA = new ManualTimeProvider(start);
         var clockB = new ManualTimeProvider(start);
-        var options = Options.Create(new CapabilitiesOmissionStoreOptions
-        {
-            EntryTtl = TimeSpan.FromMinutes(10),
-            MaxEntries = 2
-        });
-
+        var options = Options.Create(new CapabilitiesOmissionStoreOptions { EntryTtl = TimeSpan.FromMinutes(10), MaxEntries = 2 });
         var replicaA = new PostgresCapabilitiesOmissionStore(schema.Database, options, clockA);
         var replicaB = new PostgresCapabilitiesOmissionStore(schema.Database, options, clockB);
 
-        // Replica A records a failure with an attempted secret message disguised as error class.
-        await replicaA.RecordAsync(new CapabilitiesOmissionRecord(
-            "res-projected", "WFS", "svc-extents", $"InvalidOperationException: {SecretErrorMessage}", start));
+        await AssertSharedSanitizedRecordAsync(replicaA, replicaB, start);
+        clockB.Advance(TimeSpan.FromMinutes(3));
+        await AssertRefreshAcrossReplicasAsync(replicaA, replicaB, start, clockB.GetUtcNow());
+        await AssertEvictionAndExpiryAsync(replicaA, replicaB, clockA, clockB);
+    }
 
-        // Replica B reads the exact omission written by Replica A, with zero leaked message.
+    private static async Task AssertSharedSanitizedRecordAsync(
+        PostgresCapabilitiesOmissionStore replicaA,
+        PostgresCapabilitiesOmissionStore replicaB,
+        DateTimeOffset start)
+    {
+        await replicaA.RecordAsync(NewRecord("res-projected", "WFS", "svc-extents", $"InvalidOperationException: {SecretErrorMessage}", start));
         var observedOnB = await replicaB.ListAsync(new CapabilitiesOmissionQuery());
         observedOnB.Should().ContainSingle();
         observedOnB[0].ResourceId.Should().Be("res-projected");
@@ -139,34 +142,39 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
         observedOnB[0].Scope.Should().Be("svc-extents");
         observedOnB[0].ErrorClass.Should().Be(CapabilitiesOmissionSanitizer.UnknownErrorClass);
         observedOnB[0].ObservedAt.Should().Be(start);
+    }
 
-        // Replica B observes the same failure later: updates single row rather than duplicating.
-        clockB.Advance(TimeSpan.FromMinutes(3));
-        await replicaB.RecordAsync(new CapabilitiesOmissionRecord(
-            "res-projected", "wfs", "svc-extents", nameof(TimeoutException), clockB.GetUtcNow()));
-
+    private static async Task AssertRefreshAcrossReplicasAsync(
+        PostgresCapabilitiesOmissionStore replicaA,
+        PostgresCapabilitiesOmissionStore replicaB,
+        DateTimeOffset start,
+        DateTimeOffset refreshedAt)
+    {
+        await replicaB.RecordAsync(NewRecord("res-projected", "wfs", "svc-extents", nameof(TimeoutException), refreshedAt));
         var afterSameFailure = await replicaA.ListAsync(new CapabilitiesOmissionQuery());
         afterSameFailure.Should().ContainSingle();
         afterSameFailure[0].ErrorClass.Should().Be(nameof(TimeoutException));
         afterSameFailure[0].ObservedAt.Should().Be(start.AddMinutes(3));
         afterSameFailure[0].ExpiresAt.Should().Be(start.AddMinutes(13));
+    }
 
-        // MaxEntries = 2 evicts the oldest entry when a third key arrives.
+    private static async Task AssertEvictionAndExpiryAsync(
+        PostgresCapabilitiesOmissionStore replicaA,
+        PostgresCapabilitiesOmissionStore replicaB,
+        ManualTimeProvider clockA,
+        ManualTimeProvider clockB)
+    {
         clockA.Advance(TimeSpan.FromMinutes(4));
-        await replicaA.RecordAsync(new CapabilitiesOmissionRecord(
-            "res-second", "wms", "svc-extents", nameof(IOException), clockA.GetUtcNow()));
+        await replicaA.RecordAsync(NewRecord("res-second", "wms", "svc-extents", nameof(IOException), clockA.GetUtcNow()));
         clockA.Advance(TimeSpan.FromMinutes(1));
-        await replicaA.RecordAsync(new CapabilitiesOmissionRecord(
-            "res-third", "wms", "svc-extents", nameof(IOException), clockA.GetUtcNow()));
+        await replicaA.RecordAsync(NewRecord("res-third", "wms", "svc-extents", nameof(IOException), clockA.GetUtcNow()));
 
         var bounded = await replicaB.ListAsync(new CapabilitiesOmissionQuery());
         bounded.Select(static e => e.ResourceId).Should().Equal("res-third", "res-second");
 
-        // Entries expire once TTL elapses and DeleteExpiredAsync removes them.
         clockB.Advance(TimeSpan.FromMinutes(15));
         (await replicaB.ListAsync(new CapabilitiesOmissionQuery())).Should().BeEmpty();
-        var deleted = await replicaB.DeleteExpiredAsync(10, CancellationToken.None);
-        deleted.Should().Be(2);
+        (await replicaB.DeleteExpiredAsync(10, CancellationToken.None)).Should().Be(2);
     }
 
     [IntegrationTest]
@@ -175,92 +183,94 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
     {
         await using var schema = await IsolatedOmissionSchema.CreateAsync(database);
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = Options.Create(new CapabilitiesOmissionStoreOptions
-        {
-            EntryTtl = TimeSpan.FromMinutes(15),
-            MaxEntries = 50
-        });
-        var replicaAStore = new PostgresCapabilitiesOmissionStore(schema.Database, options, clock);
-        var replicaBStore = new PostgresCapabilitiesOmissionStore(schema.Database, options, clock);
+        var options = Options.Create(new CapabilitiesOmissionStoreOptions { EntryTtl = TimeSpan.FromMinutes(15), MaxEntries = 50 });
         var graphProvider = CreateOmissionFixtureGraph();
         var etagBefore = (await graphProvider.GetCurrentAsync(CancellationToken.None)).Etag;
 
-        await using var replicaA = CreateCapabilitiesHost(graphProvider, replicaAStore, clock);
-        await using var replicaB = CreateCapabilitiesHost(graphProvider, replicaBStore, clock);
+        await using var replicaA = CreateCapabilitiesHost(graphProvider, new PostgresCapabilitiesOmissionStore(schema.Database, options, clock), clock);
+        await using var replicaB = CreateCapabilitiesHost(graphProvider, new PostgresCapabilitiesOmissionStore(schema.Database, options, clock), clock);
         await replicaA.InitializeAsync();
         await replicaB.InitializeAsync();
 
-        // Replica A serves WFS GetCapabilities; projected layer fails and is omitted.
-        using (var wfsResponse = await replicaA.Client.GetAsync("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0"))
-        {
-            var wfsXml = await wfsResponse.Content.ReadAsStringAsync();
-            wfsResponse.StatusCode.Should().Be(HttpStatusCode.OK, wfsXml);
-            ExtractLayerTitles(wfsXml, "FeatureType").Should().Equal("healthy_layer");
-            wfsXml.Should().NotContain(SecretErrorMessage);
-        }
+        await AssertWfsAndWmsOmitProjectedLayerAsync(replicaA.Client, replicaB.Client);
+        (await graphProvider.GetCurrentAsync(CancellationToken.None)).Etag.Should().Be(etagBefore);
 
-        // Replica B serves WMS GetCapabilities; projected layer fails and is omitted.
-        using (var wmsResponse = await replicaB.Client.GetAsync("/rest/services/capabilities_omissions/MapServer/WMS?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"))
-        {
-            var wmsXml = await wmsResponse.Content.ReadAsStringAsync();
-            wmsResponse.StatusCode.Should().Be(HttpStatusCode.OK, wmsXml);
-            ExtractWmsLayerTitles(wmsXml).Should().Equal("healthy_layer");
-            wmsXml.Should().NotContain(SecretErrorMessage);
-        }
-
-        // Canonical metadata snapshot ETag is completely unchanged by capabilities GETs.
-        var etagAfter = (await graphProvider.GetCurrentAsync(CancellationToken.None)).Etag;
-        etagAfter.Should().Be(etagBefore);
-
-        // Replica A's admin endpoint sees both WFS (from A) and WMS (from B) omissions.
         using var adminClient = replicaA.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
-        using (var response = await adminClient.GetAsync("/api/v1/admin/capabilities/omissions"))
-        {
-            var body = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            body.Should().NotContain(SecretErrorMessage);
+        await AssertAdminListsBothAndFiltersAsync(adminClient, clock.GetUtcNow());
 
-            using var json = JsonDocument.Parse(body);
-            var omissions = json.RootElement.GetProperty("data").GetProperty("omissions");
-            omissions.GetArrayLength().Should().Be(2);
-            var projected = omissions.EnumerateArray()
-                .Select(item => (
-                    ResourceId: item.GetProperty("resourceId").GetString(),
-                    Protocol: item.GetProperty("protocol").GetString(),
-                    Scope: item.GetProperty("scope").GetString(),
-                    ErrorClass: item.GetProperty("errorClass").GetString(),
-                    ObservedAt: item.GetProperty("observedAt").GetDateTimeOffset()))
-                .ToArray();
-
-            projected.Should().BeEquivalentTo(new[]
-            {
-                ("res-projected_layer", "wfs", "svc-capabilities-omissions", nameof(InvalidOperationException), clock.GetUtcNow()),
-                ("res-projected_layer", "wms", "svc-capabilities-omissions", nameof(InvalidOperationException), clock.GetUtcNow()),
-            });
-        }
-
-        // Protocol filter returns only matching entries.
-        using (var filteredResponse = await adminClient.GetAsync("/api/v1/admin/capabilities/omissions?protocol=wfs"))
-        {
-            var body = await filteredResponse.Content.ReadAsStringAsync();
-            filteredResponse.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            using var json = JsonDocument.Parse(body);
-            var omissions = json.RootElement.GetProperty("data").GetProperty("omissions");
-            omissions.GetArrayLength().Should().Be(1);
-            omissions[0].GetProperty("protocol").GetString().Should().Be("wfs");
-        }
-
-        // After TTL expires, Replica B's admin endpoint returns an empty list.
         clock.Advance(TimeSpan.FromMinutes(16));
         using var replicaBAdmin = replicaB.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
-        using (var expiredResponse = await replicaBAdmin.GetAsync("/api/v1/admin/capabilities/omissions"))
-        {
-            var body = await expiredResponse.Content.ReadAsStringAsync();
-            expiredResponse.StatusCode.Should().Be(HttpStatusCode.OK, body);
-            using var json = JsonDocument.Parse(body);
-            json.RootElement.GetProperty("data").GetProperty("omissions").GetArrayLength().Should().Be(0);
-        }
+        await AssertExpiredOmissionsEmptyAsync(replicaBAdmin);
     }
+
+    private static async Task AssertWfsAndWmsOmitProjectedLayerAsync(HttpClient wfsClient, HttpClient wmsClient)
+    {
+        using var wfsResponse = await wfsClient.GetAsync("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0");
+        var wfsXml = await wfsResponse.Content.ReadAsStringAsync();
+        wfsResponse.StatusCode.Should().Be(HttpStatusCode.OK, wfsXml);
+        ExtractLayerTitles(wfsXml, "FeatureType").Should().Equal("healthy_layer");
+        wfsXml.Should().NotContain(SecretErrorMessage);
+
+        using var wmsResponse = await wmsClient.GetAsync("/rest/services/capabilities_omissions/MapServer/WMS?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
+        var wmsXml = await wmsResponse.Content.ReadAsStringAsync();
+        wmsResponse.StatusCode.Should().Be(HttpStatusCode.OK, wmsXml);
+        ExtractWmsLayerTitles(wmsXml).Should().Equal("healthy_layer");
+        wmsXml.Should().NotContain(SecretErrorMessage);
+    }
+
+    private static async Task AssertAdminListsBothAndFiltersAsync(HttpClient adminClient, DateTimeOffset observedAt)
+    {
+        using var response = await adminClient.GetAsync("/api/v1/admin/capabilities/omissions");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        body.Should().NotContain(SecretErrorMessage);
+        using var json = JsonDocument.Parse(body);
+        var projected = json.RootElement.GetProperty("data").GetProperty("omissions").EnumerateArray()
+            .Select(item => (
+                item.GetProperty("resourceId").GetString(),
+                item.GetProperty("protocol").GetString(),
+                item.GetProperty("scope").GetString(),
+                item.GetProperty("errorClass").GetString(),
+                item.GetProperty("observedAt").GetDateTimeOffset()))
+            .ToArray();
+        projected.Should().BeEquivalentTo(new[]
+        {
+            ("res-projected_layer", "wfs", "svc-capabilities-omissions", nameof(InvalidOperationException), observedAt),
+            ("res-projected_layer", "wms", "svc-capabilities-omissions", nameof(InvalidOperationException), observedAt),
+        });
+
+        using var filteredResponse = await adminClient.GetAsync("/api/v1/admin/capabilities/omissions?protocol=wfs");
+        var filteredBody = await filteredResponse.Content.ReadAsStringAsync();
+        filteredResponse.StatusCode.Should().Be(HttpStatusCode.OK, filteredBody);
+        using var filteredJson = JsonDocument.Parse(filteredBody);
+        var filtered = filteredJson.RootElement.GetProperty("data").GetProperty("omissions");
+        filtered.GetArrayLength().Should().Be(1);
+        filtered[0].GetProperty("protocol").GetString().Should().Be("wfs");
+    }
+
+    private static async Task AssertExpiredOmissionsEmptyAsync(HttpClient adminClient)
+    {
+        using var expiredResponse = await adminClient.GetAsync("/api/v1/admin/capabilities/omissions");
+        var body = await expiredResponse.Content.ReadAsStringAsync();
+        expiredResponse.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.GetProperty("data").GetProperty("omissions").GetArrayLength().Should().Be(0);
+    }
+
+    private static CapabilitiesOmissionRecord NewRecord(
+        string resourceId,
+        string protocol,
+        string scope,
+        string errorClass,
+        DateTimeOffset observedAt) =>
+        new()
+        {
+            ResourceId = resourceId,
+            Protocol = protocol,
+            Scope = scope,
+            ErrorClass = errorClass,
+            ObservedAt = observedAt,
+        };
 
     private static WebAppFixture CreateAdminHost(ICapabilitiesOmissionStore store)
         => new WebAppFixture()
@@ -290,7 +300,7 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
             })
             .ReplaceService<IMetadataV2GraphProvider>(graphProvider)
-            .ReplaceService<ICoordinateTransformService>(new FailingProjectedExtentTransform())
+            .ReplaceService<ICoordinateTransformService>(CreateFailingTransform())
             .ConfigureServices(services =>
             {
                 services.RemoveAll<ICapabilitiesOmissionStore>();
@@ -347,14 +357,19 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
         => XDocument.Parse(content).Descendants().Where(e => e.Name.LocalName == "Layer" && e.Elements().Any(c => c.Name.LocalName == "Name"))
             .Select(e => e.Elements().Single(c => c.Name.LocalName == "Title").Value).Order(StringComparer.Ordinal).ToArray();
 
-    private sealed class FailingProjectedExtentTransform : ICoordinateTransformService
+    private static ICoordinateTransformService CreateFailingTransform()
     {
-        public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
-            double minX, double minY, double maxX, double maxY, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => ValueTask.FromException<(double, double, double, double)?>(new InvalidOperationException(SecretErrorMessage));
-        public ValueTask<(double X, double Y)?> TransformPointAsync(
-            double x, double y, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+        var transform = Substitute.For<ICoordinateTransformService>();
+#pragma warning disable CA2012 // NSubstitute setup invokes ValueTask-returning interface members without awaiting.
+        transform.TransformExtentAsync(
+                Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(),
+                Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromException<(double, double, double, double)?>(new InvalidOperationException(SecretErrorMessage)));
+        transform.TransformPointAsync(
+                Arg.Any<double>(), Arg.Any<double>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromException<(double, double)?>(new NotSupportedException()));
+#pragma warning restore CA2012
+        return transform;
     }
 
     private sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider

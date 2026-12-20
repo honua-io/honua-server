@@ -35,7 +35,6 @@ internal static class CapabilitiesOmissionsAdminEndpoints
     private static async Task<IResult> HandleListOmissionsAsync(
         HttpContext context,
         [FromServices] ICapabilitiesOmissionStore omissionStore,
-        [FromServices] IOptions<CapabilitiesOmissionStoreOptions> options,
         CancellationToken cancellationToken)
     {
         var parsed = ParseQuery(context.Request.Query);
@@ -49,6 +48,7 @@ internal static class CapabilitiesOmissionsAdminEndpoints
         }
 
         var entries = await omissionStore.ListAsync(parsed.Query!, cancellationToken).ConfigureAwait(false);
+        var options = context.RequestServices.GetRequiredService<IOptions<CapabilitiesOmissionStoreOptions>>();
         var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
         var response = BuildResponse(entries, options.Value, timeProvider.GetUtcNow());
 
@@ -117,7 +117,13 @@ internal static class CapabilitiesOmissionsAdminEndpoints
         var resourceId = ParseOptionalIdentifier(query, "resourceId");
         return resourceId.Error is not null
             ? (null, resourceId.Error)
-            : (new CapabilitiesOmissionQuery(protocol.Value, scope.Value, resourceId.Value, limit), null);
+            : (new CapabilitiesOmissionQuery
+            {
+                Protocol = protocol.Value,
+                Scope = scope.Value,
+                ResourceId = resourceId.Value,
+                Limit = limit,
+            }, null);
     }
 
     private static (string? Value, string? Error) ParseOptionalProtocol(IQueryCollection query)

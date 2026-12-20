@@ -63,71 +63,82 @@ internal sealed class PostgresCapabilitiesOmissionStore(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var protocol = CapabilitiesOmissionSanitizer.NormalizeProtocolFilter(query.Protocol);
-        var scope = CapabilitiesOmissionSanitizer.NormalizeFilter(query.Scope);
-        var resourceId = CapabilitiesOmissionSanitizer.NormalizeFilter(query.ResourceId);
-        var limit = CapabilitiesOmissionSanitizer.ClampLimit(query.Limit);
-        var now = _timeProvider.GetUtcNow();
+        var filter = new OmissionQueryFilter
+        {
+            Protocol = CapabilitiesOmissionSanitizer.NormalizeProtocolFilter(query.Protocol),
+            Scope = CapabilitiesOmissionSanitizer.NormalizeFilter(query.Scope),
+            ResourceId = CapabilitiesOmissionSanitizer.NormalizeFilter(query.ResourceId),
+            Limit = CapabilitiesOmissionSanitizer.ClampLimit(query.Limit),
+            Now = _timeProvider.GetUtcNow(),
+        };
 
         return database.ExecuteAsync<IReadOnlyList<CapabilitiesOmissionEntry>>(
             async (connection, _, token) =>
             {
-                var sql = new StringBuilder();
-                sql.Append("SELECT resource_id, protocol, scope, error_class, observed_at, expires_at FROM ");
-                sql.Append(_table);
-                sql.Append(" WHERE expires_at > @now");
-                if (protocol is not null)
-                {
-                    sql.Append(" AND protocol = @protocol");
-                }
-
-                if (scope is not null)
-                {
-                    sql.Append(" AND scope = @scope");
-                }
-
-                if (resourceId is not null)
-                {
-                    sql.Append(" AND resource_id = @resource_id");
-                }
-
-                sql.Append(" ORDER BY observed_at DESC, resource_id ASC, protocol ASC, scope ASC LIMIT @limit");
-
-                await using var command = new NpgsqlCommand(sql.ToString(), connection);
-                command.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = now });
-                command.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Integer) { Value = limit });
-                if (protocol is not null)
-                {
-                    command.Parameters.Add(new NpgsqlParameter("protocol", NpgsqlDbType.Text) { Value = protocol });
-                }
-
-                if (scope is not null)
-                {
-                    command.Parameters.Add(new NpgsqlParameter("scope", NpgsqlDbType.Text) { Value = scope });
-                }
-
-                if (resourceId is not null)
-                {
-                    command.Parameters.Add(new NpgsqlParameter("resource_id", NpgsqlDbType.Text) { Value = resourceId });
-                }
-
-                var entries = new List<CapabilitiesOmissionEntry>();
-                await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
-                while (await reader.ReadAsync(token).ConfigureAwait(false))
-                {
-                    entries.Add(new CapabilitiesOmissionEntry(
-                        reader.GetString(0),
-                        reader.GetString(1),
-                        reader.GetString(2),
-                        reader.GetString(3),
-                        reader.GetFieldValue<DateTimeOffset>(4),
-                        reader.GetFieldValue<DateTimeOffset>(5)));
-                }
-
-                return entries;
+                await using var command = BuildListCommand(connection, filter);
+                return await ReadEntriesAsync(command, token).ConfigureAwait(false);
             },
             StatementRepeat.SafeToRepeat,
             cancellationToken);
+    }
+
+    private readonly record struct OmissionQueryFilter
+    {
+        public string? Protocol { get; init; }
+        public string? Scope { get; init; }
+        public string? ResourceId { get; init; }
+        public required int Limit { get; init; }
+        public required DateTimeOffset Now { get; init; }
+    }
+
+    private NpgsqlCommand BuildListCommand(NpgsqlConnection connection, OmissionQueryFilter filter)
+    {
+        var sql = new StringBuilder();
+        sql.Append("SELECT resource_id, protocol, scope, error_class, observed_at, expires_at FROM ");
+        sql.Append(_table);
+        sql.Append(" WHERE expires_at > @now");
+        var command = new NpgsqlCommand { Connection = connection };
+        command.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = filter.Now });
+        command.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Integer) { Value = filter.Limit });
+        AppendFilter(sql, command, "protocol", filter.Protocol);
+        AppendFilter(sql, command, "scope", filter.Scope);
+        AppendFilter(sql, command, "resource_id", filter.ResourceId);
+        sql.Append(" ORDER BY observed_at DESC, resource_id ASC, protocol ASC, scope ASC LIMIT @limit");
+        command.CommandText = sql.ToString();
+        return command;
+    }
+
+    private static void AppendFilter(StringBuilder sql, NpgsqlCommand command, string column, string? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        sql.Append(" AND ").Append(column).Append(" = @").Append(column);
+        command.Parameters.Add(new NpgsqlParameter(column, NpgsqlDbType.Text) { Value = value });
+    }
+
+    private static async Task<List<CapabilitiesOmissionEntry>> ReadEntriesAsync(
+        NpgsqlCommand command,
+        CancellationToken cancellationToken)
+    {
+        var entries = new List<CapabilitiesOmissionEntry>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            entries.Add(new CapabilitiesOmissionEntry
+            {
+                ResourceId = reader.GetString(0),
+                Protocol = reader.GetString(1),
+                Scope = reader.GetString(2),
+                ErrorClass = reader.GetString(3),
+                ObservedAt = reader.GetFieldValue<DateTimeOffset>(4),
+                ExpiresAt = reader.GetFieldValue<DateTimeOffset>(5),
+            });
+        }
+
+        return entries;
     }
 
     public Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)

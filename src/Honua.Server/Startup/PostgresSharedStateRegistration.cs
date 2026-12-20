@@ -47,9 +47,7 @@ internal static class PostgresSharedStateRegistration
         services.AddOptions<ControlPlaneRetentionOptions>()
             .Bind(configuration.GetSection(ControlPlaneRetentionOptions.SectionName));
         services.AddSingleton<IValidateOptions<ControlPlaneRetentionOptions>, ControlPlaneRetentionOptionsValidator>();
-        services.AddOptions<CapabilitiesOmissionStoreOptions>()
-            .Bind(configuration.GetSection(CapabilitiesOmissionStoreOptions.SectionName));
-        services.AddSingleton<IValidateOptions<CapabilitiesOmissionStoreOptions>, CapabilitiesOmissionStoreOptionsValidator>();
+        services.AddCapabilitiesOmissionStore(configuration);
         services.AddOptions<JobStoreOptions>();
         services.AddPostgresConfigurationStores();
         services.TryAddSingleton(provider => new JobStoreDatabase(
@@ -92,14 +90,6 @@ internal static class PostgresSharedStateRegistration
         services.AddSharedOrLocal<IVersionJobStore, PostgresVersionJobStore>(static () => new InMemoryVersionJobStore());
         services.AddSharedOrLocal<ITileCacheGenerationCheckpointStore, PostgresTileCacheGenerationCheckpointStore>(
             static () => new InMemoryTileCacheGenerationCheckpointStore());
-        services.TryAddSingleton<PostgresCapabilitiesOmissionStore>();
-        services.RemoveAll<ICapabilitiesOmissionStore>();
-        services.AddSingleton<ICapabilitiesOmissionStore>(static provider =>
-            provider.GetService<NpgsqlDataSource>() is not null
-                ? provider.GetRequiredService<PostgresCapabilitiesOmissionStore>()
-                : new InMemoryCapabilitiesOmissionStore(
-                    provider.GetService<Microsoft.Extensions.Options.IOptions<CapabilitiesOmissionStoreOptions>>(),
-                    provider.GetService<TimeProvider>()));
         services.TryAddSingleton<PostgresMcpSessionStore>();
         // Without a system database there is no shared session store (deliberately null), and the
         // MCP session manager keeps sessions in process.
@@ -120,6 +110,21 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweeps();
         services.AddRealtimeEventLog(configuration);
         return services;
+    }
+
+    private static void AddCapabilitiesOmissionStore(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<CapabilitiesOmissionStoreOptions>()
+            .Bind(configuration.GetSection(CapabilitiesOmissionStoreOptions.SectionName));
+        services.AddSingleton<IValidateOptions<CapabilitiesOmissionStoreOptions>, CapabilitiesOmissionStoreOptionsValidator>();
+        services.TryAddSingleton<PostgresCapabilitiesOmissionStore>();
+        services.RemoveAll<ICapabilitiesOmissionStore>();
+        services.AddSingleton<ICapabilitiesOmissionStore>(static provider =>
+            provider.GetService<NpgsqlDataSource>() is not null
+                ? provider.GetRequiredService<PostgresCapabilitiesOmissionStore>()
+                : new InMemoryCapabilitiesOmissionStore(
+                    provider.GetService<Microsoft.Extensions.Options.IOptions<CapabilitiesOmissionStoreOptions>>(),
+                    provider.GetService<TimeProvider>()));
     }
 
     private static void AddFeatureLockStore(this IServiceCollection services)

@@ -47,26 +47,32 @@ public sealed class CapabilitiesOmissionStoreOptionsValidator : IValidateOptions
 
 public sealed record CapabilitiesOmissionKey(string ResourceId, string Protocol, string Scope);
 
-public sealed record CapabilitiesOmissionRecord(
-    string ResourceId,
-    string Protocol,
-    string Scope,
-    string ErrorClass,
-    DateTimeOffset ObservedAt);
+public sealed record CapabilitiesOmissionRecord
+{
+    public required string ResourceId { get; init; }
+    public required string Protocol { get; init; }
+    public required string Scope { get; init; }
+    public required string ErrorClass { get; init; }
+    public DateTimeOffset ObservedAt { get; init; }
+}
 
-public sealed record CapabilitiesOmissionEntry(
-    string ResourceId,
-    string Protocol,
-    string Scope,
-    string ErrorClass,
-    DateTimeOffset ObservedAt,
-    DateTimeOffset ExpiresAt);
+public sealed record CapabilitiesOmissionEntry
+{
+    public required string ResourceId { get; init; }
+    public required string Protocol { get; init; }
+    public required string Scope { get; init; }
+    public required string ErrorClass { get; init; }
+    public DateTimeOffset ObservedAt { get; init; }
+    public DateTimeOffset ExpiresAt { get; init; }
+}
 
-public sealed record CapabilitiesOmissionQuery(
-    string? Protocol = null,
-    string? Scope = null,
-    string? ResourceId = null,
-    int Limit = CapabilitiesOmissionStoreOptions.DefaultQueryLimit);
+public sealed record CapabilitiesOmissionQuery
+{
+    public string? Protocol { get; init; }
+    public string? Scope { get; init; }
+    public string? ResourceId { get; init; }
+    public int Limit { get; init; } = CapabilitiesOmissionStoreOptions.DefaultQueryLimit;
+}
 
 // Ensures omission records keep only bounded identifiers and validated exception type names,
 // never exception messages, stack traces, SQL, or paths.
@@ -163,6 +169,14 @@ public static partial class CapabilitiesOmissionSanitizer
             : record.ObservedAt.ToUniversalTime();
         var expiresAt = observedAt.Add(ttl);
 
-        return new CapabilitiesOmissionEntry(resourceId, protocol, scope, errorClass, observedAt, expiresAt);
+        return new CapabilitiesOmissionEntry
+        {
+            ResourceId = resourceId,
+            Protocol = protocol,
+            Scope = scope,
+            ErrorClass = errorClass,
+            ObservedAt = observedAt,
+            ExpiresAt = expiresAt,
+        };
     }
 }
