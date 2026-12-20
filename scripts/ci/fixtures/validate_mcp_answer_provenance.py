@@ -108,21 +108,7 @@ def validate_schema_file(schema_path: Path = DEFAULT_SCHEMA_PATH) -> dict[str, A
     return schema
 
 
-def validate_envelope(envelope: dict[str, Any], *, expected_result_payload: Any | None = None) -> None:
-    if not isinstance(envelope, dict):
-        raise ValueError("provenance envelope must be a JSON object")
-    _reject_secret_keys(envelope)
-
-    unknown = set(envelope) - (REQUIRED_TOP_KEYS | OPTIONAL_TOP_KEYS)
-    if unknown:
-        raise ValueError(f"unknown envelope properties: {sorted(unknown)}")
-    missing = REQUIRED_TOP_KEYS - set(envelope)
-    if missing:
-        raise ValueError(f"missing required envelope properties: {sorted(missing)}")
-
-    if envelope["schema"] != SCHEMA_CONST:
-        raise ValueError(f"schema must equal {SCHEMA_CONST}")
-
+def _validate_candidate(envelope: dict[str, Any]) -> None:
     candidate = envelope["candidate"]
     if not isinstance(candidate, dict):
         raise ValueError("candidate must be an object")
@@ -132,14 +118,14 @@ def validate_envelope(envelope: dict[str, Any], *, expected_result_payload: Any 
         raise ValueError("candidate.source_sha must be a lowercase 40-char SHA")
     if not isinstance(candidate.get("image_digest"), str) or not SHA256_RE.fullmatch(candidate["image_digest"]):
         raise ValueError("candidate.image_digest must be a lowercase sha256 digest")
-
     executed_dt = _parse_tz_timestamp(envelope["executed_at"], "executed_at")
     if "candidate_cut_at" in candidate:
         cut_dt = _parse_tz_timestamp(candidate["candidate_cut_at"], "candidate.candidate_cut_at")
         if executed_dt < cut_dt:
             raise ValueError("executed_at precedes candidate.candidate_cut_at")
 
-    layers = envelope["layers"]
+
+def _validate_layers(layers: Any) -> None:
     if not isinstance(layers, list) or not layers:
         raise ValueError("layers must be a non-empty array")
     seen_layers: set[tuple[str, str]] = set()
@@ -155,7 +141,8 @@ def validate_envelope(envelope: dict[str, Any], *, expected_result_payload: Any 
             raise ValueError(f"duplicate layer reference: {(lid, ver)}")
         seen_layers.add((lid, ver))
 
-    requests = envelope["executed_requests"]
+
+def _validate_requests(requests: Any) -> None:
     if not isinstance(requests, list) or not requests:
         raise ValueError("executed_requests must be a non-empty array")
     for idx, req in enumerate(requests):
@@ -167,8 +154,7 @@ def validate_envelope(envelope: dict[str, Any], *, expected_result_payload: Any 
             raise ValueError(f"executed_requests[{idx}].protocol is invalid")
         if req.get("method") not in ALLOWED_METHODS:
             raise ValueError(f"executed_requests[{idx}].method is invalid")
-        path = req.get("path")
-        if not isinstance(path, str) or not PATH_RE.fullmatch(path):
+        if not isinstance(req.get("path"), str) or not PATH_RE.fullmatch(req["path"]):
             raise ValueError(f"executed_requests[{idx}].path must be a sanitized absolute path without query/fragment")
         query = req.get("query_canonical")
         if query is not None and (not isinstance(query, str) or "token=" in query.lower() or "api_key=" in query.lower()):
@@ -178,46 +164,57 @@ def validate_envelope(envelope: dict[str, Any], *, expected_result_payload: Any 
         if "body_sha256" in req and (not isinstance(req["body_sha256"], str) or not SHA256_RE.fullmatch(req["body_sha256"])):
             raise ValueError(f"executed_requests[{idx}].body_sha256 must be a lowercase sha256 digest")
 
+
+def _validate_geoprocessing(gp: Any) -> None:
+    if not isinstance(gp, dict):
+        raise ValueError("geoprocessing must be an object")
+    if set(gp) - {"job_id", "status", "artifacts"}:
+        raise ValueError("geoprocessing has unknown properties")
+    if not isinstance(gp.get("job_id"), str) or not JOB_ID_RE.fullmatch(gp["job_id"]):
+        raise ValueError("geoprocessing.job_id is invalid")
+    if "status" in gp and gp["status"] not in ALLOWED_GP_STATUS:
+        raise ValueError("geoprocessing.status is invalid")
+    artifacts = gp.get("artifacts")
+    if not isinstance(artifacts, list):
+        raise ValueError("geoprocessing.artifacts must be an array")
+    for idx, art in enumerate(artifacts):
+        if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes"}:
+            raise ValueError(f"geoprocessing.artifacts[{idx}] is invalid")
+        if not isinstance(art.get("artifact_id"), str) or not art["artifact_id"]:
+            raise ValueError(f"geoprocessing.artifacts[{idx}].artifact_id is required")
+        if not isinstance(art.get("sha256"), str) or not SHA256_RE.fullmatch(art["sha256"]):
+            raise ValueError(f"geoprocessing.artifacts[{idx}].sha256 must be a lowercase sha256 digest")
+        if "bytes" in art and (not isinstance(art["bytes"], int) or isinstance(art["bytes"], bool) or art["bytes"] < 0):
+            raise ValueError(f"geoprocessing.artifacts[{idx}].bytes must be a non-negative integer")
+
+
+def validate_envelope(envelope: dict[str, Any], *, expected_result_payload: Any | None = None) -> None:
+    if not isinstance(envelope, dict):
+        raise ValueError("provenance envelope must be a JSON object")
+    _reject_secret_keys(envelope)
+    unknown = set(envelope) - (REQUIRED_TOP_KEYS | OPTIONAL_TOP_KEYS)
+    if unknown:
+        raise ValueError(f"unknown envelope properties: {sorted(unknown)}")
+    missing = REQUIRED_TOP_KEYS - set(envelope)
+    if missing:
+        raise ValueError(f"missing required envelope properties: {sorted(missing)}")
+    if envelope["schema"] != SCHEMA_CONST:
+        raise ValueError(f"schema must equal {SCHEMA_CONST}")
+    _validate_candidate(envelope)
+    _validate_layers(envelope["layers"])
+    _validate_requests(envelope["executed_requests"])
     if not isinstance(envelope["result_digest"], str) or not SHA256_RE.fullmatch(envelope["result_digest"]):
         raise ValueError("result_digest must be a lowercase sha256 digest")
-    if expected_result_payload is not None:
-        recomputed = canonical_digest(expected_result_payload)
-        if envelope["result_digest"] != recomputed:
-            raise ValueError(f"result_digest mismatch: expected {recomputed}, found {envelope['result_digest']}")
-
+    if expected_result_payload is not None and envelope["result_digest"] != canonical_digest(expected_result_payload):
+        raise ValueError(f"result_digest mismatch: expected {canonical_digest(expected_result_payload)}, found {envelope['result_digest']}")
     if not isinstance(envelope["receipt_id"], str) or not RECEIPT_ID_RE.fullmatch(envelope["receipt_id"]):
         raise ValueError("receipt_id is invalid")
-
     if "evidence_receipt_schema" in envelope and envelope["evidence_receipt_schema"] != RECEIPT_SCHEMA_CONST:
         raise ValueError(f"evidence_receipt_schema must equal {RECEIPT_SCHEMA_CONST}")
-
-    if "legacy_provenance_uri" in envelope:
-        uri = envelope["legacy_provenance_uri"]
-        if not isinstance(uri, str) or not LEGACY_URI_RE.fullmatch(uri):
-            raise ValueError("legacy_provenance_uri must match honua://results/<id>/provenance")
-
+    if "legacy_provenance_uri" in envelope and (not isinstance(envelope["legacy_provenance_uri"], str) or not LEGACY_URI_RE.fullmatch(envelope["legacy_provenance_uri"])):
+        raise ValueError("legacy_provenance_uri must match honua://results/<id>/provenance")
     if "geoprocessing" in envelope:
-        gp = envelope["geoprocessing"]
-        if not isinstance(gp, dict):
-            raise ValueError("geoprocessing must be an object")
-        if set(gp) - {"job_id", "status", "artifacts"}:
-            raise ValueError("geoprocessing has unknown properties")
-        if not isinstance(gp.get("job_id"), str) or not JOB_ID_RE.fullmatch(gp["job_id"]):
-            raise ValueError("geoprocessing.job_id is invalid")
-        if "status" in gp and gp["status"] not in ALLOWED_GP_STATUS:
-            raise ValueError("geoprocessing.status is invalid")
-        artifacts = gp.get("artifacts")
-        if not isinstance(artifacts, list):
-            raise ValueError("geoprocessing.artifacts must be an array")
-        for idx, art in enumerate(artifacts):
-            if not isinstance(art, dict) or set(art) - {"artifact_id", "sha256", "bytes"}:
-                raise ValueError(f"geoprocessing.artifacts[{idx}] is invalid")
-            if not isinstance(art.get("artifact_id"), str) or not art["artifact_id"]:
-                raise ValueError(f"geoprocessing.artifacts[{idx}].artifact_id is required")
-            if not isinstance(art.get("sha256"), str) or not SHA256_RE.fullmatch(art["sha256"]):
-                raise ValueError(f"geoprocessing.artifacts[{idx}].sha256 must be a lowercase sha256 digest")
-            if "bytes" in art and (not isinstance(art["bytes"], int) or isinstance(art["bytes"], bool) or art["bytes"] < 0):
-                raise ValueError(f"geoprocessing.artifacts[{idx}].bytes must be a non-negative integer")
+        _validate_geoprocessing(envelope["geoprocessing"])
 
 
 def _sample_envelope(payload: dict[str, Any]) -> dict[str, Any]:
