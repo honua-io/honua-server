@@ -172,14 +172,24 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         var dataSource = NpgsqlDataSource.Create(host.DatabaseConnectionProvider.GetConnectionString());
         var provider = new TestDatabaseConnectionProvider(dataSource);
         var checkpoints = new PostgresAlertCheckpointStore(provider);
-        var layerId = await SeedStreamSessionAsync(dataSource, checkpoints, host.GetService<IMetadataV2GraphProvider>(), warmupObjectId, ruleId, workerName, ct);
+        var graphProvider = host.GetService<IMetadataV2GraphProvider>();
+        var seed = new StreamSeedRequest
+        {
+            DataSource = dataSource,
+            Checkpoints = checkpoints,
+            GraphProvider = graphProvider,
+            WarmupObjectId = warmupObjectId,
+            RuleId = ruleId,
+            WorkerName = workerName,
+        };
+        var layerId = await SeedStreamSessionAsync(seed, ct);
         var (sseResponse, sseReader) = await OpenSseAsync(client, ct);
         return new StreamSession(host, dataSource, client)
         {
             Provider = provider,
             Checkpoints = checkpoints,
             DispatchStore = new PostgresAlertDispatchStore(provider, NullLogger<PostgresAlertDispatchStore>.Instance),
-            GraphProvider = host.GetService<IMetadataV2GraphProvider>(),
+            GraphProvider = graphProvider,
             LayerId = layerId,
             RuleId = ruleId,
             WorkerName = workerName,
@@ -189,18 +199,16 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests(Private
         };
     }
 
-    private static async Task<int> SeedStreamSessionAsync(
-        NpgsqlDataSource dataSource, PostgresAlertCheckpointStore checkpoints, IMetadataV2GraphProvider graphProvider,
-        long warmupObjectId, long ruleId, string workerName, CancellationToken ct)
+    private static async Task<int> SeedStreamSessionAsync(StreamSeedRequest seed, CancellationToken ct)
     {
-        var layerId = await ReadLatestLayerIdForObjectAsync(dataSource, warmupObjectId);
-        var serviceName = await ResolveServiceNameAsync(graphProvider, layerId, ct);
-        var zoneId = await InsertZoneAsync(dataSource, serviceName);
-        await InsertGeofenceEnterRuleAsync(dataSource, ruleId, new GeofenceTarget(serviceName, layerId, zoneId));
-        await checkpoints.SetAsync(new AlertWorkerCheckpoint
+        var layerId = await ReadLatestLayerIdForObjectAsync(seed.DataSource, seed.WarmupObjectId);
+        var serviceName = await ResolveServiceNameAsync(seed.GraphProvider, layerId, ct);
+        var zoneId = await InsertZoneAsync(seed.DataSource, serviceName);
+        await InsertGeofenceEnterRuleAsync(seed.DataSource, seed.RuleId, new GeofenceTarget(serviceName, layerId, zoneId));
+        await seed.Checkpoints.SetAsync(new AlertWorkerCheckpoint
         {
-            WorkerName = workerName,
-            LastGeneration = await MaxFeatureChangeGenerationAsync(dataSource),
+            WorkerName = seed.WorkerName,
+            LastGeneration = await MaxFeatureChangeGenerationAsync(seed.DataSource),
             LastDwellSweepAt = DateTimeOffset.UtcNow,
         }, ct);
         return layerId;

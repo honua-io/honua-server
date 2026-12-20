@@ -325,6 +325,16 @@ public sealed partial class AlertMutationStreamHandoffQualificationTests
         public required long Generation { get; init; }
     }
 
+    private sealed record StreamSeedRequest
+    {
+        public required NpgsqlDataSource DataSource { get; init; }
+        public required PostgresAlertCheckpointStore Checkpoints { get; init; }
+        public required IMetadataV2GraphProvider GraphProvider { get; init; }
+        public required long WarmupObjectId { get; init; }
+        public required long RuleId { get; init; }
+        public required string WorkerName { get; init; }
+    }
+
     private sealed record StreamSession(WebAppFixture Host, NpgsqlDataSource DataSource, HttpClient Client)
     {
         public required IAdoNetDatabaseConnectionProvider Provider { get; init; }
