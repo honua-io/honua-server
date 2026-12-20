@@ -13,6 +13,9 @@ Output: one ``client-interop-cert-v1`` envelope per governed
 ``(canonical_client, client_lane, client_version, surface, revisions)`` group under
 ``--out`` (``client_id`` is per envelope, and GDAL and GDAL/OGR share lanes), plus
 ``wire-join.json`` recording, per cell, which proxy lines substantiated it.
+Every result embeds a producer-strict ``honua.certification-evidence-receipt/v2``
+receipt and canonical ``evidence_digest`` binding governed ``maturity``,
+``required_tier``, ``requirements_revision``, ``candidate_cut_at``, and run identity.
 
 Fail-closed rules applied here (in addition to the cell's own verdict):
 
@@ -28,8 +31,10 @@ Fail-closed rules applied here (in addition to the cell's own verdict):
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
+import re
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -37,6 +42,22 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
 SCHEMA_VERSION = "1.0"
+RECEIPT_SCHEMA = "honua.certification-evidence-receipt/v2"
+REVISION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+ALLOWED_STATUSES = frozenset({"pass", "fail", "skip", "not_applicable"})
+REQUIRED_ROW_CONTEXT_FIELDS = (
+    "capability_key",
+    "surface",
+    "operation",
+    "canonical_client",
+    "client_version",
+    "deployment_target",
+    "fixture_revision",
+    "contract_revision",
+    "auth_policy_revision",
+    "maturity",
+    "required_tier",
+)
 CREDENTIAL_QUERY_KEYS = frozenset({
     "access_token", "api_key", "apikey", "auth", "authorization", "code",
     "id_token", "key", "password", "pwd", "refresh_token", "secret", "session",
@@ -44,8 +65,112 @@ CREDENTIAL_QUERY_KEYS = frozenset({
 })
 
 
+def canonical_bytes(value: dict) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def require_non_empty_string(container: dict, field: str, context: str) -> str:
+    value = container.get(field)
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{context} requires trimmed non-empty string {field!r}")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError(f"{context} field {field!r} must be single-line")
+    return value
+
+
+def require_timestamp(value: object, field: str) -> tuple[str, datetime]:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{field} must be a trimmed non-empty ISO-8601 timestamp")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError(f"{field} must be single-line")
+    parsed = parse_time(value)
+    return value, parsed
+
+
 def parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"timestamp must include a timezone: {value}")
+    return parsed.astimezone(timezone.utc)
+
+
+def build_v2_receipt(
+    row: dict,
+    observation: dict,
+    candidate: dict,
+    producer_source_sha: str,
+    requirements_revision: str,
+    candidate_cut_at: str,
+    cut_instant: datetime,
+    *,
+    status: str,
+    request_url: str | None,
+    exercised_capabilities: list[str],
+    wire_join: dict,
+) -> tuple[dict, str]:
+    row_context = f"requirement {observation['test_case_id']!r}"
+    for field in REQUIRED_ROW_CONTEXT_FIELDS:
+        require_non_empty_string(row, field, row_context)
+    facets = row.get("scenario_facets")
+    if not isinstance(facets, list) or not facets or not all(isinstance(f, str) and f.strip() for f in facets):
+        raise ValueError(f"{row_context} requires non-empty scenario_facets")
+    if status not in ALLOWED_STATUSES:
+        raise ValueError(f"{row_context} has ungoverned status {status!r}")
+
+    started_at, started_instant = require_timestamp(observation.get("started_at"), "started_at")
+    completed_at, completed_instant = require_timestamp(observation.get("finished_at"), "finished_at")
+    if started_instant < cut_instant:
+        raise ValueError(f"{row_context} started_at {started_at!r} precedes candidate cut_at {candidate_cut_at!r}")
+    if completed_instant < started_instant:
+        raise ValueError(f"{row_context} finished_at {completed_at!r} precedes started_at {started_at!r}")
+
+    producer_run = candidate.get("producer_run")
+    if producer_run is None:
+        producer_run = {"run_id": require_non_empty_string(candidate, "run_id", "candidate.json")}
+    elif not isinstance(producer_run, dict) or not producer_run:
+        raise ValueError("candidate.json producer_run must be a non-empty object when provided")
+
+    identity = {
+        "capability_key": row["capability_key"],
+        "surface": row["surface"],
+        "operation": row["operation"],
+        "canonical_client": row["canonical_client"],
+        "client_version": row["client_version"],
+        "deployment_target": row["deployment_target"],
+        "source_sha": candidate["source_sha"],
+        "producer_source_sha": producer_source_sha,
+        "image_digest": candidate["index_digest"],
+        "fixture_revision": row["fixture_revision"].replace("{source_sha}", candidate["source_sha"]),
+        "contract_revision": row["contract_revision"],
+        "auth_policy_revision": row["auth_policy_revision"],
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "maturity": row["maturity"],
+        "required_tier": row["required_tier"],
+        "requirements_revision": requirements_revision,
+        "producer_run": producer_run,
+        "candidate_cut_at": candidate_cut_at,
+    }
+    payload = {
+        "test_case_id": observation["test_case_id"],
+        "performed_by": row["canonical_client"],
+        "runner_lane": row["client_lane"],
+        "protocol_version": observation["protocol_version"],
+        "protocol_profile": observation["protocol_profile"],
+        "request_url": request_url,
+        "exercised_capabilities": exercised_capabilities,
+        "checks": observation["checks"],
+        "wire": wire_join,
+    }
+    receipt = {
+        "schema": RECEIPT_SCHEMA,
+        "identity": identity,
+        "result": status,
+        "facets": {facet: status for facet in facets},
+        "payload_base64": base64.b64encode(canonical_bytes(payload)).decode("ascii"),
+    }
+    digest = f"sha256:{hashlib.sha256(canonical_bytes(receipt)).hexdigest()}"
+    return receipt, digest
 
 
 def iso(value: datetime) -> str:
@@ -106,6 +231,12 @@ def build(run_dir: Path, requirements: dict, producer_source_sha: str) -> tuple[
         for path in sorted((run_dir / "observations" / "lanes").glob("*.json"))
     }
     wire = load_wire(run_dir / "wire" / "wire.jsonl")
+    requirements_revision = require_non_empty_string(
+        requirements, "requirements_source_denominator_revision", "requirements"
+    )
+    if not REVISION_RE.fullmatch(requirements_revision):
+        raise ValueError(f"requirements has invalid catalog revision {requirements_revision!r}")
+    candidate_cut_at, cut_instant = require_timestamp(candidate.get("cut_at"), "candidate.cut_at")
     rows_by_test_id = {test_id: row for row in requirements["requirements"] for test_id in row.get("test_ids") or ()}
 
     groups: dict[tuple, list[tuple[dict, dict, dict]]] = defaultdict(list)
@@ -137,12 +268,26 @@ def build(run_dir: Path, requirements: dict, producer_source_sha: str) -> tuple[
             "user_agents": sorted({line.get("user_agent") or "" for line in exchanges}),
             "credential_schemes": sorted({line.get("credential") or "none" for line in exchanges}),
         }
+        exercised_capabilities = observation["exercised_capabilities"] or ["positive"]
+        evidence_receipt, evidence_digest = build_v2_receipt(
+            row,
+            observation,
+            candidate,
+            producer_source_sha,
+            requirements_revision,
+            candidate_cut_at,
+            cut_instant,
+            status=status,
+            request_url=request_url,
+            exercised_capabilities=exercised_capabilities,
+            wire_join=joins[observation["test_case_id"]],
+        )
         result = {
             "test_case_id": observation["test_case_id"],
             "status": status,
             "performed_by": row["canonical_client"],
             "request_url": request_url,
-            "exercised_capabilities": observation["exercised_capabilities"] or ["positive"],
+            "exercised_capabilities": exercised_capabilities,
             "notes": notes,
             "operation": row["operation"],
             "started_at": observation["started_at"],
@@ -151,6 +296,8 @@ def build(run_dir: Path, requirements: dict, producer_source_sha: str) -> tuple[
             "protocol_version": observation["protocol_version"],
             "checks": observation["checks"],
             "wire": joins[observation["test_case_id"]],
+            "evidence_receipt": evidence_receipt,
+            "evidence_digest": evidence_digest,
         }
         key = (row["client_lane"], row["client_version"], row["surface"], row["deployment_target"],
                row["fixture_revision"], row["contract_revision"], row["auth_policy_revision"],
