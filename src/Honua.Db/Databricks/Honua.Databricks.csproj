@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.Databricks.UnitTests" />
+    <InternalsVisibleTo Include="Honua.ProviderSmoke.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
