@@ -33,6 +33,7 @@ public sealed class WmtsTileCacheTests
         WmtsTileCache.BuildObjectKey(baseKey with { Format = "image/jpeg" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { RlsFingerprint = "rls-b" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { FieldMaskFingerprint = "mask-b" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { StyleFingerprint = "s:different" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { Generation = 2 }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { ScopeKey = "t:1:a|s:0:" }).Should().NotBe(defaultKey);
         WmtsTileCache.BuildObjectKey(baseKey with { TileCol = 3 }).Should().NotBe(defaultKey);

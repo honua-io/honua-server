@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics.Metrics;
+using Honua.Core.Features.Capabilities;
 using Honua.Protocols.Ogc.Classic;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
@@ -83,9 +84,114 @@ public sealed class CapabilitiesLayerBuilderTests
         Assert.Same(failure, thrown);
     }
 
+    [UnitTest]
+    public async Task TryBuildAsync_WithOmissionContext_RecordsSanitizedErrorClassAndTimestampOnly()
+    {
+        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 2, 30, 0, TimeSpan.Zero));
+        var store = new InMemoryCapabilitiesOmissionStore(timeProvider: clock);
+        var context = new CapabilitiesLayerOmissionContext
+        {
+            PublicationId = "pub-projected",
+            ResourceId = "res-projected",
+            Protocol = "WFS",
+            Scope = "svc-extents",
+            Logger = new CapturingLogger(),
+            Store = store,
+            TimeProvider = clock,
+        };
+
+        var result = await CapabilitiesLayerBuilder.TryBuildAsync(
+            () => Task.FromException<string>(new InvalidOperationException("SECRET_SQL_PATH_/etc/passwd")),
+            context);
+
+        Assert.Null(result);
+        var entries = await store.ListAsync(new CapabilitiesOmissionQuery());
+        var entry = Assert.Single(entries);
+        Assert.Equal("res-projected", entry.ResourceId);
+        Assert.Equal("wfs", entry.Protocol);
+        Assert.Equal("svc-extents", entry.Scope);
+        Assert.Equal(nameof(InvalidOperationException), entry.ErrorClass);
+        Assert.Equal(clock.GetUtcNow(), entry.ObservedAt);
+        Assert.Equal(clock.GetUtcNow().Add(CapabilitiesOmissionStoreOptions.DefaultEntryTtl), entry.ExpiresAt);
+    }
+
+    [UnitTest]
+    public async Task TryBuildAsync_OmissionStoreThrows_StillOmitsLayerAndNeverPropagatesStoreFailure()
+    {
+        var logger = new CapturingLogger();
+        var context = new CapabilitiesLayerOmissionContext
+        {
+            PublicationId = "pub-projected",
+            ResourceId = "res-projected",
+            Protocol = "wms",
+            Scope = "svc-extents",
+            Logger = logger,
+            Store = new ThrowingOmissionStore(),
+        };
+
+        var result = await CapabilitiesLayerBuilder.TryBuildAsync(
+            () => Task.FromException<string>(new IOException("private details")),
+            context);
+
+        Assert.Null(result);
+        Assert.Equal(2, logger.Warnings.Count);
+        Assert.Equal("OGC capabilities omitted layer pub-projected: IOException", logger.Warnings[0]);
+        Assert.Equal("OGC capabilities failed to record omission for protocol wms: InvalidOperationException", logger.Warnings[1]);
+        Assert.DoesNotContain("private", string.Join("\n", logger.Warnings), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("store down", string.Join("\n", logger.Warnings), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnitTest]
+    public async Task TryBuildAsync_OmissionContextCancellationRequested_PropagatesCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var context = new CapabilitiesLayerOmissionContext
+        {
+            PublicationId = "pub-projected",
+            ResourceId = "res-projected",
+            Protocol = "wfs",
+            Scope = "svc-extents",
+            Logger = new CapturingLogger(),
+            Store = new CancellingOmissionStore(),
+            CancellationToken = cts.Token,
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            CapabilitiesLayerBuilder.TryBuildAsync(
+                () => Task.FromException<string>(new IOException("boom")),
+                context));
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class ThrowingOmissionStore : ICapabilitiesOmissionStore
+    {
+        public Task RecordAsync(CapabilitiesOmissionRecord omission, CancellationToken cancellationToken = default)
+            => Task.FromException(new InvalidOperationException("store down secret"));
+
+        public Task<IReadOnlyList<CapabilitiesOmissionEntry>> ListAsync(
+            CapabilitiesOmissionQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<CapabilitiesOmissionEntry>>([]);
+    }
+
+    private sealed class CancellingOmissionStore : ICapabilitiesOmissionStore
+    {
+        public Task RecordAsync(CapabilitiesOmissionRecord omission, CancellationToken cancellationToken = default)
+            => Task.FromCanceled(cancellationToken);
+
+        public Task<IReadOnlyList<CapabilitiesOmissionEntry>> ListAsync(
+            CapabilitiesOmissionQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<CapabilitiesOmissionEntry>>([]);
+    }
+
     private sealed class CapturingLogger : ILogger
     {
-        public string? Warning { get; private set; }
+        public List<string> Warnings { get; } = [];
+        public string? Warning => Warnings.FirstOrDefault();
         public Exception? Exception { get; private set; }
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -95,7 +201,7 @@ public sealed class CapabilitiesLayerBuilderTests
         {
             if (logLevel == LogLevel.Warning)
             {
-                Warning = formatter(state, exception);
+                Warnings.Add(formatter(state, exception));
                 Exception = exception;
             }
         }

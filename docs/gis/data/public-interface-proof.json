@@ -2081,7 +2081,9 @@
       "endpointPrefixes": [
         "/ogc/services/{serviceId}/wms"
       ],
-      "endpointExactMatches": [],
+      "endpointExactMatches": [
+        "/ogc/wms"
+      ],
       "endpointContains": [
         "/MapServer/WMS"
       ],
@@ -2202,7 +2204,9 @@
       "endpointPrefixes": [
         "/ogc/services/{serviceId}/wmts"
       ],
-      "endpointExactMatches": [],
+      "endpointExactMatches": [
+        "/ogc/wmts"
+      ],
       "endpointContains": [
         "/MapServer/WMTS"
       ],

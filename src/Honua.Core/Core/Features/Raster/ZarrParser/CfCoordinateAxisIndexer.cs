@@ -6,19 +6,40 @@ using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Core.Features.Raster.ZarrParser;
 
+public readonly record struct AxisIndexRangeResult(
+    bool Succeeded,
+    int LowInclusive,
+    int HighInclusive,
+    string? Error);
+
 public static class CfCoordinateAxisIndexer
 {
-    public static bool TryResolveIndexRange(
+    public static AxisIndexRangeResult ResolveIndexRange(
+        ZarrAxis axis,
+        double? reqLow,
+        double? reqHigh)
+    {
+        ArgumentNullException.ThrowIfNull(axis);
+
+        if (!TryValidateAxisAndBounds(axis, reqLow, reqHigh, out var error))
+        {
+            return new AxisIndexRangeResult(false, 0, 0, error);
+        }
+
+        int lowInclusive;
+        int highInclusive;
+        var ok = axis.Coordinates is { Length: > 0 } coords
+            ? ResolveExplicit(axis, coords, reqLow, reqHigh, out lowInclusive, out highInclusive, out error)
+            : ResolveEvenlySpaced(axis, reqLow, reqHigh, out lowInclusive, out highInclusive, out error);
+        return new AxisIndexRangeResult(ok, lowInclusive, highInclusive, error);
+    }
+
+    private static bool TryValidateAxisAndBounds(
         ZarrAxis axis,
         double? reqLow,
         double? reqHigh,
-        out int lowInclusive,
-        out int highInclusive,
         out string? error)
     {
-        ArgumentNullException.ThrowIfNull(axis);
-        lowInclusive = 0;
-        highInclusive = 0;
         error = null;
 
         if (axis.Count < 1)
@@ -33,15 +54,20 @@ public static class CfCoordinateAxisIndexer
             return false;
         }
 
+        if ((reqLow is { } lowVal && !double.IsFinite(lowVal))
+            || (reqHigh is { } highVal && !double.IsFinite(highVal)))
+        {
+            error = $"Subset bounds for axis '{axis.Name}' must be finite.";
+            return false;
+        }
+
         if (reqLow is { } rl && reqHigh is { } rh && rl > rh)
         {
             error = $"Subset bounds for axis '{axis.Name}' must satisfy low <= high.";
             return false;
         }
 
-        return axis.Coordinates is { Length: > 0 } coords
-            ? ResolveExplicit(axis, coords, reqLow, reqHigh, out lowInclusive, out highInclusive, out error)
-            : ResolveEvenlySpaced(axis, reqLow, reqHigh, out lowInclusive, out highInclusive, out error);
+        return true;
     }
 
     private static bool ResolveEvenlySpaced(
@@ -133,19 +159,23 @@ public static class CfCoordinateAxisIndexer
         var loIdx = ascending ? lowIndexFractional : highIndexFractional;
         var hiIdx = ascending ? highIndexFractional : lowIndexFractional;
 
-        var low = (int)Math.Ceiling(loIdx - Epsilon);
-        var high = (int)Math.Floor(hiIdx + Epsilon);
+        var lowBound = Math.Ceiling(loIdx - Epsilon);
+        var highBound = Math.Floor(hiIdx + Epsilon);
 
-        if (high < 0 || low > lastIndex || high < low)
+        if (!double.IsFinite(lowBound) || !double.IsFinite(highBound)
+            || highBound < 0d || lowBound > lastIndex || highBound < lowBound)
         {
             error = $"The requested subset on axis '{axis.Name}' does not intersect the coverage axis [{Fmt(min)}, {Fmt(max)}].";
             return false;
         }
 
-        lowInclusive = Math.Clamp(low, 0, lastIndex);
-        highInclusive = Math.Clamp(high, 0, lastIndex);
+        lowInclusive = ClampToAxisIndex(lowBound, lastIndex);
+        highInclusive = ClampToAxisIndex(highBound, lastIndex);
         return true;
     }
+
+    private static int ClampToAxisIndex(double value, int lastIndex)
+        => double.IsNaN(value) || value <= 0d ? 0 : value >= lastIndex ? lastIndex : (int)value;
 
     private static bool ResolveExplicit(
         ZarrAxis axis,
