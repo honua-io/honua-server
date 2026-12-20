@@ -47,6 +47,8 @@ public readonly record struct GdbVersion
     public required DateTimeOffset CreatedAt { get; init; }
 
     public required DateTimeOffset ModifiedAt { get; init; }
+
+    public string? ServiceId { get; init; }
 }
 
 public readonly record struct VersionContext

@@ -262,7 +262,7 @@ public sealed class MetadataV2ExtrusionValidatorTests
             };
 
             var errors = MetadataV2ExtrusionValidator.Validate(extrusion, _resourceFields);
-            errors.Should().NotContain(MetadataV2ExtrusionErrorCodes.UnitUnrecognized,
+            errors.Should().BeEmpty(
                 $"unit '{unit}' should be recognized case-insensitively");
         }
     }
@@ -279,7 +279,7 @@ public sealed class MetadataV2ExtrusionValidatorTests
 
         var errors = MetadataV2ExtrusionValidator.Validate(extrusion, _resourceFields);
 
-        errors.Should().NotContain(MetadataV2ExtrusionErrorCodes.UnitUnrecognized);
+        errors.Should().BeEmpty();
     }
 
     [UnitTest]

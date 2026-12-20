@@ -363,11 +363,9 @@ public sealed class OgcFeaturesEndpointTests(OgcFeaturesEndpointTests.FeaturesHo
         selfLink.Href.Should().StartWith("http");
 
         // Verify collection links are correct
-        if (collections.CollectionList.Length > 0)
-        {
-            var firstCollection = collections.CollectionList.First();
-            var collectionSelfLink = firstCollection.Links.First(l => l.Rel == RelationTypes.Self);
-            collectionSelfLink.Href.Should().Contain($"/ogc/features/collections/{firstCollection.Id}");
-        }
+        collections.CollectionList.Should().NotBeEmpty();
+        var firstCollection = collections.CollectionList.First();
+        var collectionSelfLink = firstCollection.Links.First(l => l.Rel == RelationTypes.Self);
+        collectionSelfLink.Href.Should().Contain($"/ogc/features/collections/{firstCollection.Id}");
     }
 }

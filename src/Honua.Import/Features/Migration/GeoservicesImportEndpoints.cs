@@ -102,6 +102,12 @@ internal static partial class GeoservicesImportEndpoints
             return;
         }
 
+        if (MigrationTimeoutValidation.Validate(request.TimeoutSeconds, "TimeoutSeconds") is { } timeoutError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, timeoutError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         var allowedHostSuffixes = context.RequestServices.GetAllowedMigrationServiceHostSuffixes();
         var discoverUrlValidation = await GeoservicesServiceUrlValidation.ValidateAsync(
             request.ServiceUrl,

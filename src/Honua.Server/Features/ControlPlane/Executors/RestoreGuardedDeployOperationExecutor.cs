@@ -40,7 +40,7 @@ internal sealed class RestoreGuardedDeployOperationExecutor(
         if (decision.Kind == RestoreDecisionKind.Refuse)
         {
             var reasons = plan.BlockingReasons.ToList();
-            reasons.Add(decision.Code ?? PreMigrationRestoreCodes.BackupRequired);
+            reasons.Add(FormatRefusal(decision));
             return plan with
             {
                 BlockingReasons = reasons,
@@ -83,7 +83,10 @@ internal sealed class RestoreGuardedDeployOperationExecutor(
         _ = restoreOptions;
         var decision = await coordinator.AssessAsync(payload, cancellationToken).ConfigureAwait(false);
         if (decision.Kind == RestoreDecisionKind.Refuse)
-            throw new InvalidOperationException(decision.Code ?? PreMigrationRestoreCodes.BackupRequired);
+        {
+            var code = decision.Code ?? PreMigrationRestoreCodes.BackupRequired;
+            throw new PreMigrationRestoreRefusedException(code, FormatRefusal(decision));
+        }
         if (decision.Kind == RestoreDecisionKind.NotRequired)
             return await inner.ExecuteAsync(request, executionPayload, cancellationToken).ConfigureAwait(false);
         if (queue is null)
@@ -124,6 +127,34 @@ internal sealed class RestoreGuardedDeployOperationExecutor(
 
         return await audit.FindAsync(executionOperationId, cancellationToken).ConfigureAwait(false);
     }
+
+    internal static string FormatRefusal(RestoreDecision decision)
+    {
+        var code = decision.Code ?? PreMigrationRestoreCodes.BackupRequired;
+        if (string.Equals(code, PreMigrationRestoreCodes.ReadbackIncomplete, StringComparison.Ordinal))
+        {
+            return $"{code}: Reader compatibility is unknown, so the prior image was not started. "
+                + $"Ensure the database schema journal is readable and configure {RestoreCellOptions.SectionName}:Revisions with the prior revision's MaxSchema.";
+        }
+
+        if (string.Equals(code, PreMigrationRestoreCodes.BackupSchemaAhead, StringComparison.Ordinal)
+            && decision.Message?.Contains("no schema number", StringComparison.Ordinal) == true)
+        {
+            return $"{code}: {decision.Message} Configure {RestoreCellOptions.SectionName}:Revisions with the prior revision's MaxSchema.";
+        }
+
+        return string.IsNullOrWhiteSpace(decision.Message)
+            ? code
+            : $"{code}: {decision.Message}";
+    }
+}
+
+internal sealed class PreMigrationRestoreRefusedException(string code, string detail)
+    : InvalidOperationException(code)
+{
+    public string Code { get; } = code;
+
+    public string Detail { get; } = detail;
 }
 
 internal static class PriorImageReadiness

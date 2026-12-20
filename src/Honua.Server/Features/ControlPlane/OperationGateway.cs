@@ -479,7 +479,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             ResolvedAt = now,
             ExecutionOperationId = executionOperationId,
             ResolutionReason = failureMessage,
-            Plan = failureMessage == null
+            Plan = failureMessage == null || proposal.Plan.BlockingReasons.Contains(failureMessage, StringComparer.Ordinal)
                 ? proposal.Plan
                 : proposal.Plan with { BlockingReasons = [.. proposal.Plan.BlockingReasons, failureMessage] }
         };
@@ -1114,7 +1114,10 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             Decision = decision,
             ProposalId = proposal.ProposalId,
             AuditId = auditId,
-            Message = "Proposal created and awaiting approval."
+            BlockingReasons = proposal.Plan.BlockingReasons,
+            Message = proposal.Plan.BlockingReasons.Count == 0
+                ? "Proposal created and awaiting approval."
+                : $"Proposal created and awaiting approval, but plan has blocking reasons: {string.Join("; ", proposal.Plan.BlockingReasons)}",
         };
     }
 
@@ -1283,7 +1286,10 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             Decision = decision,
             ProposalId = existing.ProposalId,
             AuditId = existing.Audit.AuditId,
-            Message = $"Existing proposal returned for idempotency key '{idempotencyKey}'.",
+            BlockingReasons = existing.Plan.BlockingReasons,
+            Message = existing.Plan.BlockingReasons.Count == 0
+                ? $"Existing proposal returned for idempotency key '{idempotencyKey}'."
+                : $"Existing proposal returned for idempotency key '{idempotencyKey}', with blocking reasons: {string.Join("; ", existing.Plan.BlockingReasons)}",
         };
     }
 

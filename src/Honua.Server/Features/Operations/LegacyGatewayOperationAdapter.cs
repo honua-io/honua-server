@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Restore;
 using Honua.Core.Features.Operations.Domain;
 using Honua.ControlPlane;
 using Honua.ControlPlane.Executors;
@@ -79,6 +80,11 @@ internal sealed class LegacyGatewayOperationAdapter : TypedExecutor
             ComposeExecutorCodes.IsReportable(ex.Message))
         {
             failureReason = ex.Message;
+        }
+        catch (PreMigrationRestoreRefusedException ex) when (_operationClass == OperationClass.Deploy &&
+            PreMigrationRestoreCodes.IsRefusalCode(ex.Code))
+        {
+            failureReason = ex.Detail;
         }
         var now = DateTimeOffset.UtcNow;
         return new OperationHandle
