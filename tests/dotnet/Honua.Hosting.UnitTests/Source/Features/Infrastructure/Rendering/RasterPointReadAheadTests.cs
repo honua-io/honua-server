@@ -326,7 +326,7 @@ public sealed class RasterPointReadAheadTests
             }
             try
             {
-                return await WaitForCancellationAsync(limiter, token, reserved => memoryReserved = reserved);
+                return await WaitForCancellationAsync(limiter, reserved => memoryReserved = reserved, token);
             }
             finally
             {
@@ -357,7 +357,7 @@ public sealed class RasterPointReadAheadTests
     };
 
     private static async Task<ImmutableArray<ProjectedPoint>> WaitForCancellationAsync(
-        RasterRenderCapacityLimiter limiter, CancellationToken token, Action<bool> recordReservation)
+        RasterRenderCapacityLimiter limiter, Action<bool> recordReservation, CancellationToken token)
     {
         using var probe = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, token);
         recordReservation(probe is null);
