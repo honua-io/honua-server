@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -311,7 +312,9 @@ public sealed class ServiceSettingsAttachmentAuthoringTests(
 
     private static WebAppFixture CreateFixture(MetadataV2Graph graph, IOutputCacheStore? cache = null)
     {
-        var provider = new TestMetadataV2GraphProvider(graph);
+        var provider = new TestMetadataV2GraphProvider(
+            graph,
+            ambientSchemaAccessor: static () => SchemaContext.AmbientCurrentSchema);
         return new WebAppFixture()
             .ConfigureWebHost(builder =>
             {

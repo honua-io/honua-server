@@ -10,6 +10,7 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Infrastructure.Middleware;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -158,7 +159,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
     public async Task Transaction_Fallback_DoesNotShadowAttributesOrCreateNonspatialGeometry()
     {
         _fixture.UpdateV2ResourceSchemaField(0,
-            new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.String, Nullable = true, Hidden = true });
+            new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.String, Nullable = true });
         await SendAsync(LegacyTransaction(Update($"{FeatureIdPrefix}1", Property("shape", "survey-point"))), HttpStatusCode.OK);
         using var before = await ReadStoredAsync(1);
         before.RootElement.GetProperty("attributes").GetProperty("shape").GetString().Should().Be("survey-point");
@@ -297,6 +298,8 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
                 })
             .AddPublication(TypeName, "native-edit-service", TypeName, layerIndex: 0,
                 storageBindingId: "native-edit-storage", publicationType: MetadataV2LayerType.WfsFeatureType);
-        return new TestMetadataV2GraphProvider(builder.Build());
+        return new TestMetadataV2GraphProvider(
+            builder.Build(),
+            ambientSchemaAccessor: static () => SchemaContext.AmbientCurrentSchema);
     }
 }
