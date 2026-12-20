@@ -54,11 +54,23 @@ internal static class WorkProgrammeEndpoints
             return AssetCommandHttp.Rejected(context, errors);
         }
 
-        var window = new WorkProgrammeWindow(request.StartUtc, request.EndUtc, request.MaxCycles);
-        var generated = WorkProgrammeCalendar.GenerateDueDateCycles(request.Schedule, window);
+        try
+        {
+            var window = new WorkProgrammeWindow(request.StartUtc, request.EndUtc, request.MaxCycles);
+            var generated = WorkProgrammeCalendar.GenerateDueDateCycles(request.Schedule, window);
+            return Results.Json(BuildPreview(request, generated), AssetsJsonContext.Default.WorkProgrammePreview);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return AssetCommandHttp.Rejected(context, "schedule", "Unable to compute schedule cycles for the requested window.");
+        }
+    }
+
+    private static WorkProgrammePreview BuildPreview(WorkProgrammePreviewRequest request, WorkProgrammeCycleWindow generated)
+    {
         var asOf = DateTimeOffset.UtcNow;
         var missed = generated.Cycles.Count(cycle => cycle.DueAtUtc < asOf);
-        var preview = new WorkProgrammePreview
+        return new WorkProgrammePreview
         {
             ProgrammeId = request.ProgrammeId ?? Guid.Empty,
             ExpectedVersion = request.ExpectedVersion,
@@ -68,7 +80,6 @@ internal static class WorkProgrammeEndpoints
             Truncated = generated.Truncated,
             Warnings = generated.Truncated ? ["Preview truncated at maxCycles."] : [],
         };
-        return Results.Json(preview, AssetsJsonContext.Default.WorkProgrammePreview);
     }
 
     private static List<AssetFieldError> ValidatePreviewRequest(WorkProgrammePreviewRequest request)
