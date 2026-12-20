@@ -11428,6 +11428,110 @@
         }
       }
     },
+    "/metadata/publications/{publicationId}/filter": {
+      "get": {
+        "tags": [
+          "Admin",
+          "Metadata",
+          "Filters"
+        ],
+        "summary": "Get Publication Permanent Filter",
+        "description": "Returns the permanent definition filter persisted on a specific Metadata v2 publication (Layer).",
+        "operationId": "getAdminPublicationFilter",
+        "parameters": [
+          {
+            "name": "publicationId",
+            "in": "path",
+            "required": true,
+            "description": "Canonical publication (Layer) identifier.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persisted publication permanent filter configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePublicationFilterConfigurationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Admin",
+          "Metadata",
+          "Filters"
+        ],
+        "summary": "Update Publication Permanent Filter",
+        "description": "Sets or clears the permanent definition filter persisted on a specific Metadata v2 publication (Layer). Send `permanentFilter: null` to clear it. Subject to the agent approval filter for access grants.",
+        "operationId": "updateAdminPublicationFilter",
+        "parameters": [
+          {
+            "name": "publicationId",
+            "in": "path",
+            "required": true,
+            "description": "Canonical publication (Layer) identifier.",
+            "schema": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LayerFilterConfigurationUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Publication permanent filter configuration after the write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiResponsePublicationFilterConfigurationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/metadata/layers/{storageLayerId}/validation": {
       "get": {
         "tags": [
@@ -43744,6 +43848,52 @@
             ],
             "nullable": true,
             "description": "Saved permanent filter, or null when none is saved."
+          }
+        }
+      },
+      "PublicationFilterConfigurationResponse": {
+        "type": "object",
+        "required": [
+          "publicationId",
+          "resourceId",
+          "serviceId"
+        ],
+        "properties": {
+          "publicationId": {
+            "type": "string"
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "serviceId": {
+            "type": "string"
+          },
+          "permanentFilter": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LayerPermanentFilterConfiguration"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "ApiResponsePublicationFilterConfigurationResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicationFilterConfigurationResponse"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

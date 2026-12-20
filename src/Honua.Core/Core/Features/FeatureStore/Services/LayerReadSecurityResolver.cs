@@ -12,6 +12,20 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
+public readonly record struct LayerReadSecurityTarget(
+    MetadataV2Object Resource,
+    MetadataV2Layer? Layer = null)
+{
+    public void ValidateOwnership()
+    {
+        if (Layer is not null
+            && !string.Equals(Layer.ResourceId, Resource.Metadata.Id, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Layer publication does not belong to the supplied resource.");
+        }
+    }
+}
+
 public sealed class LayerReadSecurityResolver
 {
     private readonly IMetadataV2GraphProvider? _v2Provider;
@@ -65,16 +79,24 @@ public sealed class LayerReadSecurityResolver
         return query;
     }
 
-    public async Task<FeatureQuery> ApplyAsync(
+    public Task<FeatureQuery> ApplyAsync(
         MetadataV2Object resource,
         FeatureQuery query,
         CancellationToken cancellationToken)
+        => ApplyAsync(new LayerReadSecurityTarget(resource), query, cancellationToken);
+
+    public async Task<FeatureQuery> ApplyAsync(
+        LayerReadSecurityTarget target,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
     {
+        var resource = target.Resource;
         ArgumentNullException.ThrowIfNull(resource);
+        target.ValidateOwnership();
 
         if (CanResolveCombined(query))
         {
-            var permanentFilter = PermanentFilterResolver.Resolve(resource, _filterExpressionService);
+            var permanentFilter = PermanentFilterResolver.Resolve(target, _filterExpressionService);
             var combined = await ((ICombinedReadSecuritySource)_rlsFilterSource!)
                 .ResolveCombinedAsync(resource, _fieldMaskSource!, cancellationToken)
                 .ConfigureAwait(false);
@@ -96,7 +118,7 @@ public sealed class LayerReadSecurityResolver
 
         if (query.EnforcedSqlFilter is null)
         {
-            var enforcedFilter = await ResolveEnforcedSqlFilterAsync(resource, cancellationToken).ConfigureAwait(false);
+            var enforcedFilter = await ResolveEnforcedSqlFilterAsync(target, cancellationToken).ConfigureAwait(false);
             if (enforcedFilter is not null)
             {
                 query = query with { EnforcedSqlFilter = enforcedFilter };
@@ -256,17 +278,22 @@ public sealed class LayerReadSecurityResolver
         return combined.Count == 0 ? ImmutableArray<string>.Empty : combined.ToImmutableArray();
     }
 
-    private async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
+    private Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)
+        => ResolveEnforcedSqlFilterAsync(new LayerReadSecurityTarget(resource), cancellationToken);
+
+    private async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
+        LayerReadSecurityTarget target,
+        CancellationToken cancellationToken)
     {
-        var permanentFilter = PermanentFilterResolver.Resolve(resource, _filterExpressionService);
+        var permanentFilter = PermanentFilterResolver.Resolve(target, _filterExpressionService);
 
         // The RLS source returns null when no policy applies (or there is no request
         // context) and fails secure itself when a policy cannot be translated.
         var rlsFilter = _rlsFilterSource is null
             ? null
-            : await _rlsFilterSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
+            : await _rlsFilterSource.ResolveAsync(target.Resource, cancellationToken).ConfigureAwait(false);
 
         // The shared helper shifts the right-hand fragment's @pN / $N placeholders past the
         // permanent filter's parameters so the merged parameter list lines up positionally.
@@ -278,10 +305,20 @@ public sealed class LayerReadSecurityResolver
         IFilterExpressionService? filterExpressionService)
         => PermanentFilterResolver.Resolve(resource, filterExpressionService);
 
+    public static SqlFragment? ResolvePermanentFilter(
+        LayerReadSecurityTarget target,
+        IFilterExpressionService? filterExpressionService)
+        => PermanentFilterResolver.Resolve(target, filterExpressionService);
+
     public static FilterExpression? RequirePermanentFilterExpression(
         MetadataV2Object resource,
         IFilterExpressionService? filterExpressionService)
         => PermanentFilterResolver.ParseSavedExpression(resource, filterExpressionService);
+
+    public static FilterExpression? RequirePermanentFilterExpression(
+        LayerReadSecurityTarget target,
+        IFilterExpressionService? filterExpressionService)
+        => PermanentFilterResolver.ParseSavedExpression(target, filterExpressionService);
 
     private async Task<MetadataV2Object?> FindResourceAsync(int layerId, CancellationToken cancellationToken)
     {
@@ -294,7 +331,7 @@ public sealed class LayerReadSecurityResolver
         var candidates = FindResourceCandidates(snapshot, layerId);
         if (candidates.Length > 1)
         {
-            await RejectAmbiguousPolicyAsync(candidates, cancellationToken).ConfigureAwait(false);
+            await RejectAmbiguousPolicyAsync(snapshot, candidates, cancellationToken).ConfigureAwait(false);
         }
         return candidates.FirstOrDefault();
     }
@@ -354,11 +391,17 @@ public sealed class LayerReadSecurityResolver
         => resource.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table;
 
     private async Task RejectAmbiguousPolicyAsync(
-        IReadOnlyList<MetadataV2Object> resources, CancellationToken cancellationToken)
+        MetadataV2GraphSnapshot snapshot,
+        IReadOnlyList<MetadataV2Object> resources,
+        CancellationToken cancellationToken)
     {
         foreach (var resource in resources)
         {
-            if (!string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression) ||
+            var hasLayerFilter = snapshot.Graph.Publications.Any(publication =>
+                string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(publication.PermanentFilter?.Expression));
+            if (hasLayerFilter ||
+                !string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression) ||
                 (_rlsFilterSource is not null && await _rlsFilterSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false) is not null) ||
                 !(await ResolveMaskedFieldsAsync(resource, cancellationToken).ConfigureAwait(false)).IsDefaultOrEmpty)
             {

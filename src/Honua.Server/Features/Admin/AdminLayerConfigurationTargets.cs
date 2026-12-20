@@ -73,6 +73,55 @@ internal static class AdminLayerConfigurationTargets
         }
     }
 
+    internal static async Task<MetadataV2Layer?> WritePublicationAsync(
+        IMetadataV2GraphStore graphStore,
+        string publicationId,
+        Func<MetadataV2Layer, MetadataV2Layer> mutate,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(graphStore);
+        ArgumentNullException.ThrowIfNull(mutate);
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var snapshot = await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var publications = snapshot.Graph.Publications.ToArray();
+            MetadataV2Layer? updatedLayer = null;
+            for (var i = 0; i < publications.Length; i++)
+            {
+                if (!string.Equals(publications[i].Metadata.Id, publicationId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                updatedLayer = mutate(publications[i]);
+                publications[i] = updatedLayer;
+                break;
+            }
+
+            if (updatedLayer is null)
+            {
+                return null;
+            }
+
+            var updated = snapshot.Graph with
+            {
+                Publications = publications,
+                Revision = snapshot.Graph.Revision + 1,
+            };
+
+            try
+            {
+                _ = await graphStore.SaveAsync(updated, snapshot.Etag, cancellationToken).ConfigureAwait(false);
+                return updatedLayer;
+            }
+            catch (Exception ex) when (IsEtagMismatch(ex) && attempt < MetadataMutationMaxAttempts)
+            {
+                // Concurrent etag bump — re-read and re-apply.
+            }
+        }
+    }
+
     private static bool IsEtagMismatch(Exception exception) =>
         exception is InvalidOperationException
         && exception.Message.Contains("etag mismatch", StringComparison.OrdinalIgnoreCase);
