@@ -2130,6 +2130,16 @@
     },
     {
       "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/jobs/{jobId}/diagnostics/bundle",
+      "operationId": "exportConsoleJobDiagnosticBundle",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-jobs-jobid-diagnostics-bundle"
+    },
+    {
+      "spec": "admin-api",
       "method": "GET",
       "path": "/api/v1/admin/jobs/{jobId}/logs",
       "operationId": "getConsoleJobLogs",
