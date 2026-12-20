@@ -84,8 +84,8 @@ internal sealed partial class TileOperationExecutionCore
 
             return request.Operation switch
             {
-                "seed" => await ExecuteSeedOrWarmAsync(started, request, warmMode: false, graphProvider, tileSources, cancellationToken).ConfigureAwait(false),
-                "warm" => await ExecuteSeedOrWarmAsync(started, request, warmMode: true, graphProvider, tileSources, cancellationToken).ConfigureAwait(false),
+                "seed" => await ExecuteSeedOrWarmAsync(started, request, warmMode: false, graphProvider, tileSources, cancellationToken, serviceProvider).ConfigureAwait(false),
+                "warm" => await ExecuteSeedOrWarmAsync(started, request, warmMode: true, graphProvider, tileSources, cancellationToken, serviceProvider).ConfigureAwait(false),
                 "invalidate" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
                 "purge" => await ExecuteInvalidationAsync(started, request, graphProvider, cancellationToken).ConfigureAwait(false),
                 "archive" => await ExecuteArchiveAsync(started, request, tileSources, serviceProvider, cancellationToken).ConfigureAwait(false),
@@ -149,7 +149,8 @@ internal sealed partial class TileOperationExecutionCore
         bool warmMode,
         IMetadataV2GraphProvider graphProvider,
         IReadOnlyDictionary<int, TileSource> tileSources,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IServiceProvider? serviceProvider = null)
     {
         if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
         {
@@ -171,6 +172,8 @@ internal sealed partial class TileOperationExecutionCore
         var total = (long)layerIds.Count * tileCoordinates.Count;
         var warningList = new List<string>();
         var phase = warmMode ? "Warming tiles" : "Seeding tiles";
+        var seedCache = await ResolveSeedCacheContextAsync(request, graphProvider, serviceProvider, cancellationToken)
+            .ConfigureAwait(false);
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring
         // tiles are produced together. With MetatileFactor=1 this degenerates to one tile per block
@@ -250,15 +253,9 @@ internal sealed partial class TileOperationExecutionCore
 
                 try
                 {
-                    await tileSources[layerId].Provider.GetMvtTileAsync(
-                        tileSources[layerId].StorageLayerId,
-                        member.X,
-                        member.Y,
-                        member.Z,
-                        query: null,
-                        _tileOptions,
-                        _tileLimits,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                    await SeedOrWarmTileAsync(
+                        new TileSeedUnit(tileSources[layerId], layerId, member.Z, member.X, member.Y, warmMode, seedCache),
+                        cancellationToken).ConfigureAwait(false);
                     successful++;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

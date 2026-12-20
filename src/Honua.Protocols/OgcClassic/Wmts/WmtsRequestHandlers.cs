@@ -6,11 +6,13 @@ using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
@@ -753,17 +755,52 @@ internal static partial class WmtsRequestHandlers
         // dimension and record it on the render descriptor. Shape A: recorded only —
         // the render itself does not yet apply the vertical slice (deferred Shape B).
         var verticalSelection = ResolveWmtsLayerVerticalSelection(layer, query);
-        var renderDescriptors = new RenderLayerDescriptor[]
+        var cachePlan = ShouldDisableWmtsCaching(context)
+            ? null
+            : await BuildWmtsTileCachePlanAsync(
+                context,
+                new WmtsTileCachePlanInput(
+                    service,
+                    serviceId,
+                    layer,
+                    serviceSrid,
+                    styleValue!,
+                    formatValue!,
+                    tileMatrixSet!,
+                    tileMatrix,
+                    tileCol,
+                    tileRow,
+                    tileTemporalFilter,
+                    verticalSelection),
+                tileTemporalCancellationToken).ConfigureAwait(false);
+
+        if (cachePlan is { } activeCache)
         {
-            BuildRenderDescriptor(layer, verticalSelection) with
+            var cachedTile = await WmtsTileCache.TryReadAsync(
+                activeCache.Storage,
+                activeCache.KeyRequest.StorageOptions,
+                activeCache.ObjectKey,
+                tileTemporalCancellationToken).ConfigureAwait(false);
+            if (cachedTile is { } hit)
             {
-                Source = new MetadataV2ServiceLayerTriple(service, layer.Publication, layer.Resource)
-                {
-                    StorageLayerId = layer.StorageLayerId,
-                    Snapshot = layer.Snapshot
-                }
+                return Results.Bytes(hit.Data, hit.ContentType);
+            }
+        }
+
+        var renderDescriptor = BuildRenderDescriptor(layer, verticalSelection) with
+        {
+            Source = new MetadataV2ServiceLayerTriple(service, layer.Publication, layer.Resource)
+            {
+                StorageLayerId = layer.StorageLayerId,
+                Snapshot = layer.Snapshot
             }
         };
+        if (cachePlan is { } maskPlan)
+        {
+            renderDescriptor = renderDescriptor with { EnforcedMaskedFields = maskPlan.EnforcedMaskedFields };
+        }
+
+        var renderDescriptors = new RenderLayerDescriptor[] { renderDescriptor };
 
         var renderResult = isBuiltInGrid
             ? await RenderRasterTileForGridAsync(
@@ -789,9 +826,101 @@ internal static partial class WmtsRequestHandlers
                 tileTemporalCancellationToken,
                 tileTemporalFilter is null ? null : [tileTemporalFilter]).ConfigureAwait(false);
 
-        return renderResult.IsSuccess
-            ? Results.Bytes(renderResult.ImageBytes, PngMimeType)
-            : renderResult.Error!;
+        if (!renderResult.IsSuccess)
+        {
+            return renderResult.Error!;
+        }
+
+        if (cachePlan is { } writePlan)
+        {
+            await WmtsTileCache.TryWriteAsync(
+                writePlan.Storage,
+                writePlan.KeyRequest,
+                renderResult.ImageBytes,
+                tileTemporalCancellationToken).ConfigureAwait(false);
+        }
+
+        return Results.Bytes(renderResult.ImageBytes, PngMimeType);
+    }
+
+    private sealed record WmtsTileCachePlanInput(
+        MetadataV2Service Service,
+        string ServiceId,
+        WmtsLayer Layer,
+        int ServiceSrid,
+        string Style,
+        string Format,
+        string TileMatrixSet,
+        int TileMatrix,
+        int TileCol,
+        int TileRow,
+        TemporalFilter? TemporalFilter,
+        VerticalSelection? VerticalSelection);
+
+    private sealed record WmtsTileCachePlan(
+        ICloudFileStorage Storage,
+        WmtsTileCacheKeyRequest KeyRequest,
+        string ObjectKey,
+        System.Collections.Immutable.ImmutableArray<string> EnforcedMaskedFields);
+
+    private static async Task<WmtsTileCachePlan?> BuildWmtsTileCachePlanAsync(
+        HttpContext context,
+        WmtsTileCachePlanInput input,
+        CancellationToken cancellationToken)
+    {
+        var storage = context.RequestServices.GetService<ICloudFileStorage>();
+        var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
+        if (storage is null || storageOptions?.Enabled == false)
+        {
+            return null;
+        }
+
+        var targets = new TileCacheLayerPolicyTarget[] { new(input.Layer.StorageLayerId, input.Layer.Resource) };
+        var rlsFingerprint = await CloudTileCache.BuildRlsFingerprintAsync(
+            context.RequestServices.GetService<IRowLevelSecurityFilterSource>(), targets, cancellationToken)
+            .ConfigureAwait(false);
+        var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(
+            context.RequestServices.GetService<IFieldMaskSource>(), targets, cancellationToken)
+            .ConfigureAwait(false);
+        var (tenantId, activeSchema) = CloudTileGenerationCache.ResolveScope(context);
+        var scopeKey = CloudTileCache.FormatScopeKey(tenantId, activeSchema);
+        var generation = await CloudTileGenerationCache.ResolveAsync(
+            new TileGenerationRequest(storage, storageOptions, context.RequestServices.GetService<IChangeTracker>())
+            {
+                ScopeKey = scopeKey
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        var keyRequest = new WmtsTileCacheKeyRequest
+        {
+            StorageOptions = storageOptions,
+            Generation = generation,
+            SnapshotEtag = input.Layer.Snapshot?.Etag ?? string.Empty,
+            ServiceId = input.ServiceId,
+            ServiceMetadataId = input.Service.Metadata.Id,
+            PublicationId = input.Layer.Publication.Metadata.Id,
+            ResourceId = input.Layer.Resource.Metadata.Id,
+            StorageLayerId = input.Layer.StorageLayerId,
+            ServiceSrid = input.ServiceSrid,
+            MaxFeatures = MaxFeaturesPerLayer,
+            Style = input.Style,
+            Format = input.Format,
+            TileMatrixSet = input.TileMatrixSet,
+            TileMatrix = input.TileMatrix,
+            TileCol = input.TileCol,
+            TileRow = input.TileRow,
+            RlsFingerprint = rlsFingerprint,
+            FieldMaskFingerprint = maskSnapshot.Fingerprint,
+            ScopeKey = scopeKey,
+            TemporalFilter = input.TemporalFilter,
+            VerticalSelection = input.VerticalSelection
+        };
+
+        return new WmtsTileCachePlan(
+            storage,
+            keyRequest,
+            WmtsTileCache.BuildObjectKey(keyRequest),
+            maskSnapshot.MaskedFields[0]);
     }
 
     private static async Task<IResult> HandleWmtsGetFeatureInfo(

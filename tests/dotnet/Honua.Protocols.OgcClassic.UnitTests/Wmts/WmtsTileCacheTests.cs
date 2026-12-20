@@ -1,0 +1,176 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Rendering;
+using Honua.Protocols.Ogc.Classic.Wmts;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using NSubstitute;
+
+namespace Honua.Protocols.OgcClassic.UnitTests.Wmts;
+
+[Protocol(TestProtocols.Wmts10)]
+public sealed class WmtsTileCacheTests
+{
+    private static readonly CloudStorageOptions EnabledOptions = new() { Enabled = true };
+
+    [UnitTest]
+    public void BuildObjectKey_StyleMatrixSetAndPolicyVariants_ProduceDistinctKeys()
+    {
+        var baseKey = CreateRequest();
+        var defaultKey = WmtsTileCache.BuildObjectKey(baseKey);
+
+        WmtsTileCache.BuildObjectKey(baseKey with { Style = "alt" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { TileMatrixSet = "WorldCRS84Quad" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { Format = "image/jpeg" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { RlsFingerprint = "rls-b" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { FieldMaskFingerprint = "mask-b" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { Generation = 2 }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { ScopeKey = "t:1:a|s:0:" }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with { TileCol = 3 }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with
+        {
+            TemporalFilter = new TemporalFilter
+            {
+                PropertyName = "observed_at",
+                PropertyType = TemporalPropertyType.DateTime,
+                Start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+            }
+        }).Should().NotBe(defaultKey);
+        WmtsTileCache.BuildObjectKey(baseKey with
+        {
+            VerticalSelection = new VerticalSelection(10, 20, "10/20")
+        }).Should().NotBe(defaultKey);
+    }
+
+    [UnitTest]
+    public void BuildObjectKey_CaseDifferencesInNormalizedTokens_Match()
+    {
+        var first = WmtsTileCache.BuildObjectKey(CreateRequest());
+        var second = WmtsTileCache.BuildObjectKey(CreateRequest() with
+        {
+            Style = "DEFAULT",
+            Format = "IMAGE/PNG",
+            TileMatrixSet = "webmercatorquad"
+        });
+
+        second.Should().Be(first);
+    }
+
+    [UnitTest]
+    public async Task TryWriteAndRead_RoundTripsTileBytesWithMetadata()
+    {
+        var request = CreateRequest();
+        var key = WmtsTileCache.BuildObjectKey(request);
+        var expected = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        FileUploadRequest? uploaded = null;
+        var storage = CreateStorage(key, expected, req => uploaded = req);
+
+        await WmtsTileCache.TryWriteAsync(storage, request, expected, CancellationToken.None);
+        var hit = await WmtsTileCache.TryReadAsync(storage, EnabledOptions, key, CancellationToken.None);
+
+        uploaded.Should().NotBeNull();
+        uploaded!.ObjectKeyOverride.Should().Be(key);
+        uploaded.ContentType.Should().Be("image/png");
+        uploaded.Metadata.Should().Contain("protocol", "WMTS");
+        uploaded.Metadata.Should().Contain("style", "default");
+        uploaded.Metadata.Should().Contain("tileMatrixSetId", "WebMercatorQuad");
+        hit.Should().NotBeNull();
+        hit!.Value.Data.Should().Equal(expected);
+        hit.Value.ContentType.Should().Be("image/png");
+    }
+
+    [UnitTest]
+    public async Task TryReadAsync_DisabledStorage_ReturnsNullWithoutCallingProvider()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        var disabled = new CloudStorageOptions { Enabled = false };
+
+        var hit = await WmtsTileCache.TryReadAsync(storage, disabled, "wmts/tiles/k.png", CancellationToken.None);
+
+        hit.Should().BeNull();
+        await storage.DidNotReceiveWithAnyArgs().GetMetadataAsync(default!, default);
+    }
+
+    [UnitTest]
+    public async Task CloudTileCache_RlsAndFieldMaskFingerprints_VaryByPolicy()
+    {
+        var rls = Substitute.For<IRowLevelSecurityFilterSource>();
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment("tenant = @p0", ["a"]));
+        var target = new TileCacheLayerPolicyTarget(1, new Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object());
+
+        var firstRls = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+        rls.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new Honua.Core.Queries.Filters.SqlFragment("tenant = @p0", ["b"]));
+        var secondRls = await CloudTileCache.BuildRlsFingerprintAsync(rls, [target], CancellationToken.None);
+
+        firstRls.Should().NotBe(secondRls);
+
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<Honua.Core.Features.Metadata.Domain.V2.MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray.Create("secret"));
+        var maskSnapshot = await CloudTileCache.ResolveFieldMaskSnapshotAsync(masks, [target], CancellationToken.None);
+
+        maskSnapshot.MaskedFields[0].Should().Equal("secret");
+        maskSnapshot.Fingerprint.Should().NotBeNullOrEmpty();
+    }
+
+    private static ICloudFileStorage CreateStorage(string key, byte[] payload, Action<FileUploadRequest> onUpload)
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        CloudFile? stored = null;
+        storage.GetMetadataAsync(key, Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(stored));
+        storage.DownloadBytesAsync(key, Arg.Any<CancellationToken>()).Returns(payload);
+        storage.UploadIfMatchAsync(Arg.Any<FileUploadRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<FileUploadRequest>();
+                onUpload(req);
+                stored = new CloudFile
+                {
+                    FileId = key,
+                    FileName = req.FileName,
+                    StoragePath = key,
+                    ContentType = req.ContentType,
+                    SizeBytes = req.SizeBytes ?? 0,
+                    ETag = "etag-1",
+                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                    UploadedAt = DateTimeOffset.UtcNow,
+                    Provider = CloudStorageProvider.Local
+                };
+                return Task.FromResult(UploadResult.CreateSuccess(stored));
+            });
+        return storage;
+    }
+
+    private static WmtsTileCacheKeyRequest CreateRequest() => new()
+    {
+        StorageOptions = EnabledOptions,
+        Generation = 1,
+        SnapshotEtag = "snap-1",
+        ServiceId = "parcels",
+        ServiceMetadataId = "svc-1",
+        PublicationId = "pub-1",
+        ResourceId = "res-1",
+        StorageLayerId = 7,
+        ServiceSrid = 3857,
+        MaxFeatures = 1000,
+        Style = "default",
+        Format = "image/png",
+        TileMatrixSet = "WebMercatorQuad",
+        TileMatrix = 4,
+        TileCol = 2,
+        TileRow = 5,
+        RlsFingerprint = "rls-a",
+        FieldMaskFingerprint = "mask-a",
+        ScopeKey = CloudTileCache.FormatScopeKey(null, null)
+    };
+}
