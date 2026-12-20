@@ -196,6 +196,11 @@ public static class I3sGeometryTranscoder
     private static void AppendVertex(SceneVertex vertex, double? heightOverride, List<double> positions)
     {
         var height = heightOverride ?? vertex.Height ?? 0.0;
+        if (!double.IsFinite(vertex.Longitude) || !double.IsFinite(vertex.Latitude) || !double.IsFinite(height))
+        {
+            throw new ArgumentException("Feature vertices must have finite longitude, latitude, and height values.");
+        }
+
         var (x, y, z) = EcefCoordinateTransform.ToEcef(vertex.Longitude, vertex.Latitude, height);
         positions.Add(x);
         positions.Add(y);
@@ -253,7 +258,7 @@ public static class I3sGeometryTranscoder
             var nz = (ax * by) - (ay * bx);
             var length = Math.Sqrt((nx * nx) + (ny * ny) + (nz * nz));
 
-            if (length < 1e-12)
+            if (!double.IsFinite(length) || length < 1e-12)
             {
                 // Degenerate triangle: fall back to the outward radial direction
                 // at the first vertex so the normal is a unit vector, not NaN.
@@ -295,9 +300,9 @@ public static class I3sGeometryTranscoder
         double cy,
         double cz)
     {
-        var total = HeaderBytes
+        var total = checked(HeaderBytes
             + (vertexCount * VertexStrideBytes)
-            + (featureRanges.Count * FeatureRecordBytes);
+            + (featureRanges.Count * FeatureRecordBytes));
         var buffer = new byte[total];
         var span = buffer.AsSpan();
 

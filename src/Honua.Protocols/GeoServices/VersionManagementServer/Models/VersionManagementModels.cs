@@ -109,6 +109,8 @@ public sealed class VersionMomentResponse
     public bool Success { get; init; } = true;
 
     public long Moment { get; init; }
+
+    public string? SessionId { get; init; }
 }
 
 public sealed class VersionConflictFieldDiffInfo
@@ -224,4 +226,71 @@ public sealed class VersionJobResponse
     public bool BlockedByConflicts { get; init; }
 
     public string? Error { get; init; }
+}
+
+public sealed class VersionDifferenceItem
+{
+    public int LayerId { get; init; }
+
+    public long ObjectId { get; init; }
+
+    public required string DifferenceType { get; init; }
+
+    public string? Geometry { get; init; }
+
+    public string? Attributes { get; init; }
+
+    public string? BaseGeometry { get; init; }
+
+    public string? BaseAttributes { get; init; }
+
+    public long BranchGeneration { get; init; }
+}
+
+public sealed class VersionDifferencesResponse
+{
+    public bool Success { get; init; } = true;
+
+    public long FromMoment { get; init; }
+
+    public long ToMoment { get; init; }
+
+    public int TotalCount { get; init; }
+
+    public bool ExceededTransferLimit { get; init; }
+
+    public VersionDifferenceItem[] Differences { get; init; } = [];
+}
+
+public sealed class RestoreRowOutcomeInfo
+{
+    public int LayerId { get; init; }
+
+    public long ObjectId { get; init; }
+
+    public bool Restored { get; init; }
+
+    public required string Reason { get; init; }
+}
+
+public sealed class RestoreRowsResponse
+{
+    public bool Success { get; init; } = true;
+
+    public int RestoredCount { get; init; }
+
+    public long BranchGeneration { get; init; }
+
+    public RestoreRowOutcomeInfo[] Outcomes { get; init; } = [];
+}
+
+public sealed class PurgeLockResponse
+{
+    public bool Success { get; init; } = true;
+
+    public int PurgedSessionCount { get; init; }
+
+    public bool LockReleased { get; init; }
+
+    public long Moment { get; init; }
 }

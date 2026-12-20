@@ -34,7 +34,7 @@ public class MvtTileCacheTtlTests : IClassFixture<WebAppFixture>
         using var client = _fixture.CreateClient();
         var response = await client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl.Should().NotBeNull();
         response.Headers.CacheControl!.Private.Should().BeTrue();
         response.Headers.CacheControl.NoStore.Should().BeTrue();
@@ -47,7 +47,7 @@ public class MvtTileCacheTtlTests : IClassFixture<WebAppFixture>
         using var client = _fixture.CreateAdminClient();
         var response = await client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl.Should().NotBeNull();
         response.Headers.CacheControl!.Private.Should().BeTrue();
         response.Headers.CacheControl.NoStore.Should().BeTrue();
@@ -108,7 +108,7 @@ public class MvtTileCacheTtlOverrideTests
         using var client = _fixture.CreateClient();
         var response = await client.GetAsync($"/tiles/{TestLayerId}/1/0/0.mvt");
 
-        response.StatusCode.Should().BeOneOf(HttpStatusCode.OK, HttpStatusCode.NoContent);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl.Should().NotBeNull();
         response.Headers.CacheControl!.Private.Should().BeTrue();
         response.Headers.CacheControl.NoStore.Should().BeTrue();

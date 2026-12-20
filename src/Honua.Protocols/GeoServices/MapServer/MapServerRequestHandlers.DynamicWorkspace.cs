@@ -439,7 +439,7 @@ internal static partial class MapServerEndpoints
             {
                 var binding = ResolveResourceBinding(candidate.Resource);
                 if (binding is null ||
-                    binding.StorageType != MetadataV2StorageType.RelationalTable ||
+                    binding.StorageType is not (MetadataV2StorageType.RelationalTable or MetadataV2StorageType.SqlView) ||
                     !string.Equals(binding.ConnectionId, workspaceId, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;

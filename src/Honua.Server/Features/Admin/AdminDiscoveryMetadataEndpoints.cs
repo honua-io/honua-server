@@ -21,6 +21,8 @@ internal static class AdminDiscoveryMetadataEndpoints
     private const int MaxDescriptionLength = 16384;
     private const int MaxKeywordLength = 256;
     private const int MaxKeywords = 100;
+    private const int MaxLanguageLength = 64;
+    private const int MaxLinks = 100;
     private const int RecentHistoryLimit = 10;
     private const int MaxSaveAttempts = 4;
 
@@ -281,6 +283,14 @@ internal static class AdminDiscoveryMetadataEndpoints
         if (request.Keywords is { } keywords && (keywords.Length > MaxKeywords ||
             keywords.Any(keyword => string.IsNullOrWhiteSpace(keyword) || !ValidText(keyword, MaxKeywordLength))))
             return "Supply at most 100 nonempty keywords of at most 256 characters each.";
+        if (request.HasThemes && (request.Themes is null || request.Themes.Length > MaxKeywords ||
+            request.Themes.Any(theme => string.IsNullOrWhiteSpace(theme) || !ValidText(theme, MaxKeywordLength))))
+            return "Supply at most 100 nonempty themes of at most 256 characters each.";
+        if (!ValidText(request.Language, MaxLanguageLength))
+            return "Language must not exceed 64 characters or contain invalid control characters.";
+        if (request.HasLinks && (request.Links is null || request.Links.Length > MaxLinks ||
+            request.Links.Any(link => link is null)))
+            return "Supply at most 100 non-null links.";
         var governance = MetadataV2GraphValidator.ValidateDiscoveryGovernance(
             DiscoveryMetadataTarget.ToNormalizedGovernanceCandidate(request));
         return governance.IsValid ? null : string.Join(" ", governance.Errors);
@@ -304,12 +314,15 @@ internal static class AdminDiscoveryMetadataEndpoints
             Title = target.Metadata.Title,
             Description = target.Metadata.Description,
             Keywords = target.Metadata.Keywords,
+            Themes = target.Metadata.Themes,
+            Language = target.Metadata.Language,
             License = target.Metadata.License,
             Attribution = target.Metadata.Attribution,
             Publisher = target.Metadata.Publisher,
             ContactPoint = DiscoveryMetadataTarget.ToContactPointResponse(target.Metadata.ContactPoint),
             Fees = target.Metadata.Fees,
             AccessConstraints = target.Metadata.AccessConstraints,
+            Links = target.Metadata.Links,
             AffectedPublications = target.Publications,
             CustomFields = target.Metadata.CustomFields ?? new Dictionary<string, JsonElement>(),
             CustomFieldSchemas = applicableSchemas,

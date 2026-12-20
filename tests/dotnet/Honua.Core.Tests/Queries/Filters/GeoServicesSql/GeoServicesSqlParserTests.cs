@@ -687,38 +687,38 @@ public class GeoServicesSqlParserTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("ST_INTERSECTS(geom, other_geom)")]
-    [InlineData("status = 'open' AND ST_WITHIN(geom, boundary)")]
-    [InlineData("CAST(flag AS BOOLEAN)")]
-    [InlineData("status = 'open' AND CAST(flag AS BOOL)")]
-    public void Parse_ValidBooleanSpatialAndCastPredicates_Succeeds(string where)
+    [InlineData("ST_INTERSECTS(geom, other_geom)", typeof(FunctionCall))]
+    [InlineData("status = 'open' AND ST_WITHIN(geom, boundary)", typeof(BinaryExpression))]
+    [InlineData("CAST(flag AS BOOLEAN)", typeof(FunctionCall))]
+    [InlineData("status = 'open' AND CAST(flag AS BOOL)", typeof(BinaryExpression))]
+    public void Parse_ValidBooleanSpatialAndCastPredicates_Succeeds(string where, Type expectedRootType)
     {
         var expr = _parser.Parse(where);
 
-        expr.Should().NotBeNull();
+        expr.Should().BeOfType(expectedRootType);
     }
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("status = 'open' OR NULL")]
-    [InlineData("status = 'open' AND NULL")]
-    [InlineData("NOT NULL")]
-    [InlineData("amount / 1e-29 > 0")]
-    public void Parse_NullBooleanOperandAndSmallNonZeroDivisor_Succeeds(string where)
+    [InlineData("status = 'open' OR NULL", typeof(BinaryExpression))]
+    [InlineData("status = 'open' AND NULL", typeof(BinaryExpression))]
+    [InlineData("NOT NULL", typeof(UnaryExpression))]
+    [InlineData("amount / 1e-29 > 0", typeof(BinaryExpression))]
+    public void Parse_NullBooleanOperandAndSmallNonZeroDivisor_Succeeds(string where, Type expectedRootType)
     {
         var expr = _parser.Parse(where);
 
-        expr.Should().NotBeNull();
+        expr.Should().BeOfType(expectedRootType);
     }
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("CURRENT_TIMESTAMP - INTERVAL '7' DAY < CURRENT_TIMESTAMP")]
-    [InlineData("CURRENT_DATE + INTERVAL '1' DAY >= CURRENT_DATE")]
-    public void Parse_TimestampIntervalArithmeticComparison_Succeeds(string whereClause)
+    [InlineData("CURRENT_TIMESTAMP - INTERVAL '7' DAY < CURRENT_TIMESTAMP", BinaryOperator.LessThan)]
+    [InlineData("CURRENT_DATE + INTERVAL '1' DAY >= CURRENT_DATE", BinaryOperator.GreaterThanOrEqual)]
+    public void Parse_TimestampIntervalArithmeticComparison_Succeeds(string whereClause, BinaryOperator expectedOperator)
     {
-        var act = () => _parser.Parse(whereClause);
+        var expr = _parser.Parse(whereClause);
 
-        act.Should().NotThrow();
+        expr.Should().BeOfType<BinaryExpression>().Which.Operator.Should().Be(expectedOperator);
     }
 }

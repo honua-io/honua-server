@@ -7,7 +7,10 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -223,6 +226,7 @@ internal sealed partial class Wfs20Handler
                         pagedResult.ReturnedCount,
                         pagedResult.NumberMatchedSummary);
 
+                    TryApplyPagedSingleFeatureETag(context, new PagedETagTarget(descriptor.Resource, query, resourceId), pagedResult);
                     return pagedResult.Result;
                 }
             }
@@ -310,7 +314,13 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata), cancellationToken);
+            return await FormatPlanSetResultAsync(
+                planSet,
+                new PlanFormatOptions(normalizedFormat, responseMetadata)
+                {
+                    SingleResourceContext = !string.IsNullOrWhiteSpace(resourceId) ? context : null
+                },
+                cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -480,17 +490,28 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(request.NormalizedFormat, responseMetadata), cancellationToken);
+        return await FormatPlanSetResultAsync(
+            planSet,
+            new PlanFormatOptions(request.NormalizedFormat, responseMetadata)
+            {
+                SingleResourceContext = !string.IsNullOrWhiteSpace(request.ResourceId) ? context : null
+            },
+            cancellationToken);
     }
 
-    private readonly record struct PlanFormatOptions(string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata);
+    private readonly record struct PlanFormatOptions(
+        string NormalizedFormat,
+        FeatureCollectionResponseMetadata ResponseMetadata)
+    {
+        public HttpContext? SingleResourceContext { get; init; }
+    }
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
         PlanFormatOptions options,
         CancellationToken cancellationToken)
     {
-        var (result, returnedCount) = options.NormalizedFormat switch
+        var formatted = options.NormalizedFormat switch
         {
             Wfs20Utilities.OutputFormats.Csv => await BuildCsvResultAsync(planSet, cancellationToken),
             Wfs20Utilities.OutputFormats.GeoJson or Wfs20Utilities.OutputFormats.Json => await BuildJsonResultAsync(
@@ -505,13 +526,25 @@ internal sealed partial class Wfs20Handler
                 cancellationToken)
         };
 
+        if (options.SingleResourceContext is { } responseContext &&
+            formatted.ReturnedCount == 1 &&
+            planSet.Plans.Length == 1 &&
+            planSet.TotalMatched == 1 &&
+            formatted.SingleFeature is { } singleFeature)
+        {
+            var plan = planSet.Plans[0];
+            TrySetSingleFeatureETag(
+                responseContext,
+                new SingleFeatureETagSource(plan.Descriptor.Resource, plan.Query, singleFeature));
+        }
+
         if (_logger.IsEnabled(LogLevel.Information))
         {
             var matchedSummary = planSet.TotalMatched.ToString(CultureInfo.InvariantCulture);
-            Wfs20Log.GetFeatureReturned(_logger, returnedCount, matchedSummary);
+            Wfs20Log.GetFeatureReturned(_logger, formatted.ReturnedCount, matchedSummary);
         }
 
-        return result;
+        return formatted.Result;
     }
 
     // Each query reads every feature type it resolves to (a query without type names resolves to all

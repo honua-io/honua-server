@@ -132,6 +132,10 @@ public sealed record TileMatrixSetDefinition
     [JsonPropertyName("wellKnownScaleSet")]
     public string? WellKnownScaleSet { get; init; }
 
+    [JsonPropertyName("orderedAxes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<string>? OrderedAxes { get; init; }
+
     [JsonPropertyName("tileMatrices")]
     public required ImmutableArray<TileMatrix> TileMatrices { get; init; }
 }
