@@ -10,10 +10,18 @@ internal static class ClassificationAlgorithms
         if (classCount < 2)
             return [max];
 
-        var interval = (max - min) / classCount;
+        if (!double.IsFinite(min) || !double.IsFinite(max))
+            return [];
+
+        if (Math.Abs((max * 0.5d) - (min * 0.5d)) <= double.Epsilon)
+            return Enumerable.Repeat(max, classCount - 1).ToArray();
+
         var breaks = new double[classCount - 1];
         for (var i = 0; i < breaks.Length; i++)
-            breaks[i] = min + interval * (i + 1);
+        {
+            var fraction = (double)(i + 1) / classCount;
+            breaks[i] = Lerp(min, max, fraction);
+        }
 
         return breaks;
     }
@@ -31,7 +39,7 @@ internal static class ClassificationAlgorithms
             var upper = Math.Min(lower + 1, sortedValues.Length - 1);
             var fraction = position - lower;
 
-            breaks[i - 1] = sortedValues[lower] + fraction * (sortedValues[upper] - sortedValues[lower]);
+            breaks[i - 1] = Lerp(sortedValues[lower], sortedValues[upper], fraction);
         }
 
         return breaks;
@@ -42,77 +50,125 @@ internal static class ClassificationAlgorithms
         if (values.Length == 0 || classCount < 2)
             return [];
 
-        // Sort a copy
-        var sorted = values.ToArray();
-        Array.Sort(sorted);
+        var sorted = CopySortedFinite(values);
+        if (sorted.Length == 0)
+            return [];
 
-        // If uniform data, fall back to equal interval
         if (sorted[0] >= sorted[^1] - double.Epsilon)
             return EqualInterval(sorted[0], sorted[^1], classCount);
 
-        var n = sorted.Length;
-        var k = classCount;
-
-        // Cap class count to data count
-        if (k > n)
-            k = n;
+        var k = Math.Min(classCount, sorted.Length);
         if (k < 2)
             return [sorted[^1]];
 
-        // DP matrices: variance (ssd) and class assignment
+        var classIndex = ComputeJenksClassIndices(sorted, k);
+        return BuildJenksBreaks(sorted, classIndex, k);
+    }
+
+    private static double Lerp(double start, double end, double fraction)
+        => (start * (1d - fraction)) + (end * fraction);
+
+    private static double[] CopySortedFinite(ReadOnlySpan<double> values)
+    {
+        var list = new List<double>(values.Length);
+        foreach (var value in values)
+        {
+            if (double.IsFinite(value))
+            {
+                list.Add(value);
+            }
+        }
+
+        list.Sort();
+        return list.ToArray();
+    }
+
+    private static int[,] ComputeJenksClassIndices(double[] sorted, int k)
+    {
+        var n = sorted.Length;
+        var scale = Math.Max(Math.Abs(sorted[0]), Math.Abs(sorted[^1]));
         var ssd = new double[n + 1, k + 1];
         var classIndex = new int[n + 1, k + 1];
+        InitializeSsd(ssd, n, k);
 
-        // Initialize
+        var (cumSum, cumSqSum) = BuildCumulativeSums(sorted, scale);
+        for (var i = 1; i <= n; i++)
+        {
+            var mean = cumSum[i] / i;
+            ssd[i, 1] = cumSqSum[i] - (cumSum[i] * mean);
+        }
+
+        FillJenksMatrix(new JenksWorkspace(cumSum, cumSqSum, ssd, classIndex));
+        return classIndex;
+    }
+
+    private readonly record struct JenksWorkspace(
+        double[] CumSum,
+        double[] CumSqSum,
+        double[,] Ssd,
+        int[,] ClassIndex);
+
+    private static void InitializeSsd(double[,] ssd, int n, int k)
+    {
         for (var i = 0; i <= n; i++)
+        {
             for (var j = 0; j <= k; j++)
             {
                 ssd[i, j] = double.MaxValue;
-                classIndex[i, j] = 0;
             }
+        }
 
         ssd[0, 0] = 0;
+    }
 
-        // Precompute cumulative sums for O(1) variance computation
+    private static (double[] CumSum, double[] CumSqSum) BuildCumulativeSums(double[] sorted, double scale)
+    {
+        var n = sorted.Length;
         var cumSum = new double[n + 1];
         var cumSqSum = new double[n + 1];
         for (var i = 0; i < n; i++)
         {
-            cumSum[i + 1] = cumSum[i] + sorted[i];
-            cumSqSum[i + 1] = cumSqSum[i] + sorted[i] * sorted[i];
+            var normalized = scale > 0d ? sorted[i] / scale : 0d;
+            cumSum[i + 1] = cumSum[i] + normalized;
+            cumSqSum[i + 1] = cumSqSum[i] + (normalized * normalized);
         }
 
-        // Fill DP for single class (j=1)
-        for (var i = 1; i <= n; i++)
-        {
-            var mean = cumSum[i] / i;
-            ssd[i, 1] = cumSqSum[i] - cumSum[i] * mean;
-        }
+        return (cumSum, cumSqSum);
+    }
 
-        // Fill DP for j=2..k
+    private static void FillJenksMatrix(JenksWorkspace state)
+    {
+        var n = state.CumSum.Length - 1;
+        var k = state.Ssd.GetLength(1) - 1;
         for (var j = 2; j <= k; j++)
         {
             for (var i = j; i <= n; i++)
             {
-                for (var m = j - 1; m < i; m++)
-                {
-                    var count = i - m;
-                    var sum = cumSum[i] - cumSum[m];
-                    var sqSum = cumSqSum[i] - cumSqSum[m];
-                    var mean = sum / count;
-                    var variance = sqSum - sum * mean;
-
-                    var cost = ssd[m, j - 1] + variance;
-                    if (cost < ssd[i, j])
-                    {
-                        ssd[i, j] = cost;
-                        classIndex[i, j] = m;
-                    }
-                }
+                UpdateBestSplit(i, j, state);
             }
         }
+    }
 
-        // Traceback to find break indices
+    private static void UpdateBestSplit(int i, int j, JenksWorkspace state)
+    {
+        for (var m = j - 1; m < i; m++)
+        {
+            var count = i - m;
+            var sum = state.CumSum[i] - state.CumSum[m];
+            var sqSum = state.CumSqSum[i] - state.CumSqSum[m];
+            var variance = sqSum - (sum * (sum / count));
+            var cost = state.Ssd[m, j - 1] + variance;
+            if (cost < state.Ssd[i, j])
+            {
+                state.Ssd[i, j] = cost;
+                state.ClassIndex[i, j] = m;
+            }
+        }
+    }
+
+    private static double[] BuildJenksBreaks(double[] sorted, int[,] classIndex, int k)
+    {
+        var n = sorted.Length;
         var breakIndices = new int[k - 1];
         var idx = n;
         for (var j = k; j > 1; j--)
@@ -122,14 +178,12 @@ internal static class ClassificationAlgorithms
             idx = ci;
         }
 
-        // Convert indices to break values (value at boundary)
         var breaks = new double[k - 1];
         for (var i = 0; i < breaks.Length; i++)
         {
             var bi = breakIndices[i];
-            // Break is between sorted[bi-1] and sorted[bi]
             breaks[i] = bi > 0 && bi < n
-                ? (sorted[bi - 1] + sorted[bi]) / 2d
+                ? (sorted[bi - 1] * 0.5d) + (sorted[bi] * 0.5d)
                 : sorted[Math.Max(0, bi)];
         }
 

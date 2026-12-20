@@ -486,4 +486,64 @@ public sealed class GeometrySpecParsersWave3Tests
         stream.Write(body);
         return stream.ToArray();
     }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void RingOrientationNormalizer_DeeplyNestedGeometryCollection_ThrowsArgumentExceptionInsteadOfStackOverflow()
+    {
+        var factory = new GeometryFactory();
+        Geometry current = factory.CreatePoint(new Coordinate(0, 0));
+        for (var i = 0; i < 64; i++)
+        {
+            current = factory.CreateGeometryCollection([current]);
+        }
+
+        var act = () => RingOrientationNormalizer.Normalize(current, wantExteriorCcw: true);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*nesting depth*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void AntimeridianCutter_ExtremeLongitudeEnvelope_ReturnsOriginalWithoutIntOverflow()
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        var polygon = factory.CreatePolygon([
+            new Coordinate(-1e15, 0),
+            new Coordinate(1e15, 0),
+            new Coordinate(1e15, 1),
+            new Coordinate(-1e15, 1),
+            new Coordinate(-1e15, 0)
+        ]);
+
+        var result = AntimeridianCutter.Cut(polygon);
+
+        result.Should().BeSameAs(polygon);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void RingClosure_CloseWkbRings_DoesNotPadTwoPointRingInsideNestedCollection()
+    {
+        // GeometryCollection(MultiPolygon(Polygon(1 ring with 2 distinct points)))
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write((byte)1);
+        writer.Write(7u); // GeometryCollection
+        writer.Write(1u);
+        writer.Write((byte)1);
+        writer.Write(6u); // MultiPolygon
+        writer.Write(1u);
+        writer.Write((byte)1);
+        writer.Write(3u); // Polygon
+        writer.Write(1u);
+        writer.Write(2u); // 2 points (degenerate)
+        writer.Write(0d); writer.Write(0d);
+        writer.Write(10d); writer.Write(0d);
+        var wkb = stream.ToArray();
+
+        var result = RingClosure.CloseWkbRings(wkb);
+
+        result.Should().Equal(wkb);
+    }
 }
