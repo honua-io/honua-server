@@ -172,6 +172,17 @@ public sealed class ServiceApplyEditsResponseTests
     }
 
     [UnitTheory]
+    [InlineData("99999999999999999")]
+    [InlineData("-99999999999999999")]
+    public void TryParseDateBin_WithOutOfRangeOrigin_RejectsInterval(string origin)
+    {
+        var json = $$$"""{"fixedBin":{"intervalCount":1,"intervalUnit":"days","origin":{{{origin}}}}}""";
+        FeatureServerEndpoints.TryParseDateBin(json, "observed_at", out _, out var error)
+            .Should().BeFalse();
+        error.Should().Contain("fixedBin.origin");
+    }
+
+    [UnitTheory]
     [InlineData("milliseconds")]
     [InlineData("months")]
     [InlineData("years")]

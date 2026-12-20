@@ -618,15 +618,16 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
                 return true;
             case float floatValue:
                 parsed = floatValue;
-                return true;
+                return double.IsFinite(parsed);
             case double doubleValue:
                 parsed = doubleValue;
-                return true;
+                return double.IsFinite(parsed);
             case decimal decimalValue:
                 parsed = (double)decimalValue;
                 return true;
             case string stringValue:
-                return double.TryParse(stringValue, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed);
+                return double.TryParse(stringValue, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+                       && double.IsFinite(parsed);
             default:
                 parsed = 0;
                 return false;
@@ -637,12 +638,13 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
     {
         if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out parsed))
         {
-            return true;
+            return double.IsFinite(parsed);
         }
 
         if (value.ValueKind == JsonValueKind.String)
         {
-            return double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed);
+            return double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed)
+                   && double.IsFinite(parsed);
         }
 
         parsed = 0;

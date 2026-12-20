@@ -51,6 +51,7 @@ public sealed class FeatureServerGetEstimatesTests : IClassFixture<WebAppFixture
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorWithMessageAsync(response, 404);
     }
 
     [IntegrationTest]
@@ -87,5 +88,6 @@ public sealed class FeatureServerGetEstimatesTests : IClassFixture<WebAppFixture
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorWithMessageAsync(response, 404);
     }
 }

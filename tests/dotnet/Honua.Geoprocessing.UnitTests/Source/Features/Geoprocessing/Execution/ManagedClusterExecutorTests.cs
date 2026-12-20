@@ -198,6 +198,61 @@ public sealed class ManagedClusterExecutorTests : ManagedExecutorTestBase
         status.Should().Be(ExecutionJobStatus.Failed);
     }
 
+    [UnitTest]
+    public async Task KMeans_LargeFiniteCoordinates_PartitionsWithoutSquaredDistanceOverflow()
+    {
+        var executor = new ManagedClusterExecutor(Options());
+        var input = BuildUri(
+            Feature(Point(-1e200, 0), ("id", 1)),
+            Feature(Point(-1e200, 1e195), ("id", 2)),
+            Feature(Point(1e200, 0), ("id", 3)),
+            Feature(Point(1e200, 1e195), ("id", 4)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedClusterExecutor.HandledProcessId,
+            ("input", input),
+            ("algorithm", "kmeans"),
+            ("k", "2"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var features = ReadFeatures(uri!);
+        var ids = features.Select(f => (
+            Convert.ToInt64(f.Attributes.GetOptionalValue("id"), CultureInfo.InvariantCulture),
+            ClusterId(f))).ToDictionary(t => t.Item1, t => t.Item2);
+
+        ids[1].Should().Be(ids[2]);
+        ids[3].Should().Be(ids[4]);
+        ids[1].Should().NotBe(ids[3]);
+    }
+
+    [UnitTest]
+    public async Task KMeans_MaxMagnitudeOppositeSignCoordinates_PartitionsWithoutCentroidOverflow()
+    {
+        var executor = new ManagedClusterExecutor(Options());
+        var input = BuildUri(
+            Feature(Point(-1e308, 0), ("id", 1)),
+            Feature(Point(-0.9e308, 0), ("id", 2)),
+            Feature(Point(0.9e308, 0), ("id", 3)),
+            Feature(Point(1e308, 0), ("id", 4)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            ManagedClusterExecutor.HandledProcessId,
+            ("input", input),
+            ("algorithm", "kmeans"),
+            ("k", "2"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var ids = ReadFeatures(uri!).Select(f => (
+            Convert.ToInt64(f.Attributes.GetOptionalValue("id"), CultureInfo.InvariantCulture),
+            ClusterId(f))).ToDictionary(t => t.Item1, t => t.Item2);
+
+        ids[1].Should().Be(ids[2]);
+        ids[3].Should().Be(ids[4]);
+        ids[1].Should().NotBe(ids[3]);
+    }
+
     private static int ClusterId(IFeature feature)
         => Convert.ToInt32(
             feature.Attributes.GetOptionalValue(ManagedClusterExecutor.ClusterIdAttribute),

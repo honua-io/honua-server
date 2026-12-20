@@ -182,6 +182,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
 
         // GeoServices always returns HTTP 200; error code is in the JSON body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await Honua.TestKit.Extensions.GeoServicesErrorAssertions.AssertGeoServicesErrorDetailContainsAsync(response, 400, "topFilter");
     }
 
     [IntegrationTheory]

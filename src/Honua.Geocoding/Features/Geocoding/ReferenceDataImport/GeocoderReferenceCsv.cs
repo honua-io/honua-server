@@ -8,6 +8,10 @@ namespace Honua.Geocoding.Features.Geocoding.ReferenceDataImport;
 
 internal static class GeocoderReferenceCsv
 {
+    internal const int MaxFieldLength = 64 * 1024;
+    internal const int MaxColumnsPerRecord = 1_024;
+    internal const int MaxRecordLength = 256 * 1024;
+
     public static async IAsyncEnumerable<string[]> ReadRecordsAsync(
         TextReader reader,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -22,6 +26,7 @@ internal static class GeocoderReferenceCsv
         var pendingQuote = false;
         var previousWasCarriageReturn = false;
         var recordHasContent = false;
+        var recordLength = 0;
 
         while (true)
         {
@@ -42,7 +47,7 @@ internal static class GeocoderReferenceCsv
                     if (c == '"')
                     {
                         // Escaped quote inside a quoted field.
-                        field.Append('"');
+                        recordLength = AppendBounded(field, '"', recordLength);
                         continue;
                     }
 
@@ -66,7 +71,7 @@ internal static class GeocoderReferenceCsv
                     }
                     else
                     {
-                        field.Append(c);
+                        recordLength = AppendBounded(field, c, recordLength);
                     }
 
                     continue;
@@ -81,8 +86,7 @@ internal static class GeocoderReferenceCsv
                         break;
 
                     case ',':
-                        fields.Add(field.ToString());
-                        field.Clear();
+                        AddBoundedField(fields, field);
                         quotedField = false;
                         recordHasContent = true;
                         break;
@@ -91,6 +95,7 @@ internal static class GeocoderReferenceCsv
                         previousWasCarriageReturn = true;
                         if (TryCompleteRecord(fields, field, ref quotedField, ref recordHasContent, out var crRecord))
                         {
+                            recordLength = 0;
                             yield return crRecord;
                         }
 
@@ -105,13 +110,14 @@ internal static class GeocoderReferenceCsv
 
                         if (TryCompleteRecord(fields, field, ref quotedField, ref recordHasContent, out var lfRecord))
                         {
+                            recordLength = 0;
                             yield return lfRecord;
                         }
 
                         break;
 
                     default:
-                        field.Append(c);
+                        recordLength = AppendBounded(field, c, recordLength);
                         recordHasContent = true;
                         break;
                 }
@@ -135,6 +141,36 @@ internal static class GeocoderReferenceCsv
         }
     }
 
+    private static int AppendBounded(StringBuilder field, char value, int recordLength)
+    {
+        if (field.Length >= MaxFieldLength)
+        {
+            throw new GeocoderReferenceDataImportException(
+                $"The reference data CSV contains a field exceeding {MaxFieldLength:N0} characters.");
+        }
+
+        if (recordLength >= MaxRecordLength)
+        {
+            throw new GeocoderReferenceDataImportException(
+                $"The reference data CSV contains a record exceeding {MaxRecordLength:N0} characters.");
+        }
+
+        field.Append(value);
+        return recordLength + 1;
+    }
+
+    private static void AddBoundedField(List<string> fields, StringBuilder field)
+    {
+        if (fields.Count >= MaxColumnsPerRecord)
+        {
+            throw new GeocoderReferenceDataImportException(
+                $"The reference data CSV contains a record exceeding {MaxColumnsPerRecord:N0} columns.");
+        }
+
+        fields.Add(field.ToString());
+        field.Clear();
+    }
+
     private static bool TryCompleteRecord(
         List<string> fields,
         StringBuilder field,
@@ -148,8 +184,7 @@ internal static class GeocoderReferenceCsv
             return false;
         }
 
-        fields.Add(field.ToString());
-        field.Clear();
+        AddBoundedField(fields, field);
         record = [.. fields];
         fields.Clear();
         quotedField = false;

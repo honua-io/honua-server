@@ -8,6 +8,19 @@ namespace Honua.Core.Features.Raster.ZarrParser;
 
 public static class ZarrDimensionSliceResolver
 {
+    private static readonly double MinUnixMilliseconds = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+    private static readonly double MaxUnixMilliseconds = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
+    internal static DateTimeOffset? TryConvertUnixMilliseconds(double coordinate)
+    {
+        if (!double.IsFinite(coordinate) || coordinate < MinUnixMilliseconds || coordinate > MaxUnixMilliseconds)
+        {
+            return null;
+        }
+
+        return DateTimeOffset.FromUnixTimeMilliseconds((long)coordinate);
+    }
+
     public static bool TryResolveSliceIndex(
         ZarrStoreMetadata metadata,
         string dimensionName,
@@ -31,12 +44,7 @@ public static class ZarrDimensionSliceResolver
                 return false;
             }
 
-            DateTimeOffset instant;
-            try
-            {
-                instant = DateTimeOffset.FromUnixTimeMilliseconds((long)coordinate);
-            }
-            catch (ArgumentOutOfRangeException)
+            if (TryConvertUnixMilliseconds(coordinate) is not { } instant)
             {
                 error = "The requested time coordinate is outside the supported instant range.";
                 return false;

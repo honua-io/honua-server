@@ -190,7 +190,7 @@ internal static class ConfigurationValidationService
             return DeploymentMode.SingleInstance;
         }
 
-        if (Enum.TryParse(rawValue, true, out DeploymentMode mode))
+        if (Enum.TryParse(rawValue, true, out DeploymentMode mode) && Enum.IsDefined(mode))
         {
             return mode;
         }

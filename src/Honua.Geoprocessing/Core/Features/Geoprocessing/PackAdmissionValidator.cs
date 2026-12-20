@@ -179,10 +179,10 @@ internal static class PackAdmissionValidator
 
             if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() == 4)
             {
-                minLon = root[0].GetDouble();
-                minLat = root[1].GetDouble();
-                maxLon = root[2].GetDouble();
-                maxLat = root[3].GetDouble();
+                minLon = ReadFiniteCoordinate(root[0]);
+                minLat = ReadFiniteCoordinate(root[1]);
+                maxLon = ReadFiniteCoordinate(root[2]);
+                maxLat = ReadFiniteCoordinate(root[3]);
             }
             else if (root.ValueKind == JsonValueKind.Object)
             {
@@ -251,8 +251,8 @@ internal static class PackAdmissionValidator
 
         if (element[0].ValueKind == JsonValueKind.Number && element.GetArrayLength() >= 2 && element[1].ValueKind == JsonValueKind.Number)
         {
-            var lon = element[0].GetDouble();
-            var lat = element[1].GetDouble();
+            var lon = ReadFiniteCoordinate(element[0]);
+            var lat = ReadFiniteCoordinate(element[1]);
             if (lon < minLon) minLon = lon;
             if (lon > maxLon) maxLon = lon;
             if (lat < minLat) minLat = lat;
@@ -264,5 +264,17 @@ internal static class PackAdmissionValidator
         {
             CollectCoordinateArray(child, ref minLon, ref minLat, ref maxLon, ref maxLat);
         }
+    }
+
+    private static double ReadFiniteCoordinate(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Number
+            || !element.TryGetDouble(out var value)
+            || !double.IsFinite(value))
+        {
+            throw new GeoprocessingValidationException("aoi_geojson coordinates must be finite numbers.");
+        }
+
+        return value;
     }
 }

@@ -130,6 +130,32 @@ public static class GeoServicesErrorAssertions
     public static void AssertGeoServicesError(int statusCode, string? body, int expectedCode, bool allowEmpty = false)
         => AssertGeoServicesError(statusCode, body, new[] { expectedCode }, allowEmpty);
 
+    public static async Task<string> AssertGeoServicesErrorWithMessageAsync(
+        this HttpResponseMessage response,
+        int expectedCode)
+    {
+        var content = await response.Content.ReadAsStringAsync();
+        AssertGeoServicesError((int)response.StatusCode, content, expectedCode);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("message").GetString()
+            .Should().NotBeNullOrWhiteSpace();
+        return content;
+    }
+
+    public static async Task AssertGeoServicesErrorDetailContainsAsync(
+        this HttpResponseMessage response,
+        int expectedCode,
+        string expectedDetailSubstring)
+    {
+        var content = await response.Content.ReadAsStringAsync();
+        AssertGeoServicesError((int)response.StatusCode, content, expectedCode);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("error").GetProperty("details").EnumerateArray()
+            .Select(static element => element.GetString())
+            .Should().Contain(detail =>
+                detail != null && detail.Contains(expectedDetailSubstring, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string Truncate(string? value)
     {
         value ??= string.Empty;

@@ -29,4 +29,17 @@ public sealed class FileImportJobParametersLoadModeTests
         FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
         parsed!.LoadMode.Should().Be(expected);
     }
+
+    [UnitTheory]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public void QueuedJob_WithAnUndefinedLoadModeNumber_IsRejected(string loadMode)
+    {
+        var parameters = FileImportJobParameters.Build(
+            new ImportRequest { FileName = "stores.csv", TableName = "stores", CloudFileId = "uploads/stores.csv" }, 42);
+        parameters[FileImportJobParameters.LoadMode] = loadMode;
+
+        FileImportJobParameters.TryParse(parameters, out _, out _, out var error).Should().BeFalse();
+        error.Should().Contain("is not a known load mode");
+    }
 }

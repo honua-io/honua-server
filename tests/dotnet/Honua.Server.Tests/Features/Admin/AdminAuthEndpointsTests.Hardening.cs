@@ -127,6 +127,20 @@ public sealed partial class AdminAuthEndpointsTests
         (offOriginPolicy & DiscoveryEndpointPolicy.AllowPrivateNetworks).Should().Be(DiscoveryEndpointPolicy.Strict);
     }
 
+    [UnitTheory]
+    [InlineData("999999999999999")]
+    [InlineData("-999999999999999")]
+    public void ResolveSessionExpiration_WithOutOfRangeExpClaim_FailsClosedAsExpired(string exp)
+    {
+        var now = new DateTimeOffset(2026, 8, 4, 12, 0, 0, TimeSpan.Zero);
+        var claims = new[] { new System.Security.Claims.Claim("exp", exp) };
+
+        var resolved = AdminAuthEndpoints.ResolveSessionExpiration(300, claims, now);
+
+        resolved.Should().Be(DateTimeOffset.MinValue);
+        resolved.Should().BeBefore(now);
+    }
+
     private static OidcAuthenticationOptions CreatePrivateAuthorityOptions(string authority) => new()
     {
         Enabled = true,

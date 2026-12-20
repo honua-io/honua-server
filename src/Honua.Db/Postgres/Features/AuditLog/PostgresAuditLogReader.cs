@@ -105,18 +105,18 @@ internal sealed class PostgresAuditLogReader : IAuditLogReader
         };
     }
 
-    private static void AppendTimeRangeFilters(AuditLogFilter filter, StringBuilder sql, NpgsqlCommand command)
+    internal static void AppendTimeRangeFilters(AuditLogFilter filter, StringBuilder sql, NpgsqlCommand command)
     {
         if (filter.From is { } from)
         {
             sql.Append(" AND timestamp >= @from");
-            command.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, from);
+            command.Parameters.AddWithValue("from", NpgsqlDbType.TimestampTz, from.ToUniversalTime());
         }
 
         if (filter.To is { } to)
         {
             sql.Append(" AND timestamp < @to");
-            command.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, to);
+            command.Parameters.AddWithValue("to", NpgsqlDbType.TimestampTz, to.ToUniversalTime());
         }
     }
 

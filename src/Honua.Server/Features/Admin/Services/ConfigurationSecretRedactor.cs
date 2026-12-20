@@ -77,6 +77,27 @@ internal static class ConfigurationSecretRedactor
         return value is string text && LooksCredentialBearing(text) ? Mask : value;
     }
 
+    internal static string RedactUrl(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        if (!uri.IsAbsoluteUri)
+        {
+            return uri.ToString();
+        }
+
+        var builder = new UriBuilder(uri)
+        {
+            UserName = string.Empty,
+            Password = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty,
+        };
+        return builder.Uri.GetLeftPart(UriPartial.Path);
+    }
+
+    internal static string RedactUrl(string value)
+        => Uri.TryCreate(value, UriKind.Absolute, out var uri) ? RedactUrl(uri) : value;
+
     private static bool LooksLikeConnectionString(string lowered)
     {
         // Semicolon-delimited key=value pairs anchored by a host/server/database token.

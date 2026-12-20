@@ -303,27 +303,26 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map/tiles");
 
-        if (response.StatusCode == HttpStatusCode.OK)
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+        using var json = JsonDocument.Parse(content);
+        json.RootElement.ValueKind.Should().Be(JsonValueKind.Object);
+        json.RootElement.TryGetProperty("tilesets", out var tileSetsElement).Should().BeTrue();
+        tileSetsElement.ValueKind.Should().Be(JsonValueKind.Array);
+
+        var tileSets = tileSetsElement.EnumerateArray().ToArray();
+        tileSets.Should().HaveCountGreaterOrEqualTo(1);
+
+        foreach (var tileSet in tileSets)
         {
-            response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
-            var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            json.RootElement.ValueKind.Should().Be(JsonValueKind.Object);
-            json.RootElement.TryGetProperty("tilesets", out var tileSetsElement).Should().BeTrue();
-            tileSetsElement.ValueKind.Should().Be(JsonValueKind.Array);
-
-            var tileSets = tileSetsElement.EnumerateArray().ToArray();
-            tileSets.Should().HaveCountGreaterOrEqualTo(1);
-
-            foreach (var tileSet in tileSets)
-            {
-                tileSet.TryGetProperty("title", out _).Should().BeTrue();
-                tileSet.TryGetProperty("dataType", out var dataType).Should().BeTrue();
-                dataType.GetString().Should().Be("map");
-                tileSet.TryGetProperty("crs", out _).Should().BeTrue();
-                tileSet.TryGetProperty("tileMatrixSetURI", out _).Should().BeTrue();
-                tileSet.TryGetProperty("links", out var links).Should().BeTrue();
-                links.EnumerateArray().Should().NotBeEmpty();
-            }
+            tileSet.TryGetProperty("title", out _).Should().BeTrue();
+            tileSet.TryGetProperty("dataType", out var dataType).Should().BeTrue();
+            dataType.GetString().Should().Be("map");
+            tileSet.TryGetProperty("crs", out _).Should().BeTrue();
+            tileSet.TryGetProperty("tileMatrixSetURI", out _).Should().BeTrue();
+            tileSet.TryGetProperty("links", out var links).Should().BeTrue();
+            links.EnumerateArray().Should().NotBeEmpty();
         }
     }
 
@@ -335,20 +334,20 @@ public sealed class OgcMapsParameterValidationTests(WebAppFixture fixture) : ICl
         var response = await _fixture.Client.GetAsync(
             $"/ogc/maps/collections/{TestLayerId}/map/tiles");
 
-        if (response.StatusCode == HttpStatusCode.OK)
-        {
-            var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            json.RootElement.TryGetProperty("tilesets", out var tileSetsElement).Should().BeTrue();
-            var tileSets = tileSetsElement.EnumerateArray().ToArray();
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var json = JsonDocument.Parse(content);
+        json.RootElement.TryGetProperty("tilesets", out var tileSetsElement).Should().BeTrue();
+        var tileSets = tileSetsElement.EnumerateArray().ToArray();
+        tileSets.Should().NotBeEmpty();
 
-            var crsValues = tileSets.Select(ts => ts.GetProperty("crs").GetString()).ToArray();
+        var crsValues = tileSets.Select(ts => ts.GetProperty("crs").GetString()).ToArray();
 
-            // Should include both Web Mercator and WGS84
-            crsValues.Should().Contain(c => c != null && c.Contains("3857"),
-                "should include Web Mercator tile set");
-            crsValues.Should().Contain(c => c != null && c.Contains("CRS84"),
-                "should include WGS84 tile set");
-        }
+        // Should include both Web Mercator and WGS84
+        crsValues.Should().Contain(c => c != null && c.Contains("3857"),
+            "should include Web Mercator tile set");
+        crsValues.Should().Contain(c => c != null && c.Contains("CRS84"),
+            "should include WGS84 tile set");
     }
 
     #endregion

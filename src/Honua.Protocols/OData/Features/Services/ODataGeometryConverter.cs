@@ -107,12 +107,13 @@ internal static class ODataGeometryConverter
 
     private static string BuildGeoJson(ODataSpatialGeometry geometry)
     {
+        var encodedType = JsonEncodedText.Encode(geometry.Type).Value;
         if (!string.IsNullOrWhiteSpace(geometry.CoordinatesJson))
         {
-            return $"{{\"type\":\"{geometry.Type}\",\"coordinates\":{geometry.CoordinatesJson}}}";
+            return $"{{\"type\":\"{encodedType}\",\"coordinates\":{geometry.CoordinatesJson}}}";
         }
 
-        return $"{{\"type\":\"{geometry.Type}\",\"geometries\":{geometry.GeometriesJson}}}";
+        return $"{{\"type\":\"{encodedType}\",\"geometries\":{geometry.GeometriesJson}}}";
     }
 
     private static ODataSpatialCrs? BuildCrs(int? srid)

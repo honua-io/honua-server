@@ -49,7 +49,9 @@ internal sealed partial class TeamsAlertDeliverySink : IAlertDeliverySink
             };
         }
 
-        var webhookUrl = dispatchItem.Destination ?? teamsOptions.WebhookUrl;
+        var webhookUrl = string.IsNullOrWhiteSpace(dispatchItem.Destination)
+            ? teamsOptions.WebhookUrl
+            : dispatchItem.Destination;
 
         try
         {

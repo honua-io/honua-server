@@ -64,6 +64,31 @@ public sealed class GeocoderReferenceCsvTests
         await Assert.ThrowsAsync<GeocoderReferenceDataImportException>(() => ReadAllAsync("a,b\n\"open,2\n"));
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadRecordsAsync_OversizedField_Throws()
+    {
+        var hugeField = new string('a', GeocoderReferenceCsv.MaxFieldLength + 1);
+        await Assert.ThrowsAsync<GeocoderReferenceDataImportException>(() => ReadAllAsync($"a\n\"{hugeField}\"\n"));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadRecordsAsync_TooManyColumns_Throws()
+    {
+        var header = string.Join(',', Enumerable.Repeat("a", GeocoderReferenceCsv.MaxColumnsPerRecord + 1));
+        await Assert.ThrowsAsync<GeocoderReferenceDataImportException>(() => ReadAllAsync(header + "\n"));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadRecordsAsync_OversizedRecord_Throws()
+    {
+        var chunk = new string('a', GeocoderReferenceCsv.MaxFieldLength);
+        var record = string.Join(',', Enumerable.Repeat(chunk, 5));
+        await Assert.ThrowsAsync<GeocoderReferenceDataImportException>(() => ReadAllAsync(record + "\n"));
+    }
+
     private static async Task<List<string[]>> ReadAllAsync(string csv)
     {
         using var reader = new StringReader(csv);
