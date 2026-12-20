@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -23,12 +24,15 @@ internal sealed class DatabricksStatementClient
 {
     private const string SubmitPath = "/api/2.0/sql/statements/";
     private const string StatusPathPrefix = "/api/2.0/sql/statements/";
+    internal const long MaxResponseContentBytes = 64L * 1024 * 1024;
 
     private sealed record ExecutionTarget(Uri WorkspaceBaseUri, string WarehouseId, string Token);
 
     private readonly HttpClient _httpClient;
     private readonly DatabricksOptions _options;
     private readonly ISecureConnectionResolver? _connectionResolver;
+
+    internal long MaxResponseBytes { get; init; } = MaxResponseContentBytes;
 
     public DatabricksStatementClient(
         HttpClient httpClient,
@@ -286,10 +290,17 @@ internal sealed class DatabricksStatementClient
         var rows = new List<JsonElement[]>();
         AppendRows(rows, response.Result);
 
+        var seenLinks = new HashSet<string>(StringComparer.Ordinal);
         var nextLink = response.Result?.NextChunkInternalLink;
         while (!string.IsNullOrWhiteSpace(nextLink))
         {
-            using var message = new HttpRequestMessage(HttpMethod.Get, ResolveChunkLink(nextLink, target.WorkspaceBaseUri));
+            var chunkUri = ResolveChunkLink(nextLink, target.WorkspaceBaseUri);
+            if (!seenLinks.Add(chunkUri.AbsoluteUri))
+            {
+                throw new InvalidOperationException("Databricks returned a repeated result chunk link.");
+            }
+
+            using var message = new HttpRequestMessage(HttpMethod.Get, chunkUri);
             ApplyAuthorization(message, target);
 
             using var httpResponse = await _httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
@@ -307,7 +318,8 @@ internal sealed class DatabricksStatementClient
     private static Uri ResolveChunkLink(string nextLink, Uri workspace)
     {
         var resolved = new Uri(workspace, nextLink);
-        if (Uri.Compare(workspace, resolved, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
+        if (!string.IsNullOrEmpty(resolved.UserInfo)
+            || Uri.Compare(workspace, resolved, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
         {
             throw new InvalidOperationException("Databricks returned a result chunk link outside the configured workspace host.");
         }
@@ -342,38 +354,23 @@ internal sealed class DatabricksStatementClient
         message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Token);
     }
 
-    private static async Task<DatabricksStatementResponse> ReadResponseAsync(HttpResponseMessage httpResponse, CancellationToken cancellationToken)
+    private async Task<DatabricksStatementResponse> ReadResponseAsync(HttpResponseMessage httpResponse, CancellationToken cancellationToken)
     {
-        if (!httpResponse.IsSuccessStatusCode)
-        {
-            // Surface only the HTTP status code; the upstream body may carry workspace
-            // details, so it is not propagated to keep provider internals out of client errors.
-            throw new InvalidOperationException(
-                $"Databricks Statement Execution API returned HTTP {(int)httpResponse.StatusCode}.");
-        }
-
-        var result = await httpResponse.Content
-            .ReadFromJsonAsync(DatabricksJsonContext.Default.DatabricksStatementResponse, cancellationToken)
-            .ConfigureAwait(false);
+        var bytes = await ReadBoundedResponseBytesAsync(httpResponse, MaxResponseBytes, cancellationToken).ConfigureAwait(false);
+        var result = JsonSerializer.Deserialize(bytes, DatabricksJsonContext.Default.DatabricksStatementResponse);
 
         return result ?? throw new InvalidOperationException("Databricks Statement Execution API returned an empty response body.");
     }
 
-    private static async Task<DatabricksStatementResult> ReadResultChunkAsync(
+    private async Task<DatabricksStatementResult> ReadResultChunkAsync(
         HttpResponseMessage httpResponse,
         CancellationToken cancellationToken)
     {
-        if (!httpResponse.IsSuccessStatusCode)
-        {
-            throw new InvalidOperationException(
-                $"Databricks Statement Execution API returned HTTP {(int)httpResponse.StatusCode}.");
-        }
-
         // Databricks SQL Statement Execution API 2.0 /result/chunks/{chunk_index} returns a
         // top-level ResultData object (not wrapped in {"result": ...}). Tolerate a wrapped
         // envelope for compatibility with legacy stubs.
-        await using var stream = await httpResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var bytes = await ReadBoundedResponseBytesAsync(httpResponse, MaxResponseBytes, cancellationToken).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(bytes);
         var root = document.RootElement;
         if (root.ValueKind == JsonValueKind.Object
             && root.TryGetProperty("result", out var wrapped)
@@ -385,6 +382,54 @@ internal sealed class DatabricksStatementClient
 
         return root.Deserialize(DatabricksJsonContext.Default.DatabricksStatementResult)
             ?? throw new InvalidOperationException("Databricks Statement Execution API returned an empty result chunk.");
+    }
+
+    private static void EnsureSuccessAndWithinLimit(HttpResponseMessage httpResponse, long maxBytes)
+    {
+        if (!httpResponse.IsSuccessStatusCode)
+        {
+            // Surface only the HTTP status code; the upstream body may carry workspace
+            // details, so it is not propagated to keep provider internals out of client errors.
+            throw new InvalidOperationException(
+                $"Databricks Statement Execution API returned HTTP {(int)httpResponse.StatusCode}.");
+        }
+
+        if (httpResponse.Content.Headers.ContentLength is { } declaredLength && declaredLength > maxBytes)
+        {
+            throw new InvalidOperationException(
+                $"Databricks Statement Execution API response exceeds the {maxBytes}-byte limit.");
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedResponseBytesAsync(
+        HttpResponseMessage httpResponse,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        EnsureSuccessAndWithinLimit(httpResponse, maxBytes);
+        await using var stream = await httpResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffered = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                if (buffered.Length + read > maxBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"Databricks Statement Execution API response exceeds the {maxBytes}-byte limit.");
+                }
+
+                buffered.Write(buffer, 0, read);
+            }
+
+            return buffered.ToArray();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private static InvalidOperationException BuildError(DatabricksStatementResponse response)

@@ -151,26 +151,20 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(70, "Converting to Zarr", cancellationToken).ConfigureAwait(false);
 
-            // Classic NetCDF raster views normalize rows to north-up, while
-            // gdalmdimtranslate preserves storage order. Read only the Y coordinate
-            // endpoints to bind the metadata to the actual multidimensional rows.
-            var yAxisAscending = await ReadYAxisAscendingAsync(
-                runner, vsiPath, result.StandardOutput, workspace, linked.Token).ConfigureAwait(false);
-
-            // Best-effort convert so pixel slices resolve through the existing Zarr
-            // reader (ADR-0039 Path B). This is a multidimensional dataset, so use
-            // gdalmdimtranslate rather than the classic-raster gdal_translate CLI.
-            // The same derived store is what classic gdalinfo can open inside a
-            // container: GDAL's netCDF driver refuses /vsi sources unless Linux
-            // userfaultfd is available, and Docker's default seccomp blocks it.
-            string? zarrRootPath = DeriveZarrRootPath(objectKey);
-            var vsiOut = GdalVsiPath.Build(provider, bucket, zarrRootPath, localStorageRoot);
-            using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
-            var convertResult = await RunConvertAsync(runner, context, vsiPath, vsiOut, workspace, linked.Token).ConfigureAwait(false);
-            if (convertResult is not { Succeeded: true })
-            {
-                zarrRootPath = null;
-            }
+            var (yAxisAscending, zarrRootPath, vsiOut) = await ReadYAxisAndConvertAsync(
+                new ConvertStageRequest
+                {
+                    Context = context,
+                    Provider = provider,
+                    Bucket = bucket,
+                    ObjectKey = objectKey,
+                    LocalStorageRoot = localStorageRoot,
+                    VsiPath = vsiPath,
+                    MdimJson = result.StandardOutput,
+                    Workspace = workspace,
+                    JobCancellation = cancellationToken,
+                },
+                linked.Token).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(80, "Reading coverage extent", cancellationToken).ConfigureAwait(false);
@@ -233,116 +227,6 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         }
     }
 
-    private static async Task<bool?> ReadYAxisAscendingAsync(
-        IGdalCommandRunner runner,
-        string vsiPath,
-        string mdimJson,
-        string workspace,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var structure = JsonDocument.Parse(mdimJson);
-            if (structure.RootElement.ValueKind != JsonValueKind.Object ||
-                !structure.RootElement.TryGetProperty("dimensions", out var dimensions) ||
-                dimensions.ValueKind != JsonValueKind.Array)
-            {
-                return null;
-            }
-
-            string? coordinate = null;
-            foreach (var dimension in dimensions.EnumerateArray())
-            {
-                if (dimension.ValueKind != JsonValueKind.Object ||
-                    !dimension.TryGetProperty("indexing_variable", out var indexing))
-                {
-                    continue;
-                }
-
-                var isYAxis = dimension.TryGetProperty("type", out var type) &&
-                    type.ValueKind == JsonValueKind.String && type.GetString() == "HORIZONTAL_Y";
-                string? candidate = isYAxis && indexing.ValueKind == JsonValueKind.String ? indexing.GetString() : null;
-                if (indexing.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var variable in indexing.EnumerateObject())
-                    {
-                        if (variable.Value.ValueKind == JsonValueKind.Object &&
-                            (isYAxis || IsCfYAxis(variable.Value)) &&
-                            variable.Value.TryGetProperty("full_name", out var name) && name.ValueKind == JsonValueKind.String)
-                        {
-                            candidate = name.GetString();
-                            break;
-                        }
-                    }
-                }
-
-                if (candidate is null)
-                {
-                    continue;
-                }
-                if (string.IsNullOrEmpty(candidate) || candidate.Length > 1024 || !candidate.StartsWith('/'))
-                {
-                    return null;
-                }
-                if (coordinate is not null && coordinate != candidate)
-                {
-                    return null; // Multiple grids need a variable-specific coordinate mapping.
-                }
-                coordinate = candidate;
-            }
-
-            if (coordinate is null)
-            {
-                return null;
-            }
-
-            var result = await runner.RunAsync("gdalmdiminfo",
-                new List<string> { "-array", coordinate, "-detailed", "-limit", "2", vsiPath },
-                workspace, cancellationToken).ConfigureAwait(false);
-            if (!result.Succeeded || string.IsNullOrWhiteSpace(result.StandardOutput))
-            {
-                return null;
-            }
-            using var details = JsonDocument.Parse(result.StandardOutput);
-            if (details.RootElement.ValueKind != JsonValueKind.Object ||
-                !details.RootElement.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array)
-            {
-                return null;
-            }
-            // GDAL's bounded output is [first, "[...]", last] for longer axes.
-            var endpoints = values.EnumerateArray()
-                .Where(value => value.ValueKind == JsonValueKind.Number)
-                .Select(value => value.GetDouble()).ToArray();
-            return endpoints.Length == 2 && double.IsFinite(endpoints[0]) && double.IsFinite(endpoints[1]) &&
-                // codeql[cs/equality-on-floats]: equal parsed endpoints mean the axis direction is unknown; a tolerance would hide a real span
-                endpoints[0] != endpoints[1] ? endpoints[1] > endpoints[0] : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-    }
-
-    private static bool IsCfYAxis(JsonElement coordinate)
-    {
-        // The HDF5 driver used for remote NetCDF4 preserves CF coordinate
-        // attributes but does not populate the dimension's HORIZONTAL_Y type.
-        if (!coordinate.TryGetProperty("attributes", out var attributes) ||
-            attributes.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-        return (attributes.TryGetProperty("axis", out var axis) &&
-                axis.ValueKind == JsonValueKind.String && axis.GetString() == "Y") ||
-            (attributes.TryGetProperty("standard_name", out var standardName) &&
-                standardName.ValueKind == JsonValueKind.String &&
-                standardName.GetString() is "latitude" or "projection_y_coordinate");
-    }
-
     private sealed class CoordinateReadRequest
     {
         public required IGdalCommandRunner Runner { get; init; }
@@ -393,7 +277,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         if (IsRemoteVsi(request.SourcePath))
         {
             var copied = await GdalRemoteScratchCopy.CopyIfWithinCapAsync(
-                BuildCopyRequest(request), toolCancellation).ConfigureAwait(false);
+                BuildCopyRequest(request, jobCancellation), toolCancellation).ConfigureAwait(false);
             if (copied.Path is null)
             {
                 last = copied.Result ?? last;
@@ -421,14 +305,17 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         return (null, DescribeEnrichmentFailure(last, request.Workspace));
     }
 
-    private static RemoteScratchCopyRequest BuildCopyRequest(CoordinateReadRequest request) => new()
-    {
-        Runner = request.Runner,
-        Context = request.Context,
-        SourcePath = request.SourcePath,
-        Workspace = request.Workspace,
-        MaxBytes = request.MaxRemoteScratchCopyBytes,
-    };
+    private static RemoteScratchCopyRequest BuildCopyRequest(
+        CoordinateReadRequest request,
+        CancellationToken jobCancellation) => new()
+        {
+            Runner = request.Runner,
+            Context = request.Context,
+            SourcePath = request.SourcePath,
+            Workspace = request.Workspace,
+            MaxBytes = request.MaxRemoteScratchCopyBytes,
+            JobCancellation = jobCancellation,
+        };
 
     private static bool IsRemoteVsi(string path)
         => path.StartsWith("/vsi", StringComparison.Ordinal);
@@ -782,26 +669,6 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
 
         args.Add(path);
         return args;
-    }
-
-    private static async Task<GdalCommandResult?> RunConvertAsync(
-        IGdalCommandRunner runner,
-        IJobExecutionContext context,
-        string vsiIn,
-        string vsiOut,
-        string workspace,
-        CancellationToken cancellationToken)
-    {
-        var args = new List<string> { "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", vsiIn, vsiOut };
-        try
-        {
-            await GdalCommandLog.LogCommandAsync(context, "gdalmdimtranslate", args, workspace, cancellationToken).ConfigureAwait(false);
-            return await runner.RunAsync("gdalmdimtranslate", args, workspace, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
     }
 
     internal static string DeriveZarrRootPath(string objectKey)

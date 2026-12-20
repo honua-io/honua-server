@@ -29,7 +29,7 @@ internal static class TileCachePackageEndpoints
     private const string PackageNotStagedMessage = "The package could not be staged for background import.";
 
     // Fallback when Limits options are not registered. Matches Imports.MaxTilePackageSize.
-    private const long DefaultMaxPackageBytes = 2L * 1024 * 1024 * 1024;
+    internal const long DefaultMaxPackageBytes = 2L * 1024 * 1024 * 1024;
 
     public static void MapTileCachePackageEndpoints(
         this WebApplication app,
@@ -121,20 +121,22 @@ internal static class TileCachePackageEndpoints
         var tempPath = PrivateTempFile.NewPath("honua-tpk-", ".tmp");
         try
         {
-            long written;
+            long? copiedBytes;
             await using (var temp = PrivateTempFile.Create(tempPath, FileOptions.SequentialScan))
             {
-                written = await CopyBoundedAsync(context.Request.Body, temp, maxPackageBytes, cancellationToken).ConfigureAwait(false);
+                copiedBytes = await BoundedStreamCopy.CopyAsync(
+                    new BoundedStreamCopyRequest(context.Request.Body, temp, maxPackageBytes),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (copiedBytes is not { } written)
+            {
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
 
             if (written == 0)
             {
                 return Results.BadRequest("Request body is empty; upload the package bytes as the request body.");
-            }
-
-            if (written >= maxPackageBytes)
-            {
-                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
 
             var queueInBackground = !parameters.DryRun && written > BackgroundJobThresholdBytes(context);
@@ -367,25 +369,6 @@ internal static class TileCachePackageEndpoints
         }
 
         return null;
-    }
-
-    private static async Task<long> CopyBoundedAsync(Stream source, Stream destination, long limit, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[81920];
-        long total = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-        {
-            total += read;
-            if (total > limit)
-            {
-                return limit;
-            }
-
-            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-        }
-
-        return total;
     }
 
     internal static void TryDelete(string path)

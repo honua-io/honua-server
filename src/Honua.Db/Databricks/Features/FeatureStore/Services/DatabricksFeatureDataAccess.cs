@@ -95,8 +95,8 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
         var builder = ImmutableArray.CreateBuilder<Feature>(resultSet.Rows.Count);
         foreach (var row in resultSet.Rows)
         {
-            var id = idIndex >= 0 ? ReadId(row[idIndex]) : 0;
-            var geometry = geomIndex >= 0 ? DecodeWkbHex(row[geomIndex]) : null;
+            var id = idIndex >= 0 && idIndex < row.Length ? ReadId(row[idIndex]) : 0;
+            var geometry = geomIndex >= 0 && geomIndex < row.Length ? DecodeWkbHex(row[geomIndex]) : null;
             var attributes = ProjectAttributes(resultSet.Columns, row, idIndex, geomIndex);
             builder.Add(Feature.Create(id, geometry, attributes));
         }
@@ -265,9 +265,9 @@ internal sealed class DatabricksFeatureDataAccess : IDatabricksFeatureDataAccess
     {
         switch (value.ValueKind)
         {
-            case JsonValueKind.Number when value.TryGetDouble(out result):
+            case JsonValueKind.Number when value.TryGetDouble(out result) && double.IsFinite(result):
                 return true;
-            case JsonValueKind.String when double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out result):
+            case JsonValueKind.String when double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out result) && double.IsFinite(result):
                 return true;
             default:
                 result = 0;

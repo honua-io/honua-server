@@ -296,6 +296,29 @@ public sealed class McpMrtrClarificationTests
         McpRequestContinuation.From(context).Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task Retry_LoneSurrogateRequestState_ReturnsInvalidRequestStateInsteadOfThrowing()
+    {
+        await using var services = Services(_grounding);
+        var context = ModernCall(services, new McpCall(Goal, FormCapable)
+        {
+            ToolName = GroundCandidatesTool.ToolName,
+            RequestState = "placeholder",
+            InputResponses = AcceptAnalyze,
+        });
+        using var reader = new StreamReader(context.Request.Body);
+        var rawJson = (await reader.ReadToEndAsync()).Replace("\"placeholder\"", "\"\\uD800\"", StringComparison.Ordinal);
+        context.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(rawJson));
+        await McpEndpointExtensions.HandlePostAsync(context, CancellationToken.None);
+        context.Response.Body.Position = 0;
+        using var response = await JsonDocument.ParseAsync(context.Response.Body);
+        var error = response.RootElement.GetProperty("error");
+
+        error.GetProperty("code").GetInt32().Should().Be(McpErrorMapper.JsonRpcInvalidParams);
+        error.GetProperty("data").GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.InvalidRequestState);
+        await _grounding.DidNotReceiveWithAnyArgs().GroundAsync(default!, default!, default);
+    }
+
     private void Grounds(GroundingResult first, params GroundingResult[] rest) =>
         _grounding.GroundAsync(Arg.Any<GroundingRequest>(), Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
             .Returns(first, rest);

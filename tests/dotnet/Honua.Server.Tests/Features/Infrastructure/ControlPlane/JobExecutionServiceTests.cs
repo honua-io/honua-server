@@ -12,6 +12,7 @@ using Honua.ControlPlane;
 using Honua.TestKit.Helpers;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -661,6 +662,8 @@ public sealed partial class JobExecutionServiceTests
             .Returns(reclaimed);
 
         using var jobCts = new CancellationTokenSource();
+        var (cancelled, registration) = RegisterCancellationSignal(jobCts.Token);
+        using var _ = registration;
         using var context = new JobExecutionContext(
             running.OperationId, "worker-stale", jobStore, null,
             new JobHeartbeatPolicy { Interval = TimeSpan.FromMilliseconds(10), Timeout = TimeSpan.FromSeconds(30) },
@@ -670,13 +673,8 @@ public sealed partial class JobExecutionServiceTests
         await context.RunHeartbeatPumpAsync(cts.Token);
 
         // The pump queues the cancel so it cannot resume the executor on the pump
-        // stack (that deadlocks the terminal-write skip). The token is cancelled
-        // before this assertion settles.
-        var cancelDeadline = DateTime.UtcNow.AddSeconds(2);
-        while (!jobCts.IsCancellationRequested && DateTime.UtcNow < cancelDeadline)
-        {
-            await Task.Delay(10);
-        }
+        // stack (that deadlocks the terminal-write skip).
+        await cancelled.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.True(jobCts.IsCancellationRequested);
         await jobStore.DidNotReceive().TrySetAsync(
@@ -1928,17 +1926,26 @@ public sealed partial class JobExecutionServiceTests
         var jobQueue = Substitute.For<IJobQueue>();
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
         var cancellationTokens = new ExecutionJobCancellationTokens();
+        var noExecutorsLogged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = Substitute.For<ILogger<JobExecutionService>>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        logger.WhenForAnyArgs(static x => x.Log<Arg.AnyType>(default, default, default!, default, default!))
+            .Do(call =>
+            {
+                if (call.ArgAt<EventId>(1).Id == 9061)
+                {
+                    noExecutorsLogged.TrySetResult();
+                }
+            });
 
         var service = new JobExecutionService(
             jobQueue, jobStore, Array.Empty<IJobExecutor>(), cancellationTokens, Array.Empty<IJobTerminalCallback>(), null,
-            NullLogger<JobExecutionService>.Instance);
+            logger);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
         await service.StartAsync(cts.Token);
-        // Not cancellation-token-bound: this delay simply gives the background loop time to
-        // run and never itself observes `cts`, so it cannot throw OperationCanceledException.
-        await Task.Delay(TimeSpan.FromMilliseconds(250));
+        await noExecutorsLogged.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await service.StopAsync(CancellationToken.None);
 
@@ -1955,6 +1962,7 @@ public sealed partial class JobExecutionServiceTests
         var provisioning = CreateProvisioningJob();
 
         string? capturedWorkerId = null;
+        var requeued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stoppingCts = new CancellationTokenSource();
 
         var jobQueue = Substitute.For<IJobQueue>();
@@ -1964,6 +1972,12 @@ public sealed partial class JobExecutionServiceTests
                 capturedWorkerId = callInfo.ArgAt<string>(0);
                 stoppingCts.Cancel();
                 return (string?)provisioning.OperationId;
+            });
+        jobQueue.RequeueAsync(provisioning.OperationId, Arg.Any<OperationPriority>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                requeued.TrySetResult();
+                return Task.CompletedTask;
             });
 
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
@@ -1984,9 +1998,7 @@ public sealed partial class JobExecutionServiceTests
             NullLogger<JobExecutionService>.Instance);
 
         await service.StartAsync(stoppingCts.Token);
-        // Not cancellation-token-bound: this delay simply gives the background loop time to
-        // run and never itself observes `stoppingCts`, so it cannot throw OperationCanceledException.
-        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        await requeued.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await service.StopAsync(CancellationToken.None);
 
@@ -2056,24 +2068,32 @@ public sealed partial class JobExecutionServiceTests
     {
         var running = CreateProvisioningJob(claimedBy: "worker-test") with { Status = ExecutionJobStatus.Running };
         var withSignal = running with { CancellationRequestedAt = DateTimeOffset.UtcNow };
+        var heartbeatRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var jobStore = Substitute.For<IExecutionJobStore>().WithTrySet();
         jobStore.GetAsync(running.OperationId, Arg.Any<CancellationToken>()).Returns(withSignal);
+        jobStore.TrySetAsync(
+                Arg.Is<ExecutionJobRecord>(job => job.CancellationRequestedAt.HasValue && job.LastHeartbeatAt.HasValue),
+                Arg.Any<TimeSpan?>(),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                heartbeatRecorded.TrySetResult();
+                return true;
+            });
 
         using var jobCts = new CancellationTokenSource();
+        var (cancelled, registration) = RegisterCancellationSignal(jobCts.Token);
+        using var _ = registration;
         using var context = new JobExecutionContext(
             running.OperationId, "worker-test", jobStore, null,
             new JobHeartbeatPolicy { Interval = TimeSpan.FromMilliseconds(10), Timeout = TimeSpan.FromSeconds(30) },
             jobCts, NullLogger.Instance);
         using var pumpStop = new CancellationTokenSource();
         var pump = context.RunHeartbeatPumpAsync(pumpStop.Token);
-        var cancelDeadline = DateTime.UtcNow.AddSeconds(2);
-        while (!jobCts.IsCancellationRequested && DateTime.UtcNow < cancelDeadline)
-        {
-            await Task.Delay(10);
-        }
+        await cancelled.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.True(jobCts.IsCancellationRequested);
-        await Task.Delay(100);
+        await heartbeatRecorded.Task.WaitAsync(TimeSpan.FromSeconds(2));
         await jobStore.Received().TrySetAsync(
             Arg.Is<ExecutionJobRecord>(job => job.CancellationRequestedAt.HasValue && job.LastHeartbeatAt.HasValue),
             Arg.Any<TimeSpan?>(),
@@ -3040,5 +3060,12 @@ public sealed partial class JobExecutionServiceTests
         public Task<JobExecutionResult> ExecuteAsync(
             ExecutionJobRecord job, IJobExecutionContext context, CancellationToken cancellationToken)
             => Task.FromResult(JobExecutionResult.Succeeded());
+    }
+
+    private static (Task Signal, CancellationTokenRegistration Registration) RegisterCancellationSignal(CancellationToken token)
+    {
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var registration = token.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), signal);
+        return (signal.Task, registration);
     }
 }

@@ -142,13 +142,13 @@ internal static class RoutingAsyncWebTools
             {
                 continue;
             }
-            var node = JsonNode.Parse(value) as JsonObject ?? throw new GeoprocessingValidationException("Routing feature inputs must be objects.");
+            var node = ParseFeatureInput(value);
             InspectSpatialReference(node["spatialReference"]);
             if (node["features"] is JsonArray features)
             {
                 foreach (var feature in features)
                 {
-                    InspectSpatialReference(feature?["geometry"]?["spatialReference"]);
+                    InspectSpatialReference(FeatureGeometry(feature)?["spatialReference"]);
                 }
             }
             translated[parameter.Name] = node.ToJsonString();
@@ -209,11 +209,50 @@ internal static class RoutingAsyncWebTools
             || name.Equals("context", StringComparison.OrdinalIgnoreCase) || name.Equals("idempotencyKey", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("env:", StringComparison.OrdinalIgnoreCase);
 
+    // Malformed client JSON must surface as a validation error (400); submitJob maps a raw
+    // JsonException or InvalidOperationException to a 500.
+    private static JsonObject ParseFeatureInput(string value)
+    {
+        try
+        {
+            return JsonNode.Parse(value) as JsonObject
+                ?? throw new GeoprocessingValidationException("Routing feature inputs must be objects.");
+        }
+        catch (JsonException)
+        {
+            throw new GeoprocessingValidationException("Routing feature inputs must be valid JSON objects.");
+        }
+    }
+
+    private static JsonObject? FeatureGeometry(JsonNode? feature) => feature switch
+    {
+        null => null,
+        JsonObject row => row["geometry"] switch
+        {
+            null => null,
+            JsonObject geometry => geometry,
+            _ => throw new GeoprocessingValidationException("Routing feature geometries must be objects."),
+        },
+        _ => throw new GeoprocessingValidationException("Routing features must be objects."),
+    };
+
+    private static JsonDocument ParseSpatialReference(string value)
+    {
+        try
+        {
+            return JsonDocument.Parse(value);
+        }
+        catch (JsonException)
+        {
+            throw new GeoprocessingValidationException("Routing spatial references require a positive WKID.");
+        }
+    }
+
     private static int ReadSrid(string value)
     {
         if (value.TrimStart().StartsWith('{'))
         {
-            using var reference = JsonDocument.Parse(value);
+            using var reference = ParseSpatialReference(value);
             if (reference.RootElement.TryGetProperty("latestWkid", out var latest))
             {
                 value = latest.GetRawText();

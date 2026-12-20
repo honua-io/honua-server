@@ -256,7 +256,7 @@ internal sealed partial class FeatureQueryBuilder
             sql.Append(CultureInfo.InvariantCulture,
                 $" AND f.{DatabaseSchema.GeometryColumn} IS NOT NULL");
             sql.Append(CultureInfo.InvariantCulture,
-                $" AND f.{DatabaseSchema.GeometryColumn} && {tileEnvelopeForFilter}");
+                $" AND {geometryOperand} && {tileEnvelopeForFilter}");
 
             if (query.HasValue)
             {

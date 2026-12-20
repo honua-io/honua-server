@@ -685,7 +685,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         {
             var polyfillSrid = h3Query.PolyfillSrid ?? query.SpatialReferenceSrid ?? SpatialConstants.DefaultSrid;
             var polyParam = $"${paramIndex++}";
-            parameters.Add(h3Query.PolyfillGeometry);
+            parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(h3Query.PolyfillGeometry));
             var polyGeom = polyfillSrid != SpatialConstants.DefaultSrid
                 ? $"ST_Transform(ST_GeomFromWKB({polyParam}), 'EPSG:{polyfillSrid}', 'EPSG:{SpatialConstants.DefaultSrid}', always_xy := true)"
                 : $"ST_GeomFromWKB({polyParam})";
@@ -1378,7 +1378,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         List<object> parameters)
     {
         var baseGeometry = $"ST_GeomFromWKB(${paramIndex++})";
-        parameters.Add(filter.Geometry);
+        parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry));
 
         if (filter.Srid.HasValue && filter.Srid.Value > 0 && filter.Srid.Value != mapping.Srid)
         {

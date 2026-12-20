@@ -136,6 +136,7 @@ internal sealed class DatabricksLayerMapping
         }
 
         if (!Enum.TryParse<GeometryType>(raw.Trim(), ignoreCase: true, out var parsed)
+            || !Enum.IsDefined(parsed)
             || parsed == GeometryType.None)
         {
             throw new ArgumentException(

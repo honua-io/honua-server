@@ -37,6 +37,7 @@ internal readonly record struct EffectiveTimeResolution
 internal static class GeoServicesLayerTimeResolver
 {
     internal const string InvalidTimeParameterMessage = "Invalid time parameter.";
+    private const string OutOfRangeTimeOffsetMessage = "timeOffset moves the time outside the supported range.";
 
     private readonly record struct TimeRangeOffsetRequest
     {
@@ -178,7 +179,34 @@ internal static class GeoServicesLayerTimeResolver
         throw new ArgumentException("Time parameter requires a start or end time.");
     }
 
+    // A non-finite offset, or one that moves the time past the representable range, is a bad request, not a server fault.
     private static TimeRangeOffsetResult ApplyTimeOffset(TimeRangeOffsetRequest request)
+    {
+        if (!double.IsFinite(request.Offset))
+        {
+            return OutOfRangeTimeOffset(request);
+        }
+
+        try
+        {
+            return ApplyFiniteTimeOffset(request);
+        }
+        catch (Exception ex) when (ex is OverflowException or ArgumentOutOfRangeException)
+        {
+            return OutOfRangeTimeOffset(request);
+        }
+    }
+
+    private static TimeRangeOffsetResult OutOfRangeTimeOffset(TimeRangeOffsetRequest request)
+        => new()
+        {
+            IsValid = false,
+            Start = request.Start,
+            End = request.End,
+            Error = OutOfRangeTimeOffsetMessage
+        };
+
+    private static TimeRangeOffsetResult ApplyFiniteTimeOffset(TimeRangeOffsetRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Units))
         {

@@ -1,0 +1,399 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Honua Open311 GeoReport v2 API (Draft)",
+    "version": "2.0.0-draft",
+    "summary": "Draft OpenAPI 3.1 contract mapping Open311 GeoReport v2 onto Honua's WorkTask request model (#7333).",
+    "description": "Public non-emergency service request API. Supports JSON and XML media types. Anonymous POST intake is policy-gated, rate-limited, never CDN-cached (Cache-Control: private, no-store), and excludes reporter PII from public list responses."
+  },
+  "servers": [
+    {
+      "url": "/open311/v2",
+      "description": "Open311 GeoReport v2 base path"
+    }
+  ],
+  "tags": [
+    { "name": "Discovery", "description": "Service discovery and metadata" },
+    { "name": "Services", "description": "Request categories derived from task types and forms" },
+    { "name": "Requests", "description": "Public service requests mapped to WorkTask (type=request)" }
+  ],
+  "x-honua-worktask-status-map": {
+    "unassigned": "open",
+    "assigned": "open",
+    "in_progress": "open",
+    "completed": "closed",
+    "cancelled": "closed"
+  },
+  "paths": {
+    "/discovery": {
+      "get": {
+        "operationId": "getOpen311Discovery",
+        "tags": ["Discovery"],
+        "summary": "Get Open311 discovery document",
+        "responses": {
+          "200": {
+            "description": "Discovery metadata",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Discovery" } },
+              "application/xml": { "schema": { "$ref": "#/components/schemas/Discovery" } }
+            }
+          }
+        }
+      }
+    },
+    "/services.{format}": {
+      "get": {
+        "operationId": "listOpen311Services",
+        "tags": ["Services"],
+        "summary": "List available request categories",
+        "parameters": [
+          { "$ref": "#/components/parameters/Format" },
+          { "$ref": "#/components/parameters/JurisdictionId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request categories",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ServiceSummary" } }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "services", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/ServiceSummary" }], "xml": { "name": "service" } }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ErrorList" }
+        }
+      }
+    },
+    "/services/{service_code}.{format}": {
+      "get": {
+        "operationId": "getOpen311ServiceDefinition",
+        "tags": ["Services"],
+        "summary": "Get service definition attributes derived from the category form",
+        "parameters": [
+          { "name": "service_code", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } },
+          { "$ref": "#/components/parameters/Format" },
+          { "$ref": "#/components/parameters/JurisdictionId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Service definition with dynamic attributes",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ServiceDefinition" } },
+              "application/xml": { "schema": { "$ref": "#/components/schemas/ServiceDefinition" } }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ErrorList" }
+        }
+      }
+    },
+    "/requests.{format}": {
+      "get": {
+        "operationId": "listOpen311Requests",
+        "tags": ["Requests"],
+        "summary": "Query public service requests (PII omitted)",
+        "parameters": [
+          { "$ref": "#/components/parameters/Format" },
+          { "$ref": "#/components/parameters/JurisdictionId" },
+          { "name": "service_request_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "service_code", "in": "query", "schema": { "type": "string" } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "closed"] } },
+          { "name": "start_date", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "end_date", "in": "query", "schema": { "type": "string", "format": "date-time" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public service requests without personal contact data",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PublicServiceRequest" } }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/PublicServiceRequest" }], "xml": { "name": "request" } }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ErrorList" }
+        }
+      },
+      "post": {
+        "operationId": "createOpen311Request",
+        "tags": ["Requests"],
+        "summary": "Create a service request (enters triage before becoming active crew work)",
+        "description": "Policy-gated anonymous write endpoint. Enforces per-IP/per-key rate limits, optional api_key per city policy, media size bounds, strict validation, and Cache-Control: private, no-store.",
+        "parameters": [
+          { "$ref": "#/components/parameters/Format" },
+          { "$ref": "#/components/parameters/JurisdictionId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": { "$ref": "#/components/schemas/CreateServiceRequest" }
+            },
+            "multipart/form-data": {
+              "schema": { "$ref": "#/components/schemas/CreateServiceRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created service request identifier or intake token",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": { "type": "string", "const": "private, no-store" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CreateRequestReceipt" } }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/CreateRequestReceipt" }], "xml": { "name": "request" } }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/ErrorList" },
+          "403": { "$ref": "#/components/responses/ErrorList" },
+          "413": { "$ref": "#/components/responses/ErrorList" },
+          "429": { "$ref": "#/components/responses/ErrorList" }
+        }
+      }
+    },
+    "/requests/{service_request_id}.{format}": {
+      "get": {
+        "operationId": "getOpen311Request",
+        "tags": ["Requests"],
+        "summary": "Get a single public service request status",
+        "parameters": [
+          { "name": "service_request_id", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } },
+          { "$ref": "#/components/parameters/Format" },
+          { "$ref": "#/components/parameters/JurisdictionId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Service request status",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PublicServiceRequest" } }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/PublicServiceRequest" }], "xml": { "name": "request" } }
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ErrorList" }
+        }
+      }
+    },
+    "/tokens/{token}.{format}": {
+      "get": {
+        "operationId": "resolveOpen311Token",
+        "tags": ["Requests"],
+        "summary": "Resolve an intake token to a service_request_id",
+        "parameters": [
+          { "name": "token", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } },
+          { "$ref": "#/components/parameters/Format" },
+          { "$ref": "#/components/parameters/JurisdictionId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Token resolution",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": { "type": "string", "const": "private, no-store" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TokenResolution" } }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "array",
+                  "xml": { "name": "service_requests", "wrapped": true },
+                  "items": { "allOf": [{ "$ref": "#/components/schemas/TokenResolution" }], "xml": { "name": "request" } }
+                }
+              }
+            }
+          },
+          "404": { "$ref": "#/components/responses/ErrorList" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Format": {
+        "name": "format",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "enum": ["json", "xml"] }
+      },
+      "JurisdictionId": {
+        "name": "jurisdiction_id",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "string" }
+      }
+    },
+    "responses": {
+      "ErrorList": {
+        "description": "Open311 error array",
+        "content": {
+          "application/json": {
+            "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ErrorEntry" } }
+          },
+          "application/xml": {
+            "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ErrorEntry" } }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Discovery": {
+        "type": "object",
+        "required": ["changeset", "contact", "key_service", "endpoints"],
+        "properties": {
+          "changeset": { "type": "string", "format": "date-time" },
+          "contact": { "type": "string" },
+          "key_service": { "type": "string" },
+          "endpoints": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "ServiceSummary": {
+        "type": "object",
+        "required": ["service_code", "service_name", "metadata", "type"],
+        "properties": {
+          "service_code": { "type": "string" },
+          "service_name": { "type": "string" },
+          "description": { "type": "string" },
+          "metadata": { "type": "boolean" },
+          "type": { "type": "string", "enum": ["realtime", "batch", "blackbox"] },
+          "keywords": { "type": "string" },
+          "group": { "type": "string" }
+        }
+      },
+      "ServiceDefinition": {
+        "type": "object",
+        "xml": { "name": "service_definition" },
+        "required": ["service_code", "attributes"],
+        "properties": {
+          "service_code": { "type": "string" },
+          "attributes": {
+            "type": "array",
+            "xml": { "name": "attributes", "wrapped": true },
+            "items": { "allOf": [{ "$ref": "#/components/schemas/ServiceAttribute" }], "xml": { "name": "attribute" } }
+          }
+        }
+      },
+      "ServiceAttribute": {
+        "type": "object",
+        "required": ["variable", "code", "datatype", "required", "description", "order"],
+        "properties": {
+          "variable": { "type": "boolean" },
+          "code": { "type": "string" },
+          "datatype": { "type": "string", "enum": ["string", "number", "datetime", "text", "singlevaluelist", "multivaluelist"] },
+          "required": { "type": "boolean" },
+          "datatype_description": { "type": "string" },
+          "order": { "type": "integer", "minimum": 1 },
+          "description": { "type": "string" },
+          "values": {
+            "type": "array",
+            "xml": { "name": "values", "wrapped": true },
+            "items": { "type": "object", "xml": { "name": "value" } }
+          }
+        }
+      },
+      "CreateServiceRequest": {
+        "type": "object",
+        "required": ["service_code", "description"],
+        "anyOf": [
+          { "required": ["lat", "long"] },
+          { "required": ["address_string"] },
+          { "required": ["address_id"] }
+        ],
+        "properties": {
+          "service_code": { "type": "string", "minLength": 1 },
+          "api_key": { "type": "string" },
+          "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+          "long": { "type": "number", "minimum": -180, "maximum": 180 },
+          "address_string": { "type": "string", "maxLength": 512 },
+          "address_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "media_url": { "type": "string", "format": "uri" },
+          "email": { "type": "string", "format": "email" },
+          "first_name": { "type": "string", "maxLength": 128 },
+          "last_name": { "type": "string", "maxLength": 128 },
+          "phone": { "type": "string", "maxLength": 64 }
+        }
+      },
+      "CreateRequestReceipt": {
+        "type": "object",
+        "properties": {
+          "service_request_id": { "type": "string" },
+          "token": { "type": "string" },
+          "service_notice": { "type": "string" },
+          "account_id": { "type": "string" }
+        }
+      },
+      "PublicServiceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["service_request_id", "status", "service_code", "requested_datetime", "updated_datetime"],
+        "properties": {
+          "service_request_id": { "type": "string" },
+          "status": { "type": "string", "enum": ["open", "closed"] },
+          "status_notes": { "type": "string" },
+          "service_name": { "type": "string" },
+          "service_code": { "type": "string" },
+          "description": { "type": "string" },
+          "agency_responsible": { "type": "string" },
+          "service_notice": { "type": "string" },
+          "requested_datetime": { "type": "string", "format": "date-time" },
+          "updated_datetime": { "type": "string", "format": "date-time" },
+          "expected_datetime": { "type": "string", "format": "date-time" },
+          "address": { "type": "string" },
+          "lat": { "type": "number" },
+          "long": { "type": "number" },
+          "media_url": { "type": "string", "format": "uri" }
+        }
+      },
+      "TokenResolution": {
+        "type": "object",
+        "required": ["token"],
+        "properties": {
+          "token": { "type": "string" },
+          "service_request_id": { "type": "string" }
+        }
+      },
+      "ErrorEntry": {
+        "type": "object",
+        "required": ["code", "description"],
+        "properties": {
+          "code": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    }
+  }
+}

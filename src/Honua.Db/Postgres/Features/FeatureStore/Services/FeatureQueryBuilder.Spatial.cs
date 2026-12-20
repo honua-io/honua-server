@@ -290,7 +290,13 @@ internal sealed partial class FeatureQueryBuilder
         int? spatialReferenceSrid)
     {
         var storageSrid = spatialReferenceSrid ?? SpatialReference.WGS84.Wkid;
-        var reach = Sql(distanceInMeters * DistanceReachFactor + DistanceReachSlackMeters);
+        var scaledReach = distanceInMeters * DistanceReachFactor + DistanceReachSlackMeters;
+        if (!double.IsFinite(distanceInMeters) || !double.IsFinite(scaledReach))
+        {
+            throw new ArgumentOutOfRangeException(nameof(distanceInMeters), distanceInMeters, "Distance overflows after conversion to meters.");
+        }
+
+        var reach = Sql(scaledReach);
         var segment = Sql(Math.Max(distanceInMeters, MinFilterSegmentMeters));
         var metresPerLatitudeDegree = Sql(MinMetersPerLatitudeDegree);
         var metresPerLongitudeDegree = Sql(MinMetersPerEquatorialLongitudeDegree);

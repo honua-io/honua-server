@@ -89,10 +89,7 @@ internal sealed record SnowflakeLayerMapping
         {
             SnowflakeIdentifier.EnsureValid(storage.SchemaName!, "schema name");
         }
-        if (!string.IsNullOrWhiteSpace(storage.DatabaseName))
-        {
-            SnowflakeIdentifier.EnsureValid(storage.DatabaseName!, "database name");
-        }
+        var databaseName = ResolveDatabaseName(storage);
         SnowflakeIdentifier.EnsureValid(storage.PrimaryKeyColumn, "primary key column");
         if (!string.IsNullOrWhiteSpace(storage.GeometryColumn))
         {
@@ -107,16 +104,27 @@ internal sealed record SnowflakeLayerMapping
             LayerId = layerId,
             TableName = storage.TableName,
             SchemaName = storage.SchemaName,
-            // Snowflake routes by database.schema.table; the provider-neutral mapping carries
-            // the database directly and the (Snowflake-irrelevant) catalog separately. Prefer
-            // DatabaseName, falling back to CatalogName for callers that populated only the
-            // generic catalog qualifier.
-            DatabaseName = storage.DatabaseName ?? storage.CatalogName,
+            DatabaseName = databaseName,
             PrimaryKeyColumn = storage.PrimaryKeyColumn,
             GeometryColumn = storage.GeometryColumn,
             Srid = resolvedSrid,
             GeometryColumnType = columnType
         };
+    }
+
+    private static string? ResolveDatabaseName(FeatureStorageMapping storage)
+    {
+        // Snowflake routes by database.schema.table; prefer DatabaseName, falling back to
+        // CatalogName when callers populated only the generic catalog qualifier.
+        var databaseName = !string.IsNullOrWhiteSpace(storage.DatabaseName)
+            ? storage.DatabaseName
+            : storage.CatalogName;
+        if (!string.IsNullOrWhiteSpace(databaseName))
+        {
+            SnowflakeIdentifier.EnsureValid(databaseName, "database name");
+        }
+
+        return databaseName;
     }
 
     private static int? ResolveSrid(

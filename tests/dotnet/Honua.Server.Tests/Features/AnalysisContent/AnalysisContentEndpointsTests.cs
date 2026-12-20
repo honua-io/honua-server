@@ -61,6 +61,20 @@ public sealed class AnalysisContentEndpointsTests : IAsyncLifetime
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /api/v1/analysis/content/definitions")]
+    [InlineData("kind=999")]
+    [InlineData("kind=-1")]
+    [InlineData("lifecycle=999")]
+    [InlineData("lifecycle=-1")]
+    public async Task ListItems_UndefinedEnumNumber_ReturnsBadRequest(string query)
+    {
+        var response = await _client.GetAsync($"/api/v1/analysis/content/definitions?{query}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/analysis/content/definitions")]

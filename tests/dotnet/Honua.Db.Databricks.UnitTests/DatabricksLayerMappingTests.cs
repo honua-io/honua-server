@@ -64,8 +64,11 @@ public class DatabricksLayerMappingTests
         Assert.Equal(GeometryType.Polygon, mapping.GeometryType);
     }
 
-    [Fact]
-    public void FromStorage_InvalidGeometryTypeOption_Throws()
+    [Theory]
+    [InlineData("raster")]
+    [InlineData("999")]
+    [InlineData("-1")]
+    public void FromStorage_InvalidGeometryTypeOption_Throws(string geometryType)
     {
         var storage = new FeatureStorageMapping(
             TableName: "parcels",
@@ -74,7 +77,7 @@ public class DatabricksLayerMappingTests
             StorageSrid: 4326,
             ProviderOptions: new Dictionary<string, string>
             {
-                [DatabricksProviderOptions.GeometryType] = "raster"
+                [DatabricksProviderOptions.GeometryType] = geometryType
             });
 
         Assert.Throws<ArgumentException>(() => DatabricksLayerMapping.FromStorage(0, storage));

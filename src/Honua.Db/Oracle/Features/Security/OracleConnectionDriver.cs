@@ -77,7 +77,7 @@ internal sealed partial class OracleConnectionDriver : IConnectionDriver, ISecur
         // field as "Service name" for this provider. Easy Connect syntax: host:port/service.
         var useTls = target.SslMode is CoreSslMode.Require or CoreSslMode.VerifyCa or CoreSslMode.VerifyFull;
         var dataSource = useTls
-            ? BuildTcpsDescriptor(target, verifyServerIdentity: true)
+            ? BuildTcpsDescriptor(target)
             : $"{target.Host}:{target.Port.ToString(CultureInfo.InvariantCulture)}/{target.Database}";
 
         return new OracleConnectionStringBuilder
@@ -89,13 +89,31 @@ internal sealed partial class OracleConnectionDriver : IConnectionDriver, ISecur
         }.ConnectionString;
     }
 
-    private static string BuildTcpsDescriptor(ConnectionTarget target, bool verifyServerIdentity)
+    private static string BuildTcpsDescriptor(ConnectionTarget target)
     {
-        var dnMatch = verifyServerIdentity ? "YES" : "NO";
+        if (!IsSafeDescriptorValue(target.Host))
+        {
+            throw new ArgumentException("Oracle host contains disallowed descriptor characters.", nameof(target));
+        }
+
+        if (!IsSafeDescriptorValue(target.Database))
+        {
+            throw new ArgumentException("Oracle service name contains disallowed descriptor characters.", nameof(target));
+        }
+
+        if (target.Port is < 1 or > 65535)
+        {
+            throw new ArgumentException("Oracle port must be between 1 and 65535.", nameof(target));
+        }
+
         return string.Create(CultureInfo.InvariantCulture,
             $"(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST={target.Host})(PORT={target.Port}))" +
-            $"(CONNECT_DATA=(SERVICE_NAME={target.Database}))(SECURITY=(SSL_SERVER_DN_MATCH={dnMatch})))");
+            $"(CONNECT_DATA=(SERVICE_NAME={target.Database}))(SECURITY=(SSL_SERVER_DN_MATCH=YES)))");
     }
+
+    private static bool IsSafeDescriptorValue(string? value)
+        => !string.IsNullOrWhiteSpace(value)
+            && value.All(static c => !char.IsWhiteSpace(c) && c is not ('(' or ')' or ';' or '='));
 
     public async Task<ConnectionHealthStatus> TestConnectionAsync(
         string connectionString,
