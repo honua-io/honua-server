@@ -16,7 +16,8 @@ internal static class TemporaryFileQuota
     private const string SignedInPrefix = "signed-in:";
     private const string AnonymousPrefix = "anonymous:";
 
-    // Stored beside each file, so it carries a digest and never a client address or account name.
+    // Stored beside each file as an unkeyed digest: readers of the storage see no account name or client
+    // address in clear text, but an IPv4 digest can be reversed by trying every address.
     public static string? OwnerOf(WorkCaller? caller)
         => caller is null
             ? null
