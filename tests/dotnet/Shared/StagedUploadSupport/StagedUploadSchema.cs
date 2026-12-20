@@ -38,7 +38,7 @@ internal sealed class StagedUploadSchema : IAsyncDisposable
     public async Task ApplyMigrationAsync()
     {
         var sql = await File.ReadAllTextAsync(
-            RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "272_CreateStagedUploads.sql"));
+            RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "280_CreateStagedUploads.sql"));
         await ExecuteAsync(sql.Replace("$HonuaSchema$", $"\"{_schema}\"", StringComparison.Ordinal));
     }
 
