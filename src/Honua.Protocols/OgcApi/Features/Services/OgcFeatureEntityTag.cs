@@ -20,10 +20,13 @@ internal static class OgcFeatureEntityTag
             ? responseFeature
             : storageSnapshot ?? resolvedFeature;
 
-    public static string Compute(Feature feature, IETagService etagService)
+    public static string Compute(
+        Feature feature,
+        IETagService etagService,
+        IReadOnlySet<string>? hiddenFields = null)
     {
         ArgumentNullException.ThrowIfNull(etagService);
-        return FeatureVersionToken.Compute(feature);
+        return FeatureVersionToken.Compute(feature, hiddenFields);
     }
 
     public static string ComputeRepresentation(byte[] payload, string entityETag, IETagService etagService)

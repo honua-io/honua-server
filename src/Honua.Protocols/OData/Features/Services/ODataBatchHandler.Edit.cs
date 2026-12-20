@@ -200,7 +200,6 @@ internal sealed partial class ODataBatchHandler
         Dictionary<string, string>? headers,
         CancellationToken cancellationToken)
     {
-        _ = layer;
         _ = cancellationToken;
         var ifMatch = GetHeaderValue(headers, "If-Match");
         var ifNoneMatch = GetHeaderValue(headers, "If-None-Match");
@@ -210,7 +209,7 @@ internal sealed partial class ODataBatchHandler
             return Task.FromResult<(bool, string?)>((true, null));
         }
 
-        var etag = FeatureVersionToken.Compute(feature);
+        var etag = FeatureVersionToken.Compute(feature, layer.Resource.HiddenSchemaFieldNames());
 
         if (!string.IsNullOrWhiteSpace(ifMatch) &&
             !_etagService.MatchesPrecondition(ifMatch, etag))

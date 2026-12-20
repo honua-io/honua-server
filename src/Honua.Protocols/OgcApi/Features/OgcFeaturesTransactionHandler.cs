@@ -449,7 +449,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
         var links = OgcFeaturesUtilities.BuildFeatureLinks(context.Request, collectionId,
             OgcFeatureIdentifierResolver.FormatPublicId(projected.Value, resource), MediaTypes.GeoJson, crs.Uri);
-        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(updated.Value, _etagService);
+        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(updated.Value, _etagService, resource.HiddenSchemaFieldNames());
         context.Response.Headers["Content-Crs"] = $"<{crs.Uri}>";
         var feature = ToOgcFeature(projected.Value, resource, crs.AxisOrder, links);
         await _mutationEventService.InvalidatePublishedLayerAsync(target.Validation.Publication!, layerId);
@@ -501,7 +501,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 : ifNoneMatch;
             if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(effectiveIfNoneMatch))
             {
-                var etag = OgcFeatureEntityTag.Compute(existing, _etagService);
+                var etag = OgcFeatureEntityTag.Compute(existing, _etagService, resource.HiddenSchemaFieldNames());
                 if (!string.IsNullOrWhiteSpace(ifMatch) &&
                     !OgcFeatureEntityTag.MatchesEntityOrRepresentation(ifMatch, etag, _etagService))
                 {
@@ -610,7 +610,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch);
+                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource.HiddenSchemaFieldNames());
                     }
 
                     if (IsNotFound(updateResult))
@@ -684,13 +684,13 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
-    private IResult CreateConcurrentUpdateResult(Feature? current, string? ifMatch)
+    private IResult CreateConcurrentUpdateResult(Feature? current, string? ifMatch, IReadOnlySet<string>? hiddenFields)
     {
         var conditionFailed = false;
         if (!string.IsNullOrWhiteSpace(ifMatch))
         {
             conditionFailed = !current.HasValue || !OgcFeatureEntityTag.MatchesEntityOrRepresentation(
-                ifMatch, OgcFeatureEntityTag.Compute(current.Value, _etagService), _etagService);
+                ifMatch, OgcFeatureEntityTag.Compute(current.Value, _etagService, hiddenFields), _etagService);
         }
         return !conditionFailed
             ? Results.Problem(
@@ -734,7 +734,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 : ifNoneMatch;
             if (!string.IsNullOrWhiteSpace(ifMatch) || !string.IsNullOrWhiteSpace(effectiveIfNoneMatch))
             {
-                var etag = OgcFeatureEntityTag.Compute(existing, _etagService);
+                var etag = OgcFeatureEntityTag.Compute(existing, _etagService, resource.HiddenSchemaFieldNames());
                 if (!string.IsNullOrWhiteSpace(ifMatch) &&
                     !OgcFeatureEntityTag.MatchesEntityOrRepresentation(ifMatch, etag, _etagService))
                 {
@@ -945,7 +945,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch);
+                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource.HiddenSchemaFieldNames());
                     }
 
                     if (IsNotFound(updateResult))

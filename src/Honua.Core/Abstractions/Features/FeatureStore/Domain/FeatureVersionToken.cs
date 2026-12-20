@@ -12,9 +12,9 @@ public static class FeatureVersionToken
     private const int HashSize = 32;
     private const int Base64HashSize = 44;
 
-    // Derives the caller-visible strong ETag from the feature's visible state so
-    // unmasked ReadStateToken changes cannot leak hidden fields through HTTP ETags.
-    public static string Compute(Feature feature)
+    // Derives the caller-visible strong ETag from visible, non-hidden attributes so
+    // unmasked ReadStateToken and hidden-field mutations cannot leak through HTTP ETags.
+    public static string Compute(Feature feature, IReadOnlySet<string>? hiddenFields = null)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
@@ -34,7 +34,8 @@ public static class FeatureVersionToken
             // Provider projections materialize absent declared fields as null while edit
             // snapshots keep sparse attributes. Normalize only top-level absence and
             // preserve nested JSON null distinctions.
-            var visibleAttributes = feature.Attributes.Where(static entry =>
+            var visibleAttributes = feature.Attributes.Where(entry =>
+                !IsHiddenField(hiddenFields, entry.Key) &&
                 entry.Value is not null &&
                 entry.Value is not JsonElement { ValueKind: JsonValueKind.Null });
             FeatureStateToken.WriteCanonicalObject(writer, visibleAttributes);
@@ -42,6 +43,35 @@ public static class FeatureVersionToken
         }
 
         return FormatStrongEntityTag(buffer.WrittenSpan);
+    }
+
+    private static bool IsHiddenField(IReadOnlySet<string>? hiddenFields, string key)
+    {
+        if (hiddenFields is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        if (hiddenFields.Contains(key))
+        {
+            return true;
+        }
+
+        if (hiddenFields is HashSet<string> hashSet &&
+            ReferenceEquals(hashSet.Comparer, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var hidden in hiddenFields)
+        {
+            if (string.Equals(hidden, key, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string FormatStrongEntityTag(ReadOnlySpan<byte> data)

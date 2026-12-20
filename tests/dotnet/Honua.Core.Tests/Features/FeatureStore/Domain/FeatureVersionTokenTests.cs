@@ -68,6 +68,26 @@ public sealed class FeatureVersionTokenTests
     }
 
     [UnitTest]
+    public void Compute_HiddenFieldMutation_ProducesSameToken()
+    {
+        var hiddenFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "secret" };
+        var ordinalHiddenFields = new HashSet<string>(StringComparer.Ordinal) { "Secret" };
+        var first = Feature.Create(1, SampleWkb(1), ImmutableDictionary<string, object?>.Empty
+            .Add("name", "alpha")
+            .Add("secret", "value-1"));
+        var second = Feature.Create(1, SampleWkb(1), ImmutableDictionary<string, object?>.Empty
+            .Add("name", "alpha")
+            .Add("secret", "value-2"));
+
+        FeatureVersionToken.Compute(first, hiddenFields)
+            .Should().Be(FeatureVersionToken.Compute(second, hiddenFields));
+        FeatureVersionToken.Compute(first, ordinalHiddenFields)
+            .Should().Be(FeatureVersionToken.Compute(second, ordinalHiddenFields));
+        FeatureVersionToken.Compute(first, hiddenFields)
+            .Should().NotBe(FeatureVersionToken.Compute(first));
+    }
+
+    [UnitTest]
     public void Compute_AttributeOrGeometryChange_ChangesToken()
     {
         var original = Feature.Create(1, SampleWkb(1), ImmutableDictionary<string, object?>.Empty

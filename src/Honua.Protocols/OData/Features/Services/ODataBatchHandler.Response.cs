@@ -33,7 +33,7 @@ internal sealed partial class ODataBatchHandler
             Attributes = attributes,
             HiddenFields = hiddenFields
         });
-        etag = FeatureVersionToken.Compute(feature);
+        etag = FeatureVersionToken.Compute(feature, hiddenFields);
         payload["@odata.etag"] = etag;
         payload["@odata.context"] = ODataUtilityService.BuildContextUrl(baseUrl, "Features", isSingle: true);
         return payload;

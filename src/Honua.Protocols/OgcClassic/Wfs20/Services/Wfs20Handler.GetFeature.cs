@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
@@ -229,7 +230,7 @@ internal sealed partial class Wfs20Handler
                     {
                         await TrySetSingleFeatureETagAsync(
                             context,
-                            new SingleFeatureETagTarget(resolvedReader, descriptor.StorageLayerId, query),
+                            new SingleFeatureETagTarget(resolvedReader, descriptor.StorageLayerId, query, descriptor.Resource.HiddenSchemaFieldNames()),
                             cancellationToken).ConfigureAwait(false);
                     }
 
@@ -507,7 +508,8 @@ internal sealed partial class Wfs20Handler
     private readonly record struct SingleFeatureETagTarget(
         IFeatureReader Reader,
         int StorageLayerId,
-        FeatureQuery Query);
+        FeatureQuery Query,
+        IReadOnlySet<string>? HiddenFields);
 
     private async Task<IResult> FormatPlanSetResultAsync(
         LayerQueryPlanSet planSet,
@@ -534,7 +536,7 @@ internal sealed partial class Wfs20Handler
             var plan = planSet.Plans[0];
             await TrySetSingleFeatureETagAsync(
                 options.Context,
-                new SingleFeatureETagTarget(ReaderFor(plan), plan.Descriptor.StorageLayerId, plan.Query),
+                new SingleFeatureETagTarget(ReaderFor(plan), plan.Descriptor.StorageLayerId, plan.Query, plan.Descriptor.Resource.HiddenSchemaFieldNames()),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -561,7 +563,7 @@ internal sealed partial class Wfs20Handler
             .ConfigureAwait(false);
         if (feature.HasValue)
         {
-            context.Response.Headers.ETag = FeatureVersionToken.Compute(feature.Value);
+            context.Response.Headers.ETag = FeatureVersionToken.Compute(feature.Value, target.HiddenFields);
         }
     }
 
