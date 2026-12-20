@@ -100,23 +100,23 @@ internal sealed class PostgresCapabilitiesOmissionStore(
         var command = new NpgsqlCommand { Connection = connection };
         command.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = filter.Now });
         command.Parameters.Add(new NpgsqlParameter("limit", NpgsqlDbType.Integer) { Value = filter.Limit });
-        AppendFilter(sql, command, "protocol", filter.Protocol);
-        AppendFilter(sql, command, "scope", filter.Scope);
-        AppendFilter(sql, command, "resource_id", filter.ResourceId);
+        AppendFilter(sql, command, ("protocol", filter.Protocol));
+        AppendFilter(sql, command, ("scope", filter.Scope));
+        AppendFilter(sql, command, ("resource_id", filter.ResourceId));
         sql.Append(" ORDER BY observed_at DESC, resource_id ASC, protocol ASC, scope ASC LIMIT @limit");
         command.CommandText = sql.ToString();
         return command;
     }
 
-    private static void AppendFilter(StringBuilder sql, NpgsqlCommand command, string column, string? value)
+    private static void AppendFilter(StringBuilder sql, NpgsqlCommand command, (string Column, string? Value) filter)
     {
-        if (value is null)
+        if (filter.Value is null)
         {
             return;
         }
 
-        sql.Append(" AND ").Append(column).Append(" = @").Append(column);
-        command.Parameters.Add(new NpgsqlParameter(column, NpgsqlDbType.Text) { Value = value });
+        sql.Append(" AND ").Append(filter.Column).Append(" = @").Append(filter.Column);
+        command.Parameters.Add(new NpgsqlParameter(filter.Column, NpgsqlDbType.Text) { Value = filter.Value });
     }
 
     private static async Task<List<CapabilitiesOmissionEntry>> ReadEntriesAsync(

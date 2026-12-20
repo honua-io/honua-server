@@ -125,8 +125,8 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
 
         await AssertSharedSanitizedRecordAsync(replicaA, replicaB, start);
         clockB.Advance(TimeSpan.FromMinutes(3));
-        await AssertRefreshAcrossReplicasAsync(replicaA, replicaB, start, clockB.GetUtcNow());
-        await AssertEvictionAndExpiryAsync(replicaA, replicaB, clockA, clockB);
+        await AssertRefreshAcrossReplicasAsync((replicaA, replicaB), (start, clockB.GetUtcNow()));
+        await AssertEvictionAndExpiryAsync((replicaA, replicaB), (clockA, clockB));
     }
 
     private static async Task AssertSharedSanitizedRecordAsync(
@@ -134,7 +134,7 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
         PostgresCapabilitiesOmissionStore replicaB,
         DateTimeOffset start)
     {
-        await replicaA.RecordAsync(NewRecord("res-projected", "WFS", "svc-extents", $"InvalidOperationException: {SecretErrorMessage}", start));
+        await replicaA.RecordAsync(new() { ResourceId = "res-projected", Protocol = "WFS", Scope = "svc-extents", ErrorClass = $"InvalidOperationException: {SecretErrorMessage}", ObservedAt = start });
         var observedOnB = await replicaB.ListAsync(new CapabilitiesOmissionQuery());
         observedOnB.Should().ContainSingle();
         observedOnB[0].ResourceId.Should().Be("res-projected");
@@ -145,36 +145,30 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
     }
 
     private static async Task AssertRefreshAcrossReplicasAsync(
-        PostgresCapabilitiesOmissionStore replicaA,
-        PostgresCapabilitiesOmissionStore replicaB,
-        DateTimeOffset start,
-        DateTimeOffset refreshedAt)
+        (PostgresCapabilitiesOmissionStore A, PostgresCapabilitiesOmissionStore B) replicas,
+        (DateTimeOffset Start, DateTimeOffset RefreshedAt) times)
     {
-        await replicaB.RecordAsync(NewRecord("res-projected", "wfs", "svc-extents", nameof(TimeoutException), refreshedAt));
-        var afterSameFailure = await replicaA.ListAsync(new CapabilitiesOmissionQuery());
+        await replicas.B.RecordAsync(new() { ResourceId = "res-projected", Protocol = "wfs", Scope = "svc-extents", ErrorClass = nameof(TimeoutException), ObservedAt = times.RefreshedAt });
+        var afterSameFailure = await replicas.A.ListAsync(new CapabilitiesOmissionQuery());
         afterSameFailure.Should().ContainSingle();
         afterSameFailure[0].ErrorClass.Should().Be(nameof(TimeoutException));
-        afterSameFailure[0].ObservedAt.Should().Be(start.AddMinutes(3));
-        afterSameFailure[0].ExpiresAt.Should().Be(start.AddMinutes(13));
+        afterSameFailure[0].ObservedAt.Should().Be(times.Start.AddMinutes(3));
+        afterSameFailure[0].ExpiresAt.Should().Be(times.Start.AddMinutes(13));
     }
 
     private static async Task AssertEvictionAndExpiryAsync(
-        PostgresCapabilitiesOmissionStore replicaA,
-        PostgresCapabilitiesOmissionStore replicaB,
-        ManualTimeProvider clockA,
-        ManualTimeProvider clockB)
+        (PostgresCapabilitiesOmissionStore A, PostgresCapabilitiesOmissionStore B) replicas,
+        (ManualTimeProvider A, ManualTimeProvider B) clocks)
     {
-        clockA.Advance(TimeSpan.FromMinutes(4));
-        await replicaA.RecordAsync(NewRecord("res-second", "wms", "svc-extents", nameof(IOException), clockA.GetUtcNow()));
-        clockA.Advance(TimeSpan.FromMinutes(1));
-        await replicaA.RecordAsync(NewRecord("res-third", "wms", "svc-extents", nameof(IOException), clockA.GetUtcNow()));
+        clocks.A.Advance(TimeSpan.FromMinutes(4));
+        await replicas.A.RecordAsync(new() { ResourceId = "res-second", Protocol = "wms", Scope = "svc-extents", ErrorClass = nameof(IOException), ObservedAt = clocks.A.GetUtcNow() });
+        clocks.A.Advance(TimeSpan.FromMinutes(1));
+        await replicas.A.RecordAsync(new() { ResourceId = "res-third", Protocol = "wms", Scope = "svc-extents", ErrorClass = nameof(IOException), ObservedAt = clocks.A.GetUtcNow() });
 
-        var bounded = await replicaB.ListAsync(new CapabilitiesOmissionQuery());
-        bounded.Select(static e => e.ResourceId).Should().Equal("res-third", "res-second");
-
-        clockB.Advance(TimeSpan.FromMinutes(15));
-        (await replicaB.ListAsync(new CapabilitiesOmissionQuery())).Should().BeEmpty();
-        (await replicaB.DeleteExpiredAsync(10, CancellationToken.None)).Should().Be(2);
+        (await replicas.B.ListAsync(new CapabilitiesOmissionQuery())).Select(static e => e.ResourceId).Should().Equal("res-third", "res-second");
+        clocks.B.Advance(TimeSpan.FromMinutes(15));
+        (await replicas.B.ListAsync(new CapabilitiesOmissionQuery())).Should().BeEmpty();
+        (await replicas.B.DeleteExpiredAsync(10, CancellationToken.None)).Should().Be(2);
     }
 
     [IntegrationTest]
@@ -256,21 +250,6 @@ public sealed class CapabilitiesOmissionsAdminEndpointTests(DatabaseFixtureAdapt
         using var json = JsonDocument.Parse(body);
         json.RootElement.GetProperty("data").GetProperty("omissions").GetArrayLength().Should().Be(0);
     }
-
-    private static CapabilitiesOmissionRecord NewRecord(
-        string resourceId,
-        string protocol,
-        string scope,
-        string errorClass,
-        DateTimeOffset observedAt) =>
-        new()
-        {
-            ResourceId = resourceId,
-            Protocol = protocol,
-            Scope = scope,
-            ErrorClass = errorClass,
-            ObservedAt = observedAt,
-        };
 
     private static WebAppFixture CreateAdminHost(ICapabilitiesOmissionStore store)
         => new WebAppFixture()
