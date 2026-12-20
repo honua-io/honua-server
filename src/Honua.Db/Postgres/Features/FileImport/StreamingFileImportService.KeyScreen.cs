@@ -85,24 +85,13 @@ internal sealed partial class StreamingFileImportService
             var seenKey = new StringBuilder();
             for (var i = 0; i < _parts.Length; i++)
             {
-                var part = _parts[i];
-                var value = Unwrap(feature.Attributes is { } attributes && attributes.Exists(part.Name) ? attributes[part.Name] : null);
-                if (value is null or "")
+                var (canonical, rejection) = CheckPart(feature, i);
+                if (rejection is not null)
                 {
-                    return (GateIssue.Rejected(ImportRowCategories.MissingRequired, $"The row has no value in key field '{part.Name}'."), part.Name);
+                    return rejection;
                 }
 
-                var type = part.Type ?? DecideType(i, value);
-                object? canonical = type == ImportKeyType.Integer ? AsInteger(value) : value as string;
-                if (canonical is null)
-                {
-                    var message = type == ImportKeyType.Integer
-                        ? $"Key field '{part.Name}' holds whole numbers; {Describe(value)} is not one, so it never matches a key."
-                        : $"Key field '{part.Name}' holds text; {Describe(value)} is not text, so it never matches a key.";
-                    return (GateIssue.Rejected(ImportRowCategories.TypeMismatch, message), part.Name);
-                }
-
-                canonicalValues[i] = canonical;
+                canonicalValues[i] = canonical!;
                 var text = Convert.ToString(canonical, CultureInfo.InvariantCulture)!;
                 displayParts[i] = text;
                 seenKey.Append(text.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(text).Append('|');
@@ -120,6 +109,28 @@ internal sealed partial class StreamingFileImportService
             }
 
             return null;
+        }
+
+        private (object? Canonical, (GateIssue Issue, string Field)? Rejection) CheckPart(IFeature feature, int index)
+        {
+            var part = _parts[index];
+            var value = Unwrap(feature.Attributes is { } attributes && attributes.Exists(part.Name) ? attributes[part.Name] : null);
+            if (value is null or "")
+            {
+                return (null, (GateIssue.Rejected(ImportRowCategories.MissingRequired, $"The row has no value in key field '{part.Name}'."), part.Name));
+            }
+
+            var type = part.Type ?? DecideType(index, value);
+            object? canonical = type == ImportKeyType.Integer ? AsInteger(value) : value as string;
+            if (canonical is null)
+            {
+                var message = type == ImportKeyType.Integer
+                    ? $"Key field '{part.Name}' holds whole numbers; {Describe(value)} is not one, so it never matches a key."
+                    : $"Key field '{part.Name}' holds text; {Describe(value)} is not text, so it never matches a key.";
+                return (null, (GateIssue.Rejected(ImportRowCategories.TypeMismatch, message), part.Name));
+            }
+
+            return (canonical, null);
         }
 
         private ImportKeyType DecideType(int index, object value)
