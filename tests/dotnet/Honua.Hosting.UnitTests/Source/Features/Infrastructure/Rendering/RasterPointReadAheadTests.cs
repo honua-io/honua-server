@@ -297,6 +297,27 @@ public sealed class RasterPointReadAheadTests
     }
 
     [UnitTest]
+    public async Task DrawAllLayerFeaturesAsync_DisconnectBeforeEmptyPageArrives_ObservesCancellation()
+    {
+        using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);
+        using var lease = await limiter.TryAcquireAsync(100, 100, CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        using var bitmap = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(bitmap);
+        var last = new TaskCompletionSource<ImmutableArray<ProjectedPoint>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = Reader((offset, _) => offset == 0 ? Task.FromResult(Full) : last.Task);
+        var render = RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(CreateDraw(reader, canvas, lease), cancellation.Token);
+
+        cancellation.Cancel();
+        last.SetResult(ImmutableArray<ProjectedPoint>.Empty);
+
+        Func<Task> act = () => render;
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        using var capacity = await limiter.TryAcquireAsync(ProbeWidth, ProbeHeight, CancellationToken.None);
+        capacity.Should().NotBeNull();
+    }
+
+    [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_DisconnectDuringPaint_DrainsReadAndReturnsCapacity()
     {
         using var limiter = new RasterRenderCapacityLimiter(2, CanvasBytes + SpareBytes, TimeSpan.Zero);

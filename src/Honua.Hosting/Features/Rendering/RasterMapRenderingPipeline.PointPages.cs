@@ -73,9 +73,14 @@ internal static partial class RasterMapRenderingPipeline
         using var buffer = source.TryReserveBuffer(draw.RenderLease, points);
         using var abort = buffer is null ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var total = 0;
-        while (!points.IsDefaultOrEmpty)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (points.IsDefaultOrEmpty)
+            {
+                break;
+            }
+
             var full = points.Length == source.PageSize;
             total += points.Length;
             if (full)
