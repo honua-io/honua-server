@@ -100,7 +100,7 @@ public sealed class WorkProgrammeCalendarTests
             new TimeOnly(2, 30),
             timeZone);
 
-        // 2026-03-08 02:00 EST jumps to 03:00 EDT (07:00Z).
+        // Spring-forward jumps 02:00 EST directly to 03:00 EDT (07:00Z).
         resolved.Should().Be(new DateTimeOffset(2026, 3, 8, 7, 0, 0, TimeSpan.Zero));
     }
 
@@ -171,7 +171,7 @@ public sealed class WorkProgrammeCalendarTests
             EndDate = new DateOnly(2026, 6, 20),
         };
 
-        // 2026-06-02 01:30Z is still 2026-06-01 21:30 EDT in America/New_York.
+        // 01:30Z is still the previous local evening (21:30 EDT) in America/New_York.
         var acceptedAtUtc = new DateTimeOffset(2026, 6, 2, 1, 30, 0, TimeSpan.Zero);
         var next = WorkProgrammeCalendar.ComputeNextCompletionCycle(schedule, acceptedAtUtc, completedCycleIndex: 0);
 

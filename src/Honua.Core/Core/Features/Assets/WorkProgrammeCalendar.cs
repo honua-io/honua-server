@@ -146,12 +146,8 @@ public static class WorkProgrammeCalendar
 
         for (var index = 0; ; index++)
         {
-            if (!TryComputeDueDate(schedule, index, out var date))
-            {
-                break;
-            }
-
-            if (schedule.EndDate is { } endDate && date > endDate)
+            if (TryComputeDueDate(schedule, index) is not { } date
+                || (schedule.EndDate is { } endDate && date > endDate))
             {
                 break;
             }
@@ -173,17 +169,19 @@ public static class WorkProgrammeCalendar
                 break;
             }
 
-            cycles.Add(new WorkProgrammeCycle
-            {
-                CycleIndex = index,
-                ScheduledDate = date,
-                DueAtUtc = dueAtUtc,
-                CycleKey = WorkProgrammeCycleKey.ForDueDate(date),
-            });
+            cycles.Add(CreateDueDateCycle(index, date, dueAtUtc));
         }
 
         return new WorkProgrammeCycleWindow { Cycles = cycles, Truncated = truncated };
     }
+
+    private static WorkProgrammeCycle CreateDueDateCycle(int index, DateOnly date, DateTimeOffset dueAtUtc) => new()
+    {
+        CycleIndex = index,
+        ScheduledDate = date,
+        DueAtUtc = dueAtUtc,
+        CycleKey = WorkProgrammeCycleKey.ForDueDate(date),
+    };
 
     private static void ValidateUnitAndInterval(WorkProgrammeSchedule schedule, List<AssetFieldError> errors)
     {
@@ -220,17 +218,15 @@ public static class WorkProgrammeCalendar
         }
     }
 
-    private static bool TryComputeDueDate(WorkProgrammeSchedule schedule, int cycleIndex, out DateOnly date)
+    private static DateOnly? TryComputeDueDate(WorkProgrammeSchedule schedule, int cycleIndex)
     {
         try
         {
-            date = ComputeDueDate(schedule, cycleIndex);
-            return true;
+            return ComputeDueDate(schedule, cycleIndex);
         }
         catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException)
         {
-            date = default;
-            return false;
+            return null;
         }
     }
 
