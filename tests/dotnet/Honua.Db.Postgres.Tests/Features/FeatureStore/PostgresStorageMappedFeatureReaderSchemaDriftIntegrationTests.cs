@@ -124,6 +124,7 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
                 [
                     new() { Name = "id", Type = MetadataV2FieldType.BigInteger },
                     new() { Name = "population", SourceColumn = "pop_2020", Type = MetadataV2FieldType.Integer },
+                    new() { Name = "display", Type = MetadataV2FieldType.String, Expression = "$feature.tenant" },
                     new() { Name = "tenant", Type = MetadataV2FieldType.String }
                 ]
             },
@@ -133,7 +134,7 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
         var read = () => reader.QueryAsync(1, new FeatureQuery { Limit = 10 });
 
         var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
-        drift.Message.Should().Contain("tenant").And.NotContain("population");
+        drift.Message.Should().Contain("tenant").And.NotContain("population").And.NotContain("display");
     }
 
     [IntegrationTest]

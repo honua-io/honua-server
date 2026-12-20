@@ -103,17 +103,36 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_CsvComputedAlias_UsesUnprojectedOperandsWithoutReturningThem()
     {
+        BindComputedArea();
+        using var client = _fixture.CreateClient();
+        using var reader = new StringReader(await client.GetStringAsync(
+            "/ogc/features/collections/1/items?f=csv&limit=1&sortby=-name&properties=total"));
+        reader.ReadLine().Should().Be("id,total,geometry");
+        reader.ReadLine().Should().StartWith("2,4,");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_DefaultProjection_CalculatesAliasWithoutBackingColumn()
+    {
+        BindComputedArea();
+        using var client = _fixture.CreateClient();
+        using var json = JsonDocument.Parse(await client.GetStringAsync(Page + "-name"));
+        json.RootElement.GetProperty("numberMatched").GetInt32().Should().Be(2);
+        var properties = json.RootElement.GetProperty("features")[0].GetProperty("properties");
+        properties.GetProperty("area").GetDouble().Should().Be(2);
+        properties.GetProperty("total").GetDouble().Should().Be(4);
+        properties.TryGetProperty("double_area", out _).Should().BeFalse();
+    }
+
+    private void BindComputedArea()
+    {
         var aliases = new Dictionary<string, string> { ["double_area"] = "total" };
         var computed = new MetadataV2Field
         {
             Name = "double_area", Type = MetadataV2FieldType.Double, Expression = "$feature.area * 2"
         };
         BindAliasedSource(aliases, computed);
-        using var client = _fixture.CreateClient();
-        using var reader = new StringReader(await client.GetStringAsync(
-            "/ogc/features/collections/1/items?f=csv&limit=1&sortby=-name&properties=total"));
-        reader.ReadLine().Should().Be("id,total,geometry");
-        reader.ReadLine().Should().StartWith("2,4,");
     }
 
     [IntegrationTest]

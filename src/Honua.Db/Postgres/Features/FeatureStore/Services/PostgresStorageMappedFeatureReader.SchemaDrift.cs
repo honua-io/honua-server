@@ -152,6 +152,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         return _resource.SchemaFields
             .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
+            .Where(MapsToSourceColumn)
             .Where(field => !current.TryGetValue(SourceColumnOf(field), out var dataType)
                 || PublishFieldTypePolicy.ChangesTypeFamily(field.Type, dataType))
             .Select(field => field.Name)

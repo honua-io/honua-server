@@ -927,6 +927,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private MetadataV2Field[] GetStatementAttributeFields(SqlBuilder sql, FeatureQuery query)
         => sql.AttributeFields ??= ResolveAttributeFields(query);
 
+    private static bool MapsToSourceColumn(MetadataV2Field field)
+        => string.IsNullOrWhiteSpace(field.Expression);
+
     private MetadataV2Field[] ResolveAttributeFields(FeatureQuery query)
     {
         if (query.OutFields is { IsDefault: false, IsEmpty: true })
@@ -952,7 +955,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var declaredFields = _resource.SchemaFields
              .Where(field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
                  && (readsPhysicalColumns
-                     ? SqlIdentifier.IsQuotableIdentifier(SourceColumnOf(field))
+                     ? MapsToSourceColumn(field) && SqlIdentifier.IsQuotableIdentifier(SourceColumnOf(field))
                      : FeatureQueryBuilder.IsValidJsonAttributeKey(field.Name))
                 && maskedFields?.Contains(field.Name) != true)
             .ToArray();
