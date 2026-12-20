@@ -14,6 +14,8 @@ namespace Honua.Core.Features.Temporal.Services;
 // Returns a layer to a checkpoint with new forward edits, and succeeds only when the layer then matches it.
 public sealed class TemporalRollbackExecution(TemporalRollbackDependencies dependencies)
 {
+    private const string UnconfirmedEditsMessage = "The rollback's edits were not confirmed; some may have been applied.";
+
     private readonly ITemporalHistoryStore _historyStore = dependencies.HistoryStore;
     private readonly IFeatureWriter _featureWriter = dependencies.FeatureWriter;
     private readonly IChangeTracker _changeTracker = dependencies.ChangeTracker;
@@ -54,22 +56,43 @@ public sealed class TemporalRollbackExecution(TemporalRollbackDependencies depen
         IReadOnlyList<TemporalRollbackFeature> features,
         CancellationToken cancellationToken)
     {
-        var batch = FeatureEditBatch.Create(operations: BuildOperations(features), rollbackOnFailure: true);
-        var outbox = await _announcer.CreateOutboxScopeAsync(submission, features, cancellationToken).ConfigureAwait(false);
-        FeatureEditResult result;
-        using (FeatureMutationOutboxScope.BeginIfNotNull(outbox))
-        {
-            result = await _featureWriter
-                .ApplyEditsAsync(submission.StorageLayerId, batch, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
+        var result = await ApplyAsync(submission, features, cancellationToken).ConfigureAwait(false);
         if (!result.WasRolledBack)
         {
             await _announcer.InvalidateAsync(submission).ConfigureAwait(false);
         }
 
         EnsureApplied(result);
+    }
+
+    // A writer can fail after its commit, for example while recording the edit, so a throw leaves the layer
+    // in an unknown state.
+    private async Task<FeatureEditResult> ApplyAsync(
+        TemporalRollbackSubmission submission,
+        IReadOnlyList<TemporalRollbackFeature> features,
+        CancellationToken cancellationToken)
+    {
+        var batch = FeatureEditBatch.Create(operations: BuildOperations(features), rollbackOnFailure: true);
+        var outbox = await _announcer.CreateOutboxScopeAsync(submission, features, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using (FeatureMutationOutboxScope.BeginIfNotNull(outbox))
+            {
+                return await _featureWriter
+                    .ApplyEditsAsync(submission.StorageLayerId, batch, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            await _announcer.InvalidateAsync(submission).ConfigureAwait(false);
+            if (exception is OperationCanceledException)
+            {
+                throw;
+            }
+
+            throw new TemporalRollbackIncompleteException(UnconfirmedEditsMessage, exception);
+        }
     }
 
     // Deletes go first and re-created features last, so a value that must be unique is free again when it returns.
@@ -105,7 +128,7 @@ public sealed class TemporalRollbackExecution(TemporalRollbackDependencies depen
         throw new TemporalRollbackIncompleteException(
             (result.WasRolledBack
                 ? "The rollback's edits were refused and no feature was changed. "
-                : "The rollback's edits were not confirmed; some may have been applied. ")
+                : UnconfirmedEditsMessage + " ")
             + string.Join(" ", reasons));
     }
 

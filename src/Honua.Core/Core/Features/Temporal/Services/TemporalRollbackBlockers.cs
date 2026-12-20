@@ -26,7 +26,7 @@ internal static class TemporalRollbackBlockers
             blockers.Add(new TemporalRollbackFinding(
                 Code: "attachments-unavailable",
                 Severity: TemporalRollbackFindingSeverity.Error,
-                Message: $"{scope.DeletedFeatures} features were deleted since the checkpoint, and the attachments removed with them are not kept, so they cannot be fully restored."));
+                Message: $"This layer supports attachments, and the change log does not keep attachments of deleted features, so the {scope.DeletedFeatures} features deleted since the checkpoint cannot be re-created."));
         }
 
         return blockers.ToImmutable();

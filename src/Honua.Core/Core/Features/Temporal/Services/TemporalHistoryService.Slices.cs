@@ -130,6 +130,7 @@ public sealed partial class TemporalHistoryService
             }, cancellationToken)
             .ConfigureAwait(false);
 
+        var compactedThrough = await _changeTracker.GetCompactedThroughGenerationAsync(cancellationToken).ConfigureAwait(false);
         var hasMore = rows.Count > limit;
         var pageRows = hasMore ? rows.Take(limit).ToList() : rows.ToList();
 
@@ -140,7 +141,8 @@ public sealed partial class TemporalHistoryService
                 Generation: row.Generation,
                 Operation: row.Operation,
                 ChangedAtUtc: row.ChangedAtUtc.ToUniversalTime(),
-                Attribution: row.Attribution));
+                Attribution: row.Attribution,
+                IsCompactedBaseline: row.Generation <= compactedThrough));
         }
 
         var nextCursor = hasMore && pageRows.Count > 0

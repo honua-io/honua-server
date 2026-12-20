@@ -276,6 +276,29 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         revisions[0].GetProperty("operation").GetString().Should().Be("Insert");
         revisions[0].GetProperty("attribution").GetProperty("actor").GetString().Should().Be("bob");
         revisions[1].GetProperty("operation").GetString().Should().Be("Update");
+        revisions[0].GetProperty("compactedBaseline").GetBoolean().Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/features/{featureId}/timeline")]
+    public async Task Timeline_WhenEarlierRevisionsWereCompacted_MarksTheOldestKeptRevisionAsBaseline()
+    {
+        _changeTracker.CurrentGeneration = 9;
+        _changeTracker.CompactedThroughGeneration = 6;
+        var changedAt = DateTimeOffset.Parse("2026-05-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        _store.FeatureRevisions =
+        [
+            new TemporalChangeRecord(4, 100, TemporalChangeKind.Insert, changedAt, null),
+            new TemporalChangeRecord(8, 100, TemporalChangeKind.Update, changedAt, null),
+        ];
+
+        var response = await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/features/100/timeline");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var revisions = (await ReadJsonAsync(response)).RootElement.GetProperty("revisions");
+        revisions[0].GetProperty("compactedBaseline").GetBoolean().Should().BeTrue();
+        revisions[1].GetProperty("compactedBaseline").GetBoolean().Should().BeFalse();
     }
 
     [IntegrationTest]

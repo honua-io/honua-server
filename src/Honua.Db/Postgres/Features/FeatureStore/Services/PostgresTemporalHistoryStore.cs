@@ -115,8 +115,8 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3
         """;
 
-    // Compaction can drop the layer's newest rows at or before the timestamp. Once any layer's first change after
-    // the compacted range is at or before it, the timestamp covers that whole range.
+    // Compaction can drop the layer's newest rows at or before the timestamp. A timestamp at or after the newest
+    // change in the compacted range covers that whole range.
     internal const string ResolveTimestampCheckpointSql = """
         SELECT MAX(reached.generation)
         FROM (
@@ -127,11 +127,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
             SELECT compaction.compacted_through
             FROM honua.feature_change_prefix AS compaction
             WHERE compaction.singleton AND compaction.compacted_through <= $3
-              AND (SELECT retained.changed_at
-                   FROM honua.feature_changes AS retained
-                   WHERE retained.generation > compaction.compacted_through
-                   ORDER BY retained.generation
-                   LIMIT 1) <= $2
+              AND compaction.compacted_through_changed_at <= $2
         ) AS reached
         """;
 

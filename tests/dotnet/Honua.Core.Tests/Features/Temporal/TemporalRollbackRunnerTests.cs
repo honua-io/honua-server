@@ -10,6 +10,7 @@ using Honua.Core.Features.Temporal.Domain;
 using Honua.Core.Features.Temporal.Services;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Core.Tests.Features.Temporal;
 
@@ -79,6 +80,18 @@ public sealed class TemporalRollbackRunnerTests
             deleteResults: [EditOperationResult.FailureWithUnknownCommitOutcome("Transaction commit outcome is unknown.", objectId: 42L)]));
 
         await FluentActions.Awaiting(RunJobAsync).Should().ThrowAsync<TemporalRollbackIncompleteException>();
+        await _announcer.Received(1).InvalidateAsync(Arg.Any<TemporalRollbackSubmission>());
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task CorrectiveJob_WhenTheWriterThrowsAfterApplying_FailsAsUnconfirmedAndEvictsTheLayer()
+    {
+        _writer.ApplyEditsAsync(default, default, default)
+            .ThrowsAsyncForAnyArgs(new InvalidOperationException("recording failed"));
+
+        (await FluentActions.Awaiting(RunJobAsync).Should().ThrowAsync<TemporalRollbackIncompleteException>())
+            .WithMessage("*some may have been applied*");
         await _announcer.Received(1).InvalidateAsync(Arg.Any<TemporalRollbackSubmission>());
     }
 

@@ -37,4 +37,8 @@ public sealed class TemporalRollbackIncompleteException : Exception
     public TemporalRollbackIncompleteException(string message) : base(message)
     {
     }
+
+    public TemporalRollbackIncompleteException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
 }

@@ -46,19 +46,29 @@ public sealed class TemporalRollbackRestoreTests(FeatureChangeDatabaseFixture da
     }
 
     [IntegrationTest(Timeout = 120000)]
-    public async Task ResolveCheckpoint_TimestampAfterCompactedHistory_CoversTheCompactedRange()
+    public async Task ResolveCheckpoint_TimestampInQuietTimeAfterCompaction_CoversTheCompactedRangeAndRollsBack()
     {
         await using var layer = await FeatureChangeTestLayer.CreateAsync(database, 736102);
         await using var otherLayer = await FeatureChangeTestLayer.CreateAsync(database, 736103);
-        await layer.InsertAsync("""{"name":"early"}""");
-        var otherObjectId = await otherLayer.InsertAsync("""{"name":"superseded"}""");
-        await otherLayer.UpdateAsync(otherObjectId, """{"name":"last compacted change"}""");
+        var objectId = await layer.InsertAsync("""{"name":"early"}""");
+        await layer.UpdateAsync(objectId, """{"name":"kept"}""");
+        await otherLayer.InsertAsync("""{"name":"last compacted change"}""");
         var compactedThrough = await layer.HeadAsync();
         await CompactAllAsync();
-        await otherLayer.InsertAsync("""{"name":"first retained change"}""");
+        var quietTime = DateTimeOffset.UtcNow;
+        var expected = await ReadLayerAsync(layer.LayerId);
 
-        (await ResolveTimestampAsync(layer.LayerId, DateTimeOffset.UtcNow.AddMinutes(5))).Should().Be(compactedThrough);
-        (await ResolveTimestampAsync(layer.LayerId, DateTimeOffset.UtcNow.AddDays(-1))).Should().BeLessThan(compactedThrough);
+        (await ResolveTimestampAsync(layer.LayerId, quietTime)).Should().Be(compactedThrough);
+        (await ResolveTimestampAsync(layer.LayerId, quietTime.AddDays(-1))).Should().BeLessThan(compactedThrough);
+        (await ReadRevisionsAsync(layer.LayerId, objectId)).Should().ContainSingle()
+            .Which.Generation.Should().BeLessThanOrEqualTo(compactedThrough);
+
+        await layer.InsertAsync("""{"name":"bad import"}""");
+        var checkpoint = await ResolveTimestampAsync(layer.LayerId, quietTime);
+        checkpoint.Should().Be(compactedThrough);
+        await RollbackAsync(layer.LayerId, checkpoint!.Value);
+
+        (await ReadLayerAsync(layer.LayerId)).Should().BeEquivalentTo(expected);
     }
 
     [IntegrationTest(Timeout = 120000)]
@@ -138,6 +148,16 @@ public sealed class TemporalRollbackRestoreTests(FeatureChangeDatabaseFixture da
             TemporalCheckpointKind.Timestamp,
             timestamp.ToString("O", CultureInfo.InvariantCulture),
             long.MaxValue);
+
+    private Task<IReadOnlyList<TemporalChangeRecord>> ReadRevisionsAsync(int storageLayerId, long objectId)
+        => new PostgresTemporalHistoryStore(Connections()).GetFeatureRevisionsAsync(new TemporalFeatureRevisionQuery
+        {
+            StorageLayerId = storageLayerId,
+            ObjectId = objectId,
+            AfterGeneration = 0,
+            ThroughGeneration = long.MaxValue,
+            Limit = 10
+        });
 
     private async Task CompactAllAsync()
     {
