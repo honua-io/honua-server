@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -121,7 +122,10 @@ internal static partial class MapServerEndpoints
                 .ToArray());
             var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
             var serviceSrid = ResolveTileServiceSrid(service, publishedLayers);
-            var storage = context.RequestServices.GetService<ICloudFileStorage>();
+            // A source table changes without advancing the key's metadata or change-log parts, so its tiles are not stored.
+            var storage = renderResources.Any(layer => StorageLayerFeatureReaders.IsSourceBacked(snapshot, layer.StorageLayerId))
+                ? null
+                : context.RequestServices.GetService<ICloudFileStorage>();
             var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
             // The rendered PNG contains RLS-filtered feature geometry for the *current*
             // principal, so the cloud tile cache key MUST be partitioned by the effective

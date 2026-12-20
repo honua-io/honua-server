@@ -79,6 +79,24 @@ public sealed partial class LayerPublishingIntegrationTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Tile)]
+    [Protocol(TestProtocols.Admin, TestProtocols.MapServer)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/tile/{z}/{y}/{x}")]
+    public async Task MapServerTile_RowInsertedAfterTileWasServed_IsDrawn()
+    {
+        var layer = await PublishLayerAsync(SourceTablePublishRequest("Live source tile"));
+        TrackPublishedLayer(layer);
+        var tile = $"/rest/services/{_serviceName}/MapServer/tile/3/2/5";
+        CountDrawnPixels(await GetImageAsync(tile)).Should().Be(0);
+        await InsertPostGisFeatureAsync("Far feature", 500, 50, 50);
+
+        // The extra parameter misses the output cache, as a request after its eviction would.
+        var image = await GetImageAsync($"{tile}?afterEdit=1");
+
+        CountDrawnPixels(image).Should().BePositive();
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Protocol(TestProtocols.Admin, TestProtocols.FeatureServer)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
