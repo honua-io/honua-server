@@ -330,6 +330,40 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         _rollbackRunner.SubmittedReason.Should().Be("bad import");
     }
 
+    [IntegrationTheory]
+    [InlineData("rollback/plan")]
+    [InlineData("rollback")]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public async Task Rollback_ToCheckpointOlderThanRetainedHistory_ReturnsBadRequest(string action)
+    {
+        _changeTracker.CurrentGeneration = 20;
+        _changeTracker.CompactedThroughGeneration = 6;
+        _store.ChangedCount = 4;
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/{action}",
+            new { checkpoint = new { kind = "generation", generation = 5 }, approved = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("retained");
+        _rollbackRunner.SubmittedTargetGeneration.Should().Be(0);
+    }
+
+    [IntegrationTheory]
+    [InlineData(5, HttpStatusCode.BadRequest)]
+    [InlineData(6, HttpStatusCode.OK)]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Diff_FromCheckpoint_RequiresRetainedHistory(long from, HttpStatusCode expected)
+    {
+        _changeTracker.CurrentGeneration = 20;
+        _changeTracker.CompactedThroughGeneration = 6;
+
+        var response = await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/diff?from={from}&to=20");
+
+        response.StatusCode.Should().Be(expected);
+    }
+
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response)
     {
         var content = await response.Content.ReadAsStringAsync();
@@ -380,8 +414,13 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
     {
         public long CurrentGeneration { get; set; }
 
+        public long CompactedThroughGeneration { get; set; }
+
         public Task<long> GetCurrentGenerationAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(CurrentGeneration);
+
+        public Task<long> GetCompactedThroughGenerationAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(CompactedThroughGeneration);
 
         public Task<IReadOnlyList<FeatureChange>> GetChangesSinceAsync(
             long sinceGeneration,

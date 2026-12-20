@@ -57,6 +57,7 @@ public sealed class TemporalRollbackRunner : ITemporalRollbackRunner
         var correctiveDeletes = await ComputeCorrectiveDeletesAsync(
             storageLayerId, target.Generation, currentGeneration, cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(_changeTracker, target, cancellationToken).ConfigureAwait(false);
 
         var (jobId, status) = await _jobSink
             .SubmitAsync(

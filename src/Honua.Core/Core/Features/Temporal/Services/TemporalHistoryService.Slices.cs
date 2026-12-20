@@ -55,6 +55,7 @@ public sealed partial class TemporalHistoryService
         var rows = await _historyStore
             .GetChangesInWindowAsync(storageLayerId, from.Generation, to.Generation, afterObjectId, limit + 1, cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(_changeTracker, from, cancellationToken).ConfigureAwait(false);
 
         var grouped = CollapseByObjectId(rows);
 
@@ -225,6 +226,7 @@ public sealed partial class TemporalHistoryService
         var affected = await _historyStore
             .CountChangedFeaturesAsync(storageLayerId, target.Generation, currentGeneration, cancellationToken)
             .ConfigureAwait(false);
+        await RetainedTemporalHistory.EnsureCoversAsync(_changeTracker, target, cancellationToken).ConfigureAwait(false);
 
         var validation = ImmutableArray.CreateBuilder<TemporalRollbackFinding>();
         var compatibility = ImmutableArray.CreateBuilder<TemporalRollbackFinding>();
