@@ -115,23 +115,10 @@ echo -e "${YELLOW}Checking prerequisites...${NC}"
 
 cite_check_prereqs
 
-if [[ "$SKIP_BUILD" == "true" ]]; then
-    echo -e "${YELLOW}Skipping Docker image build; using existing honua-server:latest${NC}"
-else
-    echo -e "${YELLOW}Building Honua Server Docker image...${NC}"
-    if ! scripts/docker/build-with-github-packages.sh -t honua-server:latest .; then
-        echo -e "${RED}Failed to build Honua Server Docker image${NC}"
-        exit 1
-    fi
-
-    echo -e "${GREEN}Honua Server image built successfully${NC}"
-fi
+cite_ensure_server_image
 
 cleanup() {
-    if [[ "$CLEANUP" == "true" && "$INTERACTIVE" == "false" ]]; then
-        echo -e "\n${YELLOW}Cleaning up containers and networks...${NC}"
-        $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" down --remove-orphans --volumes 2>/dev/null || true
-    fi
+    cite_cleanup_compose
 }
 
 trap cleanup EXIT

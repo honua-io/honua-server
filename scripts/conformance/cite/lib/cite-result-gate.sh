@@ -60,6 +60,26 @@ cite_print_parsed_summary() {
     fi
 }
 
+cite_ensure_server_image() {
+    if [[ "$SKIP_BUILD" == "true" ]]; then
+        echo -e "${YELLOW}Skipping Honua Server Docker image build; using existing honua-server:latest${NC}"
+    else
+        echo -e "${YELLOW}Building Honua Server Docker image...${NC}"
+        if ! scripts/docker/build-with-github-packages.sh -t honua-server:latest .; then
+            echo -e "${RED}Failed to build Honua Server Docker image${NC}"
+            exit 1
+        fi
+        echo -e "${GREEN}Honua Server image built successfully${NC}"
+    fi
+}
+
+cite_cleanup_compose() {
+    if [[ "$CLEANUP" == "true" && "$INTERACTIVE" == "false" ]]; then
+        echo -e "\n${YELLOW}Cleaning up containers and networks...${NC}"
+        $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" down --remove-orphans --volumes 2>/dev/null || true
+    fi
+}
+
 cite_adopt_container_exit_code() {
     local container_id="$1"
     if [[ -n "$container_id" && ${CITE_RUNNER_EXIT_CODE:-0} -eq 0 ]]; then
