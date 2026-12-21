@@ -69,6 +69,37 @@ public sealed class OgcTileCacheExportServiceTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ExportAsync_WorldCrs84QuadTileSet_ExportsBothHemispheres()
+    {
+        var inventory = BuildWmtsInventory("WorldCRS84Quad", "tile-matrix-set:worldcrs84quad");
+        var handler = new CountingTileHandler();
+        using var httpClient = new HttpClient(handler);
+        var sink = new InMemoryTileCacheSink();
+        var service = new OgcTileCacheExportService(
+            new InMemoryScanner(inventory),
+            sink,
+            httpClient,
+            NullLogger<OgcTileCacheExportService>.Instance);
+
+        var result = await service.ExportAsync(new OgcTileCacheExportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            ApplyMode = true,
+            AllowUnsafeLocalUrls = true,
+            MinZoom = 0,
+            MaxZoom = 1
+        });
+
+        result.TileSetsExported.Should().Be(1);
+        // Zoom 0: 2 columns x 1 row, zoom 1: 4 columns x 2 rows.
+        result.TilesPersisted.Should().Be(10);
+        sink.Records.Where(record => record.Z == 0).Select(record => record.X).Should().BeEquivalentTo([0, 1]);
+        sink.Records.Where(record => record.Z == 1).Max(record => record.X).Should().Be(3);
+        sink.Records.Where(record => record.Z == 1).Max(record => record.Y).Should().Be(1);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ExportAsync_DryRun_DoesNotFetchTilesOrWriteSink()
     {
         var inventory = BuildWmtsInventory(trivial: true);
@@ -382,11 +413,14 @@ public sealed class OgcTileCacheExportServiceTests
             ]
         };
 
-    private static MigrationSourceInventoryArtifact BuildWmtsInventory(bool trivial)
+    private static MigrationSourceInventoryArtifact BuildWmtsInventory(bool trivial) =>
+        trivial
+            ? BuildWmtsInventory(TileMatrixSetId, "tile-matrix-set:webmercatorquad")
+            : BuildWmtsInventory("CustomGrid", "tile-matrix-set:custom-grid");
+
+    private static MigrationSourceInventoryArtifact BuildWmtsInventory(string tileMatrixName, string tileMatrixIdValue)
     {
         const string containerId = "service:wmts";
-        var tileMatrixName = trivial ? TileMatrixSetId : "CustomGrid";
-        var tileMatrixIdValue = trivial ? "tile-matrix-set:webmercatorquad" : "tile-matrix-set:custom-grid";
 
         var resources = new[]
         {
