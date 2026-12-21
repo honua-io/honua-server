@@ -5,12 +5,15 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Publishing.Content.Abstractions;
 using Honua.Core.Features.Publishing.Content.Domain;
 using Honua.Core.Features.Publishing.Content.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -28,6 +31,7 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     public PublishedRouteEndpointsTests()
     {
         _fixture = new WebAppFixture()
+            .ReplaceService<ILicenseEntitlementService>(new TestLicenseEntitlementService(HonuaEdition.Pro))
             .ConfigureWebHost(builder =>
             {
                 builder.UseEnvironment("Test");
@@ -74,6 +78,26 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         await PublishAsync("private-map", ContentPublicationKind.Map);
 
         var response = await _anonymousClient.GetAsync("/api/v1/published/private-map");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/published/{*routeSlug}")]
+    public async Task VisibilityRestrictedByAnotherTask_AnonymousRead_IsRefusedOnTheNextRequest()
+    {
+        var detail = await PublishAsync("withdrawn-map", ContentPublicationKind.Map);
+        await SetVisibilityPublicAsync(detail.Route.PublicationId);
+        (await _anonymousClient.GetAsync("/api/v1/published/withdrawn-map")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Another task writes the shared store without reaching this task's caches.
+        await _fixture.GetService<IContentPublicationService>().UpdatePolicyAsync(
+            detail.Route.PublicationId,
+            new UpdatePublicationPolicyRequest { Visibility = ContentPublicationVisibility.Private },
+            WebAppFixture.SharedAdminActorId,
+            correlationId: null);
+
+        var response = await _anonymousClient.GetAsync("/api/v1/published/withdrawn-map");
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }

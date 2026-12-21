@@ -16,16 +16,14 @@ public static class OgcWmtsMigrationPlanner
 {
     private const string SourceKindOgcWmts = "ogc-wmts";
 
-    private static readonly HashSet<string> TrivialTileMatrixSetNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, int> ZoomZeroColumnCountByTrivialTileMatrixSet = new(StringComparer.OrdinalIgnoreCase)
     {
-        "WebMercatorQuad",
-        "GoogleMapsCompatible",
-        "GoogleCRS84Quad",
-        "WorldCRS84Quad",
-        "GlobalCRS84Pixel",
-        "GlobalCRS84Scale",
-        "EPSG:3857",
-        "urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible"
+        ["WebMercatorQuad"] = 1,
+        ["GoogleMapsCompatible"] = 1,
+        ["GoogleCRS84Quad"] = 1,
+        ["WorldCRS84Quad"] = 2,
+        ["EPSG:3857"] = 1,
+        ["urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible"] = 1
     };
 
     public static bool CanPlan(MigrationSourceInventoryArtifact inventory)
@@ -193,21 +191,26 @@ public static class OgcWmtsMigrationPlanner
            string.Equals(service, "WMTS", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsTrivialTileMatrixSet(MigrationExternalDependency dependency)
+        => ResolveZoomZeroColumnCount(dependency) is not null;
+
+    internal static int? ResolveZoomZeroColumnCount(MigrationExternalDependency dependency)
     {
+        ArgumentNullException.ThrowIfNull(dependency);
+
         if (!string.IsNullOrWhiteSpace(dependency.Name) &&
-            TrivialTileMatrixSetNames.Contains(dependency.Name.Trim()))
+            ZoomZeroColumnCountByTrivialTileMatrixSet.TryGetValue(dependency.Name.Trim(), out var columnsByName))
         {
-            return true;
+            return columnsByName;
         }
 
         if (dependency.Metadata.TryGetValue("wellKnownScaleSet", out var wellKnown) &&
             !string.IsNullOrWhiteSpace(wellKnown) &&
-            TrivialTileMatrixSetNames.Contains(wellKnown.Trim()))
+            ZoomZeroColumnCountByTrivialTileMatrixSet.TryGetValue(wellKnown.Trim(), out var columnsByScaleSet))
         {
-            return true;
+            return columnsByScaleSet;
         }
 
-        return false;
+        return null;
     }
 
     private static Dictionary<string, string> BuildMetadata(params (string Key, string? Value)[] pairs)

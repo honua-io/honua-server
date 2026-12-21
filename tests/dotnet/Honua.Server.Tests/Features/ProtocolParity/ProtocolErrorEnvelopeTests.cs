@@ -111,7 +111,7 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
             .Replace("{service}", layer.ServiceName, StringComparison.Ordinal)
             .Replace("{index}", layer.ServiceLayerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
-        var answer = await ParityErrors.SendAsync(fixture.Client, error, new ParityRequest(new HttpMethod(method), request));
+        var answer = await ParityErrors.SendAsync(ClientFor(request), error, new ParityRequest(new HttpMethod(method), request));
 
         using (new AssertionScope($"{answer.Request} answered {answer.Status} {answer.MediaType}: {Excerpt(answer.Body)}"))
         {
@@ -120,6 +120,11 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
             answer.IsErrorDocument.Should().BeTrue("the body must be an error document that names the error");
         }
     }
+
+    // A credential presented on the MCP transport is an agent credential from then on, so the
+    // collection's admin client must never reach an MCP path or later admin writes need approval.
+    private HttpClient ClientFor(string path)
+        => path.StartsWith("/mcp", StringComparison.Ordinal) ? fixture.McpClient : fixture.Client;
 
     private static string Excerpt(string body) => body.Length <= 400 ? body : body[..400] + "…";
 }

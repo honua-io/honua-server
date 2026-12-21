@@ -317,15 +317,15 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
             {
                 ObjectIdWindowsServed.Add(objectId);
                 OnObjectIdWindow?.Invoke(objectId);
-                payload = FeaturePage([objectId]);
+                payload = FeaturePage([objectId], pathAndQuery);
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(ObjectIds);
+                payload = FeaturePage(ObjectIds, pathAndQuery);
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {
-                payload = FeaturePage([]);
+                payload = FeaturePage([], pathAndQuery);
             }
             else
             {
@@ -341,11 +341,12 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
                 });
         }
 
-        private string FeaturePage(long[] objectIds)
+        private string FeaturePage(long[] objectIds, string pathAndQuery)
         {
+            var returnsObjectId = RequestsObjectIdField(pathAndQuery);
             var features = objectIds.Select(id => $$"""
                 {
-                  "attributes": { "OBJECTID": {{id}}, "code": "{{codes[Array.IndexOf(ObjectIds, id)]}}" },
+                  "attributes": { {{(returnsObjectId ? $"\"OBJECTID\": {id}, " : string.Empty)}}"code": "{{codes[Array.IndexOf(ObjectIds, id)]}}" },
                   "geometry": { "x": -157.{{Array.IndexOf(ObjectIds, id) + 1}}, "y": 21.{{Array.IndexOf(ObjectIds, id) + 1}} }
                 }
                 """);
@@ -356,6 +357,21 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
                   "spatialReference": { "wkid": 4326 }
                 }
                 """;
+        }
+
+        private static bool RequestsObjectIdField(string pathAndQuery)
+        {
+            const string marker = "outFields=";
+            var start = pathAndQuery.IndexOf(marker, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                return true;
+            }
+
+            start += marker.Length;
+            var end = pathAndQuery.IndexOf('&', start);
+            var fields = Uri.UnescapeDataString(end < 0 ? pathAndQuery[start..] : pathAndQuery[start..end]).Split(',');
+            return fields.Any(static field => field is "*" or "OBJECTID");
         }
 
         private static bool TryReadObjectIdWindow(string pathAndQuery, out long objectId)

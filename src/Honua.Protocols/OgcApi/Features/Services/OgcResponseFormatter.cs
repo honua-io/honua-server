@@ -147,7 +147,7 @@ internal static partial class OgcResponseFormatter
                     }
 
                     var displayTitle = WebUtility.HtmlEncode(linkTitle ?? rel ?? href);
-                    var htmlHref = href + (href.Contains('?') ? "&" : "?") + "f=html";
+                    var htmlHref = OgcCommonUtilities.ToHtmlNavigationHref(href, rel);
                     sb.Append($"<li><a href=\"{WebUtility.HtmlEncode(htmlHref)}\">{displayTitle}</a></li>");
                 }
 
