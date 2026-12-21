@@ -3,6 +3,9 @@
 
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using Honua.Infrastructure.Helpers;
 using SkiaSharp;
 
@@ -72,7 +75,15 @@ internal static class SparsePngEncoder
     private static void WritePointRow(Span<byte> row, ReadOnlySpan<uint> source, byte[] channels)
     {
         row[0] = 0;
-        for (var x = 0; x < source.Length; x++)
+        var x = 0;
+        // Clear backgrounds and opaque interiors already have the right RGBA bytes.
+        // Avoid copying first if all eight sampled pixels need conversion.
+        if (Vector256.IsHardwareAccelerated && ConversionMask(source) != byte.MaxValue)
+        {
+            x = WriteVectorBlocks(row[1..], source, channels);
+        }
+
+        for (; x < source.Length; x++)
         {
             var pixel = source[x];
             var target = row.Slice(x * 4 + 1, 4);
@@ -85,6 +96,32 @@ internal static class SparsePngEncoder
                 WriteStraightRgba(target, pixel, channels);
             }
         }
+    }
+
+    private static int WriteVectorBlocks(Span<byte> rgba, ReadOnlySpan<uint> source, byte[] channels)
+    {
+        var length = source.Length - source.Length % Vector256<uint>.Count;
+        MemoryMarshal.AsBytes(source[..length]).CopyTo(rgba);
+        for (var x = 0; x < length; x += Vector256<uint>.Count)
+        {
+            var edges = ConversionMask(source[x..]);
+            while (edges != 0)
+            {
+                var index = x + BitOperations.TrailingZeroCount(edges);
+                WriteStraightRgba(rgba.Slice(index * 4, 4), source[index], channels);
+                edges &= edges - 1;
+            }
+        }
+
+        return length;
+    }
+
+    private static uint ConversionMask(ReadOnlySpan<uint> source)
+    {
+        var pixels = Vector256.Create(source);
+        var straight = Vector256.Equals(pixels, Vector256<uint>.Zero) |
+            Vector256.GreaterThanOrEqual(pixels, Vector256.Create(0xff000000u));
+        return (~straight).ExtractMostSignificantBits();
     }
 
     private static byte[]? EncodeSparse(SKImageInfo info, ReadOnlySpan<uint> rgba, ReadOnlySpan<int> offsets)
