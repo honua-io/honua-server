@@ -11,6 +11,7 @@ using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.ControlPlane;
 using Honua.ControlPlane.Executors;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
@@ -22,6 +23,7 @@ using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Honua.Core.Features.Operations.Services;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
@@ -953,6 +955,43 @@ public sealed partial class McpPlatformOpsReaderTests
         payload.DesiredRevision.Should().Be("rev-2");
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ProposeFinding_ConditionRecursWithNewCounts_ReturnsPendingProposalThenRenewsAfterItFinished()
+    {
+        var source = Substitute.For<IOpsFindingsEvidenceSource>();
+        source.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(
+            DeploymentFindingFixture("complete", "Apply the declared revision; 3 replicas lag."),
+            DeploymentFindingFixture("complete", "Apply the declared revision; 4 replicas lag."),
+            DeploymentFindingFixture("complete", "Apply the declared revision; 5 replicas lag."));
+        var auditLog = Substitute.For<IAuditLog>();
+        auditLog.RecordAsync(Arg.Any<AuditEvent>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<string?>("audit-finding"));
+        var instances = new VolatileOperationInstanceStore();
+        var gateway = FindingGateway();
+        using var services = CreateServices(
+            gateway,
+            findings: source,
+            envelopeFactory: new OperationEnvelopeFactory(instances, auditLog, TimeProvider.System));
+        var reader = CreateReader(services: services);
+        var argument = new McpProposeFindingArgument { FindingId = "deployment-fixture", CandidateId = "serving-us-west" };
+
+        var first = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
+        var firstInvocation = gateway.LastRequest!.OperationInstanceId!;
+        var whilePending = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
+        var pendingInvocation = gateway.LastRequest!.OperationInstanceId;
+        var finished = await instances.GetAsync(firstInvocation);
+        await instances.SetAsync(finished! with { Status = OperationHandleStatus.Completed });
+        var recurrence = await reader.ProposeFindingAsync(CreatePrincipal(), argument, CancellationToken.None);
+
+        first.RequiresApproval.Should().BeTrue(first.Message);
+        whilePending.RequiresApproval.Should().BeTrue(whilePending.Message);
+        pendingInvocation.Should().Be(firstInvocation, "a pending proposal for the finding keeps its invocation");
+        recurrence.RequiresApproval.Should().BeTrue(recurrence.Message);
+        gateway.LastRequest!.OperationInstanceId.Should().NotBe(firstInvocation, "a finished invocation is renewed");
+        gateway.ProposalCalls.Should().Be(3);
+        (await instances.GetAsync(firstInvocation))!.OperationId.Should().Be("control-plane.deploy");
+    }
+
     private static RecordingGateway FindingGateway() => new(new OperationGatewayResult
     {
         Outcome = OperationGatewayOutcome.ProposalCreated,
@@ -960,7 +999,7 @@ public sealed partial class McpPlatformOpsReaderTests
         ProposalId = "deployment-proposal",
     });
 
-    internal static OpsFindingsEvaluation DeploymentFindingFixture(string scenario)
+    internal static OpsFindingsEvaluation DeploymentFindingFixture(string scenario, string actionReason = "Apply the declared revision")
     {
         // Fixed, independently specified source observations, not a snapshot of runtime output.
         var now = new DateTimeOffset(2026, 9, 6, 12, 0, 0, TimeSpan.Zero);
@@ -1001,7 +1040,7 @@ public sealed partial class McpPlatformOpsReaderTests
                     ActionDiscriminator = "deploy.converge",
                     AutoSafe = false,
                     BlastRadius = 2,
-                    Reason = "Apply the declared revision",
+                    Reason = actionReason,
                     ExecutionPayload = new DeployExecutionPayload
                     { TargetId = "serving-us-west", CurrentRevision = "rev-1", DesiredRevision = "rev-2" }.Serialize(),
                 },
@@ -1054,7 +1093,8 @@ public sealed partial class McpPlatformOpsReaderTests
         IAdminApiKeyStore? apiKeys = null,
         Honua.Infrastructure.MultiTenancy.TenantContextOptions? tenantOptions = null,
         IManagedComposeObserver? managedComposeObserver = null,
-        IComposeExecutorClient? compose = null)
+        IComposeExecutorClient? compose = null,
+        IOperationEnvelopeFactory? envelopeFactory = null)
     {
         var services = new ServiceCollection();
         if (managedComposeObserver is not null) services.AddSingleton(managedComposeObserver);
@@ -1071,6 +1111,26 @@ public sealed partial class McpPlatformOpsReaderTests
         {
             services.AddSingleton(apiKeys);
         }
+        services.AddSingleton(envelopeFactory ?? AcceptingEnvelopeFactory());
+        if (findings is not null)
+        {
+            services.AddSingleton(findings);
+        }
+        if (gateway is not null)
+        {
+            services.AddSingleton(gateway);
+        }
+
+        if (catalog is not null)
+        {
+            services.AddSingleton(catalog);
+        }
+
+        return services.BuildServiceProvider();
+    }
+
+    private static IOperationEnvelopeFactory AcceptingEnvelopeFactory()
+    {
         var envelopeFactory = Substitute.For<IOperationEnvelopeFactory>();
         var now = DateTimeOffset.UtcNow;
         envelopeFactory.CreateAcceptedAsync(
@@ -1087,22 +1147,7 @@ public sealed partial class McpPlatformOpsReaderTests
                 CreatedAt = now,
                 UpdatedAt = now,
             });
-        services.AddSingleton(envelopeFactory);
-        if (findings is not null)
-        {
-            services.AddSingleton(findings);
-        }
-        if (gateway is not null)
-        {
-            services.AddSingleton(gateway);
-        }
-
-        if (catalog is not null)
-        {
-            services.AddSingleton(catalog);
-        }
-
-        return services.BuildServiceProvider();
+        return envelopeFactory;
     }
 
     internal static ClaimsPrincipal CreatePrincipal()
