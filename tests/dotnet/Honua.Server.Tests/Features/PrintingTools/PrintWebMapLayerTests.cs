@@ -72,6 +72,70 @@ public sealed class PrintWebMapLayerTests
         _queries.Select(query => query.StorageLayerId).Should().Equal(94_212, 94_211, 94_210);
     }
 
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_ServiceLevelLayerWithVisibleLayers_PrintsOnlyThoseSublayers()
+    {
+        var layers = new[] { new PrintLayer(0, 94_310), new PrintLayer(1, 94_311), new PrintLayer(2, 94_312) };
+
+        await ExecuteAsync(layers, $$"""{"url":"{{ServiceUrl}}","visibleLayers":[1]}""");
+
+        _queries.Select(query => query.StorageLayerId).Should().Equal(94_311);
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_LayerDefinitionExpression_FiltersThePrintedFeatures()
+    {
+        var layers = new[] { new PrintLayer(0, 94_410) };
+
+        await ExecuteAsync(layers, $$$"""{"url":"{{{ServiceUrl}}}/0","layerDefinition":{"definitionExpression":"status = 'Open'"}}""");
+
+        var filter = _queries.Should().ContainSingle().Subject.Query.SqlFilter;
+        filter.Should().NotBeNull();
+        filter!.Sql.Should().Contain("status");
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_SublayerDefinitionExpression_FiltersOnlyThatSublayer()
+    {
+        var layers = new[] { new PrintLayer(0, 94_510), new PrintLayer(1, 94_511) };
+
+        await ExecuteAsync(
+            layers,
+            $$$"""{"url":"{{{ServiceUrl}}}","layers":[{"id":1,"layerDefinition":{"definitionExpression":"status = 'Open'"}}]}""");
+
+        _queries.Single(query => query.StorageLayerId == 94_511).Query.SqlFilter.Should().NotBeNull();
+        _queries.Single(query => query.StorageLayerId == 94_510).Query.SqlFilter.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_DefinitionExpressionNamingHiddenField_IsRejectedWithoutReadingFeatures()
+    {
+        var layers = new[] { new PrintLayer(0, 94_610) };
+
+        var act = () => ExecuteAsync(
+            layers,
+            $$$"""{"url":"{{{ServiceUrl}}}/0","layerDefinition":{"definitionExpression":"salary > 1"}}""");
+
+        (await act.Should().ThrowAsync<Exception>()).Which.Message.Should().Contain("salary");
+        _queries.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Protocol(TestProtocols.PrintingTools)]
+    public void CollectWarnings_LayerDrawingInfoOverride_WarnsThatItWasNotApplied()
+    {
+        var webMap = PrintingToolsRequestHandlers.ParseWebMapJson(
+            $$"""{"operationalLayers":[{"title":"Zoning","url":"{{ServiceUrl}}/0","layerDefinition":{"drawingInfo":""" + RedFillDrawingInfo + "}}]}")!;
+
+        var warnings = PrintingToolsRequestHandlers.CollectWarnings(webMap, NullLogger.Instance);
+
+        warnings.Should().ContainSingle().Which.Description.Should().Contain("Zoning").And.Contain("drawingInfo");
+    }
+
     private async Task<PrintExecution?> ExecuteAsync(IReadOnlyList<PrintLayer> layers, string operationalLayerJson)
     {
         var snapshot = Snapshot(layers);

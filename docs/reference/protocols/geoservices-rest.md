@@ -200,6 +200,8 @@ See [GeoServices parity — Geometry Service](../compatibility/geoservices-parit
 | GET, POST | `/rest/services/Utilities/PrintingTools/GPServer/Export Web Map Task/execute`, `/submitJob`, `/jobs/{jobId}`, `/jobs/{jobId}/results/Output_File` | Print service (Export Web Map Task). |
 | GET | `/rest/services/Utilities/PrintingTools/GPServer/Get Layout Templates Info Task/execute` | Layout templates. |
 
+A print draws each operational layer with its saved presentation, as MapServer export does, and draws a map service's layers in MapServer export order. It applies `visibleLayers`, `layerDefinition.definitionExpression` and the per-sublayer `layers[].layerDefinition.definitionExpression`; an expression naming a field the caller may not see is rejected. `baseMap` and `layerDefinition.drawingInfo` overrides are not applied and are reported as warnings.
+
 ## GeocodeServer
 
 Base: `/rest/services/{locatorName}/GeocodeServer` and the default `/rest/services/GeocodeServer` (GET and POST).

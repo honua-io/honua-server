@@ -20,6 +20,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Rendering;
@@ -250,7 +251,8 @@ internal static partial class PrintingToolsRequestHandlers
                 SpatialFilter = spatialFilter,
                 SpatialReferenceSrid = serviceSrid,
                 OutputSrid = extentSrid,
-                Limit = MaxFeaturesPerLayer
+                Limit = MaxFeaturesPerLayer,
+                SqlFilter = resolved.SqlFilter
             };
             // Render this layer's features directly onto the composite canvas
             using var opacityPaint = ResolveLayerOpacityAlpha(resolved.OperationalLayer.Opacity) is byte alpha
@@ -345,7 +347,7 @@ internal static partial class PrintingToolsRequestHandlers
             var service = serviceResult.Resource;
             var targetLayers = opLayer.ResolvedLayerId.HasValue
                 ? ResolveSinglePublication(snapshot, service.Metadata.Id, opLayer.ResolvedLayerId.Value)
-                : ServiceSublayersBottomFirst(snapshot, service.Metadata.Id);
+                : ServiceSublayersBottomFirst(snapshot, service.Metadata.Id, opLayer);
 
             foreach (var publication in targetLayers)
             {
@@ -372,6 +374,9 @@ internal static partial class PrintingToolsRequestHandlers
                     throw new PrintLayerLimitExceededException(maxLayers);
                 }
 
+                var sqlFilter = await TranslateDefinitionExpressionAsync(
+                    authorizationServices, (opLayer, resource!), DefinitionExpressionFor(opLayer, publication), cancellationToken).ConfigureAwait(false);
+
                 yield return new ResolvedLayer(
                     opLayer,
                     service,
@@ -381,7 +386,8 @@ internal static partial class PrintingToolsRequestHandlers
                     resource!.ReadGeometryType(),
                     [])
                 {
-                    Snapshot = snapshot
+                    Snapshot = snapshot,
+                    SqlFilter = sqlFilter
                 };
             }
         }
@@ -419,6 +425,8 @@ internal static partial class PrintingToolsRequestHandlers
         MapLibreStyleLayer[] StyleLayers)
     {
         public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public SqlFragment? SqlFilter { get; init; }
 
         public MetadataV2ServiceLayerTriple Source
             => new(Service, Publication, Resource) { StorageLayerId = StorageLayerId, Snapshot = Snapshot };
@@ -794,6 +802,7 @@ internal static partial class PrintingToolsRequestHandlers
             });
         }
 
+        warnings.AddRange(CollectDrawingInfoOverrideWarnings(webMap));
         return [.. warnings];
     }
 
@@ -804,5 +813,11 @@ internal sealed record PrintExecution(byte[] OutputBytes, string ContentType, st
     public PrintJobMessage[] Warnings { get; init; } = [];
 }
 
+// A print the request itself makes impossible: reported to the caller, not logged as a server failure.
+internal abstract class PrintRequestRejectedException(string message) : Exception(message);
+
 internal sealed class PrintLayerLimitExceededException(int maxLayers)
-    : Exception($"Print request exceeds the maximum allowed layers ({maxLayers}).");
+    : PrintRequestRejectedException($"Print request exceeds the maximum allowed layers ({maxLayers}).");
+
+internal sealed class PrintLayerFilterRejectedException(string layerLabel, string reason)
+    : PrintRequestRejectedException($"Operational layer '{layerLabel}' has an invalid definitionExpression: {reason}");

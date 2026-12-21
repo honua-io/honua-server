@@ -404,7 +404,7 @@ internal static partial class PrintingToolsEndpoints
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds);
         }
-        catch (PrintLayerLimitExceededException ex)
+        catch (PrintRequestRejectedException ex)
         {
             return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
         }
