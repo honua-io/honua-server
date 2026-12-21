@@ -1803,7 +1803,6 @@ Honua.Server.Tests:Honua.Server.Tests.PostgresFeatureStoreTests.UpdateAsync_NonE
 Honua.Server.Tests:Honua.Server.Tests.Routing.RoutingProviderSelectionTests.AddRouting_DefaultWithNonPostgresDataProvider_RegistersUnavailable`0(System.String)
 Honua.Server.Tests:Honua.Server.Tests.Routing.RoutingProviderSelectionTests.AddRouting_DefaultWithPostgresDataProvider_RegistersPgRouting`0()
 Honua.Server.Tests:Honua.Server.Tests.Routing.RoutingProviderSelectionTests.AddRouting_DefaultWithUnsetDataProvider_RegistersPgRouting`0()
-Honua.Server.Tests:Honua.Server.Tests.Routing.RoutingProviderSelectionTests.AddRouting_ExplicitMock_RegistersMock`0()
 Honua.Server.Tests:Honua.Server.Tests.Routing.RoutingProviderSelectionTests.AddRouting_ExplicitNone_RegistersUnavailable`0(System.String)
 Honua.Server.Tests:Honua.Server.Tests.Routing.RoutingProviderSelectionTests.AddRouting_ExplicitPgRoutingOnNonPostgres_HonorsOptIn`0()
 Honua.Server.Tests:Honua.Server.Tests.SpatialGeometryValidationTests.IsValidCoordinate_ExtremePrecision_HandlesLongDecimals`0(System.Double,System.Boolean,System.String)

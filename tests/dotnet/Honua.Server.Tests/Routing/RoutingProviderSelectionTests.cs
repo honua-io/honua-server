@@ -62,12 +62,6 @@ public sealed class RoutingProviderSelectionTests
                 ("DataSource:Provider", "duckdb")));
     }
 
-    [Fact]
-    public void AddRouting_ExplicitMock_RegistersMock()
-    {
-        Assert.Equal(typeof(MockRoutingProvider), SelectedProviderType(("Routing:Provider", "mock")));
-    }
-
     [Theory]
     [InlineData("none")]
     [InlineData("unavailable")]

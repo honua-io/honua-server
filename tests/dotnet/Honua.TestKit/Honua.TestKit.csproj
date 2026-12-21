@@ -100,6 +100,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Honua.TestKit.Postgres.Hosting/ChangeLogOnlyFeatureChangeEventPublisher.cs" Link="Helpers/ChangeLogOnlyFeatureChangeEventPublisher.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="TestData/Proj/us_noaa_conus.tif" />
   </ItemGroup>
 
