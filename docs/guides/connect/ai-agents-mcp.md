@@ -207,7 +207,9 @@ The script prints the `honua_*` tools in the server's default workflow view (12 
 
 Each tool descriptor also carries MCP behavior `annotations` (`title`, `readOnlyHint` and `destructiveHint`; tools that change state add `idempotentHint`, and the geocoding and routing tools add `openWorldHint`) and an `outputSchema` describing the tool's `structuredContent` result, so schema-driven clients can reason about safety and validate responses.
 
-Every successful tool result returns its data twice: as `structuredContent` and as the same serialized JSON in a `text` content block, so clients that pass only `content` to the model still see the full result. For large results, tools that provide a summary send it as a one-line text block before the JSON.
+Every successful tool result returns its data twice: as `structuredContent` and as the same serialized JSON in a `text` content block, so clients that pass only `content` to the model still see the full result. For large results, tools that provide a summary send it as one line after the opening notice and before the JSON.
+
+Tool results, including failed ones, carry stored and external data, so the server marks them as untrusted. The first `text` block is a notice with an opening marker, the last is a closing marker, and the data sits in the blocks between them. Both markers carry a random boundary that is new for every result, and `_meta` repeats it with `"dataTrust": "untrusted_external_data"`. Resource reads use the same layout in `contents`, so the data starts at the second item. Errors and job progress messages carry `dataTrust` in their `data`. When a resource read or another request fails with a JSON-RPC error other than a sign-in or permission refusal, its `message` is written by the server and the reason the failure gave is in `data.detail`. Form elicitations whose options come from the catalog carry `dataTrust` in their `_meta`. Read `structuredContent` when your client parses results.
 
 ### Review what an agent read
 
@@ -220,7 +222,7 @@ Each tool call and resource read by an authenticated caller writes one record to
 Start with the safe ones; everything in the planning family is read-only:
 
 - `honua_ground_candidates` / `honua_clarify_intent` — turn a natural-language goal into a drafted intent with candidate datasets and processes.
-- `honua_plan_analysis` — draft an executable plan from an intent. It replays deterministic fixtures (responses are flagged `engine: "fixture"`); the server performs no model inference of its own, so compiling an arbitrary intent into plan steps is your client agent's job. Confirm the result with `honua_validate_plan`.
+- Plan steps — the server performs no model inference of its own, so compiling an intent into plan steps is your client agent's job: hand-author them from `honua://catalog/processes` and confirm with `honua_validate_plan`.
 - `honua_validate_plan` — static validation: returns `isExecutable`, `requiresApproval`, violations, and warnings.
 - `honua_dry_run_plan` — estimates duration, artifacts, and side effects without executing.
 
@@ -327,7 +329,7 @@ An applied style with no style layers draws nothing for that layer. The caption 
 
 ### Compose Studio drafts
 
-The `honua_publish_map` tool publishes hosted map documents directly through the canonical content publication registry (legacy `honua_studio_*` draft tools were superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)).
+The `honua_publish_map` tool publishes hosted map documents directly through the canonical content publication registry (legacy `honua_studio_*` draft tools were superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)). Pass the document as `contentPayload`; it is stored with the immutable version and returned as a string in `contentPayload` by the published route. Without it, only the publication metadata is registered.
 
 Two rules matter when driving them:
 
@@ -456,7 +458,7 @@ The roster is for build-time parity gates, not for runtime discovery. A running 
 
 ## Pagination
 
-The list methods (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`) are paginated per MCP 2025-03-26: when more entries remain the result carries an opaque `nextCursor`; pass it back as `params.cursor` to fetch the next page. A single-page result omits `nextCursor`. Treat cursors as opaque and echo them verbatim; an invalid or expired cursor returns JSON-RPC `-32602` invalid-params. Large `resources/read` documents (job results, catalogs) are chunked the same way — each page's `text` concatenates per `uri` to rebuild the full document, with `nextCursor` pointing at the next chunk.
+The list methods (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`) are paginated per MCP 2025-03-26: when more entries remain the result carries an opaque `nextCursor`; pass it back as `params.cursor` to fetch the next page. A single-page result omits `nextCursor`. Treat cursors as opaque and echo them verbatim; an invalid or expired cursor returns JSON-RPC `-32602` invalid-params. Large `resources/read` documents (job results, catalogs) are chunked the same way — concatenate, page by page, the `text` of the items whose `_meta.dataTrust` is `untrusted_external_data` to rebuild the full document; the notice items around them share the `uri` and are not part of it. `nextCursor` points at the next chunk.
 
 Binary artifact reads are atomic: the response contains `blob`, not `text`, and has no `nextCursor`. `maxChars` counts base64 characters and uses the same default and hard ceiling as text reads. If the image exceeds the requested budget, retry with the suggested `maxChars` up to 1,000,000, or render a smaller image. Binary reads reject pagination cursors. Only the canonical temporary-file alias and artifact URIs under the configured temporary-file base are supported; arbitrary URLs and filesystem paths are not fetched.
 
@@ -557,10 +559,10 @@ Do **not** attempt to partition the limiter by `Mcp-Session-Id`: a hostile clien
 
 The MCP surface is the same set of tools and resources everywhere; one configuration switch changes how progress is delivered. Pick the profile that matches your ingress:
 
-| Profile | Key config | Progress delivery | `honua_plan_analysis` | Notes |
-|---|---|---|---|---|
-| **Baseline serverless** (recommended default) | `Mcp:ServerInitiatedStreamEnabled=false` | Poll `honua://jobs/{jobId}` for job state (no server push); `GET /mcp` → `405` | `engine:"fixture"` — a canned capability demo; hand-author plans from `honua://catalog/processes` and confirm with `honua_validate_plan` | Works behind buffering ingress (CloudFront → API Gateway HTTP API → Lambda); the SDK skips the optional standalone stream. |
-| **Streaming-capable** | `Mcp:ServerInitiatedStreamEnabled=true` behind non-buffering ingress | Server-initiated `GET /mcp` SSE pushes job status + `*/list_changed` | Unchanged by this switch (always `engine:"fixture"`) | Enable only behind nginx (`proxy_buffering off`), an ALB, or a direct connection — never a buffering serverless gateway. |
+| Profile | Key config | Progress delivery | Notes |
+|---|---|---|---|
+| **Baseline serverless** (recommended default) | `Mcp:ServerInitiatedStreamEnabled=false` | Poll `honua://jobs/{jobId}` for job state (no server push); `GET /mcp` → `405` | Works behind buffering ingress (CloudFront → API Gateway HTTP API → Lambda); the SDK skips the optional standalone stream. |
+| **Streaming-capable** | `Mcp:ServerInitiatedStreamEnabled=true` behind non-buffering ingress | Server-initiated `GET /mcp` SSE pushes job status + `*/list_changed` | Enable only behind nginx (`proxy_buffering off`), an ALB, or a direct connection — never a buffering serverless gateway. |
 
 Both profiles change only *how* the surface behaves, not *which* tools and resources it advertises. The read-only pre-flight tools (`honua_validate_plan`, `honua_dry_run_plan`) report the same execution reality in every profile — including that a job runs a single process, so multi-step or sync-only plans are flagged rather than silently under-executed.
 
@@ -593,7 +595,7 @@ them. They expose no credentials, secret references, or connection strings.
 
 **The governed `honua_admin_*` tools advertise on every topology, including hosts without a system database.** Advertisement does not depend on whether the durable control plane is composed; execution does. Approval-gated admin operations persist a proposal, and every typed operation persists a durable operation record, in the system database. On a Production host without one a call therefore refuses with a typed capability-unavailable error (`code: "unavailable"`, `retryable: false`, `missingDependency: "system-database"`) instead of creating a proposal; the proposal tools (`honua_propose_*`) return `outcome: "unavailable"`. **`honua_publish_service` and `honua_apply_style_preset` are the exceptions for direct execution:** publishing a service is configuration and applying a style preset is styling, so when `Operations:Policy` allows the caller (an `admin` or `scoped-admin-key` role, such as an `admin:write` key) each one executes without the system database (an MCP publish is an agent change, so it needs a proposal and therefore the system database) and returns the usual handle (`operationId`, `operationInstanceId`, `correlationId`, `auditId`, `status`, `policyOutcome`, `authorizationOutcome`) with `durable: false`, because the operation instance record is kept only in memory and cannot be polled afterwards; the acceptance and completion are still written to the audit log. `honua_render_map` is a read and renders the applied style on the same host. A caller the policy denies gets `status: "Denied"`, and a publish or style preset whose policy decision requires approval still refuses with the typed `system-database` error. The same changes remain available through the admin REST API and Console. Check before calling: the capability manifest (`GET /api/v1/capabilities/manifest`) reports `operations.proposals` with `available: false` and `reasonCode: "dependency-unavailable"` when the proposal store is not composed. On a Development or Test host without a system database, Studio drafts still compose, but `honua_studio_propose_publication` (and the Studio REST publish-request) refuses a publication that needs separate-principal approval with the same typed error, carrying `capability: "operations.proposals"`. A host without a system database is a serving, configure and style/render topology; see [Durable administration requires the system database](../deploy/docker-compose.md#durable-administration-requires-the-system-database). A configured system database enables `operations.proposals`.
 
-The `honua_plan_analysis`, `honua_validate_plan`, `honua_dry_run_plan`, `honua_execute_plan`, `honua_cancel_job`, `honua_list_jobs`, grounding, and `honua_list_capabilities` tools, plus the job/workspace/process-catalog/feature-catalog resources, are advertised in **every** composition — they depend only on the job runtime and embedded catalogs that are always present.
+The `honua_validate_plan`, `honua_dry_run_plan`, `honua_execute_plan`, `honua_cancel_job`, `honua_list_jobs`, grounding, and `honua_list_capabilities` tools, plus the job/workspace/process-catalog/feature-catalog resources, are advertised in **every** composition — they depend only on the job runtime and embedded catalogs that are always present.
 
 Layer discovery, layer descriptions, feature pages, and counts use the shared REST resource-access gate, including service/layer policies and per-operation grants. Discovery and schema descriptions require metadata access; feature queries and descriptions that include a row count additionally require query access. Discovery filters inaccessible layers before calculating pagination totals.
 

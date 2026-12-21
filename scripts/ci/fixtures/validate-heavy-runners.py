@@ -23,6 +23,7 @@ HOSTED_JOBS = {
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "js-integration-tests",
     "maplibre-compat", "test-all",
     "merge-queue-gate", "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
+    "release-promise-receipt",
 }
 REUSABLE_JOBS = {
     "store-image-proofs": "./.github/workflows/store-image-size.yml",
@@ -241,11 +242,11 @@ SELECTED_RUNNER = (
     " && needs.runner-select.outputs.runner || 'ubuntu-latest' }}"
 )
 PR_GATE_LIGHT_JOBS = {"runner-select", "format", "affected-shards-select", "affected-shards", "ci-router-validation", "required"}
-# Pull-request gate jobs stay hosted. qualify_light on a trunk dispatch is the
-# only path onto honua-light. HONUA_LIGHT_RUNNER places the non-gate workflows.
+# Pull-request gate jobs stay hosted. qualify_build on a trunk dispatch is the
+# only path onto the honua-build pool. HONUA_LIGHT_RUNNER places the non-gate workflows.
 LIGHT_RUNNER = (
     "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk'"
-    " && inputs.qualify_light && fromJSON('{\"group\":\"honua-light\",\"labels\":[\"honua-light\"]}')"
+    " && inputs.qualify_build && fromJSON('{\"group\":\"honua-server-gate\",\"labels\":[\"honua-build\"]}')"
     " || 'ubuntu-latest' }}"
 )
 READY_ONLY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
@@ -280,13 +281,13 @@ class PrGateRunnerRoutingTests(unittest.TestCase):
     def test_early_checks_never_use_producer_admission_or_static_heavy_labels(self):
         probe = JS_HELPERS + """const {expression, light, fork, selected, draft, partition, planned} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'server', 'test-group': 'architecture'};
-const inputs = {qualify_light: false};
+const inputs = {qualify_build: false};
 const github = {event_name: 'pull_request', ref: 'refs/pull/1/merge', repository: 'owner/repo', event: {pull_request: {draft, head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
 const needs = {'runner-select': {outputs: {runner: selected, start_heavy: planned}}};
 const vars = {HONUA_PR_GATE_RUNNER: 'honua-build', HONUA_HEAVY_RUNNER: '{"group":"honua-heavy"}', HONUA_LIGHT_RUNNER: light};
 process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, matrix, needs, vars, fromJSON, contains, format} = context; return (${expression});`)({github, inputs, matrix, needs, vars, fromJSON: JSON.parse, ...EXPRESSION_HELPERS})));
 """
-        pool = {"group": "honua-light", "labels": ["honua-light"]}
+        pool = {"group": "configured-light", "labels": ["configured-light"]}
         scenarios = [
             ("", False, False, "ubuntu-latest"),
             ("", False, True, "ubuntu-latest"),
@@ -336,8 +337,8 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())
         dispatch = workflow[True]["workflow_dispatch"]
         self.assertIsInstance(dispatch, dict)
-        self.assertEqual(set(dispatch["inputs"]), {"qualify_light"})
-        qualification = dispatch["inputs"]["qualify_light"]
+        self.assertEqual(set(dispatch["inputs"]), {"qualify_build"})
+        qualification = dispatch["inputs"]["qualify_build"]
         self.assertEqual(qualification["type"], "boolean")
         self.assertIs(qualification["default"], False)
 
@@ -345,7 +346,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         probe = JS_HELPERS + """const {expression, event, ref, qualify, light, fork, partition} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const matrix = {'analyzer-partition': partition, 'analyzer-test-partition': 'other'};
 const needs = {'runner-select': {outputs: {start_heavy: ','}}};
-const inputs = {qualify_light: qualify};
+const inputs = {qualify_build: qualify};
 const github = {event_name: event, ref, repository: 'owner/repo', event: {}};
 if (event === 'pull_request') github.event.pull_request = {head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}};
 if (event === 'workflow_run') github.event.workflow_run = {head_repository: {full_name: fork ? 'fork/repo' : 'owner/repo'}};
@@ -360,7 +361,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         ):
             expected = "ubuntu-latest"
             if event == "workflow_dispatch" and ref == "refs/heads/trunk" and qualify and partition != "tests":
-                expected = {"group": "honua-light", "labels": ["honua-light"]}
+                expected = {"group": "honua-server-gate", "labels": ["honua-build"]}
             context = {"expression": bracket_contexts(self.jobs["format"]["runs-on"][3:-2].strip()),
                        "event": event, "ref": ref, "qualify": qualify, "light": light, "fork": fork, "partition": partition}
             with self.subTest(event=event, ref=ref, qualify=qualify, light=light, fork=fork):
@@ -388,7 +389,7 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
 const matrix = {'test-group': group, 'analyzer-partition': partition, 'analyzer-test-partition': group};
 const github = {event_name: 'pull_request', ref: 'refs/pull/1/merge', repository: 'owner/repo', event: {pull_request: {head: {repo: {full_name: fork ? 'fork/repo' : 'owner/repo'}}}}};
 const needs = {'runner-select': {outputs: {start_heavy: planned}}};
-const inputs = {qualify_light: false}, vars = {HONUA_HEAVY_RUNNER: heavy, HONUA_LIGHT_RUNNER: ''};
+const inputs = {qualify_build: false}, vars = {HONUA_HEAVY_RUNNER: heavy, HONUA_LIGHT_RUNNER: ''};
 process.stdout.write(JSON.stringify(new Function('context', `const {github, inputs, matrix, needs, vars, fromJSON, contains, format} = context; return (${expression});`)({github, inputs, matrix, needs, vars, fromJSON: JSON.parse, ...EXPRESSION_HELPERS})));
 """
         pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}

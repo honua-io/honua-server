@@ -185,7 +185,14 @@ internal sealed class ImageServerExportTilesHandler
             return error;
         }
 
-        layerId = plan!.LayerId;
+        if (plan!.ExceededTransferLimit)
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                TileExportGridPlanner.DescribeTransferLimit(plan.TotalTileCount, plan.Tiles.Length));
+        }
+
+        layerId = plan.LayerId;
         if (_storage is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(
@@ -198,7 +205,7 @@ internal sealed class ImageServerExportTilesHandler
             return StandardErrorHelpers.CreateTooManyRequests(context, ExportTilesArtifactBudget.RefusedMessage, retryAfter);
         }
 
-        ImageServerLog.ExportTilesRequested(_logger, layerId, plan!.Tiles.Length);
+        ImageServerLog.ExportTilesRequested(_logger, layerId, plan.Tiles.Length);
         using var activity = HonuaTelemetry.ActivitySource.StartActivity(
             "ImageServer exportTiles",
             ActivityKind.Internal);

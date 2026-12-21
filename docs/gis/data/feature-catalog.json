@@ -248,6 +248,7 @@
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.AgentAdministrator_CannotCreateOrDeleteFieldMaskPolicies",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.FieldMaskPolicy_MasksColumn_ForRestrictedRoleOnly",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ShareVisibilityAndRowPolicies_AgentKey_CannotWidenAccess",
+        "Honua.Server.Tests.Features.Admin.ReadPolicyCdnInvalidationTests.ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateFieldMaskPolicy_OverHttp_OnEnforcingLayer_IsCreated"
       ],
       "security_tests": [],
@@ -665,6 +666,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ShareVisibilityAndRowPolicies_AgentKey_CannotWidenAccess",
+        "Honua.Server.Tests.Features.Admin.ReadPolicyCdnInvalidationTests.ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_ConfiguredBoundaries_IntersectCallerClaims",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_FiltersFeatureServerQuery_ByCallerClaim"
       ],
@@ -1195,6 +1197,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deletion_EndsTheSamlSession",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.DeleteUser_RevokesAccess"
       ],
       "security_tests": [],
@@ -7837,6 +7840,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.Operate.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.GetStatus_AgentUsage_IsReplicaLocalWithIntentCaptureOffByDefault",
         "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.GetStatus_AlertsEnabled_MatchesWhetherTheAlertListIsServed",
         "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.GetStatus_WithAdminAuth_ReturnsSelfDescribingVerdictAndDomains",
         "Honua.Server.Tests.Features.OperateStatus.OperateStatusEndpointsTests.GetStatus_WithOpsReadKey_IsAuthorized",
@@ -7903,6 +7907,7 @@
         "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.PrivateVisibility_OwnerRead_ReturnsClientSafeView",
         "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.PublicLink_AuthorizesAnonymousRead_AndDeniesWrongToken",
         "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.PublicVisibility_AnonymousRead_ReturnsClientSafeView",
+        "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.PublishedMap_ServesTheDocumentOfEachRevision",
         "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.UnknownSlug_ReturnsNotFound"
       ],
       "security_tests": [],
@@ -8002,7 +8007,7 @@
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_ExpiredDeltaCursor_SendsRetentionResetThenSnapshot",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_ExpiredUnsafeSnapshotScope_ResetsWithoutPublishingSnapshotCheckpoint",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_ExplicitLayerRefusedByFieldMask_ReturnsForbidden",
-        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_FilterOverMaskedField_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_FilterOverMaskedField_IsRefusedLikeAMissingField",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_FilterOverReadableField_WithAnotherFieldMasked_OpensStream",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_FreshConnect_DeliversFirstLiveEvent",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_OpenSubscription_FieldMaskAddedAfterConnect_AppliesToLaterEvents",
@@ -8017,7 +8022,7 @@
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_SubscriberPolicies_Replay_HidesRowsAndFields",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_SubscriberPolicies_RowDependentSnapshot_IsRejectedBeforeDelivery",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_SubscriberPolicies_SnapshotHandoff_HidesFields",
-        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_TemporalFilterOverMaskedField_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_TemporalFilterOverMaskedField_IsRefusedLikeALayerWithoutTime",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_UnparseableCursor_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_UnscopedAdminStream_WithRefusedFieldMaskLayer_OmitsRefusedLayer",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.Sse_UnsupportedOwner_RejectsSnapshotWithoutReading",
@@ -8063,7 +8068,7 @@
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_OversizedSubscriptionId_ReturnsErrorAndStaysOpen",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_QueuedFrames_AfterUnsubscribe_AreNotDelivered",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_RetentionAdvancesDuringReplayOrLiveSweep_SendsTypedReset",
-        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscribeFilterOverMaskedField_ReturnsErrorAndKeepsConnection",
+        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscribeFilterOverMaskedField_IsRefusedLikeAMissingFieldAndKeepsConnection",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscribeForbiddenScope_ReturnsErrorAndAcceptsAllowedScope",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscribeRefusedByFieldMask_ReturnsErrorAndAcceptsAllowedScope",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscribeThenUnsubscribe_ReturnsStatusFrames",
@@ -8074,6 +8079,7 @@
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscriberPolicies_Replay_HidesRowsAndFields",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscriberPolicies_SnapshotHandoff_HidesFields",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_SubscriptionLimit_RejectsExcessSubscribesWithError",
+        "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_TemporalFilterOverMaskedField_IsRefusedLikeALayerWithoutTime",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_TwoSubscriptionsMatchingSameEvent_DeliversBothFrames",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_UnfilteredSubscription_ExcludesRetiredRoutes",
         "Honua.Server.Tests.Features.Streaming.FeatureStreamEndpointsTests.WebSocket_UnparseableCursor_IsRejectedBeforeUpgrade",
@@ -8384,6 +8390,7 @@
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_AttributeUpdate_ListsOnlyTheChangedFieldsWithBothValues",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_BetweenCheckpoints_ReturnsClassifiedChanges",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_ForNonTemporalLayer_ReturnsConflict",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_FromCheckpoint_RequiresRetainedHistory",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_GeometryOnlyUpdate_ReportsGeometryChangedWithoutFieldChanges",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_MissingFrom_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Diff_UpdateWithoutRowImages_ReportsUpdatedWithUnknownGeometryAndNoFields",
@@ -8408,7 +8415,8 @@
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Timeline_DecimalCursor_CapturesCurrentBoundary",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Timeline_ForFeature_ReturnsOrderedRevisions",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Timeline_InvalidCursor_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Timeline_NewTraversal_IncludesNewlyCommittedRevisions"
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Timeline_NewTraversal_IncludesNewlyCommittedRevisions",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Timeline_WhenEarlierRevisionsWereCompacted_MarksTheOldestKeptRevisionAsBaseline"
       ],
       "security_tests": [],
       "proof_ledger_surface": "temporal-data-history",
@@ -9129,7 +9137,6 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.OData_Features_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.OData_Features_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.OData_Features_ReturnsAllSeededFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreateFeature_OnEveryProtocol_IsAddressableByItsPublicId",
@@ -9779,7 +9786,6 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.OgcFeatures_Items_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.OgcFeatures_ItemsWithCql2Filter_ReturnsFilteredFeatures",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.OgcFeatures_Items_ReturnsAllSeededFeatures",
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.OgcFeatures_Items_ReturnsAllSeededFeatures",
@@ -11144,7 +11150,6 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.Tiles_RasterTile_ReturnsNonEmptyPng",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.Tiles_RasterTile_ReturnsNonEmptyPng",
         "Honua.ProviderSmoke.Tests.SqlServerProviderSmokeTests.Tiles_RasterTile_ReturnsNonEmptyPng",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.RefreshMaterializedFeatures_AfterSourceUpdate_RebuildsSnapshotMvtReads",
@@ -11162,13 +11167,15 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetCollectionTile_WithOutOfBoundsCoordinates_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetCollectionTile_WithPngFormat_ReturnsRasterImage",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetCollectionTile_WithPngPreferredOverVector_ReturnsRasterImage",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_MoreFeaturesThanMaxFeaturesPerTile_DrawsEveryFeatureOfEveryLayer",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_PngWhileRenderCapacityIsUsedUp_ReturnsServiceUnavailableUntilCapacityFrees",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesZoomLimitTests.GetCollectionTile_Zoom23_WithMaxTileZoom24_ReturnsTileOrNoContent",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.RenderTilePng_BigAndLittleEndianMultiPoint_ProduceSameImage",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.RenderTilePng_BigAndLittleEndian_ProduceSameImage",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.RenderTilePng_BigEndianWkbPoint_ProducesNonEmptyImage",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.RenderTilePng_LittleEndianWkbPoint_ProducesNonEmptyImage",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.RenderTilePng_PolygonHole_RendersDifferentlyFromSolidPolygon",
-        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.RenderTilePng_Wgs84SourceIntoWebMercatorGrid_ReprojectsBeforeRendering",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.Draw_BigAndLittleEndianMultiPoint_ProduceSameImage",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.Draw_BigAndLittleEndian_ProduceSameImage",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.Draw_BigEndianWkbPoint_ProducesNonEmptyImage",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.Draw_LittleEndianWkbPoint_ProducesNonEmptyImage",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.Draw_PolygonHole_RendersDifferentlyFromSolidPolygon",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.TileRendererWkbTests.Draw_Wgs84SourceIntoWebMercatorGrid_ReprojectsBeforeRendering",
         "Honua.Server.Tests.Features.Protocols.Tiles.VectorTileHiddenFieldTests.ServedTile_OmitsHiddenField",
         "Honua.Server.Tests.Features.Styling.SavedLayerPresentationRenderingTests.SavedDrawingInfo_IsDrawnByOgcTilesPng"
       ],
@@ -11301,6 +11308,8 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesEndpointTests.GetDatasetTile_WithoutCollections_WhenMultipleCollectionsExist_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesEndpointTests.GetDatasetTile_WithoutFormatOrAccept_ReturnsPngMapTile",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesEndpointTests.GetDatasetTileset_WithMoreCollectionsThanPngCap_AdvertisesTemplateThatResolves",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_MoreFeaturesThanMaxFeaturesPerTile_DrawsEveryFeatureOfEveryLayer",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_PngWhileRenderCapacityIsUsedUp_ReturnsServiceUnavailableUntilCapacityFrees",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_WithPngFormatAndIncompatibleAccept_ReturnsNotAcceptable",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_WithPngFormat_ReturnsRasterImage",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Tiles.OgcTilesRasterTests.GetTile_WithPngFormat_WorldCRS84Quad_ReturnsRasterImage",
@@ -12555,6 +12564,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportTilesSubmissionAndJobs_RequireExportAuthorization",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportTiles_MoreTilesThanMaxTiles_IsRefused",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportTiles_WithCompactStorageFormat_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportTiles_WithStorageFormatTpk_WritesExplodedTilePackage",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerEndpointsTests.ExportTiles_WritesZipArchiveToCloudStorage",
@@ -13531,6 +13541,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAdmissionErrorTests.Query_WhenAdmissionUnavailable_Preserves503ErrorAndRetryAfter",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBindingTests.HandleServiceQueryLayerAsync_ValidatedStorageLayer_DoesNotReloadBinding",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBindingTests.ServiceQuery_ReturnIdsOnly_ReadsABoundedIdPageAndReportsTheRest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerServiceQueryTests.ServiceQuery_Get_LayerDefs_AndCombinesBothPredicates",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerServiceQueryTests.ServiceQuery_Get_NullLayerDefsEntry_KeepsObjectIdWhere",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerServiceQueryTests.ServiceQuery_Get_ReturnsPerLayerResults",
@@ -14371,6 +14382,8 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.QueryBins_HiddenBinOrStatisticField_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerBinStatisticsTests.QueryBins_DateBinMinAndMax_CompareValuesByFieldType",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerBinStatisticsTests.QueryBins_MinAndMax_CompareValuesByFieldType",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerDeepProbeIntegrationTests.QueryBins_DoubleRangeFixedBoundaries_ReturnsOkWithoutOverflow",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.QueryBins_ClassificationBin_ReturnsBins",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryBinsTests.QueryBins_DateBinFixedIntervalInvalidOrOverflow_IsRejected",
@@ -14396,6 +14409,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.QueryDateBins_HiddenBinField_Returns400",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerBinStatisticsTests.QueryDateBins_MinAndMax_CompareValuesByFieldType",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_AuthenticatedWithoutLayerRole_ReturnsForbidden",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_PermanentRowFilter_LimitsBucketCounts",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryDateBinsAccessTests.QueryDateBins_SecuredLayerAnonymous_IsDeniedWithoutBuckets",
@@ -14444,6 +14458,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryH3Tests.QueryH3_NegativeResolution_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryH3Tests.QueryH3_ValidResolution_ReturnsOkOrCapabilityError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryH3Tests.QueryH3_WithKRingDistance_ReturnsOkOrCapabilityError",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ProviderRoutedTileAndH3EndpointTests.QueryH3_OutStatistics_CarryTheirFieldTypesToTheReader",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ProviderRoutedTileAndH3EndpointTests.QueryH3_SourceBackedLayer_UsesBindingScopedFeatureReader",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ProviderRoutedTileAndH3EndpointTests.QueryH3_UnsupportedBoundReader_ReturnsCapabilityError",
         "Honua.Server.Tests.Features.SpatialAnalytics.SpatialAnalyticsAuthorizationTests.H3_ProtectedLayer_AnonymousRequestIsUnauthorized",
@@ -14539,6 +14554,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryTopFeaturesTests.QueryTopFeatures_WronglyTypedOutSrMember_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerQueryTopFeaturesTests.QueryTopFeatures_WronglyTypedTopFilterMember_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerStatisticsFieldsTests.TopFeatures_ListsNeitherHiddenNorMaskedFields",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTopFeaturesRankingTests.QueryTopFeatures_GroupByFieldInOtherCase_RanksWithinEachGroup",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTopFeaturesRankingTests.QueryTopFeatures_OrderByField_RanksByFieldTypeThenObjectId",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerTopFeaturesTemporalTests.QueryTopFeatures_TemporalAttributes_ReturnCalendarDateAndEpochTimestamp",
         "Honua.Server.Tests.Features.Security.GaSecurityFieldMaskMatrixTests.MaskedField_FeatureServerAnalytics_ReadsAsUnknownField"
       ],
@@ -15747,6 +15764,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetLegendGraphicTests.Wms_GetLegendGraphic_UnsupportedFormat_ReturnsInvalidFormat",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetLegendGraphicTests.Wms_GetLegendGraphic_WidthAndHeightSizeTheSwatch",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetLegendGraphicTests.Wms_GetLegendGraphic_WithScale_ReturnsPngLegend",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapAdmissionTests.GetMap_AnonymousCallersAtTheirShare_ShedsAnonymousRequestsAndServesSignedInOnes",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapAdmissionTests.GetMap_HeavyWorkSlotOccupied_DefaultWaitsButExplicitZeroSheds",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapAdmissionTests.GetMap_OneActiveAndOneWaiting_HonorsConfiguredQueueLimit",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.WmsGetMapParameterValidationTests.GetMap111_InvalidSrs_ReturnsInvalidSrsCode",
@@ -16353,6 +16371,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.MapServerTile_RowInsertedAfterPublish_IsDrawn",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.MapServerTile_RowInsertedAfterTileWasServed_IsDrawn",
         "Honua.Server.Tests.Features.Admin.LayerStyleEndpointsTests.UpdateLayerStyle_InvalidatesCachedTileResponses",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDrawingModeTests.DrawingMode_AdvertisesAndEnforcesItsCacheContract_WhilePreservingSameSqlData",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerRenderCapacityTests.Tile_WhenRasterCapacityUnavailable_ReturnsServiceUnavailable",
@@ -19010,7 +19030,6 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.ProviderSmoke.Tests.DatabricksProviderSmokeTests.Tiles_TileJson_ReturnsMetadata",
         "Honua.ProviderSmoke.Tests.PrimaryProviderSmokeTestsBase.Tiles_TileJson_ReturnsMetadata",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ApplyEdits_FarAwayFeature_EveryProtocolServesTheWidenedExtent",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ApplyEdits_UpdatingOutermostFeatureInward_ShrinksTheServedExtent",
@@ -20054,6 +20073,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns",
         "Honua.Server.Tests.Features.Identity.ScimProvisioningEndpointsTests.PatchUser_SetActiveFalse_DeprovisionsUser"
       ],
       "security_tests": [],
@@ -21475,6 +21495,7 @@
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.CreateExport_WithoutCredentials_IsRefused",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.ExportVersion_CopiesAsSelfContainedFileTree",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_DefaultIdHeldBySameNamedLayerOfAnotherService_TakesTheServiceQualifiedId",
+        "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_DensePointTileAtDeepestZoom_KeepsEveryPointAndAttribute",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_ExportIdOfAnotherLayer_IsRefusedUpFrontAndKeepsItsSource",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_FailedRun_LeavesThePreviousVersionActive",
         "Honua.Server.Tests.Features.Admin.ExportEndpointTests.Export_Layer_WritesBothArtifactsFromOneCaptureWithoutHiddenFields",
@@ -21522,6 +21543,7 @@
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.CreatePolicy_OnTheObjectIdField_IsRefusedAndSaysWhy",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.FieldMaskPolicyEndpoints_RejectAnonymousCallers",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.FieldMaskPolicy_MasksColumn_ForRestrictedRoleOnly",
+        "Honua.Server.Tests.Features.Admin.ReadPolicyCdnInvalidationTests.ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateFieldMaskPolicy_OverHttp_OnEnforcingLayer_IsCreated",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateFieldMaskPolicy_OverHttp_WildcardCoveringLayerWithoutEnforcement_Returns400AndStoresNothing",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RoutedPolicyCollision_AdminOnlyFirstResource_DoesNotOverrideAuthorizedResourcePolicy"
@@ -23169,6 +23191,7 @@
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_SridMismatch_Returns400",
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_StaleRowVersion_Returns409",
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_Success_EmitsSanitizedAuditLogAndTelemetrySpan",
+        "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_UpdateAndDeleteActiveEdgesInFreshDraft_Succeeds",
         "Honua.Server.Tests.Features.Admin.NetworkTopologyEditAdminEndpointsTests.ApplyEditBatch_ValidRestriction_ThenDeleteReferencedEdge_Returns400WithoutDeleting"
       ],
       "security_tests": [],
@@ -23205,10 +23228,18 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_CandidateNotReady_Returns409",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_CandidateWithoutRecordedBase_Returns409",
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_ConcurrentCandidates_OnlyOneWins",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_DraftAllocatedBeforeAnotherPromotion_Returns409AndKeepsTheOtherDraftsEdges",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_EdgesAddedBesideOffsetVertex_MovesNoExistingVertexAndEndsAtTheLastPart",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_ExistingEdgesDeletedAddedAndDeletedAgain_KeepOnlyTheLastEdit",
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_MissingIdempotencyKey_Returns400",
         "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_ReadyCandidate_ActivatesAndRetiresOld",
-        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SameIdempotencyKeyReplayed_ReturnsSameResultWithoutDoublePromoting"
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SameIdempotencyKeyReplayed_ReturnsSameResultWithoutDoublePromoting",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_StagedEdgeWithoutReverseCost_KeepsTheReverseDirectionClosed",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SuccessiveEditedGenerations_KeepEveryUneditedEdge",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_SuccessiveEditedGenerations_KeepEveryUneditedTurnRestriction",
+        "Honua.Server.Tests.Features.Admin.Routing.NetworkTopologyPromotionAdminEndpointsTests.Promote_UneditedEdgesWithNullCosts_KeepThoseDirectionsClosed"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -23768,6 +23799,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.CreateRowPolicy_AgentKey_IsRefusedAndStoresNothing",
+        "Honua.Server.Tests.Features.Admin.ReadPolicyCdnInvalidationTests.ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome",
         "Honua.Server.Tests.Features.Admin.ReadPolicyEnforceabilityHttpTests.CreateRlsPolicy_OverHttp_OnLayerWithoutEnforcement_Returns400AndStoresNothing",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicyEndpoints_RejectAnonymousCallers",
         "Honua.Server.Tests.Features.Admin.RowLevelSecurityEndpointsTests.RlsPolicy_BlocksEditAndDeleteOfHiddenRow_OnDefaultObjectIdLayer",
@@ -24640,8 +24672,10 @@
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.Publish_ThenGet_ReturnsDurableImmutableVersionAndActiveRoute",
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.Publish_ValidReportDocument_Succeeds",
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.Publish_WithEmptyBody_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.Publish_WithNulCharacterInThePayload_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.Publish_WithNumericUndefinedPolicyVisibility_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.UpdatePolicy_OnDefaultPolicyRoute_ChangesVisibilityAndEmbed_Returns200"
+        "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.UpdatePolicy_OnDefaultPolicyRoute_ChangesVisibilityAndEmbed_Returns200",
+        "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.PublishedMap_ServesTheDocumentOfEachRevision"
       ],
       "security_tests": [],
       "proof_ledger_surface": "console-content-rbac",
@@ -24656,7 +24690,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.RepublishThenRollback_MovesRoutePointerAndKeepsHistory"
+        "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.RepublishThenRollback_MovesRoutePointerAndKeepsHistory",
+        "Honua.Server.Tests.Features.Console.Publications.PublishedRouteEndpointsTests.PublishedMap_ServesTheDocumentOfEachRevision"
       ],
       "security_tests": [],
       "proof_ledger_surface": "console-content-rbac",
@@ -24918,6 +24953,11 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.PublishedRuntime_EnforcesLayerScopesAndKeepsPublishingAdminOnly",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_AcceptedCreate_PublishesOneChangeEventAndEvictsTheLayer",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_ConstraintRuleViolation_IsRejectedWithoutAWrite",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_LayerWithEditorTracking_StampsTheSubmitter",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_RejectedByAPluginHook_ReportsTheReasonWithoutAWrite",
+        "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_UpdateToAMissingFeature_IsRejectedAsNotFound",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_WithIdempotency_ReplaysSamePayloadAndRejectsChangedPayload",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_WithMultipartAttachmentRejectedByFieldPolicy_ReturnsRejectedResponse",
         "Honua.Server.Tests.Features.Forms.FormPackageEndpointsTests.SubmitForm_WithMultipartAttachment_PersistsFeatureAttachmentAndMinimizedSubmissionRecord",
@@ -25287,7 +25327,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.RollbackExecution_ResolvesFromTheApplicationServices",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_Approved_SubmitsJobThroughRunner",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ForLayerPublishedOverASourceTable_IsRefusedAndNotAdvertised",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ToCheckpointOlderThanRetainedHistory_ReturnsBadRequest",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WhenADeletedFeatureHadAttachments_IsBlockedAndNotSubmitted",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WhenAFeatureHasNoStoredImage_IsBlockedAndNotSubmitted",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WithoutApproval_ReturnsConflict"
       ],
       "security_tests": [],
@@ -30069,6 +30114,9 @@
         "Honua.Server.Tests.Features.Identity.SamlBridgeEndpointsTests.Acs_UnsupportedSigningProfile_IsRejected",
         "Honua.Server.Tests.Features.Identity.SamlBridgeEndpointsTests.Acs_ValidSignedAssertion_EstablishesSession",
         "Honua.Server.Tests.Features.Identity.SamlIdpInitiatedLogoutTests.Slo_WithoutTheSessionCookie_EndsTheSessionNamedBySessionIndex",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deactivation_EndsTheSamlSessionAndRefusesLaterSignIns",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.Deletion_EndsTheSamlSession",
+        "Honua.Server.Tests.Features.Identity.SamlManagedUserSessionTests.SignIn_TakesManagedRolesOnlyFromTheUserWithTheSameIssuerAndSubject",
         "Honua.Server.Tests.Features.Identity.SamlSessionStoreOutageTests.Acs_WhenTheSessionIndexCannotBeRecorded_IssuesNoSession",
         "Honua.Server.Tests.Features.Identity.SamlSolicitedSignInTests.Acs_InResponseToForAnotherRequest_IsRejected",
         "Honua.Server.Tests.Features.Identity.SamlSolicitedSignInTests.Acs_MatchingInResponseToWithoutCookie_IsRejected",
@@ -30961,59 +31009,6 @@
       "proof_ledger_surface": "stac-api",
       "maturity": "implemented",
       "capability": "serve.stac"
-    },
-    {
-      "id": "post-v1-grounding-spec-mutate",
-      "route": "/v1/grounding/spec/mutate",
-      "method": "POST",
-      "family": "Grounding",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.MalformedOrNonObjectBody_Returns400WithoutGrounding",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_AmbiguousDataset_ReturnsStructuredClarificationEnvelope",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_CanonicalSpecWithOutOfRangeNumber_ReturnsProblemDetails",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_EmptySpecUseDataset_ReturnsValidatedMutationPlan",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_InvalidMutation_ReturnsStructuredErrorWithoutErrorDiagnosticsInWarnings",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_MismatchedClarificationIntent_ReissuesCurrentClarification",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_MissingTurn_ReturnsProblemDetails",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_MissingUnitClarification_ExposesNauticalMilesCandidate",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_TurnOneCharacterOverLengthCap_Returns400WithoutGrounding",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_WhitespacePaddedTurnAtCap_AnswersWithinBoundedTime",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_WithCommunityLicense_ReturnsPaymentRequired",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.WrongTypedSpecSection_ReturnsProblemDetails"
-      ],
-      "security_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_TurnOneCharacterOverLengthCap_Returns400WithoutGrounding"
-      ],
-      "proof_ledger_surface": "spec-grounding",
-      "maturity": "implemented",
-      "capability": "ai.grounding"
-    },
-    {
-      "id": "post-v1-grounding-spec-summarize",
-      "route": "/v1/grounding/spec/summarize",
-      "method": "POST",
-      "family": "Grounding",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.MalformedOrNonObjectBody_Returns400WithoutGrounding",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_CanonicalSpecWithOutOfRangeNumber_ReturnsProblemDetails",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_CanonicalSpec_ReturnsSectionSummariesWithShortText",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_EmptySpec_ReturnsEmptyAnalysisTitleAndNoSections",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_NullSpecSections_TreatsThemAsAbsent",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.WrongTypedSpecSection_ReturnsProblemDetails"
-      ],
-      "security_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite"
-      ],
-      "proof_ledger_surface": "spec-grounding",
-      "maturity": "implemented",
-      "capability": "ai.grounding"
     },
     {
       "id": "post-v1-spec-apply",
@@ -32116,6 +32111,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.AgentAdministrator_CannotRegisterOrWidenSceneAccess",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_AssetRootOutsideSceneDirectories_Returns400Problem",
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_AssetRootToAnotherDirectory_DetachesStoredAssets",
+        "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_AssetRootToTheSameDirectory_KeepsStoredAssets",
         "Honua.Server.Tests.Features.Admin.SceneDatasetEndpointsTests.Update_ChangesFieldsAndBumpsRevision"
       ],
       "security_tests": [],

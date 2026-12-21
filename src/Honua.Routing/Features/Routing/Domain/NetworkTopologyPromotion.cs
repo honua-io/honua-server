@@ -35,6 +35,8 @@ public enum NetworkTopologyPromotionRejection
 
     CandidateNotReady,
 
+    CandidateBaseSuperseded,
+
     EvidenceUnavailable,
 
     RollbackTargetNotEligible,

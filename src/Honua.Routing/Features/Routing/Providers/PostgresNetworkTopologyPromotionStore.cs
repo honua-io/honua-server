@@ -10,10 +10,6 @@ namespace Honua.Routing.Features.Routing.Providers;
 
 internal sealed class PostgresNetworkTopologyPromotionStore : INetworkTopologyPromotionStore
 {
-    private const string GenerationColumns =
-        "dataset_id, generation, source_revision, state, row_version, srid, created_at, updated_at, activated_at, failure_code, " +
-        "edge_table, vertex_table";
-
     private const string PromotionColumns =
         "promotion_id, dataset_id, from_generation, to_generation, kind, actor, reason, idempotency_key, evidence_digest, promoted_at, request_hash";
 
@@ -75,6 +71,14 @@ internal sealed class PostgresNetworkTopologyPromotionStore : INetworkTopologyPr
             throw new NetworkTopologyPromotionConflictException(
                 NetworkTopologyPromotionRejection.CandidateNotReady,
                 $"Candidate generation {candidateGeneration} is '{FormatState(candidate.State)}', not 'ready'.");
+        }
+
+        if (candidate.BaseGeneration != active.Generation)
+        {
+            throw new NetworkTopologyPromotionConflictException(
+                NetworkTopologyPromotionRejection.CandidateBaseSuperseded,
+                $"Candidate generation {candidateGeneration} was not built on active generation {active.Generation}, so promoting it "
+                + "would discard the changes made since. Allocate a new draft from the active generation and apply the edits to it.");
         }
 
         if (!await ArtifactsExistAsync(transaction, candidate, cancellationToken).ConfigureAwait(false))
@@ -354,7 +358,7 @@ internal sealed class PostgresNetworkTopologyPromotionStore : INetworkTopologyPr
         IDatabaseSession transaction, string datasetId, long generation, CancellationToken cancellationToken)
         => await transaction.QuerySingleOrDefaultAsync(
                 $"""
-                SELECT {GenerationColumns} FROM honua.network_topology_generations
+                SELECT {PostgresNetworkTopologyGenerationStore.GenerationColumns} FROM honua.network_topology_generations
                 WHERE dataset_id = @dataset_id AND generation = @generation FOR UPDATE;
                 """,
                 PostgresNetworkTopologyGenerationStore.MapGeneration,

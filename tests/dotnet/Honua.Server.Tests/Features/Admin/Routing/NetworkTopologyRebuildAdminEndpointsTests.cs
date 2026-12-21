@@ -62,29 +62,13 @@ public class NetworkTopologyRebuildAdminEndpointsTests
     private async Task<string> RegisterDatasetAsync(string suffix)
     {
         var id = NewId(suffix);
-        var edgeTable = $"public.edges_{id.Replace('-', '_')}";
-        var vertexTable = $"public.vertices_{id.Replace('-', '_')}";
-        await using (var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema))
-        await using (var createTable = connection.CreateCommand())
-        {
-            // Both tables must physically exist (not just the well-known pgRouting demo
-            // names) so the promotion/rollback artifact-existence check, which
-            // runs `to_regclass` against whichever generation is being (re)activated, sees
-            // a real relation for the dataset's own initial active generation.
-            createTable.CommandText =
-                $"""
-                CREATE TABLE IF NOT EXISTS {edgeTable} (gid serial primary key, cost double precision, reverse_cost double precision);
-                CREATE TABLE IF NOT EXISTS {vertexTable} (id serial primary key);
-                """;
-            await createTable.ExecuteNonQueryAsync();
-        }
-
+        var tables = await RoutableNetworkTables.CreateAsync(_fixture, id);
         var request = new
         {
             Id = id,
             Name = $"Rebuild test {id}",
-            EdgeTable = edgeTable,
-            VertexTable = vertexTable,
+            tables.EdgeTable,
+            tables.VertexTable,
             Srid = 4326,
             Status = "active",
         };

@@ -65,8 +65,7 @@ internal sealed class FeatureCatalogResource : IMcpResource
                 {
                     Uri = uri,
                     MimeType = McpResourceHelpers.JsonMimeType,
-                    Text = CatalogJson,
-                    Meta = McpResourceHelpers.UntrustedDataMeta
+                    Text = CatalogJson
                 }
             ]
         };

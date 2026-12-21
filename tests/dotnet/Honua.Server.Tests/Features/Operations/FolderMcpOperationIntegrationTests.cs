@@ -140,7 +140,7 @@ public sealed partial class FolderOperationIntegrationTests
         var text = result.GetProperty("content").EnumerateArray()
             .Where(block => block.GetProperty("type").GetString() == "text")
             .Select(block => block.GetProperty("text").GetString()!)
-            .Where(block => block != McpToolHelpers.UntrustedDataNotice).ToArray();
+            .Where(block => !block.StartsWith("[UNTRUSTED DATA ", StringComparison.Ordinal)).ToArray();
         text.Should().ContainSingle("the operation result must be available to text-only MCP clients");
         using var textDocument = JsonDocument.Parse(text[0]);
         JsonElement.DeepEquals(structured, textDocument.RootElement).Should().BeTrue(

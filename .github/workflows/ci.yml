@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
+run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}${{ inputs.candidate_id && format(' candidate {0}', inputs.candidate_id) || '' }}"
 
 on:
   schedule:
@@ -52,6 +52,16 @@ on:
       console_image:
         description: 'Optional honua-console image tag for the quickstart Console compose smoke. Defaults to repository variable HONUA_CONSOLE_IMAGE when set.'
         required: false
+        default: ''
+      candidate_id:
+        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
+        required: false
+        type: string
+        default: ''
+      candidate_server_digest:
+        description: 'Candidate honua-server image index digest (sha256:...) the receipt observes once the registry shows it was built from this run''s commit.'
+        required: false
+        type: string
         default: ''
 
 concurrency:
@@ -3802,6 +3812,57 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run dev-image.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f sha="${GITHUB_SHA}"
+
+  # A candidate full run writes the full-ci row of the release promise: one check per certification
+  # lane, and the candidate image index once the registry shows it was built from this run's commit.
+  release-promise-receipt:
+    name: Release promise receipt
+    needs: [changes, build, dotnet-foundation-tests, python-integration-tests, test-all, ci-gate]
+    if: >-
+      always()
+      && github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/trunk'
+      && inputs.candidate_id
+      && (inputs.full_ci || !inputs.selective_base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/release_promise_receipt.py
+          sparse-checkout-cone-mode: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write the full-ci receipt
+        env:
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          SERVER_DIGEST: ${{ inputs.candidate_server_digest }}
+          NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.changes.outputs.full_ci == 'true' && !inputs.deferred_shards && !inputs.inherit_verdict_from && 'full' || 'partial' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_promise_receipt.py full-ci --candidate-id "${CANDIDATE_ID}" \
+            --lanes "${CERTIFICATION_LANE_JOBS}" --needs "${NEEDS}" --scope "${SCOPE}" \
+            --server-digest "${SERVER_DIGEST}" --source-sha "${GITHUB_SHA}" \
+            --out-dir "${RUNNER_TEMP}/release-promise-receipts" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-promise-receipts
+          path: ${{ runner.temp }}/release-promise-receipts/full-ci.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
 
   # Summary gate: a single job that branch-protection can require.
   # Add every job whose failure should block merge.

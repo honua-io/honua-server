@@ -495,15 +495,37 @@ public static partial class Extensions
         private static void RedactCredentialPaths(Activity activity)
         {
             RedactTag(activity, "url.path");
+            RedactQueryTag(activity, "url.query");
             RedactTag(activity, "http.target");
             RedactTag(activity, "url.full");
             RedactTag(activity, "http.url");
 
             var displayName = activity.DisplayName;
-            var redacted = CredentialPathRedaction.Redact(displayName);
+            var redacted = HonuaTelemetry.RedactUrlCredentials(displayName);
             if (!string.Equals(displayName, redacted, StringComparison.Ordinal))
             {
                 activity.DisplayName = redacted;
+            }
+        }
+
+        private static void RedactQueryTag(Activity activity, string key)
+        {
+            if (activity.GetTagItem(key) is not string current || current.Length == 0)
+            {
+                return;
+            }
+
+            var hasLeadingQuestion = current[0] == '?';
+            var normalized = hasLeadingQuestion ? current : "?" + current;
+            var redacted = HonuaTelemetry.RedactUrlCredentials(normalized);
+            if (!hasLeadingQuestion && redacted.StartsWith('?'))
+            {
+                redacted = redacted[1..];
+            }
+
+            if (!string.Equals(current, redacted, StringComparison.Ordinal))
+            {
+                activity.SetTag(key, redacted);
             }
         }
 
@@ -629,40 +651,45 @@ public static partial class Extensions
         {
             while (!stoppingToken.IsCancellationRequested)
             {
+                // Intentionally generic: this is a long-running background monitoring
+                // loop. A single failed iteration (e.g. transient GC-info read failure)
+                // must not kill the host's background service; log and keep polling.
                 try
                 {
-                    var memoryUsage = MemoryMonitor.GetMemoryUsage();
+                    RecordMemoryUsage();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    MemoryMonitoringLog.MemoryMonitoringServiceFailed(_logger, ex);
+                }
 
-                    _performanceMonitor.RecordMemoryUsage(
-                        memoryUsage.AllocatedBytes,
-                        memoryUsage.Gen0Collections,
-                        memoryUsage.Gen1Collections,
-                        memoryUsage.Gen2Collections);
-
-                    // Log high memory pressure
-                    if (memoryUsage.IsHighMemoryPressure)
-                    {
-                        MemoryMonitoringLog.HighMemoryPressureDetected(
-                            _logger,
-                            memoryUsage.MemoryPressurePercentage,
-                            memoryUsage.AllocatedBytes / (1024.0 * 1024.0));
-                    }
-
+                try
+                {
                     await Task.Delay(_interval, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
-                    // Expected when cancellation is requested
                     break;
                 }
-                // Intentionally generic: this is a long-running background monitoring
-                // loop. A single failed iteration (e.g. transient GC-info read failure)
-                // must not kill the host's background service; log and keep polling.
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    MemoryMonitoringLog.MemoryMonitoringServiceFailed(_logger, ex);
-                    await Task.Delay(_interval, stoppingToken).ConfigureAwait(false);
-                }
+            }
+        }
+
+        private void RecordMemoryUsage()
+        {
+            var memoryUsage = MemoryMonitor.GetMemoryUsage();
+
+            _performanceMonitor.RecordMemoryUsage(
+                memoryUsage.AllocatedBytes,
+                memoryUsage.Gen0Collections,
+                memoryUsage.Gen1Collections,
+                memoryUsage.Gen2Collections);
+
+            if (memoryUsage.IsHighMemoryPressure)
+            {
+                MemoryMonitoringLog.HighMemoryPressureDetected(
+                    _logger,
+                    memoryUsage.MemoryPressurePercentage,
+                    memoryUsage.AllocatedBytes / (1024.0 * 1024.0));
             }
         }
     }

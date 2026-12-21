@@ -38,7 +38,7 @@ internal sealed class McpNotificationPublisher : IMcpNotificationPublisher
 
     public async ValueTask<bool> PublishMessage(string sessionId, string level, string logger, JsonElement data)
     {
-        var parameters = new McpLogMessageParams { Level = level, Logger = logger, Data = data };
+        var parameters = new McpLogMessageParams { Level = level, Logger = logger, Data = McpUntrustedDataFrame.MarkObject(data) };
         var paramsJson = JsonSerializer.Serialize(parameters, McpJsonContext.Default.McpLogMessageParams);
         using var document = JsonDocument.Parse(paramsJson);
         var notification = Serialize(MessageMethod, document.RootElement.Clone());

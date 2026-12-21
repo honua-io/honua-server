@@ -253,6 +253,12 @@ internal static partial class SceneDatasetEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, SceneAssetRootPolicy.Refusal);
         }
 
+        if (!SceneAssetRootPolicy.IsSameDirectory(context.RequestServices, existing.AssetRoot, updated.AssetRoot))
+        {
+            // Stored assets are a copy of the previous directory, not of the new one.
+            updated = updated with { AssetStoragePrefix = null };
+        }
+
         if ((request.ServingFormat is not null || request.AssetRoot is not null || request.TilesetFileName is not null)
             && ValidateCopcSource(updated) is { } copcFailure)
         {

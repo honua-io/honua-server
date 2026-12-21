@@ -606,8 +606,6 @@ public sealed partial class CapabilityManifestEndpointTests
         var specApply = GetCapability(root, "ai.spec-apply");
         specApply.GetProperty("available").GetBoolean().Should().BeTrue();
         specApply.GetProperty("entitlementKey").GetString().Should().Be(FeatureCatalog.AiSpecApplyKey);
-        GetCapability(root, "ai.grounding").GetProperty("entitlementKey").GetString()
-            .Should().Be(FeatureCatalog.AiGroundingKey);
         var animation = GetCapability(root, "temporal.animation-api");
         animation.GetProperty("available").GetBoolean().Should().BeTrue();
         animation.GetProperty("entitlementKey").GetString().Should().Be("temporal.animation-api");
@@ -701,13 +699,10 @@ public sealed partial class CapabilityManifestEndpointTests
             offlineSync.GetProperty("reasonCode").GetString().Should().Be("license-required");
             offlineSync.GetProperty("entitlementKey").GetString().Should().Be(FeatureCatalog.FieldOpsOfflineSyncKey);
 
-            foreach (var capability in new[] { "ai.spec-apply", "ai.grounding" }
-                .Select(capabilityId => GetCapability(root, capabilityId)))
-            {
-                capability.GetProperty("available").GetBoolean().Should().BeFalse();
-                capability.GetProperty("reasonCode").GetString().Should().Be("license-required");
-                capability.GetProperty("minimumEdition").GetString().Should().Be("Pro");
-            }
+            var specApply = GetCapability(root, "ai.spec-apply");
+            specApply.GetProperty("available").GetBoolean().Should().BeFalse();
+            specApply.GetProperty("reasonCode").GetString().Should().Be("license-required");
+            specApply.GetProperty("minimumEdition").GetString().Should().Be("Pro");
 
             var animation = GetCapability(root, "temporal.animation-api");
             animation.GetProperty("available").GetBoolean().Should().BeFalse();

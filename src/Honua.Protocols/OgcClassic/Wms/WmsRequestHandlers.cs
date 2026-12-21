@@ -12,6 +12,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -1391,7 +1392,7 @@ internal static partial class WmsRequestHandlers
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             var limiter = httpContext.RequestServices.GetService<RasterRenderCapacityLimiter>();
-            RasterRenderCapacityLimiter.Lease? lease = null;
+            FairShareLease? lease = null;
             if (limiter is not null)
             {
                 lease = await limiter.TryAcquireAsync(

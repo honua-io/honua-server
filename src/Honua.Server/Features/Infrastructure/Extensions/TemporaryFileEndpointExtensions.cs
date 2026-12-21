@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Infrastructure.Services;
 
 namespace Honua.Infrastructure.Extensions;
@@ -16,6 +17,7 @@ public static class TemporaryFileEndpointExtensions
         // Serve temporary files by ID
         group.MapGet("/{fileId}", GetTemporaryFile)
             .WithName("GetTemporaryFile")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Get temporary file by ID")
             .WithDescription("Retrieves a temporary file by its identifier. Files expire after their configured lifetime.")
             .Produces(StatusCodes.Status200OK)

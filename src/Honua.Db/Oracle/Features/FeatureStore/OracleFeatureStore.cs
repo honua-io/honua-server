@@ -102,30 +102,15 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping.PrimaryKeyColumn);
 
-        // Probe one extra row when a Limit is requested so HasMoreResults is reported correctly
-        // without paying for a separate COUNT query. The probe row is trimmed before returning.
         var requestedLimit = query.Limit;
-
-        // Probe with Limit + 1 to detect more rows, but only when below int.MaxValue:
-        // adding to int.MaxValue overflows to a negative value, which Oracle rejects as a
-        // bad FETCH NEXT count (ORA error / 500). At int.MaxValue there is effectively no
-        // further page to probe, so issue the query unchanged.
-        var canProbe = requestedLimit.HasValue && requestedLimit.Value < int.MaxValue;
-        var probeQuery = canProbe
-            ? query with { Limit = requestedLimit!.Value + 1 }
-            : query;
+        var probeQuery = FeatureQueryPageProbe.WithProbeRow(query);
 
         var sql = OracleFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var hasMore = false;
-        if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
-        {
-            hasMore = true;
-            features = features.RemoveAt(features.Length - 1);
-        }
+        (features, var hasMore) = FeatureQueryPageProbe.TrimProbeRow(requestedLimit, features);
 
-        var offset = query.Offset ?? 0;
+        var offset = Math.Max(0, query.Offset ?? 0);
         long exactMatchCount = features.Length;
         if (hasMore || offset > 0)
         {

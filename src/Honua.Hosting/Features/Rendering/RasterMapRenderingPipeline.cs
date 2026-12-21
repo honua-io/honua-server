@@ -9,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
@@ -376,6 +377,8 @@ internal static partial class RasterMapRenderingPipeline
         }
     }
 
+    private static readonly WorkCaller TileExportCaller = WorkCaller.SignedIn("tile-export");
+
     internal static async Task<byte[]> RenderRasterTileForExportAsync(
         IServiceProvider services,
         int serviceSrid,
@@ -387,6 +390,7 @@ internal static partial class RasterMapRenderingPipeline
         CancellationToken cancellationToken,
         IReadOnlyList<TemporalFilter?>? layerTemporalFilters = null)
     {
+        using var exportShare = WorkCaller.Begin(WorkCaller.Current ?? TileExportCaller);
         var result = await RenderRasterTileCoreAsync(
             services,
             serviceSrid,

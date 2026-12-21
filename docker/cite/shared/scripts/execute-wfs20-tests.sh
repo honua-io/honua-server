@@ -21,7 +21,6 @@ TEST_PROFILE=${TEST_PROFILE:-basic}
 RESULTS_DIR=${RESULTS_DIR:-/results}
 TE_BASE_DIR=${TE_BASE_DIR:-/root/te_base}
 TEAMENGINE_CONSOLE_VERSION=6.0.0-RC2
-TEAMENGINE_CONSOLE_URL="https://repo1.maven.org/maven2/org/opengis/cite/teamengine/teamengine-console/${TEAMENGINE_CONSOLE_VERSION}/teamengine-console-${TEAMENGINE_CONSOLE_VERSION}-bin.zip"
 WFS_CAPABILITIES_URL="${WFS_ENDPOINT}?service=WFS&version=2.0.0&request=GetCapabilities"
 
 echo "WFS Endpoint: $WFS_ENDPOINT"
@@ -71,9 +70,7 @@ if [ "$TEST_PROFILE" != "basic" ]; then
 fi
 
 echo -e "${YELLOW}Preparing TeamEngine console...${NC}"
-curl -sS --fail --retry 5 --retry-delay 2 --retry-all-errors -L \
-    -o /tmp/teamengine-console-bin.zip \
-    "$TEAMENGINE_CONSOLE_URL"
+bash "$(dirname "$0")/fetch-teamengine-console.sh" "$TEAMENGINE_CONSOLE_VERSION" /tmp/teamengine-console-bin.zip
 unzip -q /tmp/teamengine-console-bin.zip -d /tmp/te-console
 unzip -qo /root/teamengine-web-6.0.0-RC2-common-libs.zip -d "$TE_BASE_DIR/resources/lib" || true
 unzip -qo -j /root/ets-wfs20-1.43-deps.zip -d "$TE_BASE_DIR/resources/lib" || true

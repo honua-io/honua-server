@@ -51,6 +51,10 @@ def _passing_soak_scorecard() -> dict:
     }
 
 
+def _soak_run(architecture: str = "arm64", platform_digest: str = ARM64_DIGEST) -> emitter.SoakRun:
+    return emitter.SoakRun(architecture, platform_digest, 1_073_741_824, swap_disabled=True, oom_kill_count=0)
+
+
 class EmitRc2RigorProofTests(unittest.TestCase):
     def setUp(self) -> None:
         self.identity = emitter.CandidateIdentity(SHA, INDEX_DIGEST, LOCK_DIGEST, OBSERVED)
@@ -83,8 +87,7 @@ class EmitRc2RigorProofTests(unittest.TestCase):
             )
 
     def test_aot_soak_proof_emits_valid_schema_and_fails_on_missing_workload(self) -> None:
-        limits = {"memoryLimitBytes": 1_073_741_824, "swapDisabled": True, "oomKillCount": 0}
-        proof = emitter.build_aot_soak_proof(self.identity, _passing_soak_scorecard(), limits)
+        proof = emitter.build_aot_soak_proof(self.identity, _passing_soak_scorecard(), _soak_run())
         self.assertEqual(proof["totalRequests"], 15_000)
         self.assertTrue(proof["swapDisabled"])
         self.assertEqual(len(proof["workloadsCovered"]), 5)
@@ -92,7 +95,27 @@ class EmitRc2RigorProofTests(unittest.TestCase):
         incomplete = _passing_soak_scorecard()
         del incomplete["summary"]["per_route"]["mapserver_export"]
         with self.assertRaises(ValueError):
-            emitter.build_aot_soak_proof(self.identity, incomplete, limits)
+            emitter.build_aot_soak_proof(self.identity, incomplete, _soak_run())
+
+    def test_aot_soak_proof_names_the_soaked_platform_as_the_regression_proof_does(self) -> None:
+        regression = emitter.build_aot_multiarch_proof(
+            self.identity,
+            (_passing_parity_scorecard(), AMD64_DIGEST),
+            (_passing_parity_scorecard(), ARM64_DIGEST),
+        )
+        for architecture, digest in (("arm64", ARM64_DIGEST), ("amd64", AMD64_DIGEST)):
+            with self.subTest(architecture=architecture):
+                soak = emitter.build_aot_soak_proof(
+                    self.identity, _passing_soak_scorecard(), _soak_run(architecture, digest))
+                self.assertEqual(soak["architecture"], architecture)
+                self.assertEqual(soak["platformDigest"], digest)
+                self.assertEqual(soak["platformDigest"], regression["architectures"][architecture]["platformDigest"])
+
+    def test_aot_soak_proof_rejects_an_unknown_architecture_or_the_index_as_platform(self) -> None:
+        for run in (_soak_run("riscv64", ARM64_DIGEST), _soak_run("arm64", INDEX_DIGEST),
+                    _soak_run("arm64", "sha256:short")):
+            with self.subTest(run=run), self.assertRaises(ValueError):
+                emitter.build_aot_soak_proof(self.identity, _passing_soak_scorecard(), run)
 
     def test_cli_roundtrip_writes_json_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,6 +130,8 @@ class EmitRc2RigorProofTests(unittest.TestCase):
                 "--lock-digest", LOCK_DIGEST,
                 "--observed-at", OBSERVED,
                 "--soak-scorecard", str(soak_in),
+                "--architecture", "arm64",
+                "--platform-digest", ARM64_DIGEST,
                 "--memory-limit-bytes", "1073741824",
                 "--swap-disabled",
                 "--out", str(out),
@@ -114,6 +139,7 @@ class EmitRc2RigorProofTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             written = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(written["imageDigest"], INDEX_DIGEST)
+            self.assertEqual((written["architecture"], written["platformDigest"]), ("arm64", ARM64_DIGEST))
 
     def test_postgis_upgrade_and_gis_clients_proxy_proofs(self) -> None:
         upgrade = emitter.build_postgis_upgrade_proof(self.identity, {
@@ -188,24 +214,22 @@ class EmitRc2RigorProofTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "native-aot"):
                 emitter.verify_candidate_image_identity(SHA, INDEX_DIGEST, ("amd64", AMD64_DIGEST))
 
-    def test_soak_digest_prefers_soak_then_arm64_then_amd64(self) -> None:
+    def test_soak_target_pairs_the_architecture_with_its_platform_digest(self) -> None:
         soak_path = Path(__file__).with_name("run-rc2-aot-soak.py")
         spec = importlib.util.spec_from_file_location("run_rc2_aot_soak", soak_path)
         assert spec and spec.loader
         soak_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(soak_module)
+        both = {"AMD64_DIGEST": AMD64_DIGEST, "ARM64_DIGEST": ARM64_DIGEST}
         self.assertEqual(
-            soak_module.resolve_soak_digest({"SOAK_DIGEST": ARM64_DIGEST, "AMD64_DIGEST": AMD64_DIGEST}),
-            ARM64_DIGEST,
+            soak_module.resolve_soak_target({**both, "SOAK_ARCH": "arm64", "SOAK_DIGEST": ARM64_DIGEST}),
+            ("arm64", ARM64_DIGEST),
         )
-        self.assertEqual(
-            soak_module.resolve_soak_digest({"ARM64_DIGEST": ARM64_DIGEST, "AMD64_DIGEST": AMD64_DIGEST}),
-            ARM64_DIGEST,
-        )
-        self.assertEqual(soak_module.resolve_soak_digest({"AMD64_DIGEST": AMD64_DIGEST}), AMD64_DIGEST)
-        with self.assertRaises(KeyError):
-            soak_module.resolve_soak_digest({})
-
+        self.assertEqual(soak_module.resolve_soak_target({**both, "SOAK_ARCH": "amd64"}), ("amd64", AMD64_DIGEST))
+        for env in ({}, {**both, "SOAK_ARCH": "arm64", "SOAK_DIGEST": AMD64_DIGEST}, {"SOAK_ARCH": "arm64"},
+                    {"SOAK_DIGEST": ARM64_DIGEST}):
+            with self.subTest(env=env), self.assertRaises(KeyError):
+                soak_module.resolve_soak_target(env)
 
 if __name__ == "__main__":
     unittest.main()

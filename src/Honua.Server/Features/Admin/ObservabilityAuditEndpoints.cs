@@ -3,6 +3,7 @@
 
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.Infrastructure.Authentication;
@@ -31,6 +32,7 @@ internal static class ObservabilityAuditEndpoints
 
         group.MapGet("/export", HandleExport)
             .WithDisplayName("Export Audit Trail (SIEM)")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Stream the audit trail for SIEM ingestion as JSON Lines (default) or CEF, filtered by time range, actor, resource type, or action.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
 
@@ -191,6 +193,7 @@ internal static class ObservabilityAuditEndpoints
             AttestedGapRows = report.AttestedGapRows,
             FirstBrokenAuditId = report.FirstBrokenAuditId,
             FailureReason = report.FailureReason,
+            AnchorStatus = report.AnchorStatus.ToString(),
         };
 
     internal static bool TryParseExportFilter(

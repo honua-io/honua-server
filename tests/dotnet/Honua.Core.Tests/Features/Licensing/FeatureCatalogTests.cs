@@ -162,7 +162,6 @@ public sealed class FeatureCatalogTests
     [Trait("Tier", "Fast")]
     [Theory]
     [InlineData(FeatureCatalog.AiSpecApplyKey, "ai.spec-apply")]
-    [InlineData(FeatureCatalog.AiGroundingKey, "ai.grounding")]
     public void All_AgenticAiOperationsAreProTier(string key, string expectedKey)
     {
         // AI operations that mutate, generate, or submit

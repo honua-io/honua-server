@@ -114,27 +114,15 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping);
 
-        // Probe one extra row when a Limit is requested so HasMoreResults is reported correctly
-        // without paying for a separate COUNT query. The probe row is trimmed before returning.
-        // Guard against int.MaxValue: requestedLimit.Value + 1 would overflow to int.MinValue and
-        // emit a negative FETCH NEXT (mirrors MySqlFeatureStore.QueryPageAsync). At int.MaxValue
-        // there can be no further page, so skip the probe and use the limit as-is.
         var requestedLimit = query.Limit;
-        var probeQuery = requestedLimit.HasValue && requestedLimit.Value < int.MaxValue
-            ? query with { Limit = requestedLimit.Value + 1 }
-            : query;
+        var probeQuery = FeatureQueryPageProbe.WithProbeRow(query);
 
         var sql = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
         var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
-        var hasMore = false;
-        if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
-        {
-            hasMore = true;
-            features = features.RemoveAt(features.Length - 1);
-        }
+        (features, var hasMore) = FeatureQueryPageProbe.TrimProbeRow(requestedLimit, features);
 
-        var offset = query.Offset ?? 0;
+        var offset = Math.Max(0, query.Offset ?? 0);
         long exactMatchCount = features.Length;
         if (hasMore || offset > 0)
         {

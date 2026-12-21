@@ -308,7 +308,7 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         {
             // The stored reference originated in a request, so it is resolved under the operator
             // policy as a whole-string reference.
-            var resolved = await _secretResolver.ResolveAsync(connection.SecretRef, cancellationToken);
+            var resolved = await _secretResolver.ResolveDataConnectionSecretAsync(connection.SecretRef, cancellationToken);
             connectionString = StoredSslModeApplier.Apply(connection, resolved);
 
             _logConnectionStringResolvedFromSecret(_logger, connection.Name, null);

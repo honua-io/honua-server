@@ -522,31 +522,6 @@ internal static class McpToolOutputSchemas
         }
         """);
 
-    // Nested planning objects stay open so the published contract remains stable as the planning engine evolves.
-    public static readonly JsonElement PlanAnalysisOutputSchema = Parse(
-        """
-        {
-          "type": "object",
-          "required": ["status", "engine"],
-          "properties": {
-            "status": { "type": "string" },
-            "engine": {
-              "type": "string",
-              "enum": ["live", "fixture"],
-              "description": "Planner engine: live (LLM) or fixture (canned capability demo when no LLM is configured)."
-            },
-            "plan": { "type": ["object", "null"] },
-            "specDraft": { "type": ["object", "null"] },
-            "warnings": { "type": "array", "items": { "type": "object" } },
-            "cache": { "type": ["object", "null"] },
-            "capabilityState": { "type": ["object", "null"] },
-            "clarification": { "type": ["object", "null"] },
-            "estimate": { "type": ["object", "null"] },
-            "fixtureCase": { "type": ["string", "null"] }
-          }
-        }
-        """);
-
     public static readonly JsonElement GroundingOutputSchema = Parse(
         """
         {

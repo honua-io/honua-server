@@ -50,7 +50,7 @@ internal sealed partial class AwsLambdaGitOpsDeployBackend(
         {
             blockingReasons.Add("AWS Lambda deploy workflows require a published function version, not $LATEST.");
         }
-        else if (!long.TryParse(spec.DesiredRevision, out var desiredVersion) || desiredVersion <= 0)
+        else if (!long.TryParse(spec.DesiredRevision, NumberStyles.None, CultureInfo.InvariantCulture, out var desiredVersion) || desiredVersion <= 0)
         {
             blockingReasons.Add("AWS Lambda deploy workflows require desiredRevision to be a published numeric version.");
         }

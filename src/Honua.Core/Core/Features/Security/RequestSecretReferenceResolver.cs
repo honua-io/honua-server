@@ -48,7 +48,29 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
             : RequestSecretReferenceDecision.Refused(RequestSecretReferenceException.ClientSafeMessage);
     }
 
-    public async Task<string> ResolveAsync(string reference, CancellationToken cancellationToken = default)
+    public async Task<DestinationBoundSecret> ResolveForDestinationsAsync(
+        string reference,
+        IReadOnlyList<Uri> destinations,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destinations);
+        var parsed = ParsePermitted(reference);
+        if (destinations.Count == 0 || !destinations.All(destination => IsBoundTo(parsed, destination)))
+        {
+            LogUnboundDestination(_logger, parsed.Provider);
+            throw new RequestSecretReferenceException();
+        }
+
+        return new DestinationBoundSecret(await ResolveValueAsync(parsed, cancellationToken).ConfigureAwait(false), destinations);
+    }
+
+    public Task<string> ResolveDataConnectionSecretAsync(string reference, CancellationToken cancellationToken = default)
+        => ResolveValueAsync(ParsePermitted(reference), cancellationToken);
+
+    private bool IsBoundTo(RequestSecretReference reference, Uri destination)
+        => _options.DestinationBindings.Any(binding => binding.Covers(reference) && binding.Permits(destination));
+
+    private RequestSecretReference ParsePermitted(string reference)
     {
         if (!RequestSecretReference.TryParse(reference, out var parsed))
         {
@@ -62,6 +84,11 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
             throw new RequestSecretReferenceException();
         }
 
+        return parsed;
+    }
+
+    private async Task<string> ResolveValueAsync(RequestSecretReference parsed, CancellationToken cancellationToken)
+    {
         string? value;
         try
         {
@@ -130,6 +157,10 @@ public sealed partial class RequestSecretReferenceResolver : IRequestSecretRefer
         Message = "Refused a request-supplied secret reference (provider: {Provider}). Permit it under Security:RequestSecretReferences if it is intended.")]
     private static partial void LogRefused(ILogger logger, string provider);
 
+    [LoggerMessage(EventId = 4452, Level = LogLevel.Warning,
+        Message = "Refused a request-supplied secret reference (provider: {Provider}): no Security:RequestSecretReferences:DestinationBindings entry permits its destination.")]
+    private static partial void LogUnboundDestination(ILogger logger, string provider);
+
     [LoggerMessage(EventId = 4451, Level = LogLevel.Warning,
         Message = "A permitted request-supplied secret reference could not be resolved (provider: {Provider}).")]
     private static partial void LogResolutionFailed(ILogger logger, string provider);
@@ -162,9 +193,19 @@ public static class RequestSecretReferenceServiceCollectionExtensions
         {
             AllowedEnvironmentVariables = ReadList(section, nameof(RequestSecretReferenceOptions.AllowedEnvironmentVariables)),
             AllowedEnvironmentVariablePrefixes = ReadList(section, nameof(RequestSecretReferenceOptions.AllowedEnvironmentVariablePrefixes)),
-            AllowedSecretReferencePrefixes = ReadList(section, nameof(RequestSecretReferenceOptions.AllowedSecretReferencePrefixes))
+            AllowedSecretReferencePrefixes = ReadList(section, nameof(RequestSecretReferenceOptions.AllowedSecretReferencePrefixes)),
+            DestinationBindings = section.GetSection(nameof(RequestSecretReferenceOptions.DestinationBindings)).GetChildren()
+                .Select(ReadBinding)
+                .ToArray()
         };
     }
+
+    private static RequestSecretDestinationBinding ReadBinding(IConfigurationSection section)
+        => new()
+        {
+            ReferencePrefix = section[nameof(RequestSecretDestinationBinding.ReferencePrefix)]?.Trim() ?? string.Empty,
+            Destinations = ReadList(section, nameof(RequestSecretDestinationBinding.Destinations))
+        };
 
     private static string[] ReadList(IConfigurationSection section, string key)
         => section.GetSection(key).GetChildren()

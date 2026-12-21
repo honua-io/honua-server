@@ -76,6 +76,8 @@ Provider capabilities and versions: [data sources](data-sources/README.md).
 | `Security__RequestSecretReferences__AllowedEnvironmentVariables__0..n` | empty | Environment variable names that a request-supplied `env:NAME` secret reference may name (exact match). With every `RequestSecretReferences` list empty, all request-supplied secret references are refused. See [Secret references](../../guides/deploy/configuration.md#references-supplied-in-a-request). |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariablePrefixes__0..n` | empty | Environment variable name prefixes that a request-supplied `env:NAME` reference may name. Never matches names containing `__`. |
 | `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0..n` | empty | Whole-reference prefixes (provider segment included, e.g. `aws:secretsmanager:honua/imports/`) that a request-supplied reference may name for non-environment providers. |
+| `Security__RequestSecretReferences__DestinationBindings__N__ReferencePrefix` | empty | Whole-reference prefix that binding `N` covers. A request-supplied secret is sent to a remote service only when a binding covers it and lists the service's origin. |
+| `Security__RequestSecretReferences__DestinationBindings__N__Destinations__0..n` | empty | Origins (`https://host[:port]`, no path) that binding `N` permits. |
 | `Authentication__ClientCertificates__Mode` | `Disabled` | Client-certificate auth mode: `Disabled`, `Optional`, `RequiredForNative`, `RequiredForAdmin`, `RequiredForEnvironment`. **Experimental** — has no effect unless `Capabilities__Experimental__security.mtls__Enabled=true` (or the global experimental switch); see [TLS and mTLS](../../guides/secure/tls-and-mtls.md). |
 | `Authentication__ClientCertificates__EnvironmentId` | — | Environment id matched by `RequiredForEnvironment` and trust profiles. |
 | `Authentication__ClientCertificates__ProtectedAdminPathPrefixes__N` | — | Admin path prefixes protected by client-certificate auth. |
@@ -206,6 +208,20 @@ These settings bind from the `Mcp` section. See [Harden the MCP endpoint](../../
 
 With a system database, MCP session records are shared through the `mcp_sessions` table. A session negotiated on any instance is then honoured by every instance. Without one, a single instance keeps sessions in memory, and a multi-instance host (AWS Lambda, `Deployment__Mode=MultiNode`) issues signed stateless session ids that any instance can validate. The `initialize` result reports the mode in `_meta["honua.io/session-mode"]`.
 
+## MCP agent usage
+
+These install-level settings bind from `Mcp:AgentUsage`. They shape the agent
+usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Mcp__AgentUsage__CaptureAgentIntent` | `false` | Keep short, sanitized intent hints per layer and tool, taken from the tool call's own `intent` argument. No request or response payload is kept. |
+| `Mcp__AgentUsage__DefaultWindowMinutes` | `60` | Window the operate status counts cover. |
+| `Mcp__AgentUsage__MaxRetentionMinutes` | `1440` | How long per-minute counts are kept in memory. |
+| `Mcp__AgentUsage__MaxTrackedBuckets` | `512` | Most layer and tool pairs tracked at once; new pairs past the cap are counted as dropped. |
+| `Mcp__AgentUsage__MaxIntentLength` | `240` | Longest intent hint kept, in characters. |
+| `Mcp__AgentUsage__MaxIntentSamplesPerBucket` | `5` | Most intent hints kept per layer and tool. |
+
 ## File storage
 
 | Variable | Default | Purpose |
@@ -218,8 +234,9 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `FileStorage__AwsS3__ServiceUrl` | — | Custom S3 endpoint (e.g. MinIO). |
 | `FileStorage__AwsS3__ForcePathStyle` | `true` | Path-style addressing for S3-compatible stores. |
 | `FileStorage__AwsS3__KeyPrefix` | — | Key prefix for objects this server names itself. |
-| `FileStorage__AwsS3__AccessKeyId` / `FileStorage__AwsS3__SecretAccessKey` | — | S3 credentials (prefer instance roles where possible). |
+| `FileStorage__AwsS3__AccessKeyId` / `FileStorage__AwsS3__SecretAccessKey` | — | S3 credentials (prefer instance roles where possible). Without them, the GDAL worker uses its ECS task role: each GDAL process that opens a registered S3 object gets the role's short-lived session credentials, and other GDAL processes get none. |
 | `HONUA_STORAGE_PROVIDER`, `HONUA_S3_BUCKET`, `HONUA_S3_REGION`, `HONUA_S3_SERVICE_URL`, `HONUA_S3_FORCE_PATH_STYLE`, `HONUA_S3_ACCESS_KEY_ID`, `HONUA_S3_SECRET_ACCESS_KEY` | — | Docker Compose convenience aliases for the `FileStorage__AwsS3__*` keys. |
+| `TemporaryFiles__MaxFileCount` / `TemporaryFiles__MaxTotalStorageBytes` | `5000` / `524288000` | Limits for exported images and print results handed out as download links. Callers share both limits; a caller whose share is full gets `503` with `Retry-After`. |
 | `GeoServices__ExportTiles__AnonymousArtifactsPerHour` | `30` | Archives that anonymous synchronous MapServer and ImageServer `exportTiles` calls may store per server task per hour. Further anonymous calls get `429` with `Retry-After`; signed-in callers are not counted. `0` refuses anonymous synchronous exports. |
 
 ## Imports and limits
@@ -277,7 +294,7 @@ With a system database, MCP session records are shared through the `mcp_sessions
 | `Limits__Attachments__MaxAttachmentSize` | `5242880` (5 MiB) | Max single attachment size. |
 | `Limits__Attachments__MaxAttachmentsPerFeature` | `5` | Max attachments per feature. |
 | `Limits__Attachments__AllowedMimeTypes` | `image/*,application/pdf,text/plain,text/csv,application/json` | Allowed attachment MIME types. |
-| `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. A denser tile keeps an even sample of its features (ordered by a hash of the object id), so it is thinned across its whole area rather than by import order. |
+| `Limits__Tiles__MaxFeaturesPerTile` | see `.env.example` | Max features rendered into one vector tile. A denser tile keeps an even sample of its features (ordered by a hash of the object id), so it is thinned across its whole area rather than by import order. An OGC API PNG tile draws every feature and reads them in pages of this size. |
 | `Limits__Tiles__TileTimeout` | see `.env.example` | Per-tile generation timeout. |
 | `Limits__Tiles__MaxTileZoom` / `Limits__Tiles__MinTileZoom` | `22` / `0` | Served zoom range. |
 | `TileOptions__SimplifyZoom` | see `.env.example` | Zoom at or below which each geometry is simplified, by at most one tile grid cell, before encoding. |
@@ -376,7 +393,7 @@ Database connection pool and query admission:
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
-| `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. |
+| `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. Live streams and declared streamed downloads are exempt. Once a response with a known length starts, such as a rendered map or coverage, the transfer is no longer timed. |
 | `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Maximum wait for a query admission slot before Honua returns HTTP 503. Npgsql connection checkout follows admission. |
 | `Limits__Connections__StatementTimeout` / `LockTimeout` | `00:00:30` | PostgreSQL statement and lock timeouts. |
 | `Limits__Connections__IdleInTransactionTimeout` | `00:01:00` | PostgreSQL idle-in-transaction timeout. |
@@ -400,15 +417,17 @@ Each replica shares the following limits across rendering and raster decoding op
 | --- | --- | --- |
 | `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
 | `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
-| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows one waiter per active slot. Only requests with a positive wait timeout can queue. |
-| `Limits__HeavyWork__AcquireTimeoutMs` | `250` for WMS GetMap, `0` elsewhere | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity, including WMS GetMap. |
+| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows four waiters per active slot. Callers share the queue the same way as the slots. Only requests with a positive wait timeout can queue. |
+| `Limits__HeavyWork__AcquireTimeoutMs` | `2000` for requests, `0` for background work | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity. |
 | `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
 | `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
 | `Limits__HeavyWork__MemoryPressureRetryAfterSeconds` | `5` | Suggested retry delay under memory pressure. |
 
-When the timeout is unset, WMS GetMap can wait up to 250 ms to absorb short bursts from map viewers. Other operations receive an immediate retry response at capacity. A full queue or memory pressure triggers an immediate retry response.
+Callers share these slots, the 256 MiB of image memory behind them, print capacity, and the temporary-file limits below. Anonymous requests together use at most half of each and never the last slot. Within that, a caller can hold only as much as it leaves free for others: a signed-in account, or a client address for anonymous requests (a /64 for IPv6). Set `ForwardedHeaders` correctly behind a proxy, or every anonymous request counts as one caller.
 
-With eight active slots, eight more requests can wait by default. Setting `Limits__HeavyWork__MaxQueuedOperations=24` lets up to 24 requests wait without increasing active work or extending the timeout. A larger queue holds more request state in memory and can increase latency. The separate render limit still applies after admission.
+When the timeout is unset, a request waits up to two seconds for its turn, which absorbs bursts from map viewers. A full queue or memory pressure triggers an immediate retry response.
+
+With eight active slots, 32 more requests can wait by default. Setting `Limits__HeavyWork__MaxQueuedOperations=64` lets up to 64 requests wait without increasing active work or extending the timeout. A larger queue holds more request state in memory and can increase latency. The separate render limit still applies after admission.
 
 Setting `Limits__HeavyWork__AcquireTimeoutMs=1000` allows requests across all operations to share the queue and wait up to one second for admission. For WMS, check the returned image and content type. A service exception can arrive with HTTP 200 and a `Retry-After` header.
 

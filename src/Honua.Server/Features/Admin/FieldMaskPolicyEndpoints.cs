@@ -95,7 +95,7 @@ internal static partial class FieldMaskPolicyEndpoints
         }
         // Intentional broad catch: this is the request-handling boundary for the field-mask policy
         // list endpoint; the failure is logged and mapped to a generic problem response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {
             FieldMaskPolicyLog.OperationFailed(logger, ex);
             return TypedResults.Problem(
@@ -124,7 +124,7 @@ internal static partial class FieldMaskPolicyEndpoints
         }
         // Intentional broad catch: this is the request-handling boundary for the field-mask policy
         // get endpoint; the failure is logged and mapped to a generic problem response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {
             FieldMaskPolicyLog.OperationFailed(logger, ex);
             return TypedResults.Problem(
@@ -167,7 +167,7 @@ internal static partial class FieldMaskPolicyEndpoints
             };
 
             var created = await store.CreatePolicyAsync(policy, context.RequestAborted);
-            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
+            await ResponseCacheUtilities.InvalidateAfterReadPolicyChangeAsync(context).ConfigureAwait(false);
             FieldMaskPolicyLog.PolicyCreated(logger, created.PolicyId, created.Role, created.Service, created.Layer, created.Attribute);
             return TypedResults.Created(
                 $"/api/v1/admin/field-mask-policies/{created.PolicyId}",
@@ -181,7 +181,7 @@ internal static partial class FieldMaskPolicyEndpoints
         // Intentional broad catch: this is the request-handling boundary for the field-mask policy
         // create endpoint (after the more specific InvalidOperationException case above); the
         // failure is logged and mapped to a generic problem response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {
             FieldMaskPolicyLog.OperationFailed(logger, ex);
             return TypedResults.Problem(
@@ -231,13 +231,13 @@ internal static partial class FieldMaskPolicyEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Field-mask policy not found"));
             }
 
-            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
+            await ResponseCacheUtilities.InvalidateAfterReadPolicyChangeAsync(context).ConfigureAwait(false);
             FieldMaskPolicyLog.PolicyDeleted(logger, id);
             return TypedResults.Ok(ApiResponse<object>.SuccessWithMessage("Field-mask policy deleted"));
         }
         // Intentional broad catch: this is the request-handling boundary for the field-mask policy
         // delete endpoint; the failure is logged and mapped to a generic problem response below.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !context.RequestAborted.IsCancellationRequested)
         {
             FieldMaskPolicyLog.OperationFailed(logger, ex);
             return TypedResults.Problem(

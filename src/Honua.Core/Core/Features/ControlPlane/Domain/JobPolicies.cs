@@ -49,12 +49,24 @@ public sealed record JobRetryPolicy
         var delay = Strategy switch
         {
             BackoffStrategy.Fixed => BaseDelay,
-            BackoffStrategy.Linear => TimeSpan.FromTicks(BaseDelay.Ticks * (retryIndex + 1)),
+            BackoffStrategy.Linear => ComputeLinearDelay(retryIndex),
             BackoffStrategy.Exponential => ComputeExponentialDelay(retryIndex),
             _ => BaseDelay
         };
 
         return delay > MaxDelay ? MaxDelay : delay;
+    }
+
+    private TimeSpan ComputeLinearDelay(int retryIndex)
+    {
+        try
+        {
+            return checked(TimeSpan.FromTicks(BaseDelay.Ticks * (retryIndex + 1L)));
+        }
+        catch (OverflowException)
+        {
+            return MaxDelay;
+        }
     }
 
     private TimeSpan ComputeExponentialDelay(int retryIndex)

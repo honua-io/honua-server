@@ -22,5 +22,6 @@ internal static class AuditLogTestTable
         user_agent       VARCHAR(512),
         details          TEXT         NOT NULL DEFAULT '',
         prev_hash        CHAR(64),
+        chain_seq        BIGINT,
         """;
 }

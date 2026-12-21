@@ -32,6 +32,13 @@ internal sealed class ZarrArrayMetadataRecord
     public ZarrFillValueRecord? FillValue { get; init; }
     public required string[] DimensionNames { get; init; }
     public required ZarrChunkKeyEncoding ChunkKeyEncoding { get; init; }
+    public ZarrPackingRecord? Packing { get; init; }
+}
+
+internal sealed class ZarrPackingRecord
+{
+    public required double ScaleFactor { get; init; }
+    public required double AddOffset { get; init; }
 }
 
 internal sealed class ZarrStoreMetadataRecord
@@ -106,6 +113,9 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
         FillValue = EncodeFillValue(array.FillValue),
         DimensionNames = array.DimensionNames,
         ChunkKeyEncoding = array.ChunkKeyEncoding,
+        Packing = array.Packing is { } packing
+            ? new() { ScaleFactor = packing.ScaleFactor, AddOffset = packing.AddOffset }
+            : null,
     };
 
     private static ZarrArrayMetadata FromArrayRecord(ZarrArrayMetadataRecord record)
@@ -120,7 +130,12 @@ internal sealed partial class ZarrStoreCatalogJsonContext : JsonSerializerContex
             record.Compressor,
             DecodeFillValue(record.FillValue),
             record.DimensionNames,
-            record.ChunkKeyEncoding);
+            record.ChunkKeyEncoding)
+        {
+            Packing = record.Packing is { } packing
+                ? new ZarrPacking(packing.ScaleFactor, packing.AddOffset)
+                : null,
+        };
 
     // Encode floating-point fill values by exact IEEE 754 bit pattern so NaN, Infinity, -Infinity,
     // and signed zeros survive PostgreSQL jsonb and restore their exact CLR type.

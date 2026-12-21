@@ -53,7 +53,13 @@ internal sealed partial class PostgresExecutionJobStore
         ExecutionJobKind? kind = null,
         int? limit = null,
         CancellationToken cancellationToken = default)
-        => await _database.ExecuteAsync(
+    {
+        if (limit is <= 0)
+        {
+            return [];
+        }
+
+        return await _database.ExecuteAsync(
             async (connection, _, token) =>
             {
                 var text = new StringBuilder(
@@ -80,6 +86,7 @@ internal sealed partial class PostgresExecutionJobStore
             },
             StatementRepeat.SafeToRepeat,
             cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<IReadOnlyList<ExecutionJobRecord>> ListExpiryAndDispatchCandidatesAsync(CancellationToken cancellationToken)
     {

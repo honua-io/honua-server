@@ -55,11 +55,11 @@ public sealed class McpToolRosterDriftTests
     }
 
     [UnitTest]
-    public void ConnectionDiscovery_IsInPublishingAndMetadataViews_AndRosterHas148Tools()
+    public void ConnectionDiscovery_IsInPublishingAndMetadataViews_AndRosterHas147Tools()
     {
         var roster = Generate();
         var discovery = new[] { "honua_admin_connections_list", "honua_admin_connection_tables_list" };
-        roster.Static.Concat(roster.ProjectedAdmin).Should().HaveCount(148);
+        roster.Static.Concat(roster.ProjectedAdmin).Should().HaveCount(147);
         roster.ProjectedAdmin.Should().Contain(discovery);
         roster.ProjectedAdmin.Should().Contain("honua_admin_connection_layers_list");
         roster.Views[McpWorkflowViewCatalog.MetadataViewName].Should().Contain(
@@ -73,6 +73,32 @@ public sealed class McpToolRosterDriftTests
                      (McpWorkflowViewCatalog.ConfigureViewName or McpWorkflowViewCatalog.SetupViewName
                          or McpWorkflowViewCatalog.MetadataViewName)))
             members.Should().NotIntersectWith(discovery, view);
+    }
+
+    [UnitTest]
+    public async Task EveryRegisteredTool_ExceptTheServerAuthoredList_ReturnsFramedOutput()
+    {
+        string[] serverAuthored = [SupportedOperationKindsTool.ToolName];
+        using var provider = BuildDefaultComposition(withProposalStore: true);
+        var surface = new McpDataAccessSurface(
+            McpTaxonomyAlignmentTests.BuildTools(),
+            [],
+            NullLogger<McpDataAccessSurface>.Instance,
+            toolSources: provider.GetServices<IMcpToolSource>());
+        var tools = await surface.GetAllToolsAsync();
+        tools.OfType<PublishedOperationTool>().Should().NotBeEmpty();
+
+        tools.Where(static tool => tool.OutputTrust == McpToolOutputTrust.TrustedSystem)
+            .Select(static tool => tool.Name).Should().BeEquivalentTo(serverAuthored);
+        using var payload = JsonDocument.Parse("""{"note":"text a data owner wrote"}""");
+        foreach (var tool in tools.Where(tool => !serverAuthored.Contains(tool.Name)))
+        {
+            var framed = McpUntrustedDataFrame.FrameToolResult(tool, McpToolHelpers.SuccessJsonElement(payload.RootElement));
+            framed.Meta.Should().NotBeNull(tool.Name);
+            framed.Meta!.DataTrust.Should().Be(McpUntrustedDataFrame.DataTrust, tool.Name);
+            framed.Content[0].Text.Should().StartWith(McpUntrustedDataFrame.OpeningMarkerPrefix + framed.Meta.Boundary, tool.Name);
+            framed.Content[^1].Text.Should().Be(McpUntrustedDataFrame.ClosingMarker(framed.Meta.Boundary), tool.Name);
+        }
     }
 
     [UnitTest]

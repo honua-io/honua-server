@@ -46,7 +46,7 @@ public abstract class EntitlementSweepEditionTestsBase : IAsyncLifetime
                 builder.UseSetting("Saml:IdpEntityId", "https://idp.example.com/metadata");
                 builder.UseSetting("Saml:AssertionConsumerServiceUrl", "https://honua.example.com/sp/saml/acs");
                 builder.UseSetting("Scim:BearerToken", EntitlementProbeRegistry.IdentityScimBearerToken);
-                builder.UseSetting("Scim:OidcIssuer", "https://issuer.example.com");
+                builder.UseSetting("Scim:OidcIssuer", "saml:https://idp.example.com/metadata");
                 // mTLS is experimental; ADR-0058 ships branch
                 // versioning experimental-off by default. Both entitlement checks sit BEHIND
                 // these capability gates, so the sweep must opt in to reach them at all.
