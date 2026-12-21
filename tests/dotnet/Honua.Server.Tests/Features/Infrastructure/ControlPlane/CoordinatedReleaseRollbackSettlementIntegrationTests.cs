@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -127,6 +128,35 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         unwinding.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout).Status
             .Should().Be(CoordinatedReleaseStepStatus.Failed);
         provider.CandidateStarts.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task Reconcile_HeldContainerRetryFindsAdmissionBusy_KeepsTheReleaseWaiting()
+    {
+        const string alarmReason = "Deployment alarm is firing.";
+        var store = new InMemoryWorkflowOperationStore();
+        var provider = new ReplicaPairProvider(ReplicaAddress(GetFreePort()), ReplicaAddress(GetFreePort()));
+        var backend = new ReplicaPairDeployBackend(provider) { AdmissionAlarmReason = alarmReason };
+        var reconciler = CreateProductionReconciler(
+            store, backend, new FaultingMetadataStep(), restoreAdmission: true);
+        var operation = await CreateCoordinatedOperationAsync(store, priorRevisionAvailable: true);
+        await DriveUntilContainerChildCreatedAsync(store, reconciler, operation.OperationId);
+
+        (await store.TryAcquireLeaseAsync(RestoreDeployAdmission.CellOwnerId, "another-deploy", TimeSpan.FromMinutes(2)))
+            .Should().BeTrue();
+        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+
+        var waiting = (await store.GetAsync(operation.OperationId))!;
+        waiting.Status.Should().NotBe(WorkflowOperationStatus.RollbackRequested);
+        var step = waiting.CoordinatedRelease!.Steps.Single(s => s.Step == CoordinatedReleaseStep.ContainerRollout);
+        step.Status.Should().NotBe(CoordinatedReleaseStepStatus.Failed);
+        step.Detail.Should().Contain("will be retried");
+
+        await store.ReleaseLeaseAsync(RestoreDeployAdmission.CellOwnerId, "another-deploy");
+        backend.AdmissionAlarmReason = null;
+        await reconciler.ReconcileCoordinatedReleaseAsync(operation.OperationId);
+
+        provider.CandidateStarts.Should().Be(1, "the held rollout is submitted once admission is free");
     }
 
     private static async Task<WorkflowOperationRecord> DriveUntilContainerChildCreatedAsync(
@@ -305,7 +335,8 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
         ReplicaPairDeployBackend backend,
         FaultingMetadataStep metadata,
         LocalDeployTargetRegistry? registry = null,
-        TimeSpan? admissionHoldLimit = null)
+        TimeSpan? admissionHoldLimit = null,
+        bool restoreAdmission = false)
     {
         registry ??= new LocalDeployTargetRegistry();
         var deployService = new DeployWorkflowService(
@@ -313,7 +344,8 @@ public sealed class CoordinatedReleaseRollbackSettlementIntegrationTests(ITestOu
             [store],
             [backend],
             new AllowApprovalEvaluator(),
-            NullLogger<DeployWorkflowService>.Instance);
+            NullLogger<DeployWorkflowService>.Instance,
+            restoreOptions: restoreAdmission ? Options.Create(new RestoreCellOptions { CellPrefix = "coordinated" }) : null);
         var deployReconciler = new DeployWorkflowReconciler(
             store,
             registry,

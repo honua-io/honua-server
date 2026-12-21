@@ -95,13 +95,15 @@ internal sealed class CoordinatedContainerStepExecutor(
                         cancellationToken)
                     .ConfigureAwait(false) ?? deploy;
             }
-            catch (ResourceConflictException ex)
+            // Admission can be busy with another deploy for a moment, so a refused retry waits for
+            // the hold limit instead of unwinding the release.
+            catch (Exception ex) when (ex is ResourceConflictException or HumanApprovalRequiredException)
             {
                 return new CoordinatedStepResult
                 {
-                    Outcome = CoordinatedStepOutcome.Failed,
+                    Outcome = CoordinatedStepOutcome.Pending,
                     ChildOperationId = childOperationId,
-                    Detail = ex.Message
+                    Detail = $"Container rollout is held before submission and will be retried: {ex.Message}"
                 };
             }
         }
