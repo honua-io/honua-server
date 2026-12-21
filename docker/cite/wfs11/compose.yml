@@ -111,6 +111,7 @@ services:
     volumes:
       - ../../../cite-wfs11-results:/results
       - ../shared/scripts:/scripts:ro
+      - ../shared/teamengine-console-cache:/teamengine-console-cache
     networks:
       - cite-network
     command: ["/scripts/execute-wfs1-tests.sh"]

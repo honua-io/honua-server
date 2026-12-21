@@ -457,7 +457,11 @@ public sealed class ZarrMetadataExtractor
             Compressor: compressor,
             FillValue: fillValue,
             DimensionNames: dimNames,
-            ChunkKeyEncoding: chunkKeyEncoding);
+            ChunkKeyEncoding: chunkKeyEncoding)
+        {
+            Packing = ZarrCfPacking.Read(
+                root.TryGetProperty("attributes", out var attributes) ? attributes : null, name),
+        };
     }
 
     private static int[] ReadV3ChunkShape(JsonElement root, int rank, string name)

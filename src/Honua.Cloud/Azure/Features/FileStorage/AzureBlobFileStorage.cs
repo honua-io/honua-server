@@ -30,6 +30,7 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
 
         var resolved = options.Value ?? throw new ArgumentNullException(nameof(options));
         _signedUrlLifetime = resolved.SignedUrlLifetime;
+        DeleteProtectedFolders = NormalizeFolders(resolved.DeleteProtectedFolders);
         _options = resolved.AzureBlob ?? throw new InvalidOperationException("Azure Blob options are not configured.");
 
         if (string.IsNullOrWhiteSpace(_options.ConnectionString))
@@ -293,6 +294,10 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     public override async Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+        if (RefusesDelete(fileId))
+        {
+            return false;
+        }
 
         try
         {
@@ -319,6 +324,10 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
+        if (RefusesDelete(fileId))
+        {
+            return false;
+        }
 
         try
         {

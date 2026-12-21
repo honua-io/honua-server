@@ -69,6 +69,25 @@ jobs:
             -f "docker/worker-customcode-${RUNTIME}/Dockerfile" \
             -t "honua-worker-customcode-${RUNTIME}:ci" .
           docker image inspect "honua-worker-customcode-${RUNTIME}:ci" --format '{{.Id}} {{.Size}}'
+      - name: Verify Python dependency restore as non-root uid 1001
+        if: matrix.runtime == 'python'
+        run: |
+          set -euo pipefail
+          tar -C docker/worker-customcode-python/harness -cf - tests/conftest.py tests/test_deps.py \
+            | docker run --rm -i --entrypoint /bin/sh \
+                "honua-worker-customcode-python:ci" \
+                -c 'set -eu
+                  test "$(id -u)" = "1001"
+                  unset HOME
+                  tar -xf - -C /work/src
+                  echo "pytest==9.0.2" > /work/src/requirements.txt
+                  python3 - <<PY
+          from pathlib import Path
+          from honua_customcode_harness.deps import activate_dependencies, restore_requirements
+          activate_dependencies(restore_requirements(Path("/work/src"), "requirements.txt"))
+          import pytest
+          raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "/work/src/tests/test_deps.py"]))
+          PY'
       - name: Verify offline .NET tool build as non-root uid 1001
         if: matrix.runtime == 'dotnet'
         run: |

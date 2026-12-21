@@ -23,6 +23,7 @@ HOSTED_JOBS = {
     "ci-router-validation", "dotnet-foundation-tests", "js-typecheck", "js-integration-tests",
     "maplibre-compat", "test-all",
     "merge-queue-gate", "ci-gate", "dev-image-handoff", "protocol-profiles", "shard-runner-split",
+    "release-promise-receipt",
 }
 REUSABLE_JOBS = {
     "store-image-proofs": "./.github/workflows/store-image-size.yml",

@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Tests.Features.Admin.Routing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -79,34 +80,21 @@ public class NetworkTopologyEditAdminEndpointsTests
     private static string NewId(string suffix) =>
         $"nte-{suffix}-{Guid.NewGuid():N}".Substring(0, 24).ToLowerInvariant();
 
-    private async Task<string> RegisterDatasetAsync(string suffix)
+    private async Task<string> RegisterDatasetAsync(string suffix, int edgeCount = 0)
     {
         var id = NewId(suffix);
 
-        // NetworkDatasetRegistry.ResolveAsync (the real, non-mocked resolver this endpoint
-        // uses to discover the dataset's SRID and travel-profile cost columns) only
-        // advertises a profile when its forward/reverse cost columns actually exist as
-        // numeric columns on the edge table. Unlike the registry-CRUD-only tests in
-        // NetworkDatasetAdminEndpointsTests, this endpoint calls that resolver, so the
-        // dataset needs a REAL backing table rather than the placeholder "public.ways" name
-        // (integration test hosts skip migrations, so the pgRouting-provisioned public.ways
-        // table from migration 043 does not exist here). The table name is unique per
-        // dataset id, so it never collides across parallel tests.
-        var edgeTable = $"public.edges_{id.Replace('-', '_')}";
-        await using (var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema))
-        await using (var createTable = connection.CreateCommand())
-        {
-            createTable.CommandText =
-                $"CREATE TABLE IF NOT EXISTS {edgeTable} (gid serial primary key, cost double precision, reverse_cost double precision);";
-            await createTable.ExecuteNonQueryAsync();
-        }
+        // The edit endpoint resolves the dataset's travel profiles, which exist only when their cost
+        // columns are backed by a real edge table.
+        var tables = await RoutableNetworkTables.CreateAsync(_fixture, id);
+        await tables.AddOneWayChainAsync(_fixture, edgeCount);
 
         var request = new
         {
             Id = id,
             Name = $"Topology edit test {id}",
-            EdgeTable = edgeTable,
-            VertexTable = "public.ways_vertices_pgr",
+            tables.EdgeTable,
+            tables.VertexTable,
             Srid = 4326,
             Status = "active",
         };
@@ -196,6 +184,23 @@ public class NetworkTopologyEditAdminEndpointsTests
         Assert.Equal(1, result.SourceRevision);
         Assert.False(result.WasIdempotentReplay);
         Assert.True(response.Headers.ETag is not null);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /api/v1/admin/network-datasets/{id}/generations/{generation}/edits")]
+    public async Task ApplyEditBatch_UpdateAndDeleteActiveEdgesInFreshDraft_Succeeds()
+    {
+        var datasetId = await RegisterDatasetAsync("editactive", edgeCount: 3);
+        var draft = await AllocateDraftAsync(datasetId);
+
+        var body = new { UpdateEdges = new[] { EdgeDto("1") }, DeleteEdgeIds = new[] { "2" } };
+        var response = await _client.SendAsync(
+            BuildEditRequest(datasetId, draft.Generation, body, Guid.NewGuid().ToString(), draft.RowVersion));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<NetworkTopologyEditResultDto>(_jsonOptions);
+        Assert.Equal((0, 1, 1), (result!.EdgesAdded, result.EdgesUpdated, result.EdgesDeleted));
     }
 
     [IntegrationTest]

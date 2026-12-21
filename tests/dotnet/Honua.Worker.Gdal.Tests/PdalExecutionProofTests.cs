@@ -54,12 +54,12 @@ public sealed class PdalExecutionProofTests(ITestOutputHelper testOutput) : IDis
             BitConverter.ToDouble(output, 155 + axis * 8).Should().BeApproximately(sourceOffset, offsetTolerance,
                 "forwarded offsets may round by a few binary ULPs during PDAL option serialization");
         }
-        output[104].Should().Be(sourceFormat == 8 ? (byte)8 : (byte)7,
-            "normalizing COPC 6/7 to LAS 7 is allowed, but source 8 infrared must remain representable");
+        output[104].Should().Be((byte)sourceFormat,
+            "the output must carry exactly the colour and infrared channels the source has");
         BitConverter.ToUInt64(output, 247).Should().Be(3);
         var offset = checked((int)BitConverter.ToUInt32(output, 96));
         var length = BitConverter.ToUInt16(output, 105);
-        length.Should().Be(sourceFormat == 8 ? (ushort)38 : (ushort)36);
+        length.Should().Be(sourceFormat switch { 6 => 30, 7 => 36, _ => 38 });
         var points = new List<(double X, double Y, double Z, int Offset)>();
         for (var row = 0; row < 3; row++)
         {

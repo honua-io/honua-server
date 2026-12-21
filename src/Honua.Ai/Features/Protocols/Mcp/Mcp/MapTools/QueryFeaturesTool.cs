@@ -29,8 +29,6 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
 
     internal const string PayloadBudgetTruncationReason = "payload_byte_budget_exceeded";
 
-    internal const string UntrustedDataTrust = McpToolHelpers.UntrustedDataTrust;
-
     private static readonly HashSet<string> FilterGeometryTypes = new(StringComparer.Ordinal)
     {
         "Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon",
@@ -219,7 +217,6 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
             TruncationReason = page.Truncated ? PayloadBudgetTruncationReason : null,
             PayloadBytes = page.PayloadBytes,
             MaxPayloadBytes = MaxPayloadBytes,
-            DataTrust = UntrustedDataTrust,
             Features = page.Features,
             Warnings = BuildPageWarnings(context.BboxWarnings, page)
         };
@@ -291,8 +288,7 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
             pagingNote,
             geometryNote);
 
-        var advised = AppendAdvisories(summary, output, zeroResults: output.ReturnedCount == 0);
-        return McpToolHelpers.FrameUntrustedDataSummary(advised);
+        return AppendAdvisories(summary, output, zeroResults: output.ReturnedCount == 0);
     }
 
     private static string AppendAdvisories(string summary, McpQueryFeaturesOutput output, bool zeroResults)

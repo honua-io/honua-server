@@ -17,7 +17,6 @@ TEST_PROFILE=${TEST_PROFILE:-core}
 RESULTS_DIR=${RESULTS_DIR:-/results}
 TE_BASE_DIR=${TE_BASE_DIR:-/root/te_base}
 TEAMENGINE_CONSOLE_VERSION=6.0.0-RC2
-TEAMENGINE_CONSOLE_URL="https://repo1.maven.org/maven2/org/opengis/cite/teamengine/teamengine-console/${TEAMENGINE_CONSOLE_VERSION}/teamengine-console-${TEAMENGINE_CONSOLE_VERSION}-bin.zip"
 WCS_ETS_VERSION=1.22
 
 case "$TEST_PROFILE" in
@@ -136,9 +135,7 @@ tests, inability to fetch GetCapabilities, or missing seeded coverages.
 EOF_LIMITS
 
 echo -e "${YELLOW}Preparing TeamEngine console...${NC}"
-curl -sS --fail --retry 5 --retry-delay 2 --retry-all-errors -L \
-    -o /tmp/teamengine-console-bin.zip \
-    "$TEAMENGINE_CONSOLE_URL"
+bash "$(dirname "$0")/fetch-teamengine-console.sh" "$TEAMENGINE_CONSOLE_VERSION" /tmp/teamengine-console-bin.zip
 unzip -q /tmp/teamengine-console-bin.zip -d /tmp/te-console
 unzip -qo "$TE_BASE_DIR/../teamengine-web-${TEAMENGINE_CONSOLE_VERSION}-common-libs.zip" -d "$TE_BASE_DIR/resources/lib" || true
 unzip -qo -j "$TE_BASE_DIR/../ets-wcs20-${WCS_ETS_VERSION}-deps.zip" -d "$TE_BASE_DIR/resources/lib" || true

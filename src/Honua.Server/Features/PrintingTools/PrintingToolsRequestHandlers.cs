@@ -5,6 +5,7 @@ using System.Diagnostics;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Authentication;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
@@ -468,7 +469,7 @@ internal static partial class PrintingToolsRequestHandlers
         return stream.ToArray();
     }
 
-    private static async ValueTask<RasterRenderCapacityLimiter.Lease> AcquireRenderLeaseAsync(
+    private static async ValueTask<FairShareLease> AcquireRenderLeaseAsync(
         IServiceProvider? services,
         (int Width, int Height) dimensions,
         CancellationToken cancellationToken)
