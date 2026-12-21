@@ -30976,59 +30976,6 @@
       "capability": "serve.stac"
     },
     {
-      "id": "post-v1-grounding-spec-mutate",
-      "route": "/v1/grounding/spec/mutate",
-      "method": "POST",
-      "family": "Grounding",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.MalformedOrNonObjectBody_Returns400WithoutGrounding",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_AmbiguousDataset_ReturnsStructuredClarificationEnvelope",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_CanonicalSpecWithOutOfRangeNumber_ReturnsProblemDetails",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_EmptySpecUseDataset_ReturnsValidatedMutationPlan",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_InvalidMutation_ReturnsStructuredErrorWithoutErrorDiagnosticsInWarnings",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_MismatchedClarificationIntent_ReissuesCurrentClarification",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_MissingTurn_ReturnsProblemDetails",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_MissingUnitClarification_ExposesNauticalMilesCandidate",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_TurnOneCharacterOverLengthCap_Returns400WithoutGrounding",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_WhitespacePaddedTurnAtCap_AnswersWithinBoundedTime",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_WithCommunityLicense_ReturnsPaymentRequired",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.WrongTypedSpecSection_ReturnsProblemDetails"
-      ],
-      "security_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Mutate_TurnOneCharacterOverLengthCap_Returns400WithoutGrounding"
-      ],
-      "proof_ledger_surface": "spec-grounding",
-      "maturity": "implemented",
-      "capability": "ai.grounding"
-    },
-    {
-      "id": "post-v1-grounding-spec-summarize",
-      "route": "/v1/grounding/spec/summarize",
-      "method": "POST",
-      "family": "Grounding",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.MalformedOrNonObjectBody_Returns400WithoutGrounding",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_CanonicalSpecWithOutOfRangeNumber_ReturnsProblemDetails",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_CanonicalSpec_ReturnsSectionSummariesWithShortText",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_EmptySpec_ReturnsEmptyAnalysisTitleAndNoSections",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.Summarize_NullSpecSections_TreatsThemAsAbsent",
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingEndpointTests.WrongTypedSpecSection_ReturnsProblemDetails"
-      ],
-      "security_tests": [
-        "Honua.Server.Tests.Features.Grounding.Spec.SpecGroundingAuthorizationTests.GroundingRoute_PerPrincipal_RequiresRoleAdminWrite"
-      ],
-      "proof_ledger_surface": "spec-grounding",
-      "maturity": "implemented",
-      "capability": "ai.grounding"
-    },
-    {
       "id": "post-v1-spec-apply",
       "route": "/v1/spec/apply",
       "method": "POST",
