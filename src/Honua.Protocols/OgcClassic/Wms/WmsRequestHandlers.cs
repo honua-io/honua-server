@@ -421,17 +421,17 @@ internal static partial class WmsRequestHandlers
         return (keptLayers, keptFilters);
     }
 
-    private static WmsLayer? FindWmsLayer(WmsLayer[] accessibleLayers, string identifier)
+    private static WmsLayer[] ResolveSingleWmsLayer(WmsLayer[] accessibleLayers, string identifier)
     {
         foreach (var layer in accessibleLayers)
         {
             if (string.Equals(layer.Identifier, identifier, StringComparison.Ordinal))
             {
-                return layer;
+                return [layer];
             }
         }
 
-        return null;
+        return [];
     }
 
     private static bool TryResolveWmsRequestedLayers(
@@ -442,26 +442,18 @@ internal static partial class WmsRequestHandlers
     {
         layers = [];
         unresolvedToken = null;
-
         if (requestedTokens.Length == 0)
         {
-            // V2 has no per-publication "default visibility" flag; surface all accessible
-            // layers as the default LAYERS set (matches v1 which treated DefaultVisibility
-            // as on for every geometry-bearing layer in the test fixtures).
+            // V2 defaults to all accessible layers because publications have no visibility flag.
             layers = [.. accessibleLayers];
             return true;
         }
 
         if (requestedTokens is [var token])
         {
-            if (FindWmsLayer(accessibleLayers, token) is { } match)
-            {
-                layers = [match];
-                return true;
-            }
-
-            unresolvedToken = token;
-            return false;
+            layers = ResolveSingleWmsLayer(accessibleLayers, token);
+            unresolvedToken = layers.Length == 0 ? token : null;
+            return layers.Length != 0;
         }
 
         var byId = accessibleLayers.ToDictionary(static layer => layer.Identifier, StringComparer.Ordinal);

@@ -24,6 +24,7 @@ using Honua.Infrastructure.Validation;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Primitives;
 using SkiaSharp;
 using static Honua.Infrastructure.Rendering.RasterMapRenderingPipeline;
 
@@ -208,34 +209,10 @@ internal static partial class MapServerEndpoints
                 backgroundColor = parsedColor;
             }
 
-            var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-            if (!TryParseLayerDefs(GetValue(values, "layerDefs"), queryValidator, out var layerDefs, out var layerDefsError))
+            var (layerOptions, layerOptionsError) = ParseExportLayerOptions(context, selection!, values);
+            if (layerOptionsError is not null)
             {
-                return CreateExportBadRequest(context, responseFormat,
-                    layerDefsError ?? "Invalid layerDefs parameter.");
-            }
-
-            if (!TryParseLayerTimeOptions(GetValue(values, "layerTimeOptions"), out var layerTimeOptions, out var layerTimeOptionsError))
-            {
-                return CreateExportBadRequest(context, responseFormat,
-                    layerTimeOptionsError ?? "Invalid layerTimeOptions parameter.");
-            }
-
-            IReadOnlyList<DynamicLayerDefinition> dynamicLayers = [];
-            var dynamicLayersValue = GetValue(values, "dynamicLayers");
-            if (!string.IsNullOrWhiteSpace(dynamicLayersValue))
-            {
-                var dynamicLayerResolver = CreateDynamicLayerSourceResolver(
-                    context,
-                    snapshot,
-                    publishedLayers.Select(static layer => new DynamicLayerCandidate(layer.PublicLayerId, layer.Resource)));
-                if (!TryParseDynamicLayers(dynamicLayersValue, dynamicLayerResolver, queryValidator, out var parsedLayers, out var dynamicLayersError))
-                {
-                    return CreateExportBadRequest(context, responseFormat,
-                        dynamicLayersError ?? "Invalid dynamicLayers parameter.");
-                }
-
-                dynamicLayers = parsedLayers;
+                return CreateExportBadRequest(context, responseFormat, layerOptionsError);
             }
 
             var timeValue = GetValue(values, "time");
@@ -308,7 +285,7 @@ internal static partial class MapServerEndpoints
                 publishedLayers,
                 access,
                 parameters.Layers,
-                dynamicLayers,
+                layerOptions.DynamicLayers,
                 context,
                 responseFormat);
             if (renderLayersError is not null)
@@ -399,13 +376,13 @@ internal static partial class MapServerEndpoints
                         Context = context,
                         FilterExpressionService = filterExpressionService,
                         Resource = resource,
-                        LayerDefs = layerDefs,
+                        LayerDefs = layerOptions.Definitions,
                         LayerId = renderLayer.Id,
                         PublicLayerId = layer.PublicLayerId,
                         DefinitionExpression = renderLayer.DefinitionExpression,
                         TimeValue = timeValue,
                         TimeRelationValue = timeRelationValue,
-                        LayerTimeOptions = layerTimeOptions
+                        LayerTimeOptions = layerOptions.TimeOptions
                     },
                     cancellationToken).ConfigureAwait(false);
                 trace.Record(RasterRenderTrace.Metadata, started);
@@ -891,6 +868,43 @@ internal static partial class MapServerEndpoints
         int Id,
         string? DefinitionExpression,
         string? DrawingInfoJson);
+
+    private readonly record struct ExportLayerOptions(
+        Dictionary<int, string?> Definitions,
+        Dictionary<int, LayerTimeOptions> TimeOptions,
+        IReadOnlyList<DynamicLayerDefinition> DynamicLayers);
+
+    private static (ExportLayerOptions Options, string? Error) ParseExportLayerOptions(
+        HttpContext context, MapServerPublicationSelection selection, Dictionary<string, StringValues> values)
+    {
+        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
+        if (!TryParseLayerDefs(GetValue(values, "layerDefs"), queryValidator, out var layerDefs, out var layerDefsError))
+        {
+            return (default, layerDefsError ?? "Invalid layerDefs parameter.");
+        }
+
+        if (!TryParseLayerTimeOptions(GetValue(values, "layerTimeOptions"), out var layerTimeOptions, out var layerTimeOptionsError))
+        {
+            return (default, layerTimeOptionsError ?? "Invalid layerTimeOptions parameter.");
+        }
+
+        var dynamicLayersValue = GetValue(values, "dynamicLayers");
+        if (string.IsNullOrWhiteSpace(dynamicLayersValue))
+        {
+            return (new(layerDefs, layerTimeOptions, []), null);
+        }
+
+        var sourceResolver = CreateDynamicLayerSourceResolver(
+            context,
+            selection.Snapshot,
+            selection.Layers.Select(static layer => new DynamicLayerCandidate(layer.PublicLayerId, layer.Resource)));
+        if (!TryParseDynamicLayers(dynamicLayersValue, sourceResolver, queryValidator, out var dynamicLayers, out var dynamicLayersError))
+        {
+            return (default, dynamicLayersError ?? "Invalid dynamicLayers parameter.");
+        }
+
+        return (new(layerDefs, layerTimeOptions, dynamicLayers), null);
+    }
 
     private static bool TryParseLayerDefs(
         string? layerDefsValue,

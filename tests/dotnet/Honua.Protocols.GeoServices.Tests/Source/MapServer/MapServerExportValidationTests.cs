@@ -21,30 +21,40 @@ public sealed class MapServerExportValidationTests : MapServerEndpointTestBase
 
     public MapServerExportValidationTests() => Fixture.ReplaceService(_validator);
 
-    [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [IntegrationTest]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task Export_Get_ResolvesLayersFromSingleValidationWhenSnapshotAvailable(bool hasSnapshot)
+    public async Task Export_Get_UsesValidatedSnapshotWhenCatalogChanges()
     {
         var snapshot = Fixture.GetCurrentV2GraphSnapshot();
         var service = snapshot.Graph.Services.Single(candidate => candidate.Metadata.Id == "svc-test-map");
         _validator.ValidateServiceV2Async(Arg.Any<string>(), ServiceProtocols.MapServer, Arg.Any<CancellationToken>())
-            .Returns(hasSnapshot
-                ? ResourceValidationResult.Success(service, snapshot)
-                : ResourceValidationResult.Success(service));
-        if (hasSnapshot)
+            .Returns(ResourceValidationResult.Success(service, snapshot));
+        Fixture.MutateV2Graph(graph => graph with
         {
-            // A later catalog revision no longer offers the requested layer.
-            Fixture.MutateV2Graph(graph => graph with
-            {
-                Revision = graph.Revision + 1,
-                Publications = graph.Publications
-                    .Where(layer => layer.ServiceId != service.Metadata.Id || layer.LayerIndex != 0).ToArray(),
-            });
-        }
+            Revision = graph.Revision + 1,
+            Publications = graph.Publications
+                .Where(layer => layer.ServiceId != service.Metadata.Id || layer.LayerIndex != 0).ToArray(),
+        });
 
+        await AssertSingleValidationExportAsync();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task Export_Get_ResolvesLayersWithoutRevalidatingWhenSnapshotMissing()
+    {
+        var snapshot = Fixture.GetCurrentV2GraphSnapshot();
+        var service = snapshot.Graph.Services.Single(candidate => candidate.Metadata.Id == "svc-test-map");
+        _validator.ValidateServiceV2Async(Arg.Any<string>(), ServiceProtocols.MapServer, Arg.Any<CancellationToken>())
+            .Returns(ResourceValidationResult.Success(service));
+
+        await AssertSingleValidationExportAsync();
+    }
+
+    private async Task AssertSingleValidationExportAsync()
+    {
         using var response = await Fixture.Client.GetAsync(
             $"{ExportPath}?bbox=-180,-90,180,90&size=32,32&layers=show:0&format=png&f=image");
 
