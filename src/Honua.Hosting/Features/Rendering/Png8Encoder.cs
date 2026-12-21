@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.IO.Compression;
-using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
@@ -15,28 +14,28 @@ internal static class Png8Encoder
     {
         ArgumentNullException.ThrowIfNull(surface);
 
-        using var snapshot = surface.Snapshot();
-        var (width, height, pixelBytes) = ReadRgbaPixels(snapshot);
-        var (palette, indices) = BuildPaletteAndIndices(pixelBytes, width, height);
+        var (size, palette, indices) = ReadPaletteAndIndices(surface);
 
-        using var output = new MemoryStream(checked(width * height + 1024));
-        PngChunks.WriteHeader(output, new SKSizeI(width, height), PngChunks.Indexed);
+        // Reserve only the header and palette until the compressed size is known.
+        using var output = new MemoryStream(128);
+        PngChunks.WriteHeader(output, size, PngChunks.Indexed);
         WritePaletteChunks(output, palette);
-        WriteIdatChunk(output, indices, width);
+        WriteIdatChunk(output, indices, size.Width);
         PngChunks.WriteChunk(output, "IEND"u8, ReadOnlySpan<byte>.Empty);
-        return output.ToArray();
+        return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
     }
 
-    private static (int Width, int Height, byte[] Pixels) ReadRgbaPixels(SKImage snapshot)
+    private static (SKSizeI Size, uint[] Palette, byte[] Indices) ReadPaletteAndIndices(SKSurface surface)
     {
+        using var snapshot = surface.Snapshot();
         var width = snapshot.Width;
         var height = snapshot.Height;
         if (width <= 0 || height <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(snapshot), "Render surface dimensions must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(surface), "Render surface dimensions must be positive.");
         }
 
-        var pixelBytes = new byte[checked(width * height * 4)];
+        var byteCount = checked(width * height * 4);
         var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         using var bitmap = new SKBitmap(info);
         if (!snapshot.ReadPixels(info, bitmap.GetPixels(), info.RowBytes, 0, 0))
@@ -44,8 +43,8 @@ internal static class Png8Encoder
             throw new InvalidOperationException("Failed to read pixels from render surface for PNG8 encoding.");
         }
 
-        Marshal.Copy(bitmap.GetPixels(), pixelBytes, 0, pixelBytes.Length);
-        return (width, height, pixelBytes);
+        var (palette, indices) = BuildPaletteAndIndices(bitmap.GetPixelSpan()[..byteCount]);
+        return (new SKSizeI(width, height), palette, indices);
     }
 
     private static void WritePaletteChunks(Stream output, uint[] palette)
@@ -79,7 +78,7 @@ internal static class Png8Encoder
         PngChunks.WriteChunk(output, "tRNS"u8, trns);
     }
 
-    private static void WriteIdatChunk(Stream output, byte[] indices, int width)
+    private static void WriteIdatChunk(MemoryStream output, byte[] indices, int width)
     {
         var height = indices.Length / width;
         using var idatBuffer = new MemoryStream();
@@ -94,12 +93,15 @@ internal static class Png8Encoder
             }
         }
 
-        PngChunks.WriteChunk(output, "IDAT"u8, idatBuffer.ToArray());
+        var compressed = idatBuffer.GetBuffer().AsSpan(0, checked((int)idatBuffer.Length));
+        // IDAT and IEND each need 12 bytes for length, type and CRC.
+        output.Capacity = checked((int)output.Length + compressed.Length + 24);
+        PngChunks.WriteChunk(output, "IDAT"u8, compressed);
     }
 
-    private static (uint[] Palette, byte[] Indices) BuildPaletteAndIndices(byte[] rgba, int width, int height)
+    private static (uint[] Palette, byte[] Indices) BuildPaletteAndIndices(ReadOnlySpan<byte> rgba)
     {
-        var pixelCount = width * height;
+        var pixelCount = rgba.Length / 4;
         var indices = new byte[pixelCount];
         var exactLookup = new Dictionary<uint, byte>(MaxPaletteEntries);
         var exactPalette = new List<uint>(MaxPaletteEntries);

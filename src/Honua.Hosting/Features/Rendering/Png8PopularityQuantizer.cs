@@ -12,7 +12,7 @@ internal static class Png8PopularityQuantizer
     private const int BinCount = 1 << 15;
     private const int MaxOpaqueOrPartialEntries = 255;
 
-    internal static (uint[] Palette, byte[] Indices) Quantize(byte[] rgba, byte[] indices)
+    internal static (uint[] Palette, byte[] Indices) Quantize(ReadOnlySpan<byte> rgba, byte[] indices)
     {
         var bins = BinStats.Accumulate(rgba);
         var palette = SelectPalette(bins);
@@ -40,7 +40,7 @@ internal static class Png8PopularityQuantizer
         return (palette, indices);
     }
 
-    private static int BinOf(byte[] rgba, int offset)
+    private static int BinOf(ReadOnlySpan<byte> rgba, int offset)
         => ((rgba[offset] >> 4) << 11)
             | ((rgba[offset + 1] >> 4) << 7)
             | ((rgba[offset + 2] >> 4) << 3)
@@ -95,7 +95,7 @@ internal static class Png8PopularityQuantizer
 
         private long[] Sums { get; } = new long[BinCount * 4];
 
-        internal static BinStats Accumulate(byte[] rgba)
+        internal static BinStats Accumulate(ReadOnlySpan<byte> rgba)
         {
             var stats = new BinStats();
             for (var offset = 0; offset < rgba.Length; offset += 4)
