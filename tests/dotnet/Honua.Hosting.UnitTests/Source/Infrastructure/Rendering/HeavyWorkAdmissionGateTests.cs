@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 
@@ -393,6 +394,40 @@ public sealed class HeavyWorkAdmissionGateTests
         options.Validate(failures);
 
         failures.Should().HaveCount(6).And.Contain("HeavyWork.MaxQueuedOperations must be between 0 and 256.");
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_AnonymousCallersAtTheirShare_SignedInCallerIsStillAdmitted()
+    {
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 4, AcquireTimeoutMs = 0 };
+        using var gate = new HeavyWorkAdmissionGate(options, new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB));
+        for (var source = 1; source <= 8; source++)
+        {
+            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            await gate.TryAcquireAsync("imageserver.tile");
+        }
+
+        using var signedIn = WorkCaller.Begin(new WorkCaller("reader", IsSignedIn: true));
+        using var decision = await gate.TryAcquireAsync("imageserver.tile");
+
+        decision.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_CallerAtItsShare_WaitsForItsTurnByDefault()
+    {
+        using var gate = new HeavyWorkAdmissionGate(
+            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2 },
+            new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB));
+        using var caller = WorkCaller.Begin(new WorkCaller("203.0.113.1", IsSignedIn: false));
+        var first = await gate.TryAcquireAsync("imageserver.tile");
+
+        var second = gate.TryAcquireAsync("imageserver.tile").AsTask();
+        second.IsCompleted.Should().BeFalse();
+        first.Dispose();
+
+        using var admitted = await second;
+        admitted.IsAdmitted.Should().BeTrue();
     }
 
     private static HeavyWorkAdmissionGate CreateWaitingGate(FakeMemoryPressureProbe probe)

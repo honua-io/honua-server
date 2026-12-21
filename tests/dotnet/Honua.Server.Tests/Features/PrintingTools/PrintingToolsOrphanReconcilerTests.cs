@@ -139,6 +139,7 @@ public class PrintingToolsOrphanReconcilerTests
         => new ServiceCollection()
             .AddSingleton<IUniversalProgressStore>(store)
             .AddSingleton(Channel.CreateUnbounded<PrintJob>())
+            .AddSingleton<PrintQueueSlots>()
             .AddSingleton(instance)
             .AddSingleton(tracker)
             .AddSingleton<IOptions<PrintingToolsOrphanOptions>>(Options.Create(options ?? new PrintingToolsOrphanOptions()))

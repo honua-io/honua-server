@@ -72,7 +72,7 @@ standalone COG tiles, and Zarr datacube tiles) share one admission policy bound 
 | `Limits__Raster__MaxRanges` | `256` | Maximum cloud object range requests per request |
 | `Limits__Raster__MaxDurationMs` | `30000` | Target synchronous budget window in milliseconds |
 | `Limits__Raster__MaxConcurrentGlobal` | `32` | Instance-wide concurrent synchronous raster requests |
-| `Limits__Raster__MaxConcurrentPerTenant` | `8` | Per-tenant concurrent synchronous raster requests (anonymous requests share a dedicated partition) |
+| `Limits__Raster__MaxConcurrentPerTenant` | `16` | Per-tenant concurrent synchronous raster requests, shared between callers; anonymous requests use at most half |
 | `Limits__Raster__ConcurrencyRetryAfterSeconds` | `2` | `Retry-After` hint returned with HTTP 429 concurrency denials |
 | `Limits__Raster__PromotionEnabled` | `true` | Include durable geoprocessing promotion metadata on HTTP 413 responses where a durable process exists |
 

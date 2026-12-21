@@ -1,18 +1,20 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Admission;
+
 namespace Honua.Infrastructure.Rendering;
 
 internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
 {
     private readonly IDisposable? _admissionLease;
     private readonly IDisposable? _heavyWorkLease;
-    private readonly RasterRenderCapacityLimiter.Lease? _renderLease;
+    private readonly FairShareLease? _renderLease;
     private int _disposed;
 
     public RasterAdmissionLeaseScope(
         IDisposable? admissionLease,
-        RasterRenderCapacityLimiter.Lease? renderLease,
+        FairShareLease? renderLease,
         IDisposable? heavyWorkLease = null)
     {
         _admissionLease = admissionLease;
@@ -30,7 +32,7 @@ internal sealed class RasterAdmissionLeaseScope : IDisposable, IAsyncDisposable
             return new RasterAdmissionLeaseScope(resources.AdmissionLease, null, resources.HeavyWorkLease);
         }
 
-        RasterRenderCapacityLimiter.Lease? renderLease;
+        FairShareLease? renderLease;
         try
         {
             renderLease = await resources.Limiter.TryAcquireAsync(
