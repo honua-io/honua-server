@@ -116,10 +116,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
         "SELECT ALL /* honua:custom-point-viewport */");
 
+    private const string ReusablePointSettings =
+        "CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
+        "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END";
+
     private static readonly ScopedPlannerStatement ReusablePointPagePlan = new(
-        SerialSpatialPlanSettings + ", CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
-        "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END",
-        "SELECT ALL /* honua:tiny-point-page */");
+        SerialSpatialPlanSettings + ", " + ReusablePointSettings, "SELECT ALL /* honua:tiny-point-page */");
+
+    private static readonly ScopedPlannerStatement ReusablePointMapPlan = new(
+        "SELECT " + ReusablePointSettings, "SELECT ALL /* honua:tiny-point-map */");
 
     private static readonly ScopedPlannerStatement ProjectedPointPlan = new(
         DisableJitSettings, "SELECT ALL /* honua:projected-point-viewport */");
@@ -162,17 +167,23 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return ResolveSerialSpatialPlan(query, options);
         }
 
-        return ResolveRasterPlan(query, options.Projection);
+        return ResolveRasterPlan(query, options);
     }
 
-    private ScopedPlannerStatement? ResolveRasterPlan(FeatureQuery query, FeatureSelectProjection projection)
+    private ScopedPlannerStatement? ResolveRasterPlan(FeatureQuery query, FeatureReadOpenOptions options)
     {
-        // A generic bbox estimate can hide useful intersections of a GiST and an attribute index.
+        var projection = options.Projection;
         if (projection == FeatureSelectProjection.RasterPoints && query.StatementBudget is null &&
-            query.SqlFilter is { Parameters.Count: > 0 } && (query.OutputSrid ?? _advertisedSrid) == _storageSrid &&
+            (query.OutputSrid ?? _advertisedSrid) == _storageSrid &&
             CanUseScopedPointViewportPlan(query) && CanStreamRasterPoints(query) && CanReadNativeRasterPoints(query))
         {
-            return FilteredPointMapPlan;
+            // A generic bbox estimate can hide useful intersections of a GiST and an attribute index.
+            if (query.SqlFilter is { Parameters.Count: > 0 })
+            {
+                return FilteredPointMapPlan;
+            }
+
+            return CanReuseTinyPointPlan(query, options.Window) ? ReusablePointMapPlan : null;
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
@@ -197,12 +208,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             options.Projection == FeatureSelectProjection.Default)
         {
             if (ShouldReplanPointPage(query) &&
-                (options.PagingMode == FeatureReadPagingMode.ProbeNextPage || CanReuseTinyPointPagePlan(query)))
+                (options.PagingMode == FeatureReadPagingMode.ProbeNextPage || CanReuseTinyPointPlan(query)))
             {
                 return CustomPointViewportPlan;
             }
 
-            if (CanReuseTinyPointPagePlan(query))
+            if (CanReuseTinyPointPlan(query))
             {
                 return ReusablePointPagePlan;
             }
@@ -213,11 +224,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     // In tiny windows, planning can cost more than the indexed read. Wider windows can
     // switch to a primary-key scan, so keep them out of the reusable statement.
-    private bool CanReuseTinyPointPagePlan(FeatureQuery query) =>
+    // For maps, measure the actual search including the symbol margin. A wrapped
+    // margin adds a second strip with a different index predicate.
+    private bool CanReuseTinyPointPlan(FeatureQuery query, RasterPointWindow? window = null) =>
         _layerDiscriminatorColumn is null &&
         query.Offset.GetValueOrDefault() == 0 &&
         query.StatementBudget is null && !query.IncludeReadStateToken && HasOnlySpatialPredicate(query) &&
-        query.SpatialFilter is { ReturnDistance: false } filter && CanUseExactPointEnvelope(query, filter, axisDivisor: 1024);
+        query.SpatialFilter is { ReturnDistance: false } filter && window?.AcrossDateline is null &&
+        CanUseExactPointEnvelope(query, window?.Search ?? filter, axisDivisor: 1024);
 
     private static bool HasOnlySpatialPredicate(FeatureQuery query) =>
         string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&

@@ -95,7 +95,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         ShouldUseSerialSpatialPlan(query) &&
         // A short first page already proves its total. For very small native windows avoid
         // materializing and rejoining keys. A full page still gets the ordinary exact count.
-        !CanReuseTinyPointPagePlan(query) &&
+        !CanReuseTinyPointPlan(query) &&
         query.SpatialFilter is { ReturnDistance: false } viewport &&
         TryGetSmallintComparison(query) is null &&
         !IsKnownOverBudget(viewport);

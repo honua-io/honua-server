@@ -131,21 +131,22 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             points.Should().Equal(i % 2 == 0 && i % 3 != 0 ? [(49d, 0d)] : Array.Empty<(double, double)>());
         }
 
-        await AssertFilteredPointPlansAsync(mode, custom, generic);
+        await AssertPointMapPlansAsync("filtered-point-map", (mode, custom, generic));
     }
 
-    private async Task AssertFilteredPointPlansAsync(string mode, int custom, int generic)
+    private async Task AssertPointMapPlansAsync(string tag, (string Mode, int Custom, int Generic) expected)
     {
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
             SELECT current_setting('plan_cache_mode'), coalesce(sum(custom_plans), 0)::int, coalesce(sum(generic_plans), 0)::int
-            FROM pg_prepared_statements WHERE statement LIKE 'SELECT ALL /* honua:filtered-point-map */%'
+            FROM pg_prepared_statements WHERE statement LIKE @prefix
             """, connection);
+        command.Parameters.AddWithValue("prefix", $"SELECT ALL /* honua:{tag} */%");
         await using var plans = await command.ExecuteReaderAsync();
         (await plans.ReadAsync()).Should().BeTrue();
-        plans.GetString(0).Should().Be(mode);
-        plans.GetInt32(1).Should().Be(custom);
-        plans.GetInt32(2).Should().Be(generic);
+        plans.GetString(0).Should().Be(expected.Mode);
+        plans.GetInt32(1).Should().Be(expected.Custom);
+        plans.GetInt32(2).Should().Be(expected.Generic);
     }
 
     [IntegrationTest]
