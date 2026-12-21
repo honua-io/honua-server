@@ -51,6 +51,8 @@ public sealed partial class RuntimeDdlGovernanceTests
                 new(RuntimeDdlCategory.GeometryFamilyView, 2, "GeometryFamilyViews owns the marker-commented per-geometry-type views over a mixed source table: created in the layer publish transaction, and dropped and recreated around an import's table swap inside that import's transaction. Views without the marker are never touched."),
             ["src/Honua.Db/Postgres/Features/Migration/PostgresMigrationCatalogWriter.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresMigrationCatalogWriter owns attempt-scoped target creation and catalog rollback."),
+            ["src/Honua.Db/Postgres/Features/Migration/PostgresMigrationCatalogWriter.FeatureCopySequences.cs"] =
+                new(RuntimeDdlCategory.GeneratedImportTarget, 1, "PostgresMigrationCatalogWriter gives each serial key of a table it has just created in the copy transaction an identity sequence of its own; rollback discards it."),
             ["src/Honua.Db/Postgres/Features/Geoprocessing/PostgresHonuaLayerSink.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "PostgresHonuaLayerSink creates the commit-receipt table and its schema inside the load transaction, so the receipt and the rows it describes share one atomic commit."),
             ["src/Honua.Db/Postgres/Features/Geoprocessing/LayerSinkTableCreation.cs"] =

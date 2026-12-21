@@ -241,7 +241,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         await using (var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
         {
             await using (var createCmd = new NpgsqlCommand(
-                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS);"
+                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES);"
                     + ImportTableOwnership.MarkSql(request.TargetSchema, request.TargetTable),
                 connection,
                 transaction))
@@ -249,13 +249,19 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 await createCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            await ReplaceSourceSequenceDefaultsAsync(connection, transaction, targetIdent, cancellationToken)
+                .ConfigureAwait(false);
+
             await using (var copyCmd = new NpgsqlCommand(
-                $"INSERT INTO {targetIdent} SELECT * FROM {sourceIdent};",
+                $"INSERT INTO {targetIdent} OVERRIDING SYSTEM VALUE SELECT * FROM {sourceIdent};",
                 connection,
                 transaction))
             {
                 await copyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
+
+            await AdvanceIdentitySequencesPastCopiedRowsAsync(connection, transaction, targetIdent, cancellationToken)
+                .ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
