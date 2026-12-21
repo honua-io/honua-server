@@ -16,6 +16,28 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTest]
+    public async Task QueryAsync_IncludingNullGeometry_PagesOnlyAuthorizedMatches()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = OrderedViewport(0, 0) with { IncludeNullGeometry = true, Limit = 1 };
+        var first = await reader.QueryAsync(1, query);
+        first.TotalCount.Should().Be(2);
+        first.HasMoreResults.Should().BeTrue();
+        first.Items.Should().ContainSingle().Which.Id.Should().Be(1);
+        (await reader.CountAsync(1, query)).Should().Be(2);
+
+        var last = await reader.QueryAsync(1, query with { Offset = 1 });
+        last.Items.Should().ContainSingle().Which.Id.Should().Be(900);
+        last.TotalCount.Should().Be(2);
+        last.HasMoreResults.Should().BeFalse();
+
+        var restricted = query with { EnforcedSqlFilter = new SqlFragment("\"id\" < @p0", [900L]) };
+        (await reader.CountAsync(1, restricted)).Should().Be(1);
+        (await reader.QueryAsync(1, restricted)).HasMoreResults.Should().BeFalse();
+        (await reader.CountAsync(1, query with { IncludeNullGeometry = false })).Should().Be(1);
+    }
+
     [IntegrationTheory]
     [InlineData(MetadataV2GeometryType.Polygon, 153)]
     [InlineData(MetadataV2GeometryType.LineString, 101)]

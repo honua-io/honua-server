@@ -238,28 +238,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return counted;
         }
 
-        ImmutableArray<Feature> items = default;
-        if (!query.Distinct && offset == 0 && query.Limit is int limit && limit > 0)
+        if (!query.Distinct && offset == 0 && query.Limit is > 0)
         {
-            items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
-            // A short first page proves the exact total in that SELECT's snapshot.
-            // Full pages still need a separate count; as before, the two reads
-            // do not establish a shared snapshot unless the caller supplies one.
-            if (items.Length < limit)
-            {
-                return QueryResult<Feature>.Create(items.Length, items, hasMoreResults: false);
-            }
+            return await ReadFirstPageThenCountAsync(connection, query, cancellationToken).ConfigureAwait(false);
         }
 
         var countOptions = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
         var totalCount = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
-        if (!items.IsDefault)
-        {
-            // READ COMMITTED permits deletes between the page and count snapshots.
-            // Retain the materialized first page and never report fewer matches
-            // than the rows that this response already contains.
-            totalCount = Math.Max(totalCount, items.Length);
-        }
 
         // An empty later page carries no scalar count. Once the fallback count proves
         // the offset is past the end, avoid walking the index a second time.
@@ -268,13 +253,41 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, hasMoreResults: false);
         }
 
-        if (items.IsDefault)
+        var items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
+        var end = (long)offset + items.Length;
+        // A nonempty short page proves the total in the page's snapshot.
+        if (!items.IsEmpty && (query.Limit is not int pageLimit || items.Length < pageLimit))
         {
-            items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
+            return QueryResult<Feature>.Create(end, items, hasMoreResults: false);
         }
 
-        var hasMoreResults = (long)offset + items.Length < totalCount;
-        return QueryResult<Feature>.Create(totalCount, items, hasMoreResults);
+        // Inserts after the count can make a full page exceed that count. Recheck
+        // once with the same resolved filters and retain at least the observed rows.
+        if (!items.IsEmpty && end > totalCount)
+        {
+            totalCount = Math.Max(end,
+                await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false));
+        }
+
+        return QueryResult<Feature>.Create(totalCount, items, end < totalCount);
+    }
+
+    private async Task<QueryResult<Feature>> ReadFirstPageThenCountAsync(
+        NpgsqlConnectionLease connection,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
+    {
+        var items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
+        if (items.Length < query.Limit)
+        {
+            return QueryResult<Feature>.Create(items.Length, items, hasMoreResults: false);
+        }
+
+        // READ COMMITTED permits deletes between the page and count snapshots.
+        // Never report fewer matches than the rows this response already contains.
+        var options = new CountExecutionOptions(CountScope.AssociatedFeatureRead, cancellationToken);
+        var total = await ExecuteCountOnConnectionAsync(connection, query, options).ConfigureAwait(false);
+        return QueryResult<Feature>.Create(Math.Max(total, items.Length), items, total > items.Length);
     }
 
     public async Task<byte[]?> QueryFlatGeobufAsync(
@@ -1509,13 +1522,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"{geometryColumn} IS NOT NULL";
         }
 
-        if (sql.IsCount && TryBuildContainedCountFilter(query, sql, geometryColumn) is { } contained)
-        {
-            return contained;
-        }
-
-        return TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
+        var predicate = (sql.IsCount ? TryBuildContainedCountFilter(query, sql, geometryColumn) : null)
+            ?? TryBuildPointEnvelopeFilter(query, sql, geometryColumn)
             ?? BuildSpatialRelationshipPredicate(query, sql, geometryColumn);
+        return query.IncludeNullGeometry ? $"({predicate} OR {_geometryColumn} IS NULL)" : predicate;
     }
 
     private string BuildSpatialRelationshipPredicate(FeatureQuery query, SqlBuilder sql, string geometryColumn)

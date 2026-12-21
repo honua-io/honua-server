@@ -159,6 +159,34 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         observer.Count.Should().Be(2);
     }
 
+    [IntegrationTheory]
+    [InlineData(1, 2, 3)]
+    [InlineData(2, 3, 4)]
+    [InlineData(3, 3, 5)]
+    public async Task QueryAsync_LaterPageGrowsAfterCount_ReconcilesAuthorizedTotal(
+        int inserted, int expectedRows, int expectedTotal)
+    {
+        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
+        {
+            // Commit after the count sees two authorized rows and before the page SELECT.
+            fixture.ExecuteAsync($$"""
+                INSERT INTO {{_schema}}.points (id, tenant)
+                SELECT id + 4, 'a' FROM generate_series(1, {{inserted}}) AS id;
+                """).GetAwaiter().GetResult();
+        });
+
+        var result = await CreateReader().QueryAsync(1, new FeatureQuery { Offset = 1, Limit = 3 });
+
+        result.Items.Should().HaveCount(expectedRows).And.OnlyContain(row => Equals(row.Attributes["tenant"], "a"));
+        result.TotalCount.Should().Be(expectedTotal);
+        result.HasMoreResults.Should().Be(expectedTotal > 1 + expectedRows);
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+        observer.Count.Should().Be(expectedRows == 3 ? 3 : 2);
+    }
+
     [IntegrationTest]
     public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead()
     {
