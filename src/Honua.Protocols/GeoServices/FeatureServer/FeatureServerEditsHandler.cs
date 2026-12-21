@@ -285,59 +285,52 @@ internal sealed partial class FeatureServerEditsHandler(
             ApplyEditsIdempotencyScope? idempotencyScope = null;
             if (idempotencyKey is not null)
             {
-                if (IdempotencyCaller.Resolve(httpContext) is not { } caller)
+                var scopeResult = ApplyEditsIdempotencyReservation.ResolveScope(
+                    httpContext,
+                    new ApplyEditsIdempotencyTarget(serviceId, layerId, idempotencyKey),
+                    () => idempotencyOverride?.RequestFingerprint ?? ApplyEditsRequestFingerprint.Of(request));
+                if (scopeResult.Error is { } scopeError)
                 {
-                    return StandardErrorHelpers.CreateBadRequest(httpContext, IdempotencyCaller.UnbindableCallerMessage);
+                    return scopeError;
                 }
 
-                var requestFingerprint = idempotencyOverride?.RequestFingerprint ?? ApplyEditsRequestFingerprint.Of(request);
-                idempotencyScope = new ApplyEditsIdempotencyScope(
-                    serviceId, layerId, caller, new ApplyEditsRequestIdentity(idempotencyKey, requestFingerprint));
+                idempotencyScope = scopeResult.Scope;
             }
 
             if (idempotencyScope is { } replayScope)
             {
-                var replay = await _idempotencyStore.TryGetAsync(replayScope, cancellationToken).ConfigureAwait(false);
-                if (replay is not null && !replay.IsFor(replayScope))
+                var acquisition = await ApplyEditsIdempotencyReservation.AcquireAsync(
+                    new ApplyEditsIdempotencyAttempt<ApplyEditsReceipt>
+                    {
+                        Context = httpContext,
+                        Store = _idempotencyStore,
+                        Scope = replayScope,
+                        LoadReceiptAsync = (store, sc, ct) => store.TryGetAsync(sc, ct),
+                        MatchesScope = (replay, sc) => replay.IsFor(sc),
+                        ReplayResult = recorded =>
+                        {
+                            FeatureServerLog.ApplyEditsReplayed(_logger, serviceId, layerId);
+                            scope.SetSuccess(0);
+                            return Results.Json(
+                                recorded.Response,
+                                FeatureServerJsonContext.Default.ApplyEditsResponse,
+                                contentType: "application/json");
+                        },
+                        OnKeyReused = () => FeatureServerLog.ApplyEditsIdempotencyKeyReused(_logger, serviceId, layerId),
+                        OnConflict = () => FeatureServerLog.ApplyEditsIdempotencyConflict(_logger, serviceId, layerId),
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (acquisition.EndedResult is { } endedResult)
                 {
-                    FeatureServerLog.ApplyEditsIdempotencyKeyReused(_logger, serviceId, layerId);
-                    return StandardErrorHelpers.CreateConflict(httpContext,
-                        "The Idempotency-Key was already used for a different request. Send new edits with a new Idempotency-Key.");
+                    return endedResult;
                 }
 
-                if (replay is { } recorded)
-                {
-                    FeatureServerLog.ApplyEditsReplayed(_logger, serviceId, layerId);
-                    scope.SetSuccess(0);
-                    return Results.Json(recorded.Response, FeatureServerJsonContext.Default.ApplyEditsResponse,
-                        contentType: "application/json");
-                }
-
-                // Atomic reserve: only one concurrent request carrying the same Idempotency-Key may
-                // proceed to execute the edit. The loser returns 409 so the client can retry after the
-                // winner has written the response; the retry will hit the replay path above (BH5-001).
-                var reservationToken = await _idempotencyStore.TryReserveAsync(replayScope, cancellationToken).ConfigureAwait(false);
-                if (reservationToken is null)
-                {
-                    FeatureServerLog.ApplyEditsIdempotencyConflict(_logger, serviceId, layerId);
-                    // Routed through the shared error helper rather than the previous
-                    // Results.Conflict(new { error = "..." }) so the conflict is shaped like every
-                    // other GeoServices error (GSR envelope carrying code 409) and is serialized by
-                    // a source-generated context. The anonymous type it replaces cannot be
-                    // serialized at all once reflection-based serialization is off — Honua.Server
-                    // sets JsonSerializerIsReflectionEnabledByDefault=false — so this branch's
-                    // payload was the one applyEdits response that was neither AOT-safe nor
-                    // protocol-shaped.
-                    return StandardErrorHelpers.CreateConflict(httpContext,
-                        "A concurrent request with the same Idempotency-Key is already being processed. Retry after a brief delay.");
-                }
-
-                heldReservation = replayScope;
-                heldReservationToken = reservationToken;
+                heldReservation = acquisition.Lease!.Scope;
+                heldReservationToken = acquisition.Lease.Token;
                 // The caller commits or rolls back. Keep the reservation on the ambient
                 // transaction so a later batch failure can release it instead of replaying
                 // a write that never committed.
-                ambientTransaction?.HeldReservations.Add((replayScope, reservationToken));
+                ambientTransaction?.HeldReservations.Add((replayScope, heldReservationToken));
             }
 
             // Partial updates are assembled from a read snapshot. Guard a single-row update, and

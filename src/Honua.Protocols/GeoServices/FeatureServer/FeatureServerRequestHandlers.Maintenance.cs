@@ -310,47 +310,38 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        IApplyEditsIdempotencyStore? idempotencyStore = null;
-        ApplyEditsIdempotencyScope? heldReservation = null;
-        string? heldReservationToken = null;
+        ApplyEditsIdempotencyLease? idempotencyLease = null;
         if (appendIdempotencyKey is not null)
         {
-            if (IdempotencyCaller.Resolve(context) is not { } caller)
+            var scopeResult = ApplyEditsIdempotencyReservation.ResolveScope(
+                context,
+                new ApplyEditsIdempotencyTarget(serviceId, layerId, appendIdempotencyKey),
+                () => ApplyEditsRequestFingerprint.Of("append", values));
+            if (scopeResult.Error is { } scopeError)
             {
-                return StandardErrorHelpers.CreateBadRequest(context, IdempotencyCaller.UnbindableCallerMessage);
+                return scopeError;
             }
 
-            idempotencyStore = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>();
-            var idempotencyScope = new ApplyEditsIdempotencyScope(
-                serviceId,
-                layerId,
-                caller,
-                new ApplyEditsRequestIdentity(
-                    appendIdempotencyKey,
-                    ApplyEditsRequestFingerprint.Of("append", values)));
-
-            var replay = await idempotencyStore.TryGetAppendAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
-            if (replay is not null && !replay.IsFor(idempotencyScope))
+            var acquisition = await ApplyEditsIdempotencyReservation.AcquireAsync(
+                new ApplyEditsIdempotencyAttempt<AppendIdempotencyReceipt>
+                {
+                    Context = context,
+                    Store = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>(),
+                    Scope = scopeResult.Scope!.Value,
+                    LoadReceiptAsync = (store, sc, ct) => store.TryGetAppendAsync(sc, ct),
+                    MatchesScope = (replay, sc) => replay.IsFor(sc),
+                    ReplayResult = recorded => Results.Json(
+                        recorded.Response,
+                        FeatureServerJsonContext.Default.AppendResponse,
+                        contentType: "application/json"),
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (acquisition.EndedResult is { } endedResult)
             {
-                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ReusedKeyConflictMessage);
+                return endedResult;
             }
 
-            if (replay is { } recorded)
-            {
-                return Results.Json(
-                    recorded.Response,
-                    FeatureServerJsonContext.Default.AppendResponse,
-                    contentType: "application/json");
-            }
-
-            var reservationToken = await idempotencyStore.TryReserveAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
-            if (reservationToken is null)
-            {
-                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
-            }
-
-            heldReservation = idempotencyScope;
-            heldReservationToken = reservationToken;
+            idempotencyLease = acquisition.Lease;
         }
 
         var mayHaveCommitted = false;
@@ -405,13 +396,11 @@ internal static partial class FeatureServerEndpoints
                 jsonResult.Value != null)
             {
                 var appendResponse = CreateAppendResponse(jsonResult.Value, partition);
-                if (idempotencyStore is not null &&
-                    heldReservation is { } recordScope &&
-                    heldReservationToken is { } recordToken)
+                if (idempotencyLease is { } recordLease)
                 {
                     if (HasCommittedEditResult(jsonResult.Value) || (jsonResult.Value.Success && features.Length == 0))
                     {
-                        await idempotencyStore.SetAppendAsync(recordScope, recordToken, appendResponse, CancellationToken.None)
+                        await recordLease.Store.SetAppendAsync(recordLease.Scope, recordLease.Token, appendResponse, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                     else if (!HasCommitOutcomeUnknown(jsonResult.Value))
@@ -436,12 +425,9 @@ internal static partial class FeatureServerEndpoints
         }
         finally
         {
-            if (idempotencyStore is not null &&
-                heldReservation is { } releaseScope &&
-                heldReservationToken is { } releaseToken &&
-                !mayHaveCommitted)
+            if (idempotencyLease is { } releaseLease && !mayHaveCommitted)
             {
-                await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
+                await releaseLease.ReleaseAsync().ConfigureAwait(false);
             }
         }
     }
@@ -683,45 +669,38 @@ internal static partial class FeatureServerEndpoints
         var editLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Edits;
         var batchSize = Math.Max(1, Math.Min(editLimits.MaxFeaturesPerEdit, editLimits.MaxEditsPerTransaction));
 
-        IApplyEditsIdempotencyStore? idempotencyStore = null;
-        ApplyEditsIdempotencyScope? heldReservation = null;
-        string? heldReservationToken = null;
+        ApplyEditsIdempotencyLease? idempotencyLease = null;
         if (calculateIdempotency.Key is not null)
         {
-            if (IdempotencyCaller.Resolve(context) is not { } caller)
+            var scopeResult = ApplyEditsIdempotencyReservation.ResolveScope(
+                context,
+                new ApplyEditsIdempotencyTarget(serviceId, layerId, calculateIdempotency.Key),
+                () => calculateIdempotency.RequestFingerprint!);
+            if (scopeResult.Error is { } scopeError)
             {
-                return StandardErrorHelpers.CreateBadRequest(context, IdempotencyCaller.UnbindableCallerMessage);
+                return scopeError;
             }
 
-            idempotencyStore = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>();
-            var idempotencyScope = new ApplyEditsIdempotencyScope(
-                serviceId,
-                layerId,
-                caller,
-                new ApplyEditsRequestIdentity(calculateIdempotency.Key, calculateIdempotency.RequestFingerprint!));
-
-            var replay = await idempotencyStore.TryGetCalculateAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
-            if (replay is not null && !replay.IsFor(idempotencyScope))
+            var acquisition = await ApplyEditsIdempotencyReservation.AcquireAsync(
+                new ApplyEditsIdempotencyAttempt<CalculateIdempotencyReceipt>
+                {
+                    Context = context,
+                    Store = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>(),
+                    Scope = scopeResult.Scope!.Value,
+                    LoadReceiptAsync = (store, sc, ct) => store.TryGetCalculateAsync(sc, ct),
+                    MatchesScope = (replay, sc) => replay.IsFor(sc),
+                    ReplayResult = recorded => Results.Json(
+                        recorded.Response,
+                        FeatureServerJsonContext.Default.CalculateResponse,
+                        contentType: "application/json"),
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (acquisition.EndedResult is { } endedResult)
             {
-                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ReusedKeyConflictMessage);
+                return endedResult;
             }
 
-            if (replay is { } recorded)
-            {
-                return Results.Json(
-                    recorded.Response,
-                    FeatureServerJsonContext.Default.CalculateResponse,
-                    contentType: "application/json");
-            }
-
-            var reservationToken = await idempotencyStore.TryReserveAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
-            if (reservationToken is null)
-            {
-                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
-            }
-
-            heldReservation = idempotencyScope;
-            heldReservationToken = reservationToken;
+            idempotencyLease = acquisition.Lease;
         }
 
         // Each update carries the state token of the row its expressions were evaluated on, so a
@@ -745,10 +724,10 @@ internal static partial class FeatureServerEndpoints
                 if (queryResult.Items.Length == 0)
                 {
                     var emptyCalcResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = 0 };
-                    if (idempotencyStore is not null && heldReservation is { } emptyScope && heldReservationToken is { } emptyToken)
+                    if (idempotencyLease is { } emptyLease)
                     {
                         mayHaveCommitted = true;
-                        await idempotencyStore.SetCalculateAsync(emptyScope, emptyToken, emptyCalcResponse, CancellationToken.None).ConfigureAwait(false);
+                        await emptyLease.Store.SetCalculateAsync(emptyLease.Scope, emptyLease.Token, emptyCalcResponse, CancellationToken.None).ConfigureAwait(false);
                     }
 
                     return Results.Json(emptyCalcResponse, FeatureServerJsonContext.Default.CalculateResponse, contentType: "application/json");
@@ -788,12 +767,9 @@ internal static partial class FeatureServerEndpoints
                 mayHaveCommitted = outcome.MayHaveCommitted;
                 if (!outcome.Conflicted)
                 {
-                    if (outcome.CommittedResponse is { } committedResponse &&
-                        idempotencyStore is not null &&
-                        heldReservation is { } recordScope &&
-                        heldReservationToken is { } recordToken)
+                    if (outcome.CommittedResponse is { } committedResponse && idempotencyLease is { } recordLease)
                     {
-                        await idempotencyStore.SetCalculateAsync(recordScope, recordToken, committedResponse, CancellationToken.None).ConfigureAwait(false);
+                        await recordLease.Store.SetCalculateAsync(recordLease.Scope, recordLease.Token, committedResponse, CancellationToken.None).ConfigureAwait(false);
                     }
 
                     return outcome.Result;
@@ -808,12 +784,9 @@ internal static partial class FeatureServerEndpoints
         }
         finally
         {
-            if (idempotencyStore is not null &&
-                heldReservation is { } releaseScope &&
-                heldReservationToken is { } releaseToken &&
-                !mayHaveCommitted)
+            if (idempotencyLease is { } releaseLease && !mayHaveCommitted)
             {
-                await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
+                await releaseLease.ReleaseAsync().ConfigureAwait(false);
             }
         }
     }
