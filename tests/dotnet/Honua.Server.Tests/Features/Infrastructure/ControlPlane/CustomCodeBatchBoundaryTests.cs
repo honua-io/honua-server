@@ -323,6 +323,55 @@ public sealed class CustomCodeBatchBoundaryTests
         return (await store.GetAsync(job.OperationId))!;
     }
 
+    [UnitTheory]
+    [InlineData("-999999999")]
+    [InlineData("0")]
+    [InlineData("2000000000")]
+    public async Task PrepareSubmissionAsync_TimeoutSecondsOutsideRunWindow_RefusesToIssueToken(string rawTimeout)
+    {
+        var issuer = Substitute.For<IScopedJobTokenIssuer>();
+        var backend = CreateCustomCodeBackend(issuer);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => backend.PrepareSubmissionAsync(CustomCodeJobWithTimeout(rawTimeout), CancellationToken.None));
+
+        await issuer.DidNotReceive().IssueAsync(Arg.Any<ScopedJobTokenRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public async Task PrepareSubmissionAsync_TimeoutSecondsWithinRunWindow_TokenCoversRunTime()
+    {
+        var issuer = Substitute.For<IScopedJobTokenIssuer>();
+        ScopedJobTokenRequest? captured = null;
+        issuer.IssueAsync(Arg.Do<ScopedJobTokenRequest>(req => captured = req), Arg.Any<CancellationToken>())
+            .Returns(new ScopedJobTokenIssuance("capability-1", DateTimeOffset.UtcNow.AddHours(1)));
+        var backend = CreateCustomCodeBackend(issuer);
+
+        var prepared = await backend.PrepareSubmissionAsync(CustomCodeJobWithTimeout("7200"), CancellationToken.None);
+
+        var startDeadline = DateTimeOffset.FromUnixTimeSeconds(long.Parse(prepared!["env.HONUA_JOB_START_DEADLINE"], System.Globalization.CultureInfo.InvariantCulture));
+        var expectedExpiry = startDeadline.AddSeconds(7200).AddMinutes(5);
+        Assert.NotNull(captured);
+        Assert.InRange(Math.Abs((captured!.ExpiresAt - expectedExpiry).TotalSeconds), 0, 2);
+    }
+
+    private static AwsBatchComputeBackend CreateCustomCodeBackend(IScopedJobTokenIssuer issuer)
+        => new(new StubAwsBatchJobClient(), Options.Create(new AwsBatchExecutionOptions()),
+            NullLogger<AwsBatchComputeBackend>.Instance, issuer);
+
+    private static ExecutionJobRecord CustomCodeJobWithTimeout(string rawTimeout)
+    {
+        var job = AwsBatchComputeBackendTests.CreateJob() with
+        {
+            Audit = new OperationAuditInfo { CustomCodeOwnerScope = new CustomCodeOwnerScope("owner", "tenant", [], [], []) }
+        };
+        var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal)
+        {
+            [AwsBatchParameterKeys.TimeoutSeconds] = rawTimeout
+        };
+        return job with { Spec = job.Spec with { Parameters = parameters } };
+    }
+
     private static JobDefinition SafeDefinition() => new()
     {
         PlatformCapabilities = ["FARGATE"],
