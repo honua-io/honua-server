@@ -119,8 +119,12 @@ The `customcode.*` parameters are resolved in this order (see
 2. **Clone pinned source.** `git init` + `fetch --depth 1 <sha>` +
    `checkout --detach <sha>`, then **assert `git rev-parse HEAD == <sha>`** —
    fail hard on mismatch.
-3. **Restore extra deps** (`pip install -r <deps_manifest>`) — the SDK + geo
-   stack are already baked in, so this only pulls user extras.
+3. **Restore extra deps** (`pip install -r <deps_manifest>`) into a virtual
+   environment at `/work/python-deps` — it sees the baked-in SDK + geo stack, so
+   this only pulls user extras, and the system interpreter is never modified. The
+   extras become importable after step 4 removes credentials, ahead of the baked
+   packages. Modules the harness has already loaded (such as `httpx`) keep their
+   baked version.
 4. **Build the scoped client, then scrub inherited credentials.** Construct a scoped `HonuaClient` from the published Python SDK. Requests carry the job-bound bearer token and `X-Honua-Job-Id`; the server validates the current running attempt and its declared data scope. Remove credential environment variables before loading tool code. This reduces accidental exposure; same-process code can inspect client state and the token is not a sandbox secret. Cloud isolation comes from the validated non-root Fargate definition with no task IAM role, credential environment, or secret mounts. The provider execution role is not exposed to the task.
 5. **Import + run.** Load the `module:func` entrypoint from the source root,
    build a `GpContext`, call `func(context)`.
