@@ -203,9 +203,8 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             }
         }
 
-        // Idempotency: if the target already exists, just report the current
-        // row count without copying again. ON CONFLICT-style row-level guards
-        // are unnecessary because we never partial-fill the target table here.
+        // Idempotency: a target this writer filled from the same source is reused with its
+        // current row count. Any other existing target holds data this layer must not serve.
         const string targetExistsSql = """
             SELECT 1
             FROM information_schema.tables
@@ -225,6 +224,16 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
         if (targetExists)
         {
+            if (!await WasCopiedFromSourceAsync(connection, request, cancellationToken).ConfigureAwait(false))
+            {
+                Log.FeatureCopyTargetHoldsOtherData(_logger, request.TargetSchema, request.TargetTable);
+                return new MigrationFeatureCopyOutcome
+                {
+                    Status = MigrationFeatureCopyStatus.TargetHoldsOtherData,
+                    RowCount = 0
+                };
+            }
+
             var existingCount = await CountRowsAsync(connection, targetIdent, cancellationToken).ConfigureAwait(false);
             Log.FeatureCopyAlreadyApplied(_logger, request.TargetSchema, request.TargetTable, existingCount);
             return new MigrationFeatureCopyOutcome
@@ -241,7 +250,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         await using (var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
         {
             await using (var createCmd = new NpgsqlCommand(
-                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS);"
+                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES);"
                     + ImportTableOwnership.MarkSql(request.TargetSchema, request.TargetTable),
                 connection,
                 transaction))
@@ -249,13 +258,20 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 await createCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            await ReplaceSourceSequenceDefaultsAsync(connection, transaction, targetIdent, cancellationToken)
+                .ConfigureAwait(false);
+
             await using (var copyCmd = new NpgsqlCommand(
-                $"INSERT INTO {targetIdent} SELECT * FROM {sourceIdent};",
+                $"INSERT INTO {targetIdent} OVERRIDING SYSTEM VALUE SELECT * FROM {sourceIdent};",
                 connection,
                 transaction))
             {
                 await copyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
+
+            await AdvanceIdentitySequencesPastCopiedRowsAsync(connection, transaction, targetIdent, cancellationToken)
+                .ConfigureAwait(false);
+            await RecordCopySourceAsync(connection, transaction, request, cancellationToken).ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -1087,6 +1103,53 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             candidate.OriginLayerId == decision.OriginLayerId
             && string.Equals(candidate.SourceRelationshipId, decision.SourceRelationshipId, StringComparison.Ordinal));
 
+    private async Task<bool> WasCopiedFromSourceAsync(
+        NpgsqlConnection connection,
+        MigrationFeatureCopyRequest request,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT 1
+            FROM {_quotedMetadataSchema}.migration_feature_copies
+            WHERE target_schema = @targetSchema AND target_table = @targetTable
+              AND source_schema = @sourceSchema AND source_table = @sourceTable
+              AND target_oid = {TargetRelationOidSql};
+            """;
+        await using var command = new NpgsqlCommand(sql, connection);
+        AddCopyIdentityParameters(command, request);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+    }
+
+    private async Task RecordCopySourceAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        MigrationFeatureCopyRequest request,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            INSERT INTO {_quotedMetadataSchema}.migration_feature_copies (target_schema, target_table, source_schema, source_table, target_oid)
+            VALUES (@targetSchema, @targetTable, @sourceSchema, @sourceTable, {TargetRelationOidSql})
+            ON CONFLICT (target_schema, target_table) DO UPDATE SET
+                source_schema = EXCLUDED.source_schema,
+                source_table = EXCLUDED.source_table,
+                target_oid = EXCLUDED.target_oid,
+                copied_at = NOW();
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        AddCopyIdentityParameters(command, request);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private const string TargetRelationOidSql = "to_regclass(format('%I.%I', @targetSchema::text, @targetTable::text))::oid";
+
+    private static void AddCopyIdentityParameters(NpgsqlCommand command, MigrationFeatureCopyRequest request)
+    {
+        command.Parameters.AddWithValue("@targetSchema", request.TargetSchema);
+        command.Parameters.AddWithValue("@targetTable", request.TargetTable);
+        command.Parameters.AddWithValue("@sourceSchema", request.SourceSchema);
+        command.Parameters.AddWithValue("@sourceTable", request.SourceTable);
+    }
+
     private static async Task<long> CountRowsAsync(NpgsqlConnection connection, string identifier, CancellationToken cancellationToken)
     {
         await using var countCmd = new NpgsqlCommand($"SELECT COUNT(*) FROM {identifier};", connection);
@@ -1125,6 +1188,9 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
         [LoggerMessage(7964, LogLevel.Warning, "Migration feature copy source missing: {SourceSchema}.{SourceTable}")]
         public static partial void FeatureCopySourceMissing(ILogger logger, string sourceSchema, string sourceTable);
+
+        [LoggerMessage(7940, LogLevel.Warning, "Migration feature copy target {TargetSchema}.{TargetTable} already holds data from a different source")]
+        public static partial void FeatureCopyTargetHoldsOtherData(ILogger logger, string targetSchema, string targetTable);
 
         [LoggerMessage(7965, LogLevel.Information, "Migration catalog writer ensured {SourceFormat} style '{SourceId}' (disposition={Disposition}, {Outcome})")]
         public static partial void StylePersisted(ILogger logger, string sourceFormat, string sourceId, string disposition, string outcome);

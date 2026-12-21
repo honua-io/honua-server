@@ -1,0 +1,179 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Migration.Abstractions;
+using Honua.Db.Postgres.Features.Migration;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Honua.Db.Postgres.Tests.Features.Import;
+
+[Collection("Database")]
+public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixture fixture)
+{
+    private readonly PostgresMigrationCatalogWriter _writer = new(NullLogger<PostgresMigrationCatalogWriter>.Instance);
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_GidKeyedSource_KeepsKeyAndIndexesWithItsOwnSequence()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyGidKey");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.parcels (
+                    gid SERIAL PRIMARY KEY,
+                    parcel_name TEXT NOT NULL,
+                    geom geometry(Point, 4326)
+                );
+                CREATE INDEX parcels_geom_idx ON {schemaName}.parcels USING GIST (geom);
+                INSERT INTO {schemaName}.parcels (parcel_name, geom) VALUES
+                    ('north', ST_SetSRID(ST_MakePoint(-157.8, 21.3), 4326)),
+                    ('south', ST_SetSRID(ST_MakePoint(-157.9, 21.2), 4326));
+                """);
+
+            var outcome = await _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
+            {
+                SourceSchema = schemaName,
+                SourceTable = "parcels",
+                TargetSchema = schemaName,
+                TargetTable = "parcels_copy"
+            });
+
+            outcome.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            (await ScalarAsync(schemaName, $"""
+                SELECT string_agg(a.attname, ',')
+                FROM pg_index i
+                JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+                WHERE i.indrelid = '{schemaName}.parcels_copy'::regclass AND i.indisprimary;
+                """)).Should().Be("gid");
+            (await ScalarAsync(schemaName, $"""
+                SELECT COUNT(*)::int
+                FROM pg_index i
+                JOIN pg_class c ON c.oid = i.indexrelid
+                JOIN pg_am am ON am.oid = c.relam
+                WHERE i.indrelid = '{schemaName}.parcels_copy'::regclass AND am.amname = 'gist';
+                """)).Should().Be(1);
+            (await ScalarAsync(schemaName, $"INSERT INTO {schemaName}.parcels_copy (parcel_name) VALUES ('east') RETURNING gid;"))
+                .Should().Be(3);
+            (await ScalarAsync(schemaName, $"INSERT INTO {schemaName}.parcels (parcel_name) VALUES ('west') RETURNING gid;"))
+                .Should().Be(3, "the copy must not draw from the source table's sequence");
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_TargetFilledFromAnotherSource_ReportsTargetHoldsOtherData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyTargetOwner");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.us_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                CREATE TABLE {schemaName}.eu_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                INSERT INTO {schemaName}.us_roads (road_name) VALUES ('Route 66');
+                INSERT INTO {schemaName}.eu_roads (road_name) VALUES ('E40');
+                """);
+
+            var first = await CopyAsync(schemaName, "us_roads", "roads");
+            var sameSource = await CopyAsync(schemaName, "us_roads", "roads");
+            var otherSource = await CopyAsync(schemaName, "eu_roads", "roads");
+
+            first.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            sameSource.Status.Should().Be(MigrationFeatureCopyStatus.AlreadyApplied);
+            otherSource.Status.Should().Be(MigrationFeatureCopyStatus.TargetHoldsOtherData);
+            (await ScalarAsync(schemaName, $"SELECT string_agg(road_name, ',') FROM {schemaName}.roads;"))
+                .Should().Be("Route 66");
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_TargetCreatedOutsideTheCopy_ReportsTargetHoldsOtherData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyForeignTarget");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.us_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                CREATE TABLE {schemaName}.roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                """);
+
+            var outcome = await CopyAsync(schemaName, "us_roads", "roads");
+
+            outcome.Status.Should().Be(MigrationFeatureCopyStatus.TargetHoldsOtherData);
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_CopyReplacedByStagingSwap_ReportsTargetHoldsOtherData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopySwapped");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.us_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                INSERT INTO {schemaName}.us_roads (road_name) VALUES ('Route 66');
+                """);
+            var first = await CopyAsync(schemaName, "us_roads", "roads");
+
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.roads_staging (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                INSERT INTO {schemaName}.roads_staging (road_name) VALUES ('Imported elsewhere');
+                DROP TABLE {schemaName}.roads RESTRICT;
+                ALTER TABLE {schemaName}.roads_staging RENAME TO roads;
+                """);
+            var afterSwap = await CopyAsync(schemaName, "us_roads", "roads");
+
+            first.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            afterSwap.Status.Should().Be(MigrationFeatureCopyStatus.TargetHoldsOtherData);
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
+    private Task<MigrationFeatureCopyOutcome> CopyAsync(string schemaName, string sourceTable, string targetTable)
+        => _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
+        {
+            SourceSchema = schemaName,
+            SourceTable = sourceTable,
+            TargetSchema = schemaName,
+            TargetTable = targetTable
+        });
+
+    private async Task DropAsync(string schemaName)
+    {
+        await ExecuteAsync(schemaName, $"DELETE FROM honua.migration_feature_copies WHERE target_schema = '{schemaName}';");
+        await fixture.DropSchemaAsync(schemaName);
+    }
+
+    private async Task ExecuteAsync(string schemaName, string sql)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<object?> ScalarAsync(string schemaName, string sql)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return await command.ExecuteScalarAsync();
+    }
+}

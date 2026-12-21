@@ -35,4 +35,35 @@ public sealed partial class GeoservicesImportReplacementTests
             await fixture.DropSchemaAsync(schemaName);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportLayerAsync_OutputFieldsWithoutObjectId_KeepsSourceObjectIds(bool supportsPagination)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportOutputFieldsObjectIds");
+        try
+        {
+            using var handler = new ReplacementFeatureServerHandler(["AAA", "BBB", "CCC"])
+            {
+                SourceObjectIds = [10, 11, 57],
+                SupportsPagination = supportsPagination
+            };
+            var service = CreateService(handler, targetSchema: schemaName);
+
+            var result = await service.ImportLayerAsync(
+                BuildRequest(schemaName, overwrite: false) with { OutputFields = ["code"], BatchSize = 1 });
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var read = new NpgsqlCommand(
+                $"""SELECT string_agg(objectid::text || ':' || code, ',' ORDER BY objectid) FROM "{schemaName}"."{TableName}" """,
+                connection);
+            (await read.ExecuteScalarAsync()).Should().Be("10:AAA,11:BBB,57:CCC");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
 }

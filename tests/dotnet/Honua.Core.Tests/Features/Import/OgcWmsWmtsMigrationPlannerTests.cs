@@ -173,6 +173,22 @@ public sealed class OgcWmsWmtsMigrationPlannerTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("GlobalCRS84Pixel")]
+    [InlineData("GlobalCRS84Scale")]
+    public void WmtsPlanner_NonPowerOfTwoWellKnownTileMatrixSet_IsClassifiedManualReview(string tileMatrixName)
+    {
+        var inventory = CreateWmtsInventory(tileMatrixName, "tile-matrix-set:global-crs84");
+
+        var result = OgcWmtsMigrationPlanner.Plan(inventory, WmtsContainerId);
+
+        result.Entries.Should().ContainSingle(item =>
+                item.Category == "tile-set" &&
+                item.SourceId == "tile-matrix-set:global-crs84")
+            .Which.AutomationStatus.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public void WmtsPlanner_ClassifiesTileDataAsUnsupported_AndMetadataAsAutomated()
     {
@@ -343,10 +359,13 @@ public sealed class OgcWmsWmtsMigrationPlannerTests
             dependencies: dependencies);
     }
 
-    private static MigrationSourceInventoryArtifact CreateWmtsInventory(bool trivialTileMatrix)
+    private static MigrationSourceInventoryArtifact CreateWmtsInventory(bool trivialTileMatrix) =>
+        trivialTileMatrix
+            ? CreateWmtsInventory("WebMercatorQuad", "tile-matrix-set:webmercatorquad")
+            : CreateWmtsInventory("CustomGrid", "tile-matrix-set:custom-grid");
+
+    private static MigrationSourceInventoryArtifact CreateWmtsInventory(string tileMatrixName, string tileMatrixId)
     {
-        var tileMatrixName = trivialTileMatrix ? "WebMercatorQuad" : "CustomGrid";
-        var tileMatrixId = trivialTileMatrix ? "tile-matrix-set:webmercatorquad" : "tile-matrix-set:custom-grid";
 
         var resources = new[]
         {
