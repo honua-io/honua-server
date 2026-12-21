@@ -365,6 +365,12 @@ public static class GeometryTileBuilder
             AppendVertex(ring[i], topZ, positions, featureIds, featureIndex);
             AppendVertex(ring[i + 1], topZ, positions, featureIds, featureIndex);
         }
+
+        if (topHeight == 0)
+        {
+            return;
+        }
+
         for (var i = 1; i < ringCount - 1; i++)
         {
             AppendVertex(ring[0], baseHeight, positions, featureIds, featureIndex);
