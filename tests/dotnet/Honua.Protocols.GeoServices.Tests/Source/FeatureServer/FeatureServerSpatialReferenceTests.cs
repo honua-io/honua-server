@@ -597,6 +597,71 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
         await AssertStoredWebMercatorPointAsync(add.GetProperty("objectId").GetInt64());
     }
 
+    [IntegrationTheory]
+    [InlineData("4326")]
+    [InlineData("\"4326\"")]
+    [InlineData("{\"wkid\":4326}")]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WithInSrInJsonBody_ProjectsFromInSr(string inSrJson)
+    {
+        var payload = $$$"""
+            {"inSR":{{{inSrJson}}},"adds":[{"attributes":{"name":"Projected Point"},"geometry":{"x":-122.4194,"y":37.7749}}]}
+            """;
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/applyEdits",
+            content);
+
+        response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var add = document.RootElement.GetProperty("addResults")[0];
+        add.GetProperty("success").GetBoolean().Should().BeTrue();
+        await AssertStoredWebMercatorPointAsync(add.GetProperty("objectId").GetInt64());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_WithInSrAndNoGeometrySpatialReference_ProjectsFromInSr()
+    {
+        const string name = "Appended Projected Point";
+        using var response = await AppendPointAsync(name, inSr: "4326");
+
+        response.Be200Ok();
+        var query = await _fixture.Client.GetAsync(
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/query" +
+            $"?where={Uri.EscapeDataString($"name='{name}'")}&returnIdsOnly=true&f=json");
+        var body = await query.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        var objectId = document.RootElement.GetProperty("objectIds").EnumerateArray().Should().ContainSingle(body).Subject;
+        await AssertStoredWebMercatorPointAsync(objectId.GetInt64());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_WithInvalidInSr_ReturnsBadRequest()
+    {
+        using var response = await AppendPointAsync("Rejected Point", inSr: "not-a-reference");
+
+        await response.AssertGeoServicesErrorAsync(400);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("inSR must be a well-known ID");
+    }
+
+    private async Task<HttpResponseMessage> AppendPointAsync(string name, string inSr)
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["edits"] = $$$"""[{"attributes":{"name":"{{{name}}}"},"geometry":{"x":-122.4194,"y":37.7749}}]""",
+            ["inSR"] = inSr,
+            ["f"] = "json"
+        });
+        return await _fixture.Client.PostAsync(
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/append",
+            form);
+    }
+
     private async Task<ApplyEditsResponse> ApplyPointEditAsync(GeoServicesGeometry geometry, string? inSr)
     {
         var request = new ApplyEditsRequest

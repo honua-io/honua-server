@@ -53,7 +53,7 @@ When the desktop client asks for a username and password, enter any username and
 
 The token is named after the key, and editor-tracking fields record the key's id, the same value as when the key is sent directly. Give each editor their own key. The `admin` username with the administrator password works only from a permitted network path, and `generateToken` does not accept a person's identity-provider password.
 
-Reuse the token on any `/rest/services/*` request as `?token=<opaque>`, `Authorization: Bearer <opaque>`, `X-Esri-Authorization: Bearer <opaque>`, or a form-encoded POST `token` field. Token issuance is HTTPS-only by default; see your deployment's auth configuration if you need it on plain HTTP for local testing.
+Reuse the token on any `/rest/services/*` request as `?token=<opaque>`, `Authorization: Bearer <opaque>`, `X-Esri-Authorization: Bearer <opaque>`, or a form-encoded POST `token` field. The server looks for the form field only in the first 1 MB of the body (`Limits:Query:MaxReadOnlyPayloadSize`), so a larger edit must put `token` before the edit payload or send it in a header. Token issuance is HTTPS-only by default; see your deployment's auth configuration if you need it on plain HTTP for local testing.
 
 ### Native SDKs
 

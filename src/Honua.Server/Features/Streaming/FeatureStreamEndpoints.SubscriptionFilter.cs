@@ -21,6 +21,8 @@ namespace Honua.Server.Features.Streaming;
 
 internal static partial class FeatureStreamEndpoints
 {
+    private const string UnsupportedFilterMessage = "Streaming subscriptions do not support the requested filter expression.";
+
     private readonly record struct SubscriptionParseResult(
         StreamSubscriptionFilter? Filter,
         bool HasSubscription,
@@ -231,17 +233,17 @@ internal static partial class FeatureStreamEndpoints
 
                 if (!InMemoryFilterEvaluator.TryValidateStreamingExpression(parseResult.Expression, out var validationError))
                 {
-                    var msg = validationError ?? "Streaming subscriptions do not support the requested filter expression.";
+                    var msg = validationError ?? UnsupportedFilterMessage;
                     FeatureStreamLog.FilterValidationFailed(logger, msg);
                     return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
                 }
 
-                var filterLayer = ResolveStreamLayer(snapshot, service, layerIds[0]);
+                var (filterLayer, filterLayerError) = await ResolveCallerVisibleStreamLayerAsync(
+                    (context, snapshot, service), layerIds[0], context.RequestAborted).ConfigureAwait(false);
                 if (filterLayer is null)
                 {
-                    var msg = $"Layer {layerIds[0]} not found.";
-                    FeatureStreamLog.FilterValidationFailed(logger, msg);
-                    return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
+                    FeatureStreamLog.FilterValidationFailed(logger, filterLayerError!);
+                    return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, filterLayerError!));
                 }
 
                 if (!TryValidateAttributeFilterFields(parseResult.Expression, filterLayer, out var fieldError))
@@ -264,17 +266,17 @@ internal static partial class FeatureStreamEndpoints
                 return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
             }
 
-            var temporalLayer = ResolveStreamLayer(snapshot, service, layerIds[0]);
+            var (temporalLayer, temporalLayerError) = await ResolveCallerVisibleStreamLayerAsync(
+                (context, snapshot, service), layerIds[0], context.RequestAborted).ConfigureAwait(false);
             if (temporalLayer is null)
             {
-                var msg = $"Layer {layerIds[0]} not found.";
-                FeatureStreamLog.FilterValidationFailed(logger, msg);
-                return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
+                FeatureStreamLog.FilterValidationFailed(logger, temporalLayerError!);
+                return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, temporalLayerError!));
             }
 
             if (!TemporalExtentHelpers.HasOptInTemporalFields(temporalLayer.Resource))
             {
-                var msg = $"Layer {layerIds[0]} is not time-aware; temporal stream filters require resource temporal metadata.";
+                var msg = NotTimeAwareLayerMessage(layerIds[0]);
                 FeatureStreamLog.FilterValidationFailed(logger, msg);
                 return SubscriptionParseResult.Failed(StandardErrorHelpers.CreateBadRequest(context, msg));
             }
@@ -332,7 +334,10 @@ internal static partial class FeatureStreamEndpoints
             attributeFilter: attributeFilter,
             temporalFilter: temporalFilter,
             routabilityGuard: deps.RoutabilityGuard,
-            subscriberSecurity: subscriberSecurity);
+            subscriberSecurity: subscriberSecurity)
+        {
+            MetadataAtSubscribe = snapshot,
+        };
 
         if (DescribeMaskedFilterField(filter) is { } maskedFieldError)
         {
@@ -350,11 +355,36 @@ internal static partial class FeatureStreamEndpoints
         return new SubscriptionParseResult(filter, true, mode, null);
     }
 
-    // Same refusal as a feature query: a field hidden from the caller cannot drive a predicate.
+    // Backstop for a policy that changed after the filter was validated against the caller's view of the
+    // layer, and for the system field names that validation always accepts. It names no field, so it
+    // cannot reveal one the caller did not send.
     private static string? DescribeMaskedFilterField(StreamSubscriptionFilter filter)
-        => filter.FindMaskedFilterField() is { } field
-            ? $"Field '{field}' is masked and cannot be used by a streaming filter."
-            : null;
+        => filter.FindMaskedFilterField() is null
+            ? null
+            : UnsupportedFilterMessage;
+
+    // Value filters are checked against the caller's view of the layer, so a field hidden from the caller
+    // is refused at the same step and in the same words as a field the layer does not have, and a hidden
+    // time field makes the layer read as not time-aware.
+    private static async Task<(StreamLayerDescriptor? Layer, string? Error)> ResolveCallerVisibleStreamLayerAsync(
+        (HttpContext Context, MetadataV2GraphSnapshot Snapshot, MetadataV2Service? Service) scope,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        if (ResolveStreamLayer(scope.Snapshot, scope.Service, layerId) is not { } layer)
+        {
+            return (null, $"Layer {layerId} not found.");
+        }
+
+        var visible = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+            scope.Context, layer.Resource, cancellationToken).ConfigureAwait(false);
+        return visible is null
+            ? (null, "Access to the requested stream layer is forbidden.")
+            : (layer with { Resource = visible }, null);
+    }
+
+    private static string NotTimeAwareLayerMessage(int layerId)
+        => $"Layer {layerId} is not time-aware; temporal stream filters require resource temporal metadata.";
 
     private static async Task<StreamSubscriberSecurity> ResolveSubscriberSecurityAsync(
         HttpContext context,

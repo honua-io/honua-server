@@ -157,7 +157,8 @@ public class OracleFeatureQueryBuilderTests
 
         var result = OracleFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns);
 
-        Assert.Contains("SELECT DISTINCT 0 AS \"__objectid\", CAST(NULL AS BLOB) AS \"__geometry\", \"name\"", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("SELECT DISTINCT 0 AS \"__objectid\", NULL AS \"__geometry\", \"name\"", result.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("BLOB", result.Sql, StringComparison.Ordinal);
         Assert.Contains("ORDER BY \"name\" ASC", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("ORDER BY \"OBJECTID\"", result.Sql, StringComparison.Ordinal);
     }

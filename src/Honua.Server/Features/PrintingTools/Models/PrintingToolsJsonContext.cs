@@ -12,6 +12,8 @@ namespace Honua.Server.Features.PrintingTools.Models;
 [JsonSerializable(typeof(WebMapSpatialReference))]
 [JsonSerializable(typeof(WebMapOperationalLayer))]
 [JsonSerializable(typeof(WebMapOperationalLayer[]))]
+[JsonSerializable(typeof(WebMapLayerDefinition))]
+[JsonSerializable(typeof(WebMapSublayer[]))]
 [JsonSerializable(typeof(WebMapExportOptions))]
 [JsonSerializable(typeof(WebMapLayoutOptions))]
 [JsonSerializable(typeof(PrintExecuteResponse))]

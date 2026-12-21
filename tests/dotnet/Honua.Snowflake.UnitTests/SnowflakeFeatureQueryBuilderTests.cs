@@ -200,6 +200,22 @@ public partial class SnowflakeFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelectQuery_FeatureServerObjectIdFilter_FiltersByPrimaryKey()
+    {
+        var query = new FeatureQuery
+        {
+            Where = "1=1",
+            SqlFilter = new SqlFragment("\"objectid\" IN (@p0, @p1)", new object?[] { 5L, 7L }),
+            SqlFilterSupplementsWhere = true
+        };
+
+        var result = SnowflakeFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns);
+
+        Assert.Contains("\"OBJECTID\" IN (?, ?)", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(new object[] { 5L, 7L }, result.WhereParameters.ToArray());
+    }
+
+    [Fact]
     public void BuildSelectQuery_SupplementalSqlFilter_DoesNotEmitWhereThatIgnoresIt()
     {
         var query = new FeatureQuery

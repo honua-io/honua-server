@@ -626,12 +626,55 @@ internal sealed partial class ODataQueryHandler(
                 queryResult = queryResult with { Items = queryResult.Items[..pagination.Limit] };
             }
 
+            // Calculate @odata.nextLink if there are more results. The continuation probe
+            // (Limit + 1 fetch) is the source of truth here so paging is not truncated when
+            // the provider TotalCount degrades to the page length. An ordinary
+            // collection also stops once the client $top is spent and carries the remaining
+            // budget forward; change-tracking continuations keep paging by $top.
+            int? continuationTop = pagination.Limit;
+            var isDeltaPaging = trackChangesRequested || !string.IsNullOrWhiteSpace(deltatoken);
+            string? nextLink = null;
+            if (hasMoreResults &&
+                (isDeltaPaging || ODataUtilityService.TryGetContinuationTop(top, queryResult.Items.Length, out continuationTop)))
+            {
+                var nextSkip = ODataUtilityService.CalculateNextSkip(pagination.Offset, pagination.Limit);
+                nextLink = !string.IsNullOrWhiteSpace(deltatoken)
+                    ? ODataUtilityService.GenerateDeltaNextLink(
+                        context.Request,
+                        deltaState ?? throw new InvalidOperationException("Delta state is required for delta paging."),
+                        nextSkip,
+                        pagination.Limit,
+                        pageCursor.UseSkipToken,
+                        deltaState.Filter,
+                        deltaState.OrderBy)
+                    : ODataUtilityService.GenerateNextLink(
+                        context.Request,
+                        nextSkip,
+                        continuationTop,
+                        filter,
+                        select,
+                        orderby,
+                        count,
+                        expand,
+                        new ODataPageCursor { UseSkipToken = pageCursor.UseSkipToken, AfterObjectId = !isDeltaPaging && ODataKeysetPaging.AppliesToDefaultOrder(orderby) ? queryResult.Items[^1].Id : null },
+                        compute,
+                        format,
+                        trackChangesRequested,
+                        trackChangesRequested ? deltaState : null);
+            }
+
             // GeoParquet export ($format=parquet): emit the materialized page through the
             // shared cloud-native writer so OData reaches parity with the GeoServices
-            // f=parquet surface without a protocol-local Parquet path.
+            // f=parquet surface without a protocol-local Parquet path. A binary page has no
+            // @odata.nextLink, so the continuation travels in a Link rel="next" header.
             if (ODataUtilityService.IsParquetFormat(format))
             {
                 HonuaTelemetry.SetSuccess(featureActivity, queryResult.Items.Length);
+                if (nextLink is not null)
+                {
+                    context.Response.Headers.Link = $"<{nextLink}>; rel=\"next\"";
+                }
+
                 return await WriteGeoParquetResultAsync(context, resource, queryResult, select).ConfigureAwait(false);
             }
 
@@ -692,43 +735,6 @@ internal sealed partial class ODataQueryHandler(
                 : _querySearchService.ApplyFieldSelection(featuresData, select);
 
             var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
-
-            // Calculate @odata.nextLink if there are more results. The continuation probe
-            // (Limit + 1 fetch) is the source of truth here so paging is not truncated when
-            // the provider TotalCount degrades to the page length. An ordinary
-            // collection also stops once the client $top is spent and carries the remaining
-            // budget forward; change-tracking continuations keep paging by $top.
-            int? continuationTop = pagination.Limit;
-            var isDeltaPaging = trackChangesRequested || !string.IsNullOrWhiteSpace(deltatoken);
-            string? nextLink = null;
-            if (hasMoreResults &&
-                (isDeltaPaging || ODataUtilityService.TryGetContinuationTop(top, queryResult.Items.Length, out continuationTop)))
-            {
-                var nextSkip = ODataUtilityService.CalculateNextSkip(pagination.Offset, pagination.Limit);
-                nextLink = !string.IsNullOrWhiteSpace(deltatoken)
-                    ? ODataUtilityService.GenerateDeltaNextLink(
-                        context.Request,
-                        deltaState ?? throw new InvalidOperationException("Delta state is required for delta paging."),
-                        nextSkip,
-                        pagination.Limit,
-                        pageCursor.UseSkipToken,
-                        deltaState.Filter,
-                        deltaState.OrderBy)
-                    : ODataUtilityService.GenerateNextLink(
-                        context.Request,
-                        nextSkip,
-                        continuationTop,
-                        filter,
-                        select,
-                        orderby,
-                        count,
-                        expand,
-                        new ODataPageCursor { UseSkipToken = pageCursor.UseSkipToken, AfterObjectId = !isDeltaPaging && ODataKeysetPaging.AppliesToDefaultOrder(orderby) ? queryResult.Items[^1].Id : null },
-                        compute,
-                        format,
-                        trackChangesRequested,
-                        trackChangesRequested ? deltaState : null);
-            }
 
             string? deltaLink = null;
             if (nextLink == null && trackChangesRequested)

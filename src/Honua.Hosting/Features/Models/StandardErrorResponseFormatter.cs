@@ -271,6 +271,7 @@ internal static class StandardErrorResponseFormatter
               <ServiceException code="{{EscapeForXml(exceptionCode)}}">{{EscapeForXml(BuildDetailWithExtras(errorResponse, options))}}</ServiceException>
             </ServiceExceptionReport>
             """;
+        BypassOutputCacheOnErrorEnvelopePolicy.MarkErrorEnvelope(context, errorResponse.StatusCode);
         // WMS 1.3.0 §7.3.3.4: ServiceExceptionReport MUST be returned with HTTP 200 OK.
         return Results.Content(xmlContent, "application/xml", System.Text.Encoding.UTF8, StatusCodes.Status200OK);
     }

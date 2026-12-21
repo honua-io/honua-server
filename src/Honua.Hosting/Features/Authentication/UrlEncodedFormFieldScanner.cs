@@ -8,8 +8,9 @@ using Microsoft.Extensions.Primitives;
 
 namespace Honua.Infrastructure.Authentication;
 
-// Reads one field out of an urlencoded body without holding the other fields in memory, so a credential
-// can be found in a large form before the caller is authenticated.
+// Reads one field out of the start of an urlencoded body without holding the other fields in memory, so a
+// credential can be found in a large form before the caller is authenticated. A field that is still open
+// when the scan limit is reached is left out: a cut-off value is not the value the caller sent.
 internal sealed class UrlEncodedFormFieldScanner
 {
     private const int ReadBufferBytes = 16 * 1024;
@@ -19,37 +20,50 @@ internal sealed class UrlEncodedFormFieldScanner
     private const int MaxDistinctValues = 2;
 
     private readonly string _fieldName;
+    private readonly long _maxScanBytes;
     private readonly ArrayBufferWriter<byte> _encodedName = new(MaxEncodedNameBytes);
     private readonly ArrayBufferWriter<byte> _encodedValue = new();
     private readonly List<string> _distinctValues = [];
     private bool _readingValue;
     private bool _isRequestedField;
 
-    private UrlEncodedFormFieldScanner(string fieldName) => _fieldName = fieldName;
-
-    public static async Task<StringValues> ReadDistinctValuesAsync(
-        Stream body,
-        string fieldName,
-        CancellationToken cancellationToken)
+    public UrlEncodedFormFieldScanner(string fieldName, long maxScanBytes)
     {
-        var scanner = new UrlEncodedFormFieldScanner(fieldName);
+        _fieldName = fieldName;
+        _maxScanBytes = maxScanBytes;
+    }
+
+    public bool StoppedBeforeEnd { get; private set; }
+
+    public async Task<StringValues> ReadDistinctValuesAsync(Stream body, CancellationToken cancellationToken)
+    {
         var buffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
         try
         {
-            int read;
-            while ((read = await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            var remaining = _maxScanBytes;
+            var reachedEnd = false;
+            while (!reachedEnd && remaining > 0)
             {
-                scanner.Scan(buffer.AsSpan(0, read));
+                var read = await body
+                    .ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken)
+                    .ConfigureAwait(false);
+                reachedEnd = read == 0;
+                Scan(buffer.AsSpan(0, read));
+                remaining -= read;
             }
 
-            scanner.EndPair();
+            StoppedBeforeEnd = !reachedEnd;
+            if (reachedEnd)
+            {
+                EndPair();
+            }
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
 
-        return new StringValues([.. scanner._distinctValues]);
+        return new StringValues([.. _distinctValues]);
     }
 
     private void Scan(ReadOnlySpan<byte> bytes)

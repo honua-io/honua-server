@@ -20,6 +20,21 @@ public readonly record struct ReplicaUploadEdit(
     long? ObjectId,
     object? Payload);
 
+public sealed record ReplicaLayerEditBatch
+{
+    public required string ServiceId { get; init; }
+
+    public required int PublicLayerId { get; init; }
+
+    public required ImmutableArray<ReplicaUploadEdit> Edits { get; init; }
+
+    public bool RollbackOnFailure { get; init; }
+
+    public ImmutableArray<FeatureEditPrecondition> Preconditions { get; init; }
+
+    public string? WithheldEditsFailure { get; init; }
+}
+
 public readonly record struct ReplicaUploadLayerEdits(
     int PublicLayerId,
     int StorageLayerId,

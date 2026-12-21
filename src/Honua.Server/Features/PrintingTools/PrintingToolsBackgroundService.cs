@@ -319,7 +319,7 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
             await PersistFailedProgressAsync(progressStore, progress, RasterRenderCapacityLimiter.CapacityExceededMessage);
             PrintingToolsLog.JobFailed(_logger, job.JobId, RasterRenderCapacityLimiter.CapacityExceededMessage);
         }
-        catch (PrintLayerLimitExceededException ex)
+        catch (PrintRequestRejectedException ex)
         {
             await PersistFailedProgressAsync(progressStore, progress, ex.Message);
             PrintingToolsLog.JobFailed(_logger, job.JobId, ex.Message);

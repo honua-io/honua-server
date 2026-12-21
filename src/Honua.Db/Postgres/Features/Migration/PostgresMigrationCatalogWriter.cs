@@ -203,9 +203,8 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             }
         }
 
-        // Idempotency: if the target already exists, just report the current
-        // row count without copying again. ON CONFLICT-style row-level guards
-        // are unnecessary because we never partial-fill the target table here.
+        // Idempotency: a target this writer filled from the same source is reused with its
+        // current row count. Any other existing target holds data this layer must not serve.
         const string targetExistsSql = """
             SELECT 1
             FROM information_schema.tables
@@ -225,13 +224,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
         if (targetExists)
         {
-            var existingCount = await CountRowsAsync(connection, targetIdent, cancellationToken).ConfigureAwait(false);
-            Log.FeatureCopyAlreadyApplied(_logger, request.TargetSchema, request.TargetTable, existingCount);
-            return new MigrationFeatureCopyOutcome
-            {
-                Status = MigrationFeatureCopyStatus.AlreadyApplied,
-                RowCount = existingCount
-            };
+            return await ReportExistingTargetAsync(connection, request, cancellationToken).ConfigureAwait(false);
         }
 
         // First apply: create the target table with the same columns as the source
@@ -241,7 +234,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         await using (var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
         {
             await using (var createCmd = new NpgsqlCommand(
-                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS);"
+                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES);"
                     + ImportTableOwnership.MarkSql(request.TargetSchema, request.TargetTable),
                 connection,
                 transaction))
@@ -249,13 +242,19 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 await createCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            var target = new FeatureCopyTarget(connection, transaction, targetIdent);
+            await ReplaceSourceSequenceDefaultsAsync(target, cancellationToken).ConfigureAwait(false);
+
             await using (var copyCmd = new NpgsqlCommand(
-                $"INSERT INTO {targetIdent} SELECT * FROM {sourceIdent};",
+                $"INSERT INTO {targetIdent} OVERRIDING SYSTEM VALUE SELECT * FROM {sourceIdent};",
                 connection,
                 transaction))
             {
                 await copyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
+
+            await AdvanceIdentitySequencesPastCopiedRowsAsync(target, cancellationToken).ConfigureAwait(false);
+            await RecordCopySourceAsync(target, request, cancellationToken).ConfigureAwait(false);
 
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -1125,6 +1124,9 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
         [LoggerMessage(7964, LogLevel.Warning, "Migration feature copy source missing: {SourceSchema}.{SourceTable}")]
         public static partial void FeatureCopySourceMissing(ILogger logger, string sourceSchema, string sourceTable);
+
+        [LoggerMessage(7940, LogLevel.Warning, "Migration feature copy target {TargetSchema}.{TargetTable} already holds data from a different source")]
+        public static partial void FeatureCopyTargetHoldsOtherData(ILogger logger, string targetSchema, string targetTable);
 
         [LoggerMessage(7965, LogLevel.Information, "Migration catalog writer ensured {SourceFormat} style '{SourceId}' (disposition={Disposition}, {Outcome})")]
         public static partial void StylePersisted(ILogger logger, string sourceFormat, string sourceId, string disposition, string outcome);

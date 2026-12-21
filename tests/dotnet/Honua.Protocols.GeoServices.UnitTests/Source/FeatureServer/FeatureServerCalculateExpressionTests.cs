@@ -78,6 +78,24 @@ public sealed class FeatureServerCalculateExpressionTests
         value.Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData(0.00001, "rate * 2", "0.00002")]
+    [InlineData(1E+20, "rate + 1", "100000000000000000001")]
+    [InlineData(-2.5E-07, "-rate", "0.00000025")]
+    public void TryEvaluateCalcExpression_DoubleFormattedWithExponent_IsNumeric(double rate, string expression, string expected)
+    {
+        var attributes = new Dictionary<string, object?> { ["rate"] = rate };
+
+        var parsed = FeatureServerEndpoints.TryEvaluateCalcExpression(
+            expression,
+            attributes,
+            out var value,
+            out var error);
+
+        parsed.Should().BeTrue(error);
+        value.Should().Be(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     [UnitTest]
     public void TryEvaluateCalcExpression_NullOperandWithCoalesce_UsesFallback()
     {
