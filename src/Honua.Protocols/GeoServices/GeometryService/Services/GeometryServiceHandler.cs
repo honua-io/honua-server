@@ -4147,6 +4147,24 @@ internal sealed partial class GeometryServiceHandler(
         CancellationToken ct)
         => ResolveSpatialReferenceAsync(values, parameterName, required: false, ct);
 
+    // Unreadable or absent WKB reads as no geometry, which the response carries as an empty one.
+    private static Geometry? ReadResultGeometry(byte[] wkb)
+    {
+        if (wkb is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        try
+        {
+            return new WKBReader().Read(wkb);
+        }
+        catch (Exception ex) when (ex is ParseException or FormatException)
+        {
+            return null;
+        }
+    }
+
     private static Geometry? ReduceMixedCollection(Geometry collection, int targetDimension)
     {
         var components = new List<Geometry>();

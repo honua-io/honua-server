@@ -73,24 +73,6 @@ internal sealed partial class GeometryServiceHandler
         return _geometryConverter.ConvertWkbToGeoServicesGeometry(shapedWkb, srid);
     }
 
-    // Unreadable or absent WKB reads as no geometry, which the response carries as an empty one.
-    private static Geometry? ReadResultGeometry(byte[] wkb)
-    {
-        if (wkb is not { Length: > 0 })
-        {
-            return null;
-        }
-
-        try
-        {
-            return new WKBReader().Read(wkb);
-        }
-        catch (Exception ex) when (ex is ParseException or FormatException)
-        {
-            return null;
-        }
-    }
-
     private static Geometry? FitToShape(Geometry geometry, ResultShape shape)
         => geometry switch
         {

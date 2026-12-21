@@ -794,7 +794,7 @@ internal static partial class GmlFormatReader
 
                 if (reader.LocalName == "Surface")
                 {
-                    polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(reader, factory, srs, cancellationToken)));
+                    polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(new GmlGeometryContext(reader, factory, srs), cancellationToken)));
                 }
                 else
                 {
