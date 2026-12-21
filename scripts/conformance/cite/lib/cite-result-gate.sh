@@ -80,6 +80,21 @@ cite_cleanup_compose() {
     fi
 }
 
+cite_print_profile_usage() {
+    local script_name="$1"
+    cat <<EOF_USAGE
+Usage: ${script_name} [OPTIONS]
+
+Options:
+  --no-cleanup      Don't cleanup containers after tests
+  --interactive     Run in interactive mode (keep containers running)
+  --verbose         Enable verbose logging
+  --profile PROF    Use specific CITE profile (minimal|default|full)
+  --skip-build      Reuse existing honua-server:latest image
+  --help, -h        Show this help
+EOF_USAGE
+}
+
 cite_adopt_container_exit_code() {
     local container_id="$1"
     if [[ -n "$container_id" && ${CITE_RUNNER_EXIT_CODE:-0} -eq 0 ]]; then

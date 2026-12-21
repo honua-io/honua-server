@@ -93,15 +93,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --help|-h)
-            echo "Usage: $0 [OPTIONS]"
-            echo ""
-            echo "Options:"
-            echo "  --no-cleanup      Don't cleanup containers after tests"
-            echo "  --interactive     Run in interactive mode (keep containers running)"
-            echo "  --verbose         Enable verbose logging"
-            echo "  --profile PROF    Use specific CITE profile (minimal|default|full)"
-            echo "  --skip-build      Reuse existing honua-server:latest image"
-            echo "  --help, -h        Show this help"
+            cite_print_profile_usage "$0"
             exit 0
             ;;
         *)
