@@ -35,23 +35,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanUseScopedPointViewportPlan(FeatureQuery query) =>
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point && CanUseScopedViewportPlan(query);
 
+    private bool IsLineOrPolygonSource() =>
+        _resource.ReadGeometryType() is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
+            or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon;
+
     // Generic plans can underestimate broad viewports and sort every matching
     // geometry on disk. Plan against the bounds, allowing parallel workers
     // unless other requests are already queued for the full pool.
     private bool ShouldReplanOrderedViewport(FeatureQuery query, int maxLimit = MaxBoundedSpatialPlanLimit) =>
-        _resource.ReadGeometryType() is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString
-            or MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon &&
-        CanUseScopedViewportPlan(query) && _layerDiscriminatorColumn is null &&
+        IsLineOrPolygonSource() && CanUseScopedViewportPlan(query) && _layerDiscriminatorColumn is null &&
         query.Limit is > 0 && query.Limit <= maxLimit && query.Offset.GetValueOrDefault() == 0 &&
         query.StatementBudget is null && !query.IncludeNullGeometry && !query.IncludeReadStateToken &&
         query.SpatialFilter is { ReturnDistance: false } && HasOnlySpatialPredicate(query) &&
         HasDefaultPlannerOrder(query);
 
-    private bool CanUseScopedViewportPlan(FeatureQuery query) =>
+    private bool CanUseScopedSpatialPlan(FeatureQuery query) =>
         _mapping.IsSourceBacked &&
         _geometryColumn != null &&
         !query.Distinct &&
         query.VersionContext is not { IsDefault: false } &&
+        // SET LOCAL would outlive the batch in an outer transaction. Exclude
+        // ambient scopes here and borrowed explicit transactions after opening
+        // the connection lease at each read site.
+        Transaction.Current == null;
+
+    private bool CanUseScopedViewportPlan(FeatureQuery query) =>
+        CanUseScopedSpatialPlan(query) && HasSimpleViewport(query);
+
+    private static bool HasSimpleViewport(FeatureQuery query) =>
         query.SpatialFilter is
         {
             IsSimpleEnvelope: true,
@@ -60,11 +71,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             EnvelopeMaxX: not null,
             EnvelopeMaxY: not null,
             SpatialRelationship: SpatialRelationship.Intersects or SpatialRelationship.EnvelopeIntersects
-        } &&
-        // SET LOCAL would outlive the batch in an outer transaction. Exclude
-        // ambient scopes here and borrowed explicit transactions after opening
-        // the connection lease at each read site.
-        Transaction.Current == null;
+        };
 
     private bool HasDefaultPlannerOrder(FeatureQuery query)
     {
@@ -145,9 +152,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 : CustomOrderedViewportPlan;
         }
 
+        if (options.PlanMode == FeatureReadPlanMode.AllowSerial && sql.ProjectsMatchedTotal)
+        {
+            return FirstPageTotalPlan;
+        }
+
         if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
         {
-            return ResolveSerialSpatialPlan(query, options, sql);
+            return ResolveSerialSpatialPlan(query, options);
         }
 
         return ResolveRasterPlan(query, options.Projection);
@@ -179,13 +191,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return null;
     }
 
-    private ScopedPlannerStatement ResolveSerialSpatialPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
+    private ScopedPlannerStatement ResolveSerialSpatialPlan(FeatureQuery query, FeatureReadOpenOptions options)
     {
-        if (sql.ProjectsMatchedTotal)
-        {
-            return FirstPageTotalPlan;
-        }
-
         if (options.PagingMode is FeatureReadPagingMode.ProbeNextPage or FeatureReadPagingMode.Exact &&
             options.Projection == FeatureSelectProjection.Default)
         {

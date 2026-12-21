@@ -1,0 +1,137 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Catalog.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
+using Honua.Core.Queries.Filters;
+using Honua.Core.Queries.Filters.Cql2;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Honua.Db.Postgres.Queries.Filters;
+using Honua.TestKit.Attributes;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
+
+public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
+{
+    [IntegrationTheory]
+    [InlineData(MetadataV2GeometryType.Polygon, 153)]
+    [InlineData(MetadataV2GeometryType.LineString, 101)]
+    public async Task QueryAsync_QueuedSpatialPredicate_SharesExactMatches(MetadataV2GeometryType type, int count)
+    {
+        var query = await CreateSpatialQueryAsync(type);
+        SetAdmissionPressure(1);
+
+        var expected = await CreateReader("shapes", Reads.PageThenCount).QueryAsync(1, query);
+        var actual = await CreateReader("shapes", Reads.OnePass).QueryAsync(1, query);
+
+        AssertSameResult(actual, expected);
+        actual.TotalCount.Should().Be(count);
+        (await PreparedStatementsAsync()).Should().ContainSingle(sql => sql.Contains(OnePass, StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_QueuedSpatialPredicate_RespectsShortAndEmptySecurityFilters()
+    {
+        var query = await CreateSpatialQueryAsync(MetadataV2GeometryType.Polygon);
+        SetAdmissionPressure(1);
+        var ordinary = CreateReader("shapes", Reads.PageThenCount);
+        var shared = CreateReader("shapes", Reads.OnePass);
+        foreach (var count in new[] { 3L, 0L })
+        {
+            var restricted = query with { EnforcedSqlFilter = new SqlFragment("\"id\" <= @p0", [count]) };
+            var actual = await shared.QueryAsync(1, restricted);
+            AssertSameResult(actual, await ordinary.QueryAsync(1, restricted));
+            actual.TotalCount.Should().Be(count);
+            actual.HasMoreResults.Should().BeFalse();
+        }
+
+        (await PreparedStatementsAsync()).Should().ContainSingle(sql => sql.Contains(OnePass, StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_QueuedSpatialPredicate_RespectsPlanRestrictions()
+    {
+        var query = await CreateSpatialQueryAsync(MetadataV2GeometryType.Polygon);
+        await CreateReader("shapes", Reads.OnePass).QueryAsync(1, query);
+        SetAdmissionPressure(1);
+        foreach (var other in new[]
+        {
+            query with { Offset = 100 },
+            query with { Limit = 101 },
+            query with { OrderBy = [OrderByClause.Desc("id")] },
+            query with { SqlFilter = new SqlFragment("\"id\" < @p0", [230L]) }
+        })
+        {
+            var expected = await CreateReader("shapes", Reads.PageThenCount).QueryAsync(1, other);
+            AssertSameResult(await CreateReader("shapes", Reads.OnePass).QueryAsync(1, other), expected);
+        }
+
+        _preferSerialSourceSpatialCounts = false;
+        await CreateReader("shapes", Reads.OnePass).QueryAsync(1, query);
+        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains(OnePass, StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_QueuedSpatialPredicate_OverBudgetRemembersFallback()
+    {
+        var query = await CreateSpatialQueryAsync(MetadataV2GeometryType.Polygon);
+        SetAdmissionPressure(1);
+        var extra = PostgresStorageMappedFeatureReader.MaxFirstPageTotalMatches;
+        await fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.shapes
+                SELECT 1000 + n, 'dense ' || n, ST_MakeEnvelope(10, 1, 11, 2, 4326)
+                FROM generate_series(1, {extra}) AS n;
+            ANALYZE {_schema}.shapes;
+            """);
+
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var result = await reader.QueryAsync(1, query);
+        result.TotalCount.Should().Be(153 + extra);
+        AssertSameResult(await reader.QueryAsync(1, query), result);
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT SUM(generic_plans + custom_plans)::bigint FROM pg_prepared_statements
+            WHERE statement LIKE 'SELECT ALL /* honua:first-page-total */%'
+            """, connection);
+        (await command.ExecuteScalarAsync()).Should().Be(1L);
+    }
+
+    private async Task<FeatureQuery> CreateSpatialQueryAsync(MetadataV2GeometryType type)
+    {
+        _geometryType = type;
+        var polygon = type == MetadataV2GeometryType.Polygon;
+        var shape = polygon ? "ST_Expand(geom, 0.25)" : "ST_MakeLine(geom, ST_Translate(geom, 0.1, 0.1))";
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE {_schema}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry(Geometry,4326));
+            INSERT INTO {_schema}.shapes SELECT id, name, {shape} FROM {_schema}.points WHERE id <= 250 ORDER BY id DESC;
+            CREATE INDEX ON {_schema}.shapes USING gist (geom);
+            ANALYZE {_schema}.shapes;
+            """);
+
+        // Squares at y = 1 and x = 20 touch the L's inner edges. The circle includes (20, 0).
+        var expression = new Cql2Parser().Parse(polygon
+            ? "S_INTERSECTS(geometry,POLYGON((-0.5 -0.5,49 -0.5,49 0.75,19.75 0.75,19.75 4,-0.5 4,-0.5 -0.5)))"
+            : "ST_Distance(geometry,CAST('SRID=4326;POINT(0 0)','GEOMETRY')) <= 20");
+        var context = FilterTranslationContext.FromColumns(
+            [new FilterTranslationContext.ContextField("geometry", MetadataV2FieldType.Geometry, IsGeometry: true, IsPrimaryKey: false)],
+            primaryKeyName: "id", geometryColumnName: "geometry", wkid: 4326,
+            geometryType: polygon ? GeometryType.Polygon : GeometryType.LineString,
+            resourceName: "shapes", isGeographic: true);
+        var filter = new PostgresSqlFilterTranslator(geometryColumn: "geometry").Translate(expression, context);
+        return polygon
+            ? OrderedViewport(49, 4) with
+            {
+                SpatialFilter = null,
+                IncludeNullGeometry = true,
+                SqlFilter = filter,
+                EnforcedSqlFilter = new SqlFragment("\"id\" > @p0", [10L])
+            }
+            : OrderedViewport(20, 4) with { SqlFilter = filter };
+    }
+}

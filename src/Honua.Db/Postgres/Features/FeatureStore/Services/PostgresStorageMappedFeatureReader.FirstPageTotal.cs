@@ -6,6 +6,7 @@ using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -86,16 +87,43 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanReadFirstPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
         connection.Transaction is null &&
         query.Offset.GetValueOrDefault() == 0 &&
+        !query.IncludeReadStateToken &&
+        (CanSharePointMatches(query) || CanShareFilteredMatches(query)) &&
+        CanUsePrimaryKeyPaging() && !MapsMatchedTotalColumn();
+
+    private bool CanSharePointMatches(FeatureQuery query) =>
         ShouldUseSerialSpatialPlan(query) &&
         // A short first page already proves its total. For very small native windows avoid
         // materializing and rejoining keys. A full page still gets the ordinary exact count.
         !CanReuseTinyPointPagePlan(query) &&
-        CanUsePrimaryKeyPaging() &&
-        !query.IncludeReadStateToken &&
         query.SpatialFilter is { ReturnDistance: false } viewport &&
         TryGetSmallintComparison(query) is null &&
-        !IsKnownOverBudget(viewport) &&
-        !MapsMatchedTotalColumn();
+        !IsKnownOverBudget(viewport);
+
+    // With requests queued, share the expensive exact predicate between page and count.
+    // The expression only selects the plan. AppendFilter still applies the entire secured query.
+    private bool CanShareFilteredMatches(FeatureQuery query) =>
+        query.SqlFilter?.SourceExpression is { } expression &&
+        _preferSerialBoundedSpatialReads is not false && _preferSerialSourceSpatialCounts is not false &&
+        IsLineOrPolygonSource() && _layerDiscriminatorColumn is null && CanUseScopedSpatialPlan(query) &&
+        query.Limit is > 0 and <= MaxAutomaticSerialCountLimit && query.StatementBudget is null &&
+        string.IsNullOrWhiteSpace(query.Where) && query.TextSearch is null && query.TemporalFilter is null &&
+        query.ObjectIds is null && query.TopFilter is null && HasDefaultPlannerOrder(query) &&
+        IsSharedSpatialPredicate(query, expression) && IsAdmissionSaturated() && !IsKnownOverBudget(null);
+
+    private static bool IsSharedSpatialPredicate(FeatureQuery query, FilterExpression expression) => expression switch
+    {
+        SpatialPredicate { Operator: SpatialOperator.Intersects, Left: PropertyReference, Right: GeometryLiteral } =>
+            query.SpatialFilter is null,
+        BinaryExpression
+        {
+            Left: FunctionCall { FunctionName: var name },
+            Operator: BinaryOperator.LessThanOrEqual,
+            Right: Literal
+        } => name.Equals("ST_Distance", StringComparison.OrdinalIgnoreCase) &&
+             query.SpatialFilter is { ReturnDistance: false } && HasSimpleViewport(query),
+        _ => false
+    };
 
     private bool CanReadUnfilteredPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
         connection.Transaction is null && System.Transactions.Transaction.Current is null &&
@@ -113,20 +141,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         _mapping.AttributesColumn?.Trim() == MatchedTotalColumn ||
         _resource.SchemaFields.Any(static field => SourceColumnOf(field) == MatchedTotalColumn);
 
-    private string OverBudgetKey(SpatialFilter viewport) => string.Create(
-        CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{viewport.Srid}");
+    // Filtered shapes have no comparable viewport area. Cool down that source separately.
+    private string OverBudgetKey(SpatialFilter? viewport) => string.Create(
+        CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{viewport?.Srid}");
 
-    private static double ViewportArea(SpatialFilter viewport) =>
-        (viewport.EnvelopeMaxX.GetValueOrDefault() - viewport.EnvelopeMinX.GetValueOrDefault()) *
-        (viewport.EnvelopeMaxY.GetValueOrDefault() - viewport.EnvelopeMinY.GetValueOrDefault());
+    private static double ViewportArea(SpatialFilter? viewport) => viewport is { } bounds
+        ? (bounds.EnvelopeMaxX.GetValueOrDefault() - bounds.EnvelopeMinX.GetValueOrDefault()) *
+          (bounds.EnvelopeMaxY.GetValueOrDefault() - bounds.EnvelopeMinY.GetValueOrDefault())
+        : 0;
 
-    private bool IsKnownOverBudget(SpatialFilter viewport) =>
+    private bool IsKnownOverBudget(SpatialFilter? viewport) =>
         OverBudgetViewports.TryGetValue(OverBudgetKey(viewport), out var known) &&
         Environment.TickCount64 - known.SeenAt < OverBudgetLifetime.TotalMilliseconds &&
         ViewportArea(viewport) >= known.Area;
 
     // Density varies across a table, so this only ever lowers the remembered area within its lifetime.
-    private void RememberOverBudget(SpatialFilter viewport)
+    private void RememberOverBudget(SpatialFilter? viewport)
     {
         var now = Environment.TickCount64;
         var seen = new OverBudgetViewport { Area = ViewportArea(viewport), SeenAt = now };
@@ -150,7 +180,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         try
         {
-            var plan = query.SpatialFilter is null ? FeatureReadPlanMode.Default : FeatureReadPlanMode.AllowSerial;
+            var plan = query.Offset is > 0 ? FeatureReadPlanMode.Default : FeatureReadPlanMode.AllowSerial;
             var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection);
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
             using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
@@ -177,7 +207,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private bool IsExactPage(FeatureQuery query, int rowCount, long total)
     {
-        if (query.SpatialFilter is null)
+        if (query.Offset is > 0)
         {
             // An empty later page carries no count. Let the ordinary path resolve that case.
             var offset = query.Offset.GetValueOrDefault();
@@ -186,7 +216,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         if (total > MaxFirstPageTotalMatches)
         {
-            RememberOverBudget(query.SpatialFilter.GetValueOrDefault());
+            RememberOverBudget(_resource.ReadGeometryType() == MetadataV2GeometryType.Point ? query.SpatialFilter : null);
             return false;
         }
 
@@ -250,7 +280,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private void AppendMatchedTotal(SqlBuilder sql, FeatureQuery query)
     {
-        if (query.SpatialFilter is not null)
+        if (query.Offset.GetValueOrDefault() == 0)
         {
             sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
             return;
