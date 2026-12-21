@@ -29,10 +29,10 @@
       "category": "ControlPlane",
       "edition": "Community",
       "status": null,
-      "entryCount": 433,
-      "provingTestCount": 2293,
+      "entryCount": 437,
+      "provingTestCount": 2325,
       "maturity": {
-        "implemented": 431,
+        "implemented": 435,
         "experimental": 2
       },
       "noSurface": null,
@@ -1180,10 +1180,10 @@
       "category": "Import",
       "edition": "Community",
       "status": null,
-      "entryCount": 85,
-      "provingTestCount": 409,
+      "entryCount": 90,
+      "provingTestCount": 447,
       "maturity": {
-        "implemented": 85
+        "implemented": 90
       },
       "noSurface": null,
       "cite": [],
@@ -1609,7 +1609,7 @@
       "edition": "Enterprise",
       "status": "experimental",
       "entryCount": 1,
-      "provingTestCount": 7,
+      "provingTestCount": 8,
       "maturity": {
         "experimental": 1
       },
@@ -1627,7 +1627,7 @@
       "edition": "Community",
       "status": "experimental",
       "entryCount": 9,
-      "provingTestCount": 44,
+      "provingTestCount": 53,
       "maturity": {
         "deferred": 9
       },
@@ -1645,9 +1645,27 @@
       "edition": "Enterprise",
       "status": "experimental",
       "entryCount": 1,
-      "provingTestCount": 12,
+      "provingTestCount": 14,
       "maturity": {
         "experimental": 1
+      },
+      "noSurface": null,
+      "cite": [],
+      "parity": [],
+      "geoservicesAssess": [],
+      "interop": [],
+      "geobench": []
+    },
+    {
+      "key": "serve.3d-geovolumes",
+      "displayName": "OGC API - 3D GeoVolumes",
+      "category": "Serve",
+      "edition": "Community",
+      "status": "experimental",
+      "entryCount": 5,
+      "provingTestCount": 24,
+      "maturity": {
+        "experimental": 5
       },
       "noSurface": null,
       "cite": [],
@@ -1662,10 +1680,10 @@
       "category": "Serve",
       "edition": "Community",
       "status": "experimental",
-      "entryCount": 15,
-      "provingTestCount": 107,
+      "entryCount": 16,
+      "provingTestCount": 152,
       "maturity": {
-        "experimental": 15
+        "experimental": 16
       },
       "noSurface": null,
       "cite": [],
@@ -1709,7 +1727,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 50,
-      "provingTestCount": 810,
+      "provingTestCount": 812,
       "maturity": {
         "implemented": 50
       },
@@ -1880,7 +1898,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 592,
+      "provingTestCount": 594,
       "maturity": {
         "implemented": 45,
         "preview": 2
@@ -2039,9 +2057,9 @@
       "edition": "Enterprise",
       "status": "experimental",
       "entryCount": 16,
-      "provingTestCount": 73,
+      "provingTestCount": 77,
       "maturity": {
-        "implemented": 16
+        "experimental": 16
       },
       "noSurface": null,
       "cite": [],
@@ -2292,7 +2310,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 92,
+      "provingTestCount": 91,
       "maturity": {
         "implemented": 13
       },
@@ -2476,7 +2494,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 256,
+      "provingTestCount": 257,
       "maturity": {
         "implemented": 2
       },
@@ -2754,7 +2772,7 @@
       "edition": "Pro",
       "status": "experimental",
       "entryCount": 7,
-      "provingTestCount": 178,
+      "provingTestCount": 179,
       "maturity": {
         "experimental": 7
       },
