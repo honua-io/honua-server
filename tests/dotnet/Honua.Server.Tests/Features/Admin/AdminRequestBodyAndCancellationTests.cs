@@ -30,7 +30,7 @@ public sealed class AdminRequestBodyAndCancellationTests
     [UnitTest]
     public async Task ReadAsync_DeclaredLengthOverTheLimit_ReturnsNull()
     {
-        var context = DeclaredLengthContext(new byte[Limit + 1]);
+        var context = DeclaredLengthContext(new byte[Limit], declaredLength: Limit + 1);
 
         var body = await BoundedRequestBodyReader.ReadAsync(context.Request, Limit, CancellationToken.None);
 
@@ -133,10 +133,10 @@ public sealed class AdminRequestBodyAndCancellationTests
         return context;
     }
 
-    private static DefaultHttpContext DeclaredLengthContext(byte[] body)
+    private static DefaultHttpContext DeclaredLengthContext(byte[] body, long declaredLength)
     {
         var context = StreamedContext(body);
-        context.Request.ContentLength = body.Length;
+        context.Request.ContentLength = declaredLength;
         return context;
     }
 

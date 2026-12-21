@@ -194,21 +194,26 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
             }
 
             var versions = await Task.WhenAll(fetchTasks).ConfigureAwait(false);
-            var keepLocally = Interlocked.Read(ref _invalidationGeneration) == generationBeforeFetch;
-
             for (var j = 0; j < missIndices.Count; j++)
             {
                 var i = missIndices[j];
                 var version = string.IsNullOrWhiteSpace(versions[j]) ? "0" : versions[j]!;
                 resolved[i] = version;
-                if (keepLocally)
-                {
-                    _localVersionCache[scopePrefix + namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
-                }
+                KeepVersionLocally(scopePrefix + namespaces[i], (version, now.Add(VersionLocalCacheTtl)), generationBeforeFetch);
             }
         }
 
         return resolved;
+    }
+
+    // Checked after the write: an invalidation that began before it either sees the entry and removes it, or is seen here.
+    private void KeepVersionLocally(string localKey, (string Version, DateTimeOffset Expiry) entry, long generationBeforeFetch)
+    {
+        _localVersionCache[localKey] = entry;
+        if (Interlocked.Read(ref _invalidationGeneration) != generationBeforeFetch)
+        {
+            _localVersionCache.TryRemove(KeyValuePair.Create(localKey, entry));
+        }
     }
 
     private async Task<bool> TryInvalidateNamespaceAsync(string pattern, CancellationToken cancellationToken)

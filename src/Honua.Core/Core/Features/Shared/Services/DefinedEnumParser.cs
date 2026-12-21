@@ -11,6 +11,7 @@ public static class DefinedEnumParser
     {
         var token = value.AsSpan().Trim();
         return token.Length > 0
+            && !token.Contains(',')
             && !IsIntegerToken(token)
             && Enum.TryParse(token, ignoreCase: true, out TEnum parsed)
             && Enum.IsDefined(parsed)

@@ -14,6 +14,7 @@ public sealed class DefinedEnumParserTests
     [InlineData("-1")]
     [InlineData("+2")]
     [InlineData("Succeeded,Failed")]
+    [InlineData("Running,Queued")]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData(null)]
