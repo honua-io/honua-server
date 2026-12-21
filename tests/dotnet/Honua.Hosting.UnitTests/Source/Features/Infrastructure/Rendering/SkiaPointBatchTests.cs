@@ -269,7 +269,7 @@ public class SkiaPointBatchTests
         SkiaFeatureDrawing.RenderDefaultPoints(canvas, features, Transform, paint);
         var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        bytes.Should().BeLessThan(128 * 1024, "a full page can draw with a single 80 KB point array");
+        bytes.Should().BeLessThan(16 * 1024, "a full page can draw without allocating an 80 KB point array");
     }
 
     [UnitTest]

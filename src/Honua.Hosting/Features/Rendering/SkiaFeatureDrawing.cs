@@ -216,23 +216,6 @@ internal static class SkiaFeatureDrawing
             IsAntialias = true
         };
 
-    internal static void DrawPointBatch(
-        SKCanvas canvas,
-        SKPoint[] rented,
-        int count,
-        SKPaint paint)
-    {
-        if (count == rented.Length)
-        {
-            canvas.DrawPoints(SKPointMode.Points, rented, paint);
-            return;
-        }
-
-        var points = new SKPoint[count];
-        Array.Copy(rented, points, count);
-        canvas.DrawPoints(SKPointMode.Points, points, paint);
-    }
-
     internal static float[] NormalizeDashArray(float[] dashArray)
     {
         if (dashArray.Length % 2 == 0)

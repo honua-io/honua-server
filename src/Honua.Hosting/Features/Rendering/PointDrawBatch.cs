@@ -14,6 +14,7 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
     // Below six circles, the setup and copy cost can exceed the savings in native calls.
     private const int MinimumFillGroupSize = 6;
     private const int SmallestPooledGroup = 16;
+    private const int DenseGroupSize = 1024;
     private SKPoint[] _points = ArrayPool<SKPoint>.Shared.Rent(Math.Min(capacity, RasterMapRenderingPipeline.MaxFeaturesPerLayer));
     private int _count;
 
@@ -52,7 +53,7 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
         var count = FinishPage(canvas, sourceCount, SkiaFeatureDrawing.PointGeneralizationPixels);
         if (count > 0)
         {
-            SkiaFeatureDrawing.DrawPointBatch(canvas, _points, count, fill);
+            DrawPoints(canvas, new ArraySegment<SKPoint>(_points, 0, count), fill);
         }
     }
 
@@ -83,7 +84,10 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
 
         if (dense || count == _points.Length || count < SmallestPooledGroup)
         {
-            DrawBatchedCircles(canvas, count == _points.Length ? _points : points.ToArray(), style);
+            ArraySegment<SKPoint> drawable = count < DenseGroupSize && count != _points.Length
+                ? points.ToArray()
+                : new ArraySegment<SKPoint>(_points, 0, count);
+            DrawBatchedCircles(canvas, drawable, style);
             return;
         }
 
@@ -117,16 +121,61 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
 
     private static void DrawFillGroups(SKCanvas canvas, ReadOnlySpan<SKPoint> points, ResolvedCircleStyle style)
     {
-        // DrawPoints takes the entire array. Never submit stale points from a short pooled page.
         using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, style.Radius * 2f);
         var groupSize = points.Length >= 32 ? 32 : SmallestPooledGroup;
-        var group = ArrayPool<SKPoint>.Shared.Rent(groupSize);
+        points = DrawFullGroups(points, groupSize, (canvas, paint));
+        paint.Style = SKPaintStyle.Fill;
+        foreach (var point in points)
+        {
+            canvas.DrawCircle(point, style.Radius, paint);
+        }
+    }
+
+    private static void DrawBatchedCircles(SKCanvas canvas, ArraySegment<SKPoint> drawable, ResolvedCircleStyle style)
+    {
+        if (style.StrokeColor is { } color && style.StrokeWidth > 0)
+        {
+            using var stroke = SkiaFeatureDrawing.CreateBatchedCirclePaint(
+                color, Math.Max(1f, (style.Radius * 2f) + style.StrokeWidth));
+            DrawPoints(canvas, drawable, stroke);
+        }
+
+        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, Math.Max(1f, style.Radius * 2f));
+        DrawPoints(canvas, drawable, fill);
+    }
+
+    private static void DrawPoints(SKCanvas canvas, ArraySegment<SKPoint> points, SKPaint paint)
+    {
+        if (points.Array is { } array && points.Count == array.Length)
+        {
+            canvas.DrawPoints(SKPointMode.Points, array, paint);
+            return;
+        }
+
+        var tail = DrawFullGroups(points.AsSpan(), DenseGroupSize, (canvas, paint));
+        if (!tail.IsEmpty)
+        {
+            canvas.DrawPoints(SKPointMode.Points, tail.ToArray(), paint);
+        }
+    }
+
+    // DrawPoints consumes the entire array. Submit only full groups in order,
+    // then leave the exact tail to the caller so no stale symbols are drawn.
+    private static ReadOnlySpan<SKPoint> DrawFullGroups(
+        ReadOnlySpan<SKPoint> points, int size, (SKCanvas Canvas, SKPaint Paint) target)
+    {
+        if (points.Length < size)
+        {
+            return points;
+        }
+
+        var group = ArrayPool<SKPoint>.Shared.Rent(size);
         try
         {
             while (points.Length >= group.Length)
             {
                 points[..group.Length].CopyTo(group);
-                canvas.DrawPoints(SKPointMode.Points, group, paint);
+                target.Canvas.DrawPoints(SKPointMode.Points, group, target.Paint);
                 points = points[group.Length..];
             }
         }
@@ -135,24 +184,7 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
             ArrayPool<SKPoint>.Shared.Return(group);
         }
 
-        paint.Style = SKPaintStyle.Fill;
-        foreach (var point in points)
-        {
-            canvas.DrawCircle(point, style.Radius, paint);
-        }
-    }
-
-    private static void DrawBatchedCircles(SKCanvas canvas, SKPoint[] drawable, ResolvedCircleStyle style)
-    {
-        if (style.StrokeColor is { } color && style.StrokeWidth > 0)
-        {
-            using var stroke = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                color, Math.Max(1f, (style.Radius * 2f) + style.StrokeWidth));
-            canvas.DrawPoints(SKPointMode.Points, drawable, stroke);
-        }
-
-        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, Math.Max(1f, style.Radius * 2f));
-        canvas.DrawPoints(SKPointMode.Points, drawable, fill);
+        return points;
     }
 
     private static void DrawIndividualCircles(SKCanvas canvas, ReadOnlySpan<SKPoint> points, ResolvedCircleStyle style)
