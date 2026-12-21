@@ -117,6 +117,35 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
         }
     }
 
+    [IntegrationTest]
+    public async Task CopyFeatureDataAsync_CopyReplacedByStagingSwap_ReportsTargetHoldsOtherData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("CopySwapped");
+        try
+        {
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.us_roads (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                INSERT INTO {schemaName}.us_roads (road_name) VALUES ('Route 66');
+                """);
+            var first = await CopyAsync(schemaName, "us_roads", "roads");
+
+            await ExecuteAsync(schemaName, $"""
+                CREATE TABLE {schemaName}.roads_staging (objectid SERIAL PRIMARY KEY, road_name TEXT);
+                INSERT INTO {schemaName}.roads_staging (road_name) VALUES ('Imported elsewhere');
+                DROP TABLE {schemaName}.roads RESTRICT;
+                ALTER TABLE {schemaName}.roads_staging RENAME TO roads;
+                """);
+            var afterSwap = await CopyAsync(schemaName, "us_roads", "roads");
+
+            first.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
+            afterSwap.Status.Should().Be(MigrationFeatureCopyStatus.TargetHoldsOtherData);
+        }
+        finally
+        {
+            await DropAsync(schemaName);
+        }
+    }
+
     private Task<MigrationFeatureCopyOutcome> CopyAsync(string schemaName, string sourceTable, string targetTable)
         => _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
         {

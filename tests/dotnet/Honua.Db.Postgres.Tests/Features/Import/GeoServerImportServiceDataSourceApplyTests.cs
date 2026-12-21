@@ -171,7 +171,7 @@ public sealed class GeoServerImportServiceDataSourceApplyTests
     [Fact]
     public async Task ImportConfigurationAsync_WithApplyModeAndPublicNativeTable_NamesCopyAfterNativeTable()
     {
-        var fixture = WithRoadsNativeName(LoadFixture("CatalogApplySlice"), "us_roads");
+        var fixture = WithRoadsLayerProperty(LoadFixture("CatalogApplySlice"), "nativeName", "us_roads");
         var catalogWriter = new RecordingMigrationCatalogWriter
         {
             FeatureCopyResultFactory = (_, _) => new MigrationFeatureCopyOutcome
@@ -189,6 +189,31 @@ public sealed class GeoServerImportServiceDataSourceApplyTests
             r.SourceSchema == "public" &&
             r.SourceTable == "us_roads" &&
             r.TargetTable == "us_roads");
+    }
+
+    [Fact]
+    public async Task ImportConfigurationAsync_WithLayerNameOutsideIdentifierCharacters_StillCopiesNativeTable()
+    {
+        var fixture = WithRoadsLayerProperty(
+            WithRoadsLayerProperty(LoadFixture("CatalogApplySlice"), "nativeName", "roads"),
+            "name",
+            "roads-2026");
+        var catalogWriter = new RecordingMigrationCatalogWriter
+        {
+            FeatureCopyResultFactory = (_, _) => new MigrationFeatureCopyOutcome
+            {
+                Status = MigrationFeatureCopyStatus.Copied,
+                RowCount = 1
+            }
+        };
+
+        await CreateService(new FixtureHttpHandler(fixture.Responses), new RecordingLayerPublishingService(), catalogWriter)
+            .ImportConfigurationAsync(ApplyRequest(fixture));
+
+        catalogWriter.FeatureCopyRequests.Should().ContainSingle(r =>
+            r.SourceSchema == "public" &&
+            r.SourceTable == "roads" &&
+            r.TargetTable == "roads");
     }
 
     [Fact]
@@ -225,7 +250,7 @@ public sealed class GeoServerImportServiceDataSourceApplyTests
         RequestTimeoutSeconds = 5
     };
 
-    private static FixtureScenario WithRoadsNativeName(FixtureScenario fixture, string nativeName)
+    private static FixtureScenario WithRoadsLayerProperty(FixtureScenario fixture, string propertyName, string value)
     {
         const string roadsLayerPath = "/geoserver/rest/workspaces/ops/layers/roads.json";
         var responses = fixture.Responses.ToDictionary(
@@ -234,7 +259,7 @@ public sealed class GeoServerImportServiceDataSourceApplyTests
             StringComparer.Ordinal);
         var layer = JsonNode.Parse(responses[roadsLayerPath])?.AsObject()
             ?? throw new InvalidDataException("Roads layer fixture response must be a JSON object.");
-        layer["layer"]!["nativeName"] = nativeName;
+        layer["layer"]![propertyName] = value;
         responses[roadsLayerPath] = layer.ToJsonString();
         return fixture with { Responses = responses };
     }

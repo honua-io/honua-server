@@ -324,7 +324,7 @@ internal sealed partial class GeoServerImportService
         var publishSchema = target.Schema;
         var publishTable = target.Table;
         MigrationFeatureCopyOutcome? copyOutcome = null;
-        if (request.ApplyMode && _catalogWriter != null && IsSafeIdentifier(layer.Name) && IsSafeIdentifier(target.Table))
+        if (request.ApplyMode && _catalogWriter != null)
         {
             var copyTargetTable = BuildFeatureCopyTargetTable(target);
             try

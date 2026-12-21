@@ -1112,7 +1112,8 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             SELECT 1
             FROM {_quotedMetadataSchema}.migration_feature_copies
             WHERE target_schema = @targetSchema AND target_table = @targetTable
-              AND source_schema = @sourceSchema AND source_table = @sourceTable;
+              AND source_schema = @sourceSchema AND source_table = @sourceTable
+              AND target_oid = {TargetRelationOidSql};
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         AddCopyIdentityParameters(command, request);
@@ -1126,17 +1127,20 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            INSERT INTO {_quotedMetadataSchema}.migration_feature_copies (target_schema, target_table, source_schema, source_table)
-            VALUES (@targetSchema, @targetTable, @sourceSchema, @sourceTable)
+            INSERT INTO {_quotedMetadataSchema}.migration_feature_copies (target_schema, target_table, source_schema, source_table, target_oid)
+            VALUES (@targetSchema, @targetTable, @sourceSchema, @sourceTable, {TargetRelationOidSql})
             ON CONFLICT (target_schema, target_table) DO UPDATE SET
                 source_schema = EXCLUDED.source_schema,
                 source_table = EXCLUDED.source_table,
+                target_oid = EXCLUDED.target_oid,
                 copied_at = NOW();
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         AddCopyIdentityParameters(command, request);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private const string TargetRelationOidSql = "to_regclass(format('%I.%I', @targetSchema::text, @targetTable::text))::oid";
 
     private static void AddCopyIdentityParameters(NpgsqlCommand command, MigrationFeatureCopyRequest request)
     {
