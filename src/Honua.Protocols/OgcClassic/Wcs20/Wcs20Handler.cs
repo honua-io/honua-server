@@ -612,6 +612,7 @@ internal sealed partial class Wcs20Handler
         {
             var resource = snapshot.ResolveResource(publication);
             if (!snapshot.IsRoutable(publication) ||
+                !ServiceProtocols.IsProtocolEnabled(service.Service, publication, WcsProtocolName) ||
                 !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service.Service))
             {
                 continue;
@@ -697,6 +698,11 @@ internal sealed partial class Wcs20Handler
         }
 
         var publication = snapshot.FindPublicationByLayerIndex(service.Service.Metadata.Id, layerId);
+        if (publication is not null &&
+            !ServiceProtocols.IsProtocolEnabled(service.Service, publication, WcsProtocolName))
+        {
+            return new CoverageResolutionResult(null, null);
+        }
         if (publication is null)
         {
             foreach (var candidate in snapshot.Index.PublicationsByService[service.Service.Metadata.Id])
@@ -704,6 +710,7 @@ internal sealed partial class Wcs20Handler
                 var candidateResource = snapshot.ResolveResource(candidate);
                 if (candidateResource is null ||
                     !snapshot.IsRoutable(candidate) ||
+                    !ServiceProtocols.IsProtocolEnabled(service.Service, candidate, WcsProtocolName) ||
                     !TenantScopeHelpers.IsPublicationVisible(context, candidate, candidateResource, service.Service) ||
                     !await AccessPolicyHelpers.IsResourceAccessibleAsync(
                         context, candidateResource, service.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
@@ -929,8 +936,8 @@ internal sealed partial class Wcs20Handler
     }
 
     private static bool IsCoverageProtocol(MetadataV2Service service)
-        => IsProtocolEnabled(service, WcsProtocolName) ||
-           IsProtocolEnabled(service, ServiceProtocols.ImageServer);
+        => ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
+           ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.ImageServer);
 
     private static MetadataV2Service? FindServiceForProtocol(
         MetadataV2GraphSnapshot snapshot,
@@ -939,10 +946,7 @@ internal sealed partial class Wcs20Handler
         => snapshot.Graph.Services.FirstOrDefault(candidate =>
             string.Equals(candidate.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
             && candidate.IsRoutable()
-            && IsProtocolEnabled(candidate, protocol));
-
-    private static bool IsProtocolEnabled(MetadataV2Service service, string protocol)
-        => service.Protocols.Any(enabled => string.Equals(enabled, protocol, StringComparison.OrdinalIgnoreCase));
+            && ServiceProtocols.IsProtocolEnabled(candidate, protocol));
 
     private async Task<RasterInfo?> GetPrimaryRasterWithExtentAsync(int layerId, WcsRasterMetadata metadata, CancellationToken cancellationToken)
     {

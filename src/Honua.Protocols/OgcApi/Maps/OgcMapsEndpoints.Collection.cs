@@ -84,7 +84,7 @@ public static partial class OgcMapsEndpoints
         {
             if (!snapshot.IsRoutable(publication) ||
                 !snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-                !ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.OgcApiMaps))
+                !ServiceProtocols.IsProtocolEnabled(service, publication, ServiceProtocols.OgcApiMaps))
             {
                 continue;
             }
@@ -188,7 +188,7 @@ public static partial class OgcMapsEndpoints
         var publications = snapshot.Graph.Publications.Where(candidate =>
             snapshot.IsRoutable(candidate) &&
             snapshot.Index.ServicesById.TryGetValue(candidate.ServiceId, out var service) &&
-            ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.OgcApiMaps)).ToArray();
+            ServiceProtocols.IsProtocolEnabled(service, candidate, ServiceProtocols.OgcApiMaps)).ToArray();
         var aliases = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var publication in publications)
         {
