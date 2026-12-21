@@ -22,14 +22,7 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var features = new List<GeoJsonFeature>();
-        // GeoJSON positions are always longitude,latitude (RFC 7946 §3.1.1);
-        // OutputAxisOrder applies only to GML serialization.
-        const AxisOrder axisOrder = AxisOrder.EastNorth;
-        var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(plan.Descriptor.Resource,
-            new GeoJsonFeatureBuildOptions(
-                ProjectedProperties: GetProjectedProperties(plan.Query),
-                IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(plan.Descriptor.Resource),
-                IdFactory: featureId => BuildFeatureId(plan.Descriptor, featureId)));
+        var shape = CreateGeoJsonShape(plan.Descriptor, plan.RequestedOutFields ?? plan.Query.OutFields);
         var reader = ReaderFor(plan);
 
         if (reader is IGeoJsonFeatureStore geoJsonFeatureStore)
@@ -37,7 +30,7 @@ internal sealed partial class Wfs20Handler
             var result = await geoJsonFeatureStore.QueryGeoJsonAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
             foreach (var feature in result.Items)
             {
-                features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
+                features.Add(CreateGeoJsonFeature(feature, shape));
             }
 
             return new JsonPlanBatch(features, null);
@@ -46,7 +39,7 @@ internal sealed partial class Wfs20Handler
         var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
         foreach (var feature in rows)
         {
-            features.Add(CreateGeoJsonFeature(feature, plan.Descriptor.Resource, axisOrder, buildOptions));
+            features.Add(CreateGeoJsonFeature(feature, shape));
         }
 
         return new JsonPlanBatch(features, rows.Length == 1 ? rows[0] : null);

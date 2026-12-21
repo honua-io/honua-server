@@ -61,10 +61,7 @@ internal sealed partial class Wfs20Handler
             ?? throw new WfsQueryException("InvalidParameterValue", $"Unsupported output format '{input.NormalizedFormat}'.", "outputFormat");
         if (input.SelectedTypes.Length != 1)
         {
-            throw new WfsQueryException(
-                "InvalidParameterValue",
-                $"Output format '{input.NormalizedFormat}' requires a single feature type per request.",
-                "typeNames");
+            throw BinaryFormatRequiresSingleType(input.NormalizedFormat);
         }
 
         var exporter = ResolveBinaryExporter(input.Context, input.NormalizedFormat);
@@ -94,10 +91,7 @@ internal sealed partial class Wfs20Handler
             ?? throw new WfsQueryException("InvalidParameterValue", $"Unsupported output format '{options.NormalizedFormat}'.", "outputFormat");
         if (options.SelectedTypes.Length != 1)
         {
-            throw new WfsQueryException(
-                "InvalidParameterValue",
-                $"Output format '{options.NormalizedFormat}' requires a single feature type per request.",
-                "typeNames");
+            throw BinaryFormatRequiresSingleType(options.NormalizedFormat);
         }
 
         var exporter = ResolveBinaryExporter(options.Context, options.NormalizedFormat);
@@ -121,6 +115,12 @@ internal sealed partial class Wfs20Handler
             cancellationToken).ConfigureAwait(false);
         return written with { SingleFeature = rows.Length == 1 ? rows[0] : (Feature?)null };
     }
+
+    private static WfsQueryException BinaryFormatRequiresSingleType(string normalizedFormat)
+        => new(
+            "InvalidParameterValue",
+            $"Output format '{normalizedFormat}' requires a single feature type per request.",
+            "typeNames");
 
     private static IFeatureBinaryExporter ResolveBinaryExporter(HttpContext context, string normalizedFormat)
         => context.RequestServices.GetService<IFeatureBinaryExporter>()
