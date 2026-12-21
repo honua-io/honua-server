@@ -527,7 +527,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         // all-nodata zones. Retain null for an incomplete statistics document.
         double? count = null;
         if (target.TryGetProperty("validCount", out var validCountElement) && validCountElement.ValueKind == JsonValueKind.Number
-            && validCountElement.TryGetDouble(out var validCount))
+            && validCountElement.TryGetDouble(out var validCount) && double.IsFinite(validCount))
         {
             count = validCount;
         }
@@ -565,7 +565,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
     private static double? ReadNumber(JsonElement element, string propertyName)
     {
         if (element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetDouble(out var value))
+            && prop.TryGetDouble(out var value) && double.IsFinite(value))
         {
             return value;
         }

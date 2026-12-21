@@ -40,6 +40,16 @@ public sealed class GdalStatisticsProjectionHardeningTests
     }
 
     [UnitTest]
+    public void ProjectHistogramScalar_BoundThatOverflows_IsLeftOut()
+    {
+        const string gdalinfo = """{"bands":[{"band":1,"histogram":{"min":1e309,"max":9,"buckets":[1]}}]}""";
+
+        var scalar = GdalRasterStatisticsJobExecutor.ProjectHistogramScalar(gdalinfo, bandFilter: null);
+
+        scalar.Should().NotContain("\"min\"").And.Contain("\"max\":9");
+    }
+
+    [UnitTest]
     public void ExtractZoneStatistics_FractionalBandAndOverflowingPercent_ReadAsMissing()
     {
         const string statistics = """{"bands":[{"band":1.5,"mean":7},{"band":1,"mean":3,"validPercent":1e309}]}""";

@@ -467,7 +467,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             return;
         }
 
-        if (element.TryGetDouble(out var d))
+        if (element.TryGetDouble(out var d) && double.IsFinite(d))
         {
             writer.WriteNumber(targetName, d);
         }

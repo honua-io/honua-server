@@ -55,7 +55,7 @@ public sealed class TileOperationRequestHardeningTests
     public void ValidateStartRequest_UnknownOperation_ReturnsTheKnownOperationsList()
     {
         var problem = TileOperationsEndpoints.ValidateStartRequest(
-            new DefaultHttpContext(), new TileOperationStartRequest { Operation = "reticulate" });
+            PlatformAdminContext(Substitute.For<ITileCacheJobService>()), new TileOperationStartRequest { Operation = "reticulate" });
 
         problem.Should().NotBeNull();
         problem!.Status.Should().Be(StatusCodes.Status400BadRequest);

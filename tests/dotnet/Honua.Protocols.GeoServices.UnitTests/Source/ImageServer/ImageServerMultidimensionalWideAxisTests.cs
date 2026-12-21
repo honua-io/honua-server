@@ -18,7 +18,7 @@ public sealed class ImageServerMultidimensionalWideAxisTests
 {
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
-    public async Task BuildAsync_VerticalAxisWiderThanADouble_AdvertisesOnlyFiniteValues()
+    public async Task BuildAsync_VerticalAxisWiderThanADouble_AdvertisesNoSyntheticValues()
     {
         var store = Substitute.For<IMultidimensionalCoverageStore>();
         store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([Registration(WideVerticalMetadata())]);
@@ -26,7 +26,7 @@ public sealed class ImageServerMultidimensionalWideAxisTests
         var info = await new ImageServerMultidimensionalInfoBuilder(store).BuildAsync(1, CancellationToken.None);
 
         var vertical = info!.Variables.Single().Dimensions.Single(dimension => dimension.Name == "StdZ");
-        (vertical.Values ?? []).Should().OnlyContain(value => double.IsFinite(value));
+        vertical.Values.Should().BeNull();
     }
 
     private static MultidimensionalCoverageMetadata WideVerticalMetadata() => new()

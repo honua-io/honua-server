@@ -84,7 +84,7 @@ internal static class GeoServicesVertexJson
         {
             ordinates.Add(reader.TokenType switch
             {
-                JsonTokenType.Number when reader.TryGetDouble(out var number) => number,
+                JsonTokenType.Number when reader.TryGetDouble(out var number) && double.IsFinite(number) => number,
                 // Only a Z or M slot may be missing; x and y are required.
                 JsonTokenType.Null when ordinates.Count >= 2 => double.NaN,
                 JsonTokenType.String when ordinates.Count >= 2 && reader.ValueTextEquals("NaN") => double.NaN,

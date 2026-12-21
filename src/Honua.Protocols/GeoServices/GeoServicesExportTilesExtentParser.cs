@@ -128,7 +128,7 @@ internal static class GeoServicesExportTilesExtentParser
             return null;
         }
 
-        if (property.ValueKind == JsonValueKind.Number && property.TryGetDouble(out var number))
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetDouble(out var number) && double.IsFinite(number))
         {
             return number;
         }

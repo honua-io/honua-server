@@ -26,6 +26,14 @@ public sealed class GeoServicesNonFiniteNumberTests
         GeoServicesExportTilesExtentParser.ReadJsonDouble(document.RootElement, "xmin").Should().BeNull();
     }
 
+    [Fact]
+    public void ReadJsonDouble_NumberThatOverflows_ReadsAsMissing()
+    {
+        using var document = JsonDocument.Parse("""{"xmin":-1e309}""");
+
+        GeoServicesExportTilesExtentParser.ReadJsonDouble(document.RootElement, "xmin").Should().BeNull();
+    }
+
     [Theory]
     [InlineData("""{"points":[["Infinity",1]]}""")]
     [InlineData("""{"points":[["NaN",1]]}""")]
