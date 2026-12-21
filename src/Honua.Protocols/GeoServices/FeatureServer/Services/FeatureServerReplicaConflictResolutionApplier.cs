@@ -150,7 +150,7 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
         return current is { } row
             ? new ReplicaConflictRowSnapshot(
                 Exists: true,
-                FeatureStateToken.Compute(row),
+                FeatureStateToken.FromReadSnapshot(row),
                 FeatureServerEndpoints.CaptureStateEnvelope(row))
             : new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
     }
@@ -179,7 +179,7 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
         return current is { } row
             ? new ReplicaConflictRowSnapshot(
                 Exists: true,
-                FeatureStateToken.Compute(row),
+                FeatureStateToken.FromReadSnapshot(row),
                 FeatureServerEndpoints.CaptureStateEnvelope(row))
             : new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
     }

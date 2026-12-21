@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 using Honua.Protocols.GeoServices;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -127,22 +128,22 @@ public sealed class GeoServicesWithheldFieldsTests
     }
 
     [UnitTest]
-    public void TranslateFindFilter_LayerDefNamingHiddenField_IsRejected()
+    public void Translate_LayerDefNamingHiddenField_IsRejected()
     {
         var filterService = new SchemaValidatingFilterService();
 
-        var result = MapServerEndpoints.TranslateFindFilter(filterService, Resource, "salary = 1");
+        var result = GeoServicesWhereClause.Translate(filterService, Resource, "salary = 1");
 
         result.IsSuccess.Should().BeFalse();
         result.Error.Should().Contain("salary");
     }
 
     [UnitTest]
-    public void TranslateFindFilter_LayerDefNamingVisibleField_Succeeds()
+    public void Translate_LayerDefNamingVisibleField_Succeeds()
     {
         var filterService = new SchemaValidatingFilterService();
 
-        var result = MapServerEndpoints.TranslateFindFilter(filterService, Resource, "status = 1");
+        var result = GeoServicesWhereClause.Translate(filterService, Resource, "status = 1");
 
         result.IsSuccess.Should().BeTrue();
         result.SqlFilter.Should().NotBeNull();

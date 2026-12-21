@@ -42,6 +42,7 @@ internal static class GeoServicesFeatureObjectIdResolver
             {
                 SqlFilter = translation.SqlFilter,
                 Limit = 2,
+                IncludeReadStateToken = true,
             },
             cancellationToken).ConfigureAwait(false);
 

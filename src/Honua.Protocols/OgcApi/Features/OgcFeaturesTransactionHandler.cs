@@ -436,27 +436,13 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         var (context, collectionId, crs) = response;
         var (layerId, row) = target.Storage;
         var resource = target.Validation.Resource!;
-        var updated = await _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken);
-        if (updated is null)
-        {
-            return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature could not be reloaded.");
-        }
-        var projected = await OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-            _featureReader, layerId, resource, row.ObjectId, crs, cancellationToken).ConfigureAwait(false);
-        if (projected is null)
-        {
-            return StandardErrorHelpers.CreateInternalServerError(context, "Updated feature response could not be projected.");
-        }
-        var links = OgcFeaturesUtilities.BuildFeatureLinks(context.Request, collectionId,
-            OgcFeatureIdentifierResolver.FormatPublicId(projected.Value, resource), MediaTypes.GeoJson, crs.Uri);
-        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(updated.Value, _etagService, resource.HiddenSchemaFieldNames());
-        context.Response.Headers["Content-Crs"] = $"<{crs.Uri}>";
-        var feature = ToOgcFeature(projected.Value, resource, crs.AxisOrder, links);
         await _mutationEventService.InvalidatePublishedLayerAsync(target.Validation.Publication!, layerId);
+        var updated = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => _featureReader.GetAsync(layerId, row.ObjectId, cancellationToken), null).ConfigureAwait(false);
         try
         {
             await _mutationEventService.PublishAsync(context, layerId, row.ObjectId, "update", HonuaTelemetry.Protocols.OgcFeatures,
-                CancellationToken.None, mutationFeature: updated.Value, serviceProtocol: OgcFeaturesProtocolName,
+                CancellationToken.None, mutationFeature: updated, serviceProtocol: OgcFeaturesProtocolName,
                 geometryChanged: response.GeometryChanged).ConfigureAwait(false);
         }
         catch (Exception publishEx) when (publishEx is not OutOfMemoryException)
@@ -464,7 +450,22 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             // The edit has already committed.
             Log.FeatureChangePublishFailed(_logger, layerId, row.ObjectId, publishEx);
         }
+        var projected = updated is null
+            ? null
+            : await CommittedEditReadback.ReadOrFallbackAsync(
+                () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
+                    _featureReader, layerId, resource, row.ObjectId, crs, cancellationToken),
+                null).ConfigureAwait(false);
         HonuaTelemetry.SetSuccess(response.Activity);
+        if (updated is not { } stored || projected is not { } projectedFeature)
+        {
+            return Results.NoContent();
+        }
+        var links = OgcFeaturesUtilities.BuildFeatureLinks(context.Request, collectionId,
+            OgcFeatureIdentifierResolver.FormatPublicId(projectedFeature, resource), MediaTypes.GeoJson, crs.Uri);
+        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource.HiddenSchemaFieldNames());
+        context.Response.Headers["Content-Crs"] = $"<{crs.Uri}>";
+        var feature = ToOgcFeature(projectedFeature, resource, crs.AxisOrder, links);
         return Results.Json(feature, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
     }
 
@@ -1641,13 +1642,15 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
 
         IReadOnlyDictionary<long, Feature> createdFeatures = createdObjectIds.Count > 0
-            ? await OgcFeaturesResponseHelpers.LoadFeaturesForResponseAsync(
-                _featureReader,
-                layerId,
-                resource,
-                createdObjectIds,
-                inputCrs,
-                cancellationToken).ConfigureAwait(false)
+            ? await CommittedEditReadback.ReadOrFallbackAsync(
+                () => OgcFeaturesResponseHelpers.LoadFeaturesForResponseAsync(
+                    _featureReader,
+                    layerId,
+                    resource,
+                    createdObjectIds,
+                    inputCrs,
+                    cancellationToken),
+                ImmutableDictionary<long, Feature>.Empty).ConfigureAwait(false)
             : ImmutableDictionary<long, Feature>.Empty;
 
         var results = new BatchOperationResult[operationCount];

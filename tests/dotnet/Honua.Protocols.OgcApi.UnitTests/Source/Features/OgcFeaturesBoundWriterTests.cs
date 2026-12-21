@@ -56,6 +56,41 @@ public sealed class OgcFeaturesBoundWriterTests
     }
 
     [UnitTest]
+    [Operation(Operations.Create)]
+    public async Task HandleCreateFeatureAsync_WhenTheCommittedRowCannotBeReadBack_AcknowledgesTheCreateAndPublishesEvent()
+    {
+        var harness = CreateHarness(HarnessMode.WritableWithoutReadback);
+        var context = harness.CreateRequest(HttpMethods.Post, "application/geo+json",
+            """{"type":"Feature","geometry":null,"properties":{"name":"Alpha"}}""");
+
+        var result = await harness.Crud.HandleCreateFeatureAsync("pub-sql", context, CancellationToken.None);
+
+        result.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status201Created);
+        await harness.Publisher.Received(1).PublishAsync(
+            Arg.Is<FeatureChangeEventRequest>(e => e.Operation == "create" && e.ObjectId == 101),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task HandleReplaceFeatureAsync_WhenTheCommittedRowCannotBeReadBack_AcknowledgesTheUpdateAndPublishesEvent()
+    {
+        var harness = CreateHarness(HarnessMode.WritableWithoutReadback);
+        var context = harness.CreateRequest(HttpMethods.Put, "application/geo+json",
+            """{"type":"Feature","id":42,"geometry":null,"properties":{"name":"Replaced"}}""");
+
+        var result = await harness.Transaction.HandleReplaceFeatureAsync("pub-sql", "42", null, context, CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
+        harness.BoundWriter.ApplyCalls.Should().Be(1);
+        await harness.Publisher.Received(1).PublishAsync(
+            Arg.Is<FeatureChangeEventRequest>(e => e.Operation == "update" && e.ObjectId == 42),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     [Operation(Operations.Update)]
     public async Task HandleReplaceFeatureAsync_SourceBackedWithBoundWriter_WritesThroughBoundWriter()
     {
@@ -173,6 +208,7 @@ public sealed class OgcFeaturesBoundWriterTests
     private enum HarnessMode
     {
         Writable,
+        WritableWithoutReadback,
         ReadOnly,
         Unsupported
     }
@@ -192,10 +228,11 @@ public sealed class OgcFeaturesBoundWriterTests
             SupportsTransactionalOutbox = false,
             ThrowNotSupported = mode == HarnessMode.Unsupported
         };
-        var services = BuildServiceProvider(
+        var router = BoundSqlServerEditFixture.CreateRouter(
             connectionId,
-            bundle.Snapshot,
+            CreateBoundReader(mode == HarnessMode.WritableWithoutReadback ? boundWriter : null),
             mode == HarnessMode.ReadOnly ? null : boundWriter);
+        var services = BuildServiceProvider(bundle.Snapshot, router);
         var publisher = Substitute.For<IFeatureChangeEventPublisher>();
         var dependencies = CreateDependencies(hostWriter, publisher);
         return new Harness
@@ -210,7 +247,7 @@ public sealed class OgcFeaturesBoundWriterTests
     }
 
     private static ServiceProvider BuildServiceProvider(
-        Guid connectionId, MetadataV2GraphSnapshot snapshot, IFeatureWriter? boundWriter)
+        MetadataV2GraphSnapshot snapshot, Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter boundRouter)
     {
         var snapshotProvider = Substitute.For<IMetadataV2GraphProvider>();
         snapshotProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
@@ -218,19 +255,21 @@ public sealed class OgcFeaturesBoundWriterTests
             .AddLogging()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton(snapshotProvider)
-            .AddSingleton(BoundSqlServerEditFixture.CreateRouter(connectionId, CreateBoundReader(), boundWriter))
+            .AddSingleton(boundRouter)
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
             .AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }))
             .BuildServiceProvider();
     }
 
-    private static IFeatureReader CreateBoundReader()
+    private static IFeatureReader CreateBoundReader(StubOutboxFeatureWriter? writerWhoseCommitsCannotBeReadBack)
     {
         var existing = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "Existing"));
         var created = Feature.Create(101, null, ImmutableDictionary<string, object?>.Empty.Add("name", "Alpha"));
         var reader = Substitute.For<IFeatureReader>();
-        reader.GetAsync(7, 42, Arg.Any<CancellationToken>()).Returns(existing);
-        reader.GetAsync(7, 101, Arg.Any<CancellationToken>()).Returns(created);
+        reader.GetAsync(7, 42, Arg.Any<CancellationToken>())
+            .Returns(_ => writerWhoseCommitsCannotBeReadBack is { ApplyCalls: > 0 } ? null : existing);
+        reader.GetAsync(7, 101, Arg.Any<CancellationToken>())
+            .Returns(_ => writerWhoseCommitsCannotBeReadBack is null ? created : null);
         reader.QueryAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(QueryResult<Feature>.Create(1, [existing]));
         return reader;

@@ -54,6 +54,9 @@ internal sealed class WebMapOperationalLayer
     public string? Url { get; set; }
     public double? Opacity { get; set; }
     public bool? Visibility { get; set; }
+    public WebMapLayerDefinition? LayerDefinition { get; set; }
+    public int[]? VisibleLayers { get; set; }
+    public WebMapSublayer[]? Layers { get; set; }
 
     [JsonIgnore]
     public int? ResolvedLayerId { get; set; }
@@ -66,6 +69,18 @@ internal sealed class WebMapOperationalLayer
 
     [JsonIgnore]
     public string? ResolvedServiceType { get; set; }
+}
+
+internal sealed class WebMapLayerDefinition
+{
+    public string? DefinitionExpression { get; set; }
+    public JsonElement? DrawingInfo { get; set; }
+}
+
+internal sealed class WebMapSublayer
+{
+    public int Id { get; set; }
+    public WebMapLayerDefinition? LayerDefinition { get; set; }
 }
 
 internal sealed class WebMapExportOptions

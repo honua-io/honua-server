@@ -35,7 +35,9 @@ internal static class PublishedRouteEndpoints
             .WithDisplayName("Read Published Artifact")
             .WithSummary("Resolves a route slug to the active version (or a specific revision via ?version=), enforcing visibility, public-link (?link=&token=), and embed (?embed=true) policy.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }))
-            .CacheOutput("ContentPublishedRoute");
+            // Visibility, the active version and public links can change on another task, and every read
+            // must be checked against them, so no task may replay a stored response.
+            .CacheOutput(static policy => policy.NoCache());
     }
 
     private static async Task<IResult> HandleRead(

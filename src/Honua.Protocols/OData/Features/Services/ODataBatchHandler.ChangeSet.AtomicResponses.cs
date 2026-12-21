@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.OData.Models;
@@ -110,13 +111,13 @@ internal sealed partial class ODataBatchHandler
                 .ConfigureAwait(false);
             return (feature, false);
         }
-        catch (OperationCanceledException)
-        {
-            return (null, false);
-        }
         catch (ResourceAccessDeniedException)
         {
             return (null, true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return (null, false);
         }
     }
 
@@ -124,25 +125,16 @@ internal sealed partial class ODataBatchHandler
         AtomicUpdateOutcome outcome,
         CancellationToken cancellationToken)
     {
-        Feature? persistedFeature;
-        try
-        {
-            persistedFeature = await outcome.Layer.Reader
-                .GetAsync(outcome.Layer.StorageLayerId, outcome.PersistedObjectId, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (ResourceAccessDeniedException)
-        {
-            return CreateForbiddenResponse(outcome.RequestId);
-        }
-
+        var persistedFeature = await CommittedEditReadback.ReadOrFallbackAsync(
+            () => outcome.Layer.Reader.GetAsync(outcome.Layer.StorageLayerId, outcome.PersistedObjectId, cancellationToken),
+            null).ConfigureAwait(false);
         if (!persistedFeature.HasValue)
         {
-            return CreateErrorResponse(
+            return CreateSuccessResponse(
                 outcome.RequestId,
-                StatusCodes.Status500InternalServerError,
-                "UpdateReadbackFailed",
-                $"Updated feature {outcome.PersistedObjectId} could not be reloaded.");
+                StatusCodes.Status204NoContent,
+                null,
+                storageLayerId: outcome.Layer.StorageLayerId);
         }
 
         var payload = FeatureToBody(persistedFeature.Value, outcome.Layer, outcome.AxisOrder, outcome.BaseUrl, out var etag);
