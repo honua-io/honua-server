@@ -25317,7 +25317,8 @@
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_Approved_SubmitsJobThroughRunner",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ForLayerPublishedOverASourceTable_IsRefusedAndNotAdvertised",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_ToCheckpointOlderThanRetainedHistory_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WhenHistoryCannotRestoreTheCheckpoint_IsBlockedAndNotSubmitted",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WhenADeletedFeatureHadAttachments_IsBlockedAndNotSubmitted",
+        "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WhenAFeatureHasNoStoredImage_IsBlockedAndNotSubmitted",
         "Honua.Server.Tests.Features.Temporal.TemporalHistorySliceEndpointsTests.Rollback_WithoutApproval_ReturnsConflict"
       ],
       "security_tests": [],

@@ -221,7 +221,11 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     private Task<ContentPublicationDetail> PublishAppAsync(string slug, string manifestId, string bundleId)
         => PostPublicationAsync(new PublishContentRequest
         {
-            Kind = ContentPublicationKind.App, RouteSlug = slug, Title = slug, AppManifestId = manifestId, AppBundleArtifactId = bundleId
+            Kind = ContentPublicationKind.App,
+            RouteSlug = slug,
+            Title = slug,
+            AppManifestId = manifestId,
+            AppBundleArtifactId = bundleId
         });
 
     private Task<ContentPublicationDetail> PublishMapDocumentAsync(string slug, string contentPayload)
