@@ -296,6 +296,26 @@ public sealed class GeometryServiceEditOperationsTests
         ShoelaceArea(ring).Should().BeApproximately(140 + Math.PI, 0.05);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_PostPolygonMitered_KeepsSquareCorners()
+    {
+        var ring = await OffsetSquareAsync(offsetDistance: -1, offsetHow: "esriGeometryOffsetMitered");
+
+        ShoelaceArea(ring).Should().BeApproximately(144, 1e-6);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_PostPolygonBevelled_CutsEachCornerOnce()
+    {
+        var ring = await OffsetSquareAsync(offsetDistance: -1, offsetHow: "esriGeometryOffsetBevelled");
+
+        ShoelaceArea(ring).Should().BeApproximately(142, 1e-6);
+    }
+
     private async Task<JsonElement> OffsetSquareAsync(double offsetDistance, string offsetHow)
     {
         var body = $$"""

@@ -20,20 +20,20 @@ internal static class GeometryServiceOffset
         ArgumentNullException.ThrowIfNull(parameters);
 
         var distance = parameters.OffsetDistance;
+        var quadrantSegments = NtsBufferParameters.DefaultQuadrantSegments;
+        var mitreLimit = Math.Max(parameters.BevelRatio, NtsBufferParameters.DefaultMitreLimit);
+        var bufferParameters = new NtsBufferParameters(quadrantSegments, EndCapStyle.Round, joinStyle, mitreLimit);
         if (geometry is IPolygonal)
         {
-            return parameters.OverlayBudget.Buffer(geometry, -distance, new NtsBufferParameters());
+            return parameters.OverlayBudget.Buffer(geometry, -distance, bufferParameters);
         }
 
         // OffsetCurve buffers the line by the distance and keeps the side of the outline it needs;
         // the same buffer is built under the budget first.
-        var quadrantSegments = NtsBufferParameters.DefaultQuadrantSegments;
-        var mitreLimit = Math.Max(parameters.BevelRatio, NtsBufferParameters.DefaultMitreLimit);
-        var probe = new NtsBufferParameters(quadrantSegments, EndCapStyle.Round, joinStyle, mitreLimit);
         for (var part = 0; part < geometry.NumGeometries; part++)
         {
             // OffsetCurve buffers each part of a polyline on its own.
-            parameters.OverlayBudget.Buffer(geometry.GetGeometryN(part), Math.Abs(distance), probe);
+            parameters.OverlayBudget.Buffer(geometry.GetGeometryN(part), Math.Abs(distance), bufferParameters);
         }
 
         return OffsetCurve.GetCurve(geometry, -distance, quadrantSegments, joinStyle, mitreLimit);
