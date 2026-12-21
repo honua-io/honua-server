@@ -502,9 +502,15 @@ public static class GpCli
                 return 1;
             }
 
-            var bytes = DecodeArtifact(result.Artifacts[0]);
-            await File.WriteAllBytesAsync(parsed.OutPath, bytes).ConfigureAwait(false);
-            Console.WriteLine($"wrote   : {parsed.OutPath} ({bytes.Length} bytes)");
+            var executorOutputRoot = provider.GetRequiredService<IOptionsMonitor<GeoprocessingExecutorOptions>>().CurrentValue.OutputRootDirectory;
+            var written = await GpRunArtifactWriter.WriteAsync(result.Artifacts[0], parsed.OutPath, executorOutputRoot).ConfigureAwait(false);
+            if (written.Error is not null)
+            {
+                Console.Error.WriteLine($"error   : {written.Error}");
+                return 1;
+            }
+
+            Console.WriteLine($"wrote   : {parsed.OutPath} ({written.BytesWritten} bytes)");
         }
 
         return 0;
@@ -1438,9 +1444,9 @@ public static class GpCli
             return null;
         }
 
-        return definition.Parameters.FirstOrDefault(parameter => parameter.Required && IsFileLike(parameter))
-            ?? definition.Parameters.FirstOrDefault(parameter => parameter.AcceptsGeoJsonDataUri)
-            ?? definition.Parameters.FirstOrDefault(parameter => parameter.IsInlineDocument());
+        return definition.Parameters.FirstOrDefault(parameter => parameter.AcceptsGeoJsonDataUri)
+            ?? definition.Parameters.FirstOrDefault(parameter => parameter.IsInlineDocument())
+            ?? definition.Parameters.FirstOrDefault(parameter => parameter.Required && IsFileLike(parameter));
     }
 
     private static bool IsFileLike(ProcessParameterSpec parameter)
@@ -1467,19 +1473,6 @@ public static class GpCli
             System.Text.Encoding.UTF8,
             detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
-    }
-
-    private static byte[] DecodeArtifact(string artifact)
-    {
-        // Executors publish artifacts as base64 data URIs (data:<media>;base64,<payload>).
-        var comma = artifact.IndexOf(',', StringComparison.Ordinal);
-        if (artifact.StartsWith("data:", StringComparison.Ordinal) && comma > 0)
-        {
-            return Convert.FromBase64String(artifact[(comma + 1)..]);
-        }
-
-        // Non-data-URI artifact references (e.g. file/object paths) are returned as text.
-        return System.Text.Encoding.UTF8.GetBytes(artifact);
     }
 
     private static string Summarize(string artifact)

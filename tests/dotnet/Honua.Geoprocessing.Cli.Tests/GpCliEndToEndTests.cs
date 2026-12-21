@@ -532,6 +532,44 @@ public sealed class GpCliEndToEndTests
         features.Should().OnlyContain(feature => feature.GetProperty("geometry").ValueKind == JsonValueKind.Object);
     }
 
+    [Fact]
+    public async Task RunAsync_Run_OutputAboveTheInlineThreshold_WritesTheStreamedFeatureCollection()
+    {
+        const int featureCount = 10_000;
+        var padding = new string('x', 120);
+        var features = Enumerable.Range(0, featureCount).Select(id =>
+            $$$"""{"type":"Feature","properties":{"id":{{{id}}},"note":"{{{padding}}}"},"geometry":{"type":"Point","coordinates":[{{{id % 180}}},{{{id % 90}}}]}}""");
+        var parcels = $$$"""{"type":"FeatureCollection","features":[{{{string.Join(',', features)}}}]}""";
+
+        var output = await RunWithInputFileAsync(
+            "transform.dedup", ".geojson", Encoding.UTF8.GetBytes(parcels), "--param", "keys=id");
+
+        output.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        output.GetProperty("features").GetArrayLength().Should().Be(featureCount);
+    }
+
+    [Fact]
+    public async Task RunAsync_Plan_InputFileForEnrichment_BindsTheGeoJsonDataUriParameter()
+    {
+        var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}.geojson");
+        try
+        {
+            await File.WriteAllTextAsync(inputPath, ParcelsGeoJson);
+
+            var (exit, stdout, stderr) = await InvokeAsync(
+                "plan", "enrichment.enrich", "--input", inputPath, "--param", "datasetId=parcels-dataset");
+
+            exit.Should().NotBe(2, stderr);
+            var lines = stdout.Split('\n');
+            lines.Should().Contain(line => line.Contains("- datasetId [") && line.Contains("= parcels-dataset  (caller)"));
+            lines.Should().Contain(line => line.Contains("- input [") && line.Contains("chars>  (caller)"));
+        }
+        finally
+        {
+            File.Delete(inputPath);
+        }
+    }
+
     private static async Task<JsonElement> RunWithInputFileAsync(
         string processId, string extension, byte[] content, params string[] extraArgs)
     {
