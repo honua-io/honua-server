@@ -17,6 +17,9 @@ fi
 
 if command -v node >/dev/null 2>&1; then
   node --test scripts/ci/normalization-mutation.test.js scripts/ci/normalization-recipe-comparison.test.js
+elif [[ "${CI:-}" == "true" || "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  echo "ERROR: Node.js is required for normalization mutation fixtures when CI=true." >&2
+  exit 1
 else
   echo "⚠️  Skipping normalization mutation fixtures (no Node.js)."
 fi
