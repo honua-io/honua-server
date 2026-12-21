@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.ControlPlane;
 
@@ -85,6 +86,21 @@ public class JobPoliciesTests
         Assert.Equal(TimeSpan.FromSeconds(10), policy.ComputeDelay(2));  // retryIndex=0: 10*(0+1)
         Assert.Equal(TimeSpan.FromSeconds(20), policy.ComputeDelay(3));  // retryIndex=1: 10*(1+1)
         Assert.Equal(TimeSpan.FromSeconds(30), policy.ComputeDelay(4));  // retryIndex=2: 10*(2+1)
+    }
+
+    [UnitTest]
+    public void RetryPolicy_ComputeDelay_LinearStrategy_SaturatesAtMaxDelayOnOverflow()
+    {
+        var maxDelay = TimeSpan.FromMinutes(10);
+        var policy = new JobRetryPolicy
+        {
+            MaxAttempts = 100,
+            Strategy = BackoffStrategy.Linear,
+            BaseDelay = TimeSpan.FromDays(365_000),
+            MaxDelay = maxDelay
+        };
+
+        Assert.Equal(maxDelay, policy.ComputeDelay(40));
     }
 
     [Trait("Tier", "Fast")]

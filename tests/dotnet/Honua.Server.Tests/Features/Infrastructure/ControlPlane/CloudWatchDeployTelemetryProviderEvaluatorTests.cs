@@ -387,6 +387,14 @@ public sealed class CloudWatchDeployTelemetryProviderEvaluatorTests
         {
             MetricDataResults = [new MetricDataResult { Id = "honua_deploy_signal", Values = [double.NaN] }]
         }).Should().Be(CloudWatchSignalReading.Unavailable);
+        AwsSdkCloudWatchMetricClient.SelectSignalReading(new GetMetricDataResponse
+        {
+            MetricDataResults = [new MetricDataResult { Id = "honua_deploy_signal", StatusCode = StatusCode.PartialData, Values = [0.0] }]
+        }).Should().Be(CloudWatchSignalReading.Unavailable, "a partial result with values is not a complete telemetry reading");
+        AwsSdkCloudWatchMetricClient.SelectSignalReading(new GetMetricDataResponse
+        {
+            MetricDataResults = [new MetricDataResult { Id = "honua_deploy_signal", StatusCode = StatusCode.InternalError, Values = [0.0] }]
+        }).Should().Be(CloudWatchSignalReading.Unavailable);
     }
 
     [UnitTest]

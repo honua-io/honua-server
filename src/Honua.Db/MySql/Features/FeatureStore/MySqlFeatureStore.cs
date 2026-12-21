@@ -126,11 +126,16 @@ internal sealed class MySqlFeatureStore :
         var hasMore = false;
         if (query.Limit.HasValue && query.Limit.Value > 0)
         {
-            var offset = query.Offset ?? 0;
-            hasMore = totalCount > offset + features.Length;
+            hasMore = FeatureQueryPageTotals.HasMoreAfterPage(totalCount, query.Offset, features.Length);
         }
 
         return QueryResult<Feature>.Create(totalCount, features, hasMore);
+    }
+
+    internal static int? TryComputeNextOffset(int startOffset, int emitted)
+    {
+        var clamped = Math.Max(0, startOffset);
+        return emitted > int.MaxValue - clamped ? null : clamped + emitted;
     }
 
     public Task<byte[]?> QueryFlatGeobufAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
@@ -211,6 +216,11 @@ internal sealed class MySqlFeatureStore :
         int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         query = await ApplyPermanentFilterAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        if (query.Limit is < 0)
+        {
+            return PagedQueryResult<Feature>.Empty();
+        }
+
         if (!query.Limit.HasValue || query.Limit.Value == int.MaxValue)
         {
             var result = await QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
@@ -265,7 +275,7 @@ internal sealed class MySqlFeatureStore :
 
         var effectiveBatchSize = batchSize > 0 ? batchSize : DefaultStreamingPageSize;
         var requestedLimit = query.Limit;
-        var startOffset = query.Offset ?? 0;
+        var startOffset = Math.Max(0, query.Offset ?? 0);
         var emitted = 0;
 
         while (true)
@@ -285,6 +295,12 @@ internal sealed class MySqlFeatureStore :
                 yield break;
             }
 
+            var pageOffset = TryComputeNextOffset(startOffset, emitted);
+            if (!pageOffset.HasValue)
+            {
+                yield break;
+            }
+
             var pageSize = remainingBudget.HasValue
                 ? Math.Min(effectiveBatchSize, remainingBudget.Value)
                 : effectiveBatchSize;
@@ -292,7 +308,7 @@ internal sealed class MySqlFeatureStore :
             var pageQuery = query with
             {
                 Limit = pageSize,
-                Offset = startOffset + emitted
+                Offset = pageOffset.Value
             };
 
             var selectQuery = _queryBuilder.BuildSelectQuery(layerId, pageQuery);
