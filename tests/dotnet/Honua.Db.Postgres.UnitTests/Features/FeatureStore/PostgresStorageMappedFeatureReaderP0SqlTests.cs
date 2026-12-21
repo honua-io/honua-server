@@ -101,16 +101,28 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
         finiteFilter.Should().BeLessThan(sql.IndexOf(" LIMIT ", StringComparison.Ordinal));
     }
 
-    private static string BuildFullTileSql(TileLimits limits)
+    [UnitTest]
+    public void BuildTileSql_LocalProjectionAtLowZoom_GuardsBothSpatialPredicates()
     {
-        var reader = CreateReader(CreateResource([]), storageSrid: 3857);
+        var sql = BuildFullTileSql(new TileLimits(), storageSrid: 3760, zoom: 0);
+
+        var finite = FiniteGeometrySql.IsFinite("\"geom\"::geometry");
+        sql.Should().Contain(finite, Exactly.Once());
+        sql.Should().Contain($"CASE WHEN {finite} THEN ST_Transform(\"geom\"::geometry, 3857) && ")
+            .And.Contain("AND ST_Intersects(ST_Transform(\"geom\"::geometry, 3857), ")
+            .And.Contain(" ELSE FALSE END");
+    }
+
+    private static string BuildFullTileSql(TileLimits limits, int storageSrid = 3857, int zoom = 5)
+    {
+        var reader = CreateReader(CreateResource([]), storageSrid: storageSrid);
         var query = new FeatureQuery { SpatialReferenceSrid = 3857 };
         var tileRequest = new MvtTileRequest
         {
             LayerId = 1,
             X = 0,
             Y = 0,
-            Z = 5,
+            Z = zoom,
             Query = query,
             TileOptions = new TileOptions { SimplifyZoom = 10, TileBuffer = 64, TileExtent = 4096 },
             TileLimits = limits

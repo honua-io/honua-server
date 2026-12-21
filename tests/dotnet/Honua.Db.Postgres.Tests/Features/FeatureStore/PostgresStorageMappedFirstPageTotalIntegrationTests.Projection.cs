@@ -1,17 +1,41 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Tiles;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Formats;
 using NetTopologySuite.IO;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(100)]
+    [InlineData(0)]
+    public async Task GetMvtTileAsync_MercatorProjection_ValidatesSourceOnce(int limit)
+    {
+        await CreateProjectionShapesAsync();
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var payload = await reader.GetMvtTileAsync(1, 0, 0, 0,
+            new FeatureQuery { OutputSrid = 3857 },
+            new TileOptions { TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = limit });
+
+        payload.Should().NotBeNull();
+        var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_AsMVT(", StringComparison.Ordinal));
+        MvtTileDecoder.Decode(payload!).Layer("layer").Features
+            .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
+            .Should().BeEquivalentTo(new long[] { 1, 2, 4, 5 });
+        sql.Should().Contain("ST_3DPerimeter(", Exactly.Once(),
+            "the source filter already excludes non-finite coordinates before projecting the tile");
+    }
+
     [IntegrationTheory]
     [InlineData(MetadataV2GeometryType.LineString)]
     [InlineData(MetadataV2GeometryType.MultiPolygon)]

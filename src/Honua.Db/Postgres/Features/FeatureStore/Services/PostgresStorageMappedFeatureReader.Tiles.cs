@@ -260,7 +260,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         var bufferedEnvelope = BuildBufferedTileEnvelope(sql, spec, tileEnvelope);
         var geometry = $"{_geometryColumn}::geometry";
         var selection = ResolveTileDatumSelection(spec);
-        var geometryForTile = TransformGeometryForTile(FiniteGeometrySql.NullIfNonFinite(geometry), spec.TargetSrid, selection);
+        // AppendTileSpatialFilter rejects non-finite rows before projection. Guarding each
+        // reference inside the transform would repeat the same check for every ordinate.
+        var geometryForTile = TransformGeometryForTile(geometry, spec.TargetSrid, selection);
         var unsimplifiedTileGeometry = geometryForTile;
         geometryForTile = IsPointLayer
             ? geometryForTile
@@ -529,10 +531,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileGeometryExpressions geom)
     {
         var filterEnvelopeSql = $"(SELECT {geom.EnvelopeForFilter})";
+        var intersects = $"{geom.FilterGeometry} && {filterEnvelopeSql} AND ST_Intersects({geom.FilterGeometry}, {filterEnvelopeSql})";
+        var finite = FiniteGeometrySql.IsFinite(geom.Geometry);
+        // Keep the native GiST predicate visible. When filtering in the tile CRS, CASE
+        // prevents PostgreSQL from evaluating either transform on a non-finite row.
+        var predicate = geom.FilterGeometry == geom.Geometry
+            ? $"{intersects} AND {finite}"
+            : $"CASE WHEN {finite} THEN {intersects} ELSE FALSE END";
         AppendFilter(sql, spec.EffectiveQuery);
-        sql.Append(CultureInfo.InvariantCulture,
-            $" {BuildWhereJoiner(sql)} {geom.FilterGeometry} && {filterEnvelopeSql} AND ST_Intersects({geom.FilterGeometry}, {filterEnvelopeSql})"
-            + $" AND {FiniteGeometrySql.IsFinite(geom.Geometry)}");
+        sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {predicate}");
     }
 
     private string BuildTileGeometrySourceProjection()
