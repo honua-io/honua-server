@@ -70,7 +70,7 @@ internal sealed class AwsSnsPublisher : ISnsPublisher, IDisposable
                 return new SnsPublishResult(true, false, null);
             }
 
-            var retryable = (int)response.HttpStatusCode >= 500;
+            var retryable = AwsAlertDeliveryHelpers.IsRetryableStatus(response.HttpStatusCode);
             return new SnsPublishResult(false, retryable, $"SNS publish responded with {(int)response.HttpStatusCode}.");
         }
         catch (AuthorizationErrorException)

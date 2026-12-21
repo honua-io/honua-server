@@ -41,6 +41,7 @@ public sealed class AzureKeyVaultLicenseContentResolverTests
             // assertion that it parses to the vault authority + "license-pro" (not a /secrets-mangled base).
             ("azure:keyvault:https://myvault.vault.azure.net/secrets/license-pro", true),
             ("azure:keyvault:https://myvault.vault.azure.net/secrets/license-pro/abc123", true),
+            ("azure:keyvault:https://myvault.vault.azure.net/secrets/license-pro/abc123/extra", false),
             ("aws:secretsmanager:arn:aws:secretsmanager:us-east-1:111122223333:secret:license", false),
             ("azure:keyvault:", false),
             ("azure:keyvault:license-pro", false),

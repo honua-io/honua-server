@@ -55,6 +55,48 @@ public sealed class CloudFrontCdnInvalidatorTests
         Assert.Equal("AccessDenied", result.Detail);
     }
 
+    [UnitTest]
+    public async Task InvalidateAsync_EmptyPaths_SkipsCloudFrontCallAndReturnsEmptyDetail()
+    {
+        var called = false;
+        var invalidator = Invalidator(_ =>
+        {
+            called = true;
+            return new CreateInvalidationResponse { Invalidation = new Invalidation { Id = "I1" } };
+        });
+
+        var result = await invalidator.InvalidateAsync([]);
+
+        Assert.False(called);
+        Assert.Equal(CdnInvalidationOutcome.Submitted, result.Outcome);
+        Assert.Equal(string.Empty, result.Detail);
+    }
+
+    [UnitTest]
+    public async Task InvalidateAsync_LaterBatchFails_PreservesEarlierInvalidationIdsInDetail()
+    {
+        var call = 0;
+        var invalidator = Invalidator(_ =>
+        {
+            call++;
+            if (call == 1)
+            {
+                return new CreateInvalidationResponse { Invalidation = new Invalidation { Id = "I1" } };
+            }
+
+            throw new AmazonCloudFrontException("throttled") { ErrorCode = "Throttling" };
+        });
+        var paths = Enumerable.Range(0, CloudFrontCdnInvalidator.MaxPathsPerRequest + 1)
+            .Select(index => $"/tiles/{index}/*")
+            .ToArray();
+
+        var result = await invalidator.InvalidateAsync(paths);
+
+        Assert.Equal(CdnInvalidationOutcome.Busy, result.Outcome);
+        Assert.Contains("Throttling", result.Detail, StringComparison.Ordinal);
+        Assert.Contains("I1", result.Detail, StringComparison.Ordinal);
+    }
+
     private static CloudFrontCdnInvalidator Invalidator(Func<CreateInvalidationRequest, CreateInvalidationResponse> respond)
         => new(
             (request, _) => Task.FromResult(respond(request)),
