@@ -1336,13 +1336,14 @@ internal static partial class FeatureStreamEndpoints
 
             if (!InMemoryFilterEvaluator.TryValidateStreamingExpression(parseResult.Expression, out var validationError))
             {
-                return (null, validationError ?? "Streaming subscriptions do not support the requested filter expression.");
+                return (null, validationError ?? UnsupportedFilterMessage);
             }
 
-            var layer = ResolveStreamLayer(snapshot, service, layerIds[0]);
+            var (layer, layerError) = await ResolveCallerVisibleStreamLayerAsync(
+                (context, snapshot, service), layerIds[0], cancellationToken).ConfigureAwait(false);
             if (layer is null)
             {
-                return (null, $"Layer {layerIds[0]} not found.");
+                return (null, layerError);
             }
 
             if (!TryValidateAttributeFilterFields(parseResult.Expression, layer, out var fieldError))
@@ -1361,15 +1362,16 @@ internal static partial class FeatureStreamEndpoints
                 return (null, "temporal filters require exactly one time-aware layer.");
             }
 
-            var layer = ResolveStreamLayer(snapshot, service, layerIds[0]);
+            var (layer, layerError) = await ResolveCallerVisibleStreamLayerAsync(
+                (context, snapshot, service), layerIds[0], cancellationToken).ConfigureAwait(false);
             if (layer is null)
             {
-                return (null, $"Layer {layerIds[0]} not found.");
+                return (null, layerError);
             }
 
             if (!TemporalExtentHelpers.HasOptInTemporalFields(layer.Resource))
             {
-                return (null, $"Layer {layer.LayerId} is not time-aware; temporal stream filters require resource temporal metadata.");
+                return (null, NotTimeAwareLayerMessage(layer.LayerId));
             }
 
             if (!TryBuildStreamTemporalFilter(control.Datetime, layer.Resource, out var parsedTemporalFilter, out var temporalError) ||
