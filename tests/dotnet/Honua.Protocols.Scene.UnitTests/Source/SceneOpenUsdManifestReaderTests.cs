@@ -46,8 +46,8 @@ public sealed class SceneOpenUsdManifestReaderTests
             input.Observations!.SidecarUrl.Should().Be(expectedUrl);
 
             var manifest = OpenUsdSceneManifestWriter.Write(input);
-            manifest.Content.Should().Contain($"honua:observationsUrl = \"{expectedUrl}\"");
-            manifest.Content.Should().Contain($"honua:sidecarUrl = \"{expectedUrl}\"");
+            manifest.Content.Should().Contain($"\"honua:observationsUrl\" = \"{expectedUrl}\"");
+            manifest.Content.Should().Contain($"\"honua:sidecarUrl\" = \"{expectedUrl}\"");
         }
         finally
         {
