@@ -528,7 +528,10 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                     "Date bin FixedInterval must be at least one second.");
             }
 
-            binExpr = $"date_trunc('second', {fieldExpr} - INTERVAL '{intervalSeconds} seconds' * (EXTRACT(EPOCH FROM {fieldExpr}) / {intervalSeconds} - FLOOR(EXTRACT(EPOCH FROM {fieldExpr}) / {intervalSeconds})))";
+            var originEpochSeconds = ((dateBin.FixedIntervalOrigin ?? DateTimeOffset.UnixEpoch).ToUnixTimeMilliseconds() / 1000m)
+                .ToString(CultureInfo.InvariantCulture);
+            var phase = $"((EXTRACT(EPOCH FROM {fieldExpr}) - {originEpochSeconds}) / {intervalSeconds})";
+            binExpr = $"date_trunc('second', {fieldExpr} - INTERVAL '{intervalSeconds} seconds' * ({phase} - FLOOR({phase})))";
         }
         else
         {
@@ -538,7 +541,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         var statisticColumns = BuildStatisticColumns(mapping, dateBin.OutStatistics);
 
         sb.Append(CultureInfo.InvariantCulture,
-            $"SELECT {binExpr} AS bin_start");
+            $"SELECT {binExpr} AS {DateBinBoundaryColumn}");
 
         if (!string.IsNullOrEmpty(statisticColumns))
         {
@@ -555,7 +558,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         AppendWhereClause(sb, mapping, query, ref paramIndex, parameters);
         AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
 
-        sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {binExpr} ORDER BY bin_start");
+        sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {binExpr} ORDER BY {DateBinBoundaryColumn}");
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }

@@ -9,6 +9,8 @@ namespace Honua.Db.DuckDB.Tests;
 
 public partial class DuckDBFeatureStoreIntegrationTests
 {
+    private static readonly DateTimeOffset MondayFirstOfJanuary2024 = new(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
     [Fact]
     public async Task QueryStatisticsAsync_SumOverBigIntColumn_ReturnsInt64()
     {
@@ -87,6 +89,24 @@ public partial class DuckDBFeatureStoreIntegrationTests
         Assert.Equal(["commercial", "residential"], rows.Select(row => (string?)row["type"]));
     }
 
+    [Fact]
+    public async Task QueryDateBinsAsync_FixedIntervalWithOrigin_AlignsBinsToOrigin()
+    {
+        var dateBin = new DateBinDefinition
+        {
+            BinField = "start_time",
+            FixedInterval = TimeSpan.FromDays(7),
+            FixedIntervalOrigin = MondayFirstOfJanuary2024
+        };
+
+        var rows = await _store.QueryDateBinsAsync(LayerId, new FeatureQuery(), dateBin);
+
+        Assert.Equal(2, rows.Length);
+        Assert.Equal(MondayFirstOfJanuary2024, AsUtcInstant(rows[0]["boundary"]));
+        Assert.Equal(MondayFirstOfJanuary2024.AddDays(7), AsUtcInstant(rows[1]["boundary"]));
+        Assert.Equal([7L, 3L], rows.Select(row => Convert.ToInt64(row["count"], CultureInfo.InvariantCulture)));
+    }
+
     private static double Boundary(IReadOnlyDictionary<string, object?> row, string column)
         => Convert.ToDouble(row[column], CultureInfo.InvariantCulture);
 
@@ -95,4 +115,11 @@ public partial class DuckDBFeatureStoreIntegrationTests
             Boundary(row, "upperBoundary"),
             Convert.ToInt64(row["count"], CultureInfo.InvariantCulture),
             Convert.ToInt64(row["bin_idx"], CultureInfo.InvariantCulture));
+
+    private static DateTimeOffset AsUtcInstant(object? value) => value switch
+    {
+        DateTimeOffset instant => instant.ToUniversalTime(),
+        DateTime wallClock => new DateTimeOffset(DateTime.SpecifyKind(wallClock, DateTimeKind.Unspecified), TimeSpan.Zero),
+        _ => throw new InvalidOperationException($"Unexpected boundary value {value}.")
+    };
 }

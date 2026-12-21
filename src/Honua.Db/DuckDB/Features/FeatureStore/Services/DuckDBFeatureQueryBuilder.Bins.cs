@@ -9,10 +9,11 @@ using Honua.Db.DuckDB.Features.Infrastructure;
 namespace Honua.Db.DuckDB.Features.FeatureStore.Services;
 
 // Bin rows use the column names the queryBins response declares: lowerBoundary and
-// upperBoundary for numeric bins and the field itself for classification bins.
-// Fixed-boundary bins also carry bin_idx for histogram readers.
+// upperBoundary for numeric bins, boundary for date bins and the field itself for
+// classification bins. Fixed-boundary bins also carry bin_idx for histogram readers.
 internal sealed partial class DuckDBFeatureQueryBuilder
 {
+    private const string DateBinBoundaryColumn = "boundary";
     private const string BinIndexColumn = "bin_idx";
     private const string RowBinIndexColumn = "__honua_bin_idx";
     private const string RangeMinimumColumn = "__honua_bin_min";
