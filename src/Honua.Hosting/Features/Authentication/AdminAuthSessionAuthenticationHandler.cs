@@ -95,6 +95,14 @@ internal sealed class AdminAuthSessionAuthenticationHandler(
             return null;
         }
 
+        return await RefreshWhenDueAsync(sessionId, session, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<AdminAuthAuthenticatedSession?> RefreshWhenDueAsync(
+        string sessionId,
+        AdminAuthAuthenticatedSession session,
+        CancellationToken cancellationToken)
+    {
         var now = (Context.RequestServices?.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         if (!session.RequiresIdpRefresh(now))
         {

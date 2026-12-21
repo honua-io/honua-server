@@ -64,13 +64,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
             FeatureCleanupStatus = pendingCleanupLayerIds.Length > 0 ? "queued" : "completed",
             DeletedReplicaIds = replicaIds.Distinct(StringComparer.Ordinal).ToArray(),
             DeletedExportIds = exportIds.Distinct(StringComparer.Ordinal).ToArray(),
-            DeletedExportSources = plan.Graph.Publications
-                .Where(publication => publication.ServiceId is not null)
-                .Select(publication => new ExportSourceLayer(publication.ServiceId!, publication.ResourceId))
-                .Distinct()
-                .ToArray()
+            DeletedExportSources = ServedExportSources(plan.Graph)
         };
     }
+
+    private static ExportSourceLayer[] ServedExportSources(LayerDeletionGraphPlan plan)
+        => plan.Publications
+            .Where(publication => publication.ServiceId is not null)
+            .Select(publication => new ExportSourceLayer(publication.ServiceId!, publication.ResourceId))
+            .Distinct()
+            .ToArray();
 
     private static IEnumerable<ServiceLayerTargets> GroupByService(LayerDeletionGraphPlan plan)
         => plan.Publications

@@ -205,15 +205,14 @@ internal sealed partial class PortalTokenIssuer(
             return null;
         }
 
-        return new PortalTokenIntrospection(
-            record.PrincipalId,
-            ResolveRoles(record),
-            record.TenantId,
-            record.ExpiresAt)
+        return DescribeActiveToken(record);
+    }
+
+    private PortalTokenIntrospection DescribeActiveToken(PortalTokenRecord record)
+        => new(record.PrincipalId, ResolveRoles(record), record.TenantId, record.ExpiresAt)
         {
             Permissions = record.Permissions ?? [],
         };
-    }
 
     public async Task RevokeAsync(string tokenReference, CancellationToken cancellationToken)
     {

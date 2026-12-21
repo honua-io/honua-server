@@ -29,18 +29,22 @@ public sealed class DiscoveredIssuerTests : IDisposable
     }
 
     [UnitTheory]
-    [InlineData(GenericAuthority + "/", GenericClient, true)]
-    [InlineData(GenericAuthority, GenericClient, true)]
-    [InlineData(GenericAuthority + "/", OktaClient, false)]
-    [InlineData(GenericAuthority + "//", GenericClient, false)]
-    [InlineData("https://other.example/", GenericClient, false)]
-    public async Task ValidateToken_LaterProviderAdvertisesTrailingSlash_AcceptsOnlyItsIssuerAndAudience(
-        string issuer, string audience, bool accepted)
+    [InlineData(GenericAuthority + "/", GenericClient)]
+    [InlineData(GenericAuthority, GenericClient)]
+    public async Task ValidateToken_LaterProviderAdvertisesTrailingSlash_AcceptsItsIssuerAndAudience(
+        string issuer, string audience)
     {
-        var (handler, parameters) = await CreateBearerValidationAsync();
-        var token = OidcSigningTestSupport.SignToken(issuer, audience, Key(_genericRsa, "generic"));
+        (await ValidateGenericSignedTokenAsync(issuer, audience)).Should().BeTrue();
+    }
 
-        (await handler.ValidateTokenAsync(token, parameters)).IsValid.Should().Be(accepted);
+    [UnitTheory]
+    [InlineData(GenericAuthority + "/", OktaClient)]
+    [InlineData(GenericAuthority + "//", GenericClient)]
+    [InlineData("https://other.example/", GenericClient)]
+    public async Task ValidateToken_LaterProviderAdvertisesTrailingSlash_RejectsAnyOtherIssuerOrAudience(
+        string issuer, string audience)
+    {
+        (await ValidateGenericSignedTokenAsync(issuer, audience)).Should().BeFalse();
     }
 
     [UnitTest]
@@ -52,6 +56,13 @@ public sealed class DiscoveredIssuerTests : IDisposable
 
         parameters.AudienceValidator([OktaClient], token, parameters).Should().BeFalse();
         parameters.AudienceValidator([GenericClient], token, parameters).Should().BeTrue();
+    }
+
+    private async Task<bool> ValidateGenericSignedTokenAsync(string issuer, string audience)
+    {
+        var (handler, parameters) = await CreateBearerValidationAsync();
+        var token = OidcSigningTestSupport.SignToken(issuer, audience, Key(_genericRsa, "generic"));
+        return (await handler.ValidateTokenAsync(token, parameters)).IsValid;
     }
 
     private async Task<(JwksAutoRefreshTokenHandler Handler, TokenValidationParameters Parameters)> CreateBearerValidationAsync()

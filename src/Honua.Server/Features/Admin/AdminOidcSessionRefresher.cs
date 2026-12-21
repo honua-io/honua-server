@@ -126,12 +126,19 @@ internal sealed class AdminOidcSessionRefresher(
             return null;
         }
 
+        return await ExchangeWithinTimeoutAsync(new RefreshExecutionContext(request, current, provider), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<AdminAuthAuthenticatedSession?> ExchangeWithinTimeoutAsync(
+        RefreshExecutionContext execution,
+        CancellationToken cancellationToken)
+    {
         using var exchangeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         exchangeTimeout.CancelAfter(ExchangeTimeout);
         try
         {
-            return await ExchangeAndPersistAsync(new RefreshExecutionContext(request, current, provider), exchangeTimeout.Token)
-                .ConfigureAwait(false);
+            return await ExchangeAndPersistAsync(execution, exchangeTimeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -139,7 +146,7 @@ internal sealed class AdminOidcSessionRefresher(
         }
         catch (Exception ex) when (IsProviderFault(ex))
         {
-            AdminAuthLog.RequestTokenFailed(ResolveLogger(request.Context), provider.Key, ex);
+            AdminAuthLog.RequestTokenFailed(ResolveLogger(execution.Request.Context), execution.Provider.Key, ex);
             throw new AdminSessionVerificationUnavailableException(
                 "The identity provider could not verify the admin session.", ex);
         }

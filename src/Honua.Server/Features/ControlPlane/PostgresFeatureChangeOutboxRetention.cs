@@ -8,9 +8,9 @@ using NpgsqlTypes;
 
 namespace Honua.Server.Features.ControlPlane;
 
-// Deletes delivered feature-change outbox rows once they are older than the change history
-// window and the change log no longer reads them for their request lineage. Both tables stay in
-// the honua schema whatever Database:Schema names.
+// Deletes delivered feature-change outbox rows that are older than the change history window and
+// that no change-log row reads for its request lineage. Both tables stay in the honua schema
+// whatever Database:Schema names.
 internal sealed class PostgresFeatureChangeOutboxRetention(
     JobStoreDatabase database,
     IOptions<ControlPlaneRetentionOptions> retention,
