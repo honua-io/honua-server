@@ -521,6 +521,10 @@
       "capability": "serve.ogc-api-features"
     },
     {
+      "family": "OGC API 3D GeoVolumes",
+      "capability": "serve.3d-geovolumes"
+    },
+    {
       "family": "OGC API Maps",
       "capability": "serve.ogc-api-maps"
     },

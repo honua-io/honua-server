@@ -51,6 +51,11 @@ public sealed class CrossProtocolIsolationTests
 
             // Tech debt — burn down when STAC adapts to a shared catalog/metadata service.
             new("Stac", "Ogc", MaxFileCount: 7),
+
+            // The 3D GeoVolumes adapter uses only the Ogc.Shared response foundation that every build profile retains.
+            // It cannot live in OgcApi, because the ogc-api profile must not carry the scene library.
+            // Burn down when the shared OGC API building blocks move to a neutral namespace.
+            new("Scene", "Ogc", MaxFileCount: 5),
         };
 
     private sealed record CrossProtocolAllowance(string From, string To, int MaxFileCount);

@@ -351,7 +351,13 @@ internal static partial class SceneDatasetEndpoints
             return false;
         }
 
-        extent = new SceneExtent(dto.XMin.Value, dto.YMin.Value, dto.XMax.Value, dto.YMax.Value);
+        if (dto.ZMin.HasValue != dto.ZMax.HasValue)
+        {
+            error = "Extent heights require both zMin and zMax.";
+            return false;
+        }
+
+        extent = new SceneExtent(dto.XMin.Value, dto.YMin.Value, dto.XMax.Value, dto.YMax.Value, dto.ZMin, dto.ZMax);
         return true;
     }
 

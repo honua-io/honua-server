@@ -1006,6 +1006,7 @@
           "Honua.Core.Abstractions": "[2026.1.1, )",
           "Honua.Geometry": "[2026.1.1, )",
           "Honua.Hosting": "[2026.1.1, )",
+          "Honua.Protocols.Ogc.Shared": "[2026.1.1, )",
           "Honua.Scene": "[2026.1.1, )"
         }
       },

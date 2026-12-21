@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Domain;
@@ -79,6 +80,11 @@ public sealed class CityGmlScenePublishExecutorTests : IDisposable
         record.TilesetFileName.Should().Be("tileset.json");
         record.DatasetType.Should().Be(SceneDatasetType.HostedTiles);
         record.Crs.Should().Be("EPSG:4979");
+        using var tileset = JsonDocument.Parse(
+            await File.ReadAllBytesAsync(Path.Join(outcome.AssetRoot, record.TilesetFileName)));
+        var region = tileset.RootElement.GetProperty("root").GetProperty("boundingVolume").GetProperty("region");
+        record.Extent!.ZMin.Should().Be(region[4].GetDouble());
+        record.Extent.ZMax.Should().Be(region[5].GetDouble()).And.BeGreaterThan(record.Extent.ZMin!.Value);
         record.EditionGate.Should().Be("enterprise");
         record.IsPublic.Should().BeTrue();
         record.RequiresAuth.Should().BeFalse();

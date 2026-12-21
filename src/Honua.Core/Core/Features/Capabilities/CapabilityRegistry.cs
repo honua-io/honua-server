@@ -239,6 +239,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             // non-security parity is deferred to release/2026.2.
             ("serve.3d-tiles-scene", "scene", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Experimental),
             ("serve.i3s-scene", "scene", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Experimental),
+            ("serve.3d-geovolumes", "scene", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Experimental),
             // OGC API - EDR is Preview in release 2026.1; remaining functional
             // query gaps are deferred to release/2026.2.
             ("serve.ogc-api-edr", "serve", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Preview),

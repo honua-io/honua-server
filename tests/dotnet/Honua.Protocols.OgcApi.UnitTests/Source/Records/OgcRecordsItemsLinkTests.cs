@@ -6,6 +6,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Services;
 using Honua.Protocols.Ogc.Api.Coverages.Handlers;
 using Honua.Protocols.Ogc.Api.Records;
+using Honua.Protocols.Ogc.Common;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -27,8 +28,7 @@ public sealed class OgcRecordsItemsLinkTests
             "https://example.test",
             "cat",
             numberMatched: 10,
-            limit: 1000,
-            offset: 2147483000);
+            new OgcPage(Limit: 1000, Offset: 2147483000));
 
         links.Should().NotContain(link => link.Rel == "next");
         links.Select(link => link.Href).Should().NotContain(href => href.Contains("offset=-", StringComparison.Ordinal));
@@ -45,8 +45,7 @@ public sealed class OgcRecordsItemsLinkTests
             "https://example.test",
             "cat",
             numberMatched: 25,
-            limit: 10,
-            offset: 0);
+            new OgcPage(Limit: 10, Offset: 0));
 
         links.Should().Contain(link => link.Rel == "next" && link.Href.Contains("offset=10", StringComparison.Ordinal));
     }
@@ -64,21 +63,6 @@ public sealed class OgcRecordsItemsLinkTests
         OgcRecordsEndpoints.TryParseDatetime("../2020-01-01T00:00:00Z", out var openStart, out _).Should().BeTrue();
         openStart!.Start.Should().BeNull();
         openStart.End.Should().NotBeNull();
-    }
-
-    [UnitTest]
-    public void TryParseBbox_ValidatesSixElementZAndCrs84GeographicBounds()
-    {
-        OgcRecordsEndpoints.TryParseBbox("-10,-10,bad,10,10,20", out _, out _).Should().BeFalse();
-        OgcRecordsEndpoints.TryParseBbox("-10,-10,30,10,10,20", out _, out _).Should().BeFalse();
-        OgcRecordsEndpoints.TryParseBbox("-190,-10,10,10", out _, out _).Should().BeFalse();
-        OgcRecordsEndpoints.TryParseBbox("-10,-95,10,10", out _, out _).Should().BeFalse();
-        OgcRecordsEndpoints.TryParseBbox("-10,20,10,10", out _, out _).Should().BeFalse();
-
-        OgcRecordsEndpoints.TryParseBbox("-10,-10,5,10,10,20", out var bbox6, out _).Should().BeTrue();
-        bbox6.Should().NotBeNull();
-        OgcRecordsEndpoints.TryParseBbox("170,-10,-170,10", out var antimeridian, out _).Should().BeTrue();
-        antimeridian.Should().NotBeNull();
     }
 
     [UnitTest]

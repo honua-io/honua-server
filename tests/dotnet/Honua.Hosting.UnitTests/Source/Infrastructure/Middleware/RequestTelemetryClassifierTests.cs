@@ -28,6 +28,7 @@ public sealed class RequestTelemetryClassifierTests
     [InlineData("/ogc/tiles", HonuaTelemetry.Protocols.OgcTiles)]
     [InlineData("/ogc/processes", HonuaTelemetry.Protocols.OgcProcesses)]
     [InlineData("/ogc/records", HonuaTelemetry.Protocols.OgcRecords)]
+    [InlineData("/ogc/geovolumes/collections", HonuaTelemetry.Protocols.OgcGeoVolumes)]
     [InlineData("/ogc/services/test/wms", HonuaTelemetry.Protocols.OgcMaps)]
     [InlineData("/wfs", HonuaTelemetry.Protocols.Wfs20)]
     [InlineData("/ogc/services/test/wcs", HonuaTelemetry.Protocols.Wcs20)]

@@ -2756,6 +2756,36 @@
       ]
     },
     {
+      "surfaceId": "ogc-api-3d-geovolumes",
+      "displayName": "OGC API - 3D GeoVolumes (candidate draft)",
+      "surfaceKind": "http-route-family",
+      "protocol": "OGC API 3D GeoVolumes",
+      "canonicalIdentifier": "/ogc/geovolumes",
+      "parentSurfaceId": null,
+      "endpointPrefixes": [
+        "/ogc/geovolumes"
+      ],
+      "endpointExactMatches": [],
+      "endpointContains": [],
+      "operationKeys": [],
+      "proofs": [
+        {
+          "proofClass": "route-coverage",
+          "proofMechanism": "EndpointRegistry coverage plus GeoVolumes integration tests over registered scenes",
+          "executionLane": "ci:test-all+architecture",
+          "evidenceLocations": [
+            "src/Honua.Server/EndpointRegistry.Scenes.cs",
+            "src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs",
+            "tests/dotnet/Honua.Architecture.Tests/ApiSurfaceCoverageTests.cs",
+            "tests/dotnet/Honua.Protocols.Scene.Tests/Source/GeoVolumesEndpointTests.cs"
+          ],
+          "ownerRepo": "honua-server",
+          "status": "implemented",
+          "linkedTicket": "honua-io/honua-server#11504"
+        }
+      ]
+    },
+    {
       "surfaceId": "ogc-api-processes",
       "displayName": "OGC API Processes",
       "surfaceKind": "http-route-family",

@@ -125,6 +125,7 @@ internal static class ProtocolProfile
         RejectExcludedExperimental(configuration, "scene.catalog", IncludesScene);
         RejectExcludedExperimental(configuration, "serve.3d-tiles-scene", IncludesScene);
         RejectExcludedExperimental(configuration, "serve.i3s-scene", IncludesScene);
+        RejectExcludedExperimental(configuration, "serve.3d-geovolumes", IncludesScene);
         RejectExcludedExperimental(configuration, "scene.bim-ingest", IncludesScene);
         RejectExcludedExperimental(configuration, "scene.pointcloud-ingest", IncludesScene);
 
@@ -219,6 +220,7 @@ internal static class ProtocolProfile
         ("serve.sensorthings", "sensorthings", true),
         ("serve.3d-tiles-scene", "scene", true),
         ("serve.i3s-scene", "scene", true),
+        ("serve.3d-geovolumes", "scene", true),
         ("scene.catalog", "scene", true),
         ("scene.bim-ingest", "scene", true),
         ("scene.pointcloud-ingest", "scene", true),

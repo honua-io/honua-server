@@ -6,6 +6,7 @@ using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Catalog;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Admin.Scene;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -382,7 +383,7 @@ internal static partial class SceneDatasetEndpoints
                             : null
                     })
                     .ToArray(),
-                Extent = ToDto(record.Extent),
+                Extent = SceneIngestRequestHelpers.ToExtentDto(record.Extent),
                 Crs = record.Crs,
                 CachePolicy = ToDto(record.CachePolicy),
                 IsPublic = record.IsPublic,
@@ -403,15 +404,6 @@ internal static partial class SceneDatasetEndpoints
                 "Failed to resolve scene dataset.");
         }
     }
-
-    private static SceneExtentDto? ToDto(SceneExtent? extent)
-        => extent is null ? null : new SceneExtentDto
-        {
-            XMin = extent.XMin,
-            YMin = extent.YMin,
-            XMax = extent.XMax,
-            YMax = extent.YMax
-        };
 
     private static SceneCachePolicyDto ToDto(SceneCachePolicy? policy)
     {
@@ -468,7 +460,7 @@ internal static partial class SceneDatasetEndpoints
         ContentKind = SceneServingProjection.ToWireValue(SceneServingProjection.ResolveContentKind(record)),
         AssetRoot = record.AssetRoot,
         TilesetFileName = record.TilesetFileName,
-        Extent = ToDto(record.Extent),
+        Extent = SceneIngestRequestHelpers.ToExtentDto(record.Extent),
         Crs = record.Crs,
         CachePolicy = ToDto(record.CachePolicy),
         EditionGate = record.EditionGate,

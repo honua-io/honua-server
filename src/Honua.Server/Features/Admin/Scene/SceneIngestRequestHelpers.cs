@@ -254,5 +254,7 @@ internal static class SceneIngestRequestHelpers
                 YMin = extent.YMin,
                 XMax = extent.XMax,
                 YMax = extent.YMax,
+                ZMin = extent.ZMin,
+                ZMax = extent.ZMax,
             };
 }

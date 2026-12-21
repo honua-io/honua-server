@@ -77,9 +77,9 @@
         "src/Honua.Protocols/Scene/Honua.Protocols.Scene.csproj",
         "src/Honua.Scene/Honua.Scene.csproj"
       ],
-      "routes": ["/api/scenes", "/scenes/{sceneId}/tileset.json", "/rest/services/{sceneId}/SceneServer", "/scenes/{sceneId}/SceneServer"],
+      "routes": ["/api/scenes", "/scenes/{sceneId}/tileset.json", "/rest/services/{sceneId}/SceneServer", "/scenes/{sceneId}/SceneServer", "/ogc/geovolumes"],
       "assets": ["src/Honua.Server/fixtures/scenes"],
-      "capabilityPrefixes": ["serve.3d-tiles-scene", "serve.i3s-scene", "scene.catalog", "scene.bim-ingest", "scene.pointcloud-ingest"],
+      "capabilityPrefixes": ["serve.3d-tiles-scene", "serve.i3s-scene", "serve.3d-geovolumes", "scene.catalog", "scene.bim-ingest", "scene.pointcloud-ingest"],
       "note": "SceneServer, I3S, and the scene dataset, generation, BIM, and point-cloud admin endpoints compile only with this module. Elevation HTTP in Honua.Server stays on every profile."
     },
     "grpc": {

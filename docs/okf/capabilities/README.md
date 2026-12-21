@@ -106,6 +106,7 @@ each page. Some entitlement keys are deliberately not published here at all.
 | [CityGML/BIM Scene Ingest](scene.bim-ingest.md) | Scene | Enterprise | **experimental** |
 | [Scene Catalog](scene.catalog.md) | Scene | Community | **experimental** |
 | [Point Cloud Scene Ingest](scene.pointcloud-ingest.md) | Scene | Enterprise | **experimental** |
+| [OGC API - 3D GeoVolumes](serve.3d-geovolumes.md) | Serve | Community | **experimental** |
 | [3D Tiles Scene Serving](serve.3d-tiles-scene.md) | Serve | Community | **experimental** |
 | [Elevation Query](serve.elevation.md) | Serve | Community | ga |
 | [FeatureServer Query](serve.geoservices-featureserver.md) | Serve | Community | ga |

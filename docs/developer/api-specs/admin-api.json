@@ -51401,7 +51401,7 @@
       },
       "SceneDatasetExtent": {
         "type": "object",
-        "description": "WGS-84 axis-aligned bounding box. All four bounds must be supplied together on write; responses always populate all four when an extent is present.",
+        "description": "WGS-84 axis-aligned bounding box, optionally with heights. All four horizontal bounds must be supplied together on write, and zMin and zMax must be supplied together; responses always populate all four horizontal bounds when an extent is present.",
         "properties": {
           "xMin": {
             "type": "number",
@@ -51425,6 +51425,18 @@
             "type": "number",
             "format": "double",
             "description": "Maximum latitude.",
+            "nullable": true
+          },
+          "zMin": {
+            "type": "number",
+            "format": "double",
+            "description": "Minimum height in metres above the WGS-84 ellipsoid.",
+            "nullable": true
+          },
+          "zMax": {
+            "type": "number",
+            "format": "double",
+            "description": "Maximum height in metres above the WGS-84 ellipsoid.",
             "nullable": true
           }
         }

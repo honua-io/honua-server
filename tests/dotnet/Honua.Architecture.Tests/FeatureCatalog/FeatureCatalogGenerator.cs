@@ -224,6 +224,11 @@ internal static class FeatureCatalogGenerator
             return "serve.geoservices-imageserver";
         }
 
+        if (route.StartsWith("/ogc/geovolumes", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.3d-geovolumes";
+        }
+
         if (route.StartsWith("/ogc/coverages", StringComparison.OrdinalIgnoreCase))
         {
             return "serve.ogc-api-coverages";

@@ -76,7 +76,7 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         extent_xmin, extent_ymin, extent_xmax, extent_ymax, crs,
         cache_max_age_seconds, cache_no_store, edition_gate, requires_auth, is_public,
         allowed_roles, status, validation_message, revision, created_at, created_by, updated_at,
-        asset_storage_prefix, serving_format, content_kind
+        asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
         """;
 
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
@@ -175,13 +175,13 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 extent_xmin, extent_ymin, extent_xmax, extent_ymax, crs,
                 cache_max_age_seconds, cache_no_store, edition_gate, requires_auth, is_public,
                 allowed_roles, status, validation_message, revision, created_at, created_by, updated_at,
-                asset_storage_prefix, serving_format, content_kind
+                asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
             ) VALUES (
                 @dataset_id, @id, @name, @description, @asset_root, @tileset_file_name, @dataset_type,
                 @extent_xmin, @extent_ymin, @extent_xmax, @extent_ymax, @crs,
                 @cache_max_age_seconds, @cache_no_store, @edition_gate, @requires_auth, @is_public,
                 @allowed_roles, @status, @validation_message, @revision, @created_at, @created_by, @updated_at,
-                @asset_storage_prefix, @serving_format, @content_kind
+                @asset_storage_prefix, @serving_format, @content_kind, @extent_zmin, @extent_zmax
             )
             """;
 
@@ -320,6 +320,8 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 extent_ymin           = @extent_ymin,
                 extent_xmax           = @extent_xmax,
                 extent_ymax           = @extent_ymax,
+                extent_zmin           = @extent_zmin,
+                extent_zmax           = @extent_zmax,
                 crs                   = @crs,
                 cache_max_age_seconds = @cache_max_age_seconds,
                 cache_no_store        = @cache_no_store,
@@ -442,7 +444,9 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
                 reader.GetDouble(7),
                 reader.GetDouble(8),
                 reader.GetDouble(9),
-                reader.GetDouble(10));
+                reader.GetDouble(10),
+                reader.IsDBNull(27) ? null : reader.GetDouble(27),
+                reader.IsDBNull(28) ? null : reader.GetDouble(28));
         }
 
         var crs = reader.IsDBNull(11) ? null : reader.GetString(11);
@@ -525,6 +529,10 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         command.Parameters.Add(new NpgsqlParameter("@extent_ymin", (object?)record.Extent?.YMin ?? DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_xmax", (object?)record.Extent?.XMax ?? DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@extent_ymax", (object?)record.Extent?.YMax ?? DBNull.Value));
+        command.Parameters.Add(new NpgsqlParameter("@extent_zmin",
+            record.Extent?.ZMin is { } zMin ? zMin : DBNull.Value));
+        command.Parameters.Add(new NpgsqlParameter("@extent_zmax",
+            record.Extent?.ZMax is { } zMax ? zMax : DBNull.Value));
         command.Parameters.Add(new NpgsqlParameter("@crs", (object?)record.Crs ?? DBNull.Value));
 
         var cachePolicy = record.CachePolicy ?? SceneCachePolicy.Default;

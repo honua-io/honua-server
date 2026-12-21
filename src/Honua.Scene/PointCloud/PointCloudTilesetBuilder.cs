@@ -93,7 +93,8 @@ public static class PointCloudTilesetBuilder
         var tileset = TilesetDocumentWriter.BuildTree(tree, content, generatorTag);
         var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
 
-        return new PointCloudTilesetResult(tilesetBytes, tiles, boundsDegrees, contentNodes.Count, points.Count);
+        return new PointCloudTilesetResult(
+            tilesetBytes, tiles, boundsDegrees, cloud.MinHeight, cloud.MaxHeight, contentNodes.Count, points.Count);
     }
 
     private sealed class ProjectedCloud
@@ -449,5 +450,7 @@ public readonly record struct PointCloudTilesetResult(
     byte[] TilesetJsonBytes,
     IReadOnlyDictionary<string, byte[]> Tiles,
     double[] BoundsDegrees,
+    double MinHeightMeters,
+    double MaxHeightMeters,
     int TileCount,
     int PointCount);

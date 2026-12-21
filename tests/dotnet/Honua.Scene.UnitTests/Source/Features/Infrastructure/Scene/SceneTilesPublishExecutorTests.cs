@@ -586,6 +586,9 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
         var maxHeightMeters = region[5].GetDouble();
         minHeightMeters.Should().BeApproximately(100.0, 0.001);
         maxHeightMeters.Should().BeApproximately(150.0, 0.001);
+        var extent = _registration.Records.Should().ContainSingle().Which.Extent;
+        extent!.ZMin.Should().Be(minHeightMeters);
+        extent.ZMax.Should().Be(maxHeightMeters);
     }
 
     [UnitTest]

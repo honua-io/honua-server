@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Api.Records;
 
@@ -58,17 +59,17 @@ internal static class OgcRecordsOpenApiDocument
         writer.WriteStartArray("parameters");
         if (hasCollectionId)
         {
-            WritePathParameter(writer, "collectionId");
+            writer.WritePathParameter("collectionId");
         }
 
-        WriteQueryParameter(writer, "f", "Response format.", "string");
+        writer.WriteStringQueryParameter("f", "Response format.");
         writer.WriteEndArray();
         writer.WriteStartObject("responses");
-        WriteResponse(writer, "200", summary, mediaType);
-        WriteResponse(writer, "400", "Invalid request.", ProblemJson);
+        writer.WriteResponse("200", summary, mediaType);
+        writer.WriteResponse("400", "Invalid request.", ProblemJson);
         if (hasCollectionId)
         {
-            WriteResponse(writer, "404", "Record collection not found.", ProblemJson);
+            writer.WriteResponse("404", "Record collection not found.", ProblemJson);
         }
 
         writer.WriteEndObject();
@@ -83,46 +84,23 @@ internal static class OgcRecordsOpenApiDocument
         writer.WriteString("operationId", "getRecords");
         writer.WriteString("summary", "Search records");
         writer.WriteStartArray("parameters");
-        WritePathParameter(writer, "collectionId");
-        WriteQueryParameter(writer, "f", "Response format (json or geojson).", "string");
+        writer.WritePathParameter("collectionId");
+        writer.WriteStringQueryParameter("f", "Response format (json or geojson).");
 
-        writer.WriteStartObject();
-        writer.WriteString("name", "limit");
-        writer.WriteString("in", "query");
-        writer.WriteString("description", $"Maximum number of records per page. A value above {maxLimit} is served as {maxLimit}.");
-        writer.WriteBoolean("required", false);
-        writer.WriteStartObject("schema");
-        writer.WriteString("type", "integer");
-        writer.WriteNumber("minimum", 1);
-        writer.WriteNumber("maximum", maxLimit);
-        writer.WriteNumber("default", defaultLimit);
-        writer.WriteEndObject();
-        writer.WriteEndObject();
-
-        writer.WriteStartObject();
-        writer.WriteString("name", "offset");
-        writer.WriteString("in", "query");
-        writer.WriteString("description", "Number of matching records to skip.");
-        writer.WriteBoolean("required", false);
-        writer.WriteStartObject("schema");
-        writer.WriteString("type", "integer");
-        writer.WriteNumber("minimum", 0);
-        writer.WriteNumber("default", 0);
-        writer.WriteEndObject();
-        writer.WriteEndObject();
-
-        WriteQueryParameter(writer, "bbox", "minx,miny,maxx,maxy or minx,miny,minz,maxx,maxy,maxz.", "string");
-        WriteQueryParameter(writer, "datetime", "RFC 3339 instant or interval.", "string");
-        WriteQueryParameter(writer, "q", "Comma-separated free-text search terms (OR).", "string");
-        WriteQueryParameter(writer, "ids", "Comma-separated record ids.", "string");
-        WriteQueryParameter(writer, "type", "Comma-separated record types (service, dataset).", "string");
-        WriteQueryParameter(writer, "externalIds", "Comma-separated external identifiers.", "string");
+        writer.WriteLimitParameter(defaultLimit, maxLimit);
+        writer.WriteOffsetParameter();
+        writer.WriteStringQueryParameter("bbox", "minx,miny,maxx,maxy or minx,miny,minz,maxx,maxy,maxz.");
+        writer.WriteStringQueryParameter("datetime", "RFC 3339 instant or interval.");
+        writer.WriteStringQueryParameter("q", "Comma-separated free-text search terms (OR).");
+        writer.WriteStringQueryParameter("ids", "Comma-separated record ids.");
+        writer.WriteStringQueryParameter("type", "Comma-separated record types (service, dataset).");
+        writer.WriteStringQueryParameter("externalIds", "Comma-separated external identifiers.");
         writer.WriteEndArray();
 
         writer.WriteStartObject("responses");
-        WriteResponse(writer, "200", "Records matching the query.", GeoJson);
-        WriteResponse(writer, "400", "Invalid query parameter.", ProblemJson);
-        WriteResponse(writer, "404", "Record collection not found.", ProblemJson);
+        writer.WriteResponse("200", "Records matching the query.", GeoJson);
+        writer.WriteResponse("400", "Invalid query parameter.", ProblemJson);
+        writer.WriteResponse("404", "Record collection not found.", ProblemJson);
         writer.WriteEndObject();
         writer.WriteEndObject();
         writer.WriteEndObject();
@@ -135,61 +113,18 @@ internal static class OgcRecordsOpenApiDocument
         writer.WriteString("operationId", "getRecord");
         writer.WriteString("summary", "Get a record");
         writer.WriteStartArray("parameters");
-        WritePathParameter(writer, "collectionId");
-        WritePathParameter(writer, "recordId");
-        WriteQueryParameter(writer, "f", "Response format: json, geojson, iso19139, iso19115-3 or dcat (DCAT-AP JSON-LD).", "string");
+        writer.WritePathParameter("collectionId");
+        writer.WritePathParameter("recordId");
+        writer.WriteStringQueryParameter("f", "Response format: json, geojson, iso19139, iso19115-3 or dcat (DCAT-AP JSON-LD).");
         writer.WriteEndArray();
         writer.WriteStartObject("responses");
-        WriteResponse(writer, "200", "The record, as GeoJSON or in a negotiated metadata encoding.",
+        writer.WriteResponse("200", "The record, as GeoJSON or in a negotiated metadata encoding.",
             GeoJson, OgcRecordMetadataFormats.Iso19139MediaType, OgcRecordMetadataFormats.Iso19115Part3MediaType,
             OgcRecordMetadataFormats.DcatMediaType);
-        WriteResponse(writer, "400", "Invalid request.", ProblemJson);
-        WriteResponse(writer, "404", "Record collection or record not found.", ProblemJson);
-        WriteResponse(writer, "406", "None of the accepted media types is available.", ProblemJson);
+        writer.WriteResponse("400", "Invalid request.", ProblemJson);
+        writer.WriteResponse("404", "Record collection or record not found.", ProblemJson);
+        writer.WriteResponse("406", "None of the accepted media types is available.", ProblemJson);
         writer.WriteEndObject();
-        writer.WriteEndObject();
-        writer.WriteEndObject();
-    }
-
-    private static void WritePathParameter(Utf8JsonWriter writer, string name)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("name", name);
-        writer.WriteString("in", "path");
-        writer.WriteBoolean("required", true);
-        writer.WriteStartObject("schema");
-        writer.WriteString("type", "string");
-        writer.WriteEndObject();
-        writer.WriteEndObject();
-    }
-
-    private static void WriteQueryParameter(Utf8JsonWriter writer, string name, string description, string type)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("name", name);
-        writer.WriteString("in", "query");
-        writer.WriteString("description", description);
-        writer.WriteBoolean("required", false);
-        writer.WriteStartObject("schema");
-        writer.WriteString("type", type);
-        writer.WriteEndObject();
-        writer.WriteEndObject();
-    }
-
-    private static void WriteResponse(Utf8JsonWriter writer, string status, string description, params string[] mediaTypes)
-    {
-        writer.WriteStartObject(status);
-        writer.WriteString("description", description);
-        writer.WriteStartObject("content");
-        foreach (var mediaType in mediaTypes)
-        {
-            writer.WriteStartObject(mediaType);
-            writer.WriteStartObject("schema");
-            writer.WriteString("type", mediaType.EndsWith("+xml", StringComparison.Ordinal) ? "string" : "object");
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-        }
-
         writer.WriteEndObject();
         writer.WriteEndObject();
     }

@@ -25,6 +25,7 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
     [
         "serve.3d-tiles-scene",
         "serve.i3s-scene",
+        "serve.3d-geovolumes",
         "scene.catalog",
         "scene.bim-ingest",
         "scene.pointcloud-ingest",
@@ -190,6 +191,7 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
     [Theory]
     [InlineData("serve.3d-tiles-scene")]
     [InlineData("serve.i3s-scene")]
+    [InlineData("serve.3d-geovolumes")]
     [InlineData("scene.catalog")]
     [InlineData("scene.bim-ingest")]
     [InlineData("scene.pointcloud-ingest")]

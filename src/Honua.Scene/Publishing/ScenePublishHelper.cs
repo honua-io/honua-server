@@ -59,6 +59,9 @@ internal static class ScenePublishHelper
         return baseName + suffix;
     }
 
+    internal static SceneExtent ToExtent(double[] boundsDegrees, double minHeightMeters, double maxHeightMeters)
+        => new(boundsDegrees[0], boundsDegrees[1], boundsDegrees[2], boundsDegrees[3], minHeightMeters, maxHeightMeters);
+
     internal static void ValidateCommonOptions(
         string displayName,
         string? tilesetFileName,

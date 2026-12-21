@@ -97,6 +97,9 @@ public sealed class PointCloudScenePublishExecutorTests : IDisposable
         record.TilesetFileName.Should().Be("tileset.json");
         record.DatasetType.Should().Be(SceneDatasetType.HostedTiles);
         record.Crs.Should().Be("EPSG:4979");
+        var region = json.RootElement.GetProperty("root").GetProperty("boundingVolume").GetProperty("region");
+        record.Extent!.ZMin.Should().Be(region[4].GetDouble());
+        record.Extent.ZMax.Should().Be(region[5].GetDouble()).And.BeGreaterThan(record.Extent.ZMin!.Value);
         record.EditionGate.Should().Be("enterprise");
         record.IsPublic.Should().BeTrue();
         record.RequiresAuth.Should().BeFalse();

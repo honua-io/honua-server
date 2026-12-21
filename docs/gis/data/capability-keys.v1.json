@@ -605,6 +605,14 @@
       "status": "experimental"
     },
     {
+      "key": "serve.3d-geovolumes",
+      "displayName": "OGC API - 3D GeoVolumes",
+      "category": "Serve",
+      "edition": "Community",
+      "description": "Discover published 3D scenes as OGC API - 3D GeoVolumes containers with three-dimensional extents and links to their 3D Tiles and, where entitled, I3S content. Follows a candidate draft, not an OGC Standard. Off by default: the routes return HTTP 404 until Capabilities:Experimental:serve.3d-geovolumes:Enabled is true.",
+      "status": "experimental"
+    },
+    {
       "key": "serve.3d-tiles-scene",
       "displayName": "3D Tiles Scene Serving",
       "category": "Serve",

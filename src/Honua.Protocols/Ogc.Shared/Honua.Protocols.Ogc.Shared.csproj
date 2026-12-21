@@ -35,6 +35,8 @@
     <InternalsVisibleTo Include="Honua.Protocols.OgcClassic" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcClassic.Tests" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcClassic.UnitTests" />
+    <InternalsVisibleTo Include="Honua.Protocols.Scene" />
+    <InternalsVisibleTo Include="Honua.Protocols.Scene.UnitTests" />
     <InternalsVisibleTo Include="Honua.Protocols.Stac" />
     <InternalsVisibleTo Include="Honua.Protocols.Stac.Tests" />
     <InternalsVisibleTo Include="Honua.Protocols.Stac.UnitTests" />
