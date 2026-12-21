@@ -39,6 +39,7 @@ internal sealed record PromotionScenario
     public string? FailOnPublicKeyOnce { get; init; }
     public PublicExportCanaryResult? CanaryResult { get; init; }
     public MetadataV2GraphSnapshot[]? CurrentSnapshots { get; init; }
+    public CdnInvalidationResult InvalidationResult { get; init; } = new(CdnInvalidationOutcome.Submitted, "INV-LATE");
 }
 
 internal sealed class PromotionHarness
@@ -65,7 +66,8 @@ internal sealed class PromotionHarness
         var input = BuildInput(opts, privateStorage.Object, descriptor);
         var eligibility = CreateEligibility(opts);
         var graphProvider = CreateGraphProvider(input, opts.CurrentSnapshots);
-        var (revocation, invalidationRequests) = CreateRevocationService(stateStore, eligibility, graphProvider, destination, notifier);
+        var (revocation, invalidationRequests) = CreateRevocationService(
+            stateStore, eligibility, graphProvider, destination, notifier, opts.InvalidationResult);
         var deps = new PublicExportPromoterDependencies
         {
             PrivateStorage = privateStorage.Object,
@@ -142,7 +144,8 @@ internal sealed class PromotionHarness
         PublicExportEligibility eligibility,
         IMetadataV2GraphProvider graphProvider,
         IPublicPublicationDestination? destination,
-        IPublicExportOpsNotifier notifier)
+        IPublicExportOpsNotifier notifier,
+        CdnInvalidationResult invalidationResult)
     {
         var invalidationRequests = new List<string[]>();
         var invalidator = new Mock<ICdnInvalidator>();
@@ -150,7 +153,7 @@ internal sealed class PromotionHarness
             .ReturnsAsync((IReadOnlyCollection<string> paths, CancellationToken _) =>
             {
                 invalidationRequests.Add([.. paths]);
-                return new CdnInvalidationResult(CdnInvalidationOutcome.Submitted, "INV-LATE");
+                return invalidationResult;
             });
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [PublicExportRevocationService.DistributionIdSetting] = "E123DIST" })

@@ -28,7 +28,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
-public sealed class GeoServerImportServiceDataSourceApplyTests
+public sealed partial class GeoServerImportServiceDataSourceApplyTests
 {
     [Fact]
     public async Task ImportConfigurationAsync_WithApplyModeAndCatalogWriter_AppliesPostGisDataSourceEntry()
@@ -283,7 +283,8 @@ public sealed class GeoServerImportServiceDataSourceApplyTests
                     // keep parallel [Collection("Database")] tests off the 40P01 deadlock path.
                     // The table name is interpolated (not a bind parameter), so use the plain
                     // non-parameterized overload.
-                    await fixture.ApplyGlobalSeedSqlAsync($"DROP TABLE IF EXISTS honua_data.\"{table}\";");
+                    await fixture.ApplyGlobalSeedSqlAsync(
+                        $"DROP TABLE IF EXISTS honua_data.\"{table}\"; DELETE FROM honua.migration_feature_copies WHERE target_schema = 'honua_data' AND target_table = '{table}';");
                 }
                 catch (NpgsqlException)
                 {

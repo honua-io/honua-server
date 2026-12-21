@@ -16,6 +16,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -572,7 +573,7 @@ internal static partial class MapServerEndpoints
         SqlFragment? layerSqlFilter = null;
         if (!string.IsNullOrWhiteSpace(input.LayerDef))
         {
-            var layerTranslation = TranslateFindFilter(filterExpressionService, resource, input.LayerDef);
+            var layerTranslation = GeoServicesWhereClause.Translate(filterExpressionService, resource, input.LayerDef);
             if (!layerTranslation.IsSuccess)
             {
                 return new FindLayerFilterResult { IsSuccess = false, Error = layerTranslation.Error };
@@ -585,7 +586,7 @@ internal static partial class MapServerEndpoints
         var searchWhere = BuildFindSearchWhereClause(input.FieldsToSearch, input.SearchText, input.Contains);
         if (searchWhere is not null)
         {
-            var combined = TranslateFindFilter(
+            var combined = GeoServicesWhereClause.Translate(
                 filterExpressionService,
                 resource,
                 CombineDefinitionExpressions(input.LayerDef, searchWhere)!);
@@ -621,41 +622,7 @@ internal static partial class MapServerEndpoints
         string? layerDef)
         => string.IsNullOrWhiteSpace(layerDef)
             ? null
-            : TranslateFindFilter(filterExpressionService, callerResource, layerDef).Error;
-
-    internal static FindFilterTranslation TranslateFindFilter(
-        IFilterExpressionService filterExpressionService,
-        MetadataV2Object resource,
-        string whereClause)
-    {
-        var parseResult = filterExpressionService.Parse(FilterLanguage.GeoServicesSql, whereClause);
-        if (!parseResult.IsSuccess)
-        {
-            return new FindFilterTranslation { IsSuccess = false, Error = parseResult.ErrorMessage ?? "Invalid filter parameter." };
-        }
-
-        if (parseResult.Expression != null && !FilterExpressionHelpers.IsBooleanFilterExpression(parseResult.Expression))
-        {
-            return new FindFilterTranslation { IsSuccess = false, Error = "Invalid where clause." };
-        }
-
-        var translationResult = filterExpressionService.Translate(
-            parseResult.Expression,
-            resource.WithoutHiddenSchemaFields());
-        if (!translationResult.IsSuccess)
-        {
-            return new FindFilterTranslation { IsSuccess = false, Error = translationResult.ErrorMessage ?? "Invalid filter parameter." };
-        }
-
-        return new FindFilterTranslation { IsSuccess = true, SqlFilter = translationResult.SqlFilter };
-    }
-
-    internal readonly record struct FindFilterTranslation
-    {
-        public bool IsSuccess { get; init; }
-        public SqlFragment? SqlFilter { get; init; }
-        public string? Error { get; init; }
-    }
+            : GeoServicesWhereClause.Translate(filterExpressionService, callerResource, layerDef).Error;
 
     private static bool TryMatchSearchField(
         Feature feature,

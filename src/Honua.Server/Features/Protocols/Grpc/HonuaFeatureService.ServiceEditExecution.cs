@@ -94,6 +94,10 @@ internal sealed partial class HonuaFeatureService
     {
         try
         {
+            for (var index = 0; index < reported.Length; index++)
+            {
+                await InvalidateEditedLayerAsync(execution.Edits[index].Call.Layer, reported[index]).ConfigureAwait(false);
+            }
             await PublishServiceChangesAsync(execution, reported).ConfigureAwait(false);
         }
         finally

@@ -18,6 +18,7 @@ using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -144,9 +145,27 @@ public sealed class TileOperationProviderRoutingTests
         fallback.ReceivedCalls().Should().BeEmpty();
     }
 
-    private static TileOperationExecutionCore CreateCore(ServiceProvider services) => new(
+    [UnitTheory]
+    [InlineData("purge")]
+    [InlineData("invalidate")]
+    public async Task Execute_UnscopedInvalidation_EvictsVectorTiles(string operation)
+    {
+        using var services = CreateServices(Substitute.For<ITileProvider>(), routed: null);
+        var outputCache = Substitute.For<IOutputCacheStore>();
+        var request = new TileOperationStartRequest { Operation = operation, TileMatrixSetId = "WebMercatorQuad" };
+
+        var result = await CreateCore(services, outputCache).ExecuteAsync(
+            TileOperationProgress.CreateInitial("global-job", operation, null, null, "WebMercatorQuad"),
+            request, services, CancellationToken.None);
+
+        result.Status.Should().Be(OperationStatus.Completed);
+        await outputCache.Received(1).EvictByTagAsync("mvt-tiles", Arg.Any<CancellationToken>());
+        await outputCache.Received(1).EvictByTagAsync("tiles", Arg.Any<CancellationToken>());
+    }
+
+    private static TileOperationExecutionCore CreateCore(ServiceProvider services, IOutputCacheStore? outputCache = null) => new(
         Substitute.For<IUniversalProgressStore>(),
-        new OutputCacheInvalidationService(null, null, null,
+        new OutputCacheInvalidationService(outputCache, null, null,
             services.GetRequiredService<IServiceScopeFactory>(), null,
             NullLogger<OutputCacheInvalidationService>.Instance),
         Options.Create(new TileOptions()), Options.Create(new LimitsOptions()), NullLogger.Instance, 100);

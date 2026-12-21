@@ -112,6 +112,9 @@ internal sealed partial class GeoservicesImportService
                 ?? NormalizeGeoServicesWkid(layerInfo.Extent?.SpatialReferenceWkid);
             var targetSrid = ResolveTargetSrid(request.TargetSrid, layerInfo);
             var queryOutSrid = NormalizeGeoServicesWkid(request.TargetSrid) ?? (sourceSrid.HasValue ? null : targetSrid);
+            var queryOutFields = IncludeObjectIdField(
+                request.OutputFields,
+                layerInfo.Fields.FirstOrDefault(static field => field.IsObjectId)?.Name);
 
             // An import that is not a replacement says so instead of failing inside CREATE TABLE.
             // A job restarted after its data committed lands here too, so the message names that case.
@@ -233,7 +236,7 @@ internal sealed partial class GeoservicesImportService
                     offset,
                     batchSize,
                     request.WhereClause,
-                    request.OutputFields,
+                    queryOutFields,
                     queryOutSrid,
                     request.RequestTimeoutSeconds,
                     request.MaxRetries,
@@ -1105,6 +1108,19 @@ internal sealed partial class GeoservicesImportService
 
     private static string GetGeometryDimensionSuffix(bool hasZ, bool hasM)
         => hasZ && hasM ? "ZM" : hasZ ? "Z" : hasM ? "M" : string.Empty;
+
+    private static string[]? IncludeObjectIdField(string[]? outputFields, string? objectIdField)
+    {
+        if (outputFields is not { Length: > 0 } ||
+            objectIdField is null ||
+            outputFields.Any(field => field.Trim() == "*" ||
+                string.Equals(field.Trim(), objectIdField, StringComparison.OrdinalIgnoreCase)))
+        {
+            return outputFields;
+        }
+
+        return [.. outputFields, objectIdField];
+    }
 
     private static GeoServicesSourceFeature[] FilterUnseenFeatures(
         GeoServicesSourceFeature[] features,

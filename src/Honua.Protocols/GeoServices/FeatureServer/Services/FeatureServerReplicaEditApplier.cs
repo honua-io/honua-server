@@ -29,19 +29,16 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     internal ReplicaLayerReceiptTracker? ReceiptTracker { get; set; }
 
-    public async Task<ReplicaLayerApplyResult> ApplyAsync(
-        string serviceId,
-        int publicLayerId,
-        ImmutableArray<ReplicaUploadEdit> edits,
-        bool rollbackOnFailure,
-        ImmutableArray<FeatureEditPrecondition> preconditions = default,
-        CancellationToken cancellationToken = default)
+    public async Task<ReplicaLayerApplyResult> ApplyAsync(ReplicaLayerEditBatch batch, CancellationToken cancellationToken = default)
     {
+        var publicLayerId = batch.PublicLayerId;
+        var edits = batch.Edits;
+        var withheldEditsFailure = batch.WithheldEditsFailure;
         if (ReceiptTracker is not null && !_trackingLayer)
         {
             return await ExecuteTrackedAsync(
                 publicLayerId,
-                () => ApplyAsync(serviceId, publicLayerId, edits, rollbackOnFailure, preconditions, cancellationToken),
+                () => ApplyAsync(batch, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -64,16 +61,16 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             Adds = partitioned.Adds.Count > 0 ? partitioned.Adds.ToArray() : null,
             Updates = partitioned.Updates.Count > 0 ? partitioned.Updates.ToArray() : null,
             Deletes = partitioned.Deletes.Count > 0 ? partitioned.Deletes.ToArray() : null,
-            RollbackOnFailure = rollbackOnFailure,
+            RollbackOnFailure = batch.RollbackOnFailure,
             RollbackOnFailureExplicitlySet = true,
             // Server-side only: binds the rows detection judged non-conflicting to the state it saw.
-            Preconditions = preconditions,
+            Preconditions = batch.Preconditions,
         };
 
         using var evidenceScope = FeatureOperationEvidenceScope.Begin();
         LastApplyDispatched = true;
         var editResult = await _editsHandler.HandleApplyEditsAsync(
-            serviceId, publicLayerId, request, _editLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
+            batch.ServiceId, publicLayerId, request, _editLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (editResult is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
         {
@@ -95,7 +92,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         var appliedAdds = CountSuccessful(response.AddResults);
         var appliedUpdates = CountSuccessful(response.UpdateResults);
         var appliedDeletes = CountSuccessful(response.DeleteResults);
-        var failed = !response.Success
+        var failed = withheldEditsFailure is not null
+            || !response.Success
             || HasFailure(response.AddResults)
             || HasFailure(response.UpdateResults)
             || HasFailure(response.DeleteResults);
@@ -112,12 +110,14 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             appliedUpdates,
             appliedDeletes,
             Failed: failed,
-            FailureMessage: failed ? "Uploaded replica edits failed to apply." : null,
+            FailureMessage: withheldEditsFailure ?? (failed ? "Uploaded replica edits failed to apply." : null),
             CommittedEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: true),
             IndeterminateEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: false))
         {
             OperationEvidence = evidence.ToImmutable(),
-            FailureDetails = failed ? ReplicaEditFailureDetails.FromResponse(response) : []
+            FailureDetails = withheldEditsFailure is null
+                ? failed ? ReplicaEditFailureDetails.FromResponse(response) : []
+                : [.. ReplicaEditFailureDetails.FromResponse(response), withheldEditsFailure]
         };
     }
 

@@ -146,16 +146,13 @@ public sealed class ReplicaSyncServiceUploadFilterTests
         public bool? LastRollbackOnFailure { get; private set; }
 
         public Task<ReplicaLayerApplyResult> ApplyAsync(
-            string serviceId,
-            int publicLayerId,
-            ImmutableArray<ReplicaUploadEdit> edits,
-            bool rollbackOnFailure,
-            ImmutableArray<FeatureEditPrecondition> preconditions = default,
+            ReplicaLayerEditBatch batch,
             CancellationToken cancellationToken = default)
         {
-            LastRollbackOnFailure = rollbackOnFailure;
+            LastRollbackOnFailure = batch.RollbackOnFailure;
+            var edits = batch.Edits;
             var result = new ReplicaLayerApplyResult(
-                publicLayerId,
+                batch.PublicLayerId,
                 AppliedAdds: edits.Count(edit => edit.Kind == FeatureEditOperationKind.Create),
                 AppliedUpdates: edits.Count(edit => edit.Kind == FeatureEditOperationKind.Update),
                 AppliedDeletes: edits.Count(edit => edit.Kind == FeatureEditOperationKind.Delete),

@@ -51,7 +51,8 @@ public sealed class OracleRealDatabaseIntegrationTests : IAsyncLifetime
                 objectid NUMBER(19) NOT NULL PRIMARY KEY,
                 shape SDO_GEOMETRY,
                 name VARCHAR2(64),
-                area NUMBER
+                area NUMBER,
+                ratio NUMBER
             )
             """).ConfigureAwait(false);
 
@@ -60,8 +61,8 @@ public sealed class OracleRealDatabaseIntegrationTests : IAsyncLifetime
             var lon = -122.0 + (i * 0.01);
             var lat = 37.0 + (i * 0.01);
             await ExecuteAsync(connection, FormattableString.Invariant($"""
-                INSERT INTO {TableName} (objectid, shape, name, area)
-                VALUES ({i}, SDO_GEOMETRY(2001, 4326, SDO_POINT_TYPE({lon}, {lat}, NULL), NULL, NULL), 'Parcel {i}', {i * 100.5})
+                INSERT INTO {TableName} (objectid, shape, name, area, ratio)
+                VALUES ({i}, SDO_GEOMETRY(2001, 4326, SDO_POINT_TYPE({lon}, {lat}, NULL), NULL, NULL), 'Parcel {i}', {i * 100.5}, {i} / 3)
                 """)).ConfigureAwait(false);
         }
 
@@ -151,6 +152,38 @@ public sealed class OracleRealDatabaseIntegrationTests : IAsyncLifetime
         var point = (Point)geometry;
         Assert.Equal(-121.99, point.X, precision: 2);
         Assert.Equal(37.01, point.Y, precision: 2);
+    }
+
+    [RequiredOracleEnvironmentFact]
+    public async Task ExecuteSelectAsync_NumberBeyondDecimalPrecision_ReturnsRoundedValue()
+    {
+        var mapping = BuildMapping();
+        var dataAccess = CreateDataAccess();
+
+        var query = OracleFeatureQueryBuilder.BuildSelectQuery(
+            mapping,
+            new FeatureQuery { Where = "name = 'Parcel 1'" },
+            ["NAME", "RATIO"]);
+        var features = await dataAccess.ExecuteSelectAsync(mapping, query, ["NAME", "RATIO"], dataConnection: null, CancellationToken.None);
+
+        var feature = Assert.Single(features);
+        Assert.Equal(1d / 3, Convert.ToDouble(feature.Attributes["RATIO"], System.Globalization.CultureInfo.InvariantCulture), precision: 12);
+    }
+
+    [RequiredOracleEnvironmentFact]
+    public async Task ExecuteSelectAsync_DistinctValues_ReturnsEachValueOnce()
+    {
+        var mapping = BuildMapping();
+        var dataAccess = CreateDataAccess();
+
+        var query = OracleFeatureQueryBuilder.BuildSelectQuery(
+            mapping,
+            new FeatureQuery { Distinct = true, OutFields = ["NAME"] },
+            ["NAME", "AREA"]);
+        var features = await dataAccess.ExecuteSelectAsync(mapping, query, ["NAME"], dataConnection: null, CancellationToken.None);
+
+        Assert.Equal(5, features.Length);
+        Assert.All(features, feature => Assert.Null(feature.Geometry));
     }
 
     private static OracleLayerMapping BuildMapping()

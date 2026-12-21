@@ -212,7 +212,7 @@ public sealed partial class OgcTileCacheExportService
                         continue;
                     }
 
-                    var projectedTileCount = ProjectTileCount(request);
+                    var projectedTileCount = ProjectTileCount(request, ResolveZoomZeroColumnCount(inventory, tileSetEntry));
                     if (projectedTileCount > OgcTileCacheExportSafetyLimits.MaxAutomatedTileCount)
                     {
                         perTileSet.Add(new OgcTileCacheExportedTileSet
@@ -317,6 +317,7 @@ public sealed partial class OgcTileCacheExportService
         CancellationToken cancellationToken)
     {
         var warnings = new List<string>();
+        var zoomZeroColumnCount = ResolveZoomZeroColumnCount(inventory, tileSetEntry);
         var template = ResolveTileTemplate(inventory, layerResource, tileFormat);
         var descriptor = new OgcTileCacheDescriptor
         {
@@ -337,7 +338,7 @@ public sealed partial class OgcTileCacheExportService
 
         var serviceUri = new Uri(request.ServiceUrl, UriKind.Absolute);
         var linkedUrlPolicy = new MigrationLinkedUrlPolicy(request.AllowUnsafeLocalUrls, request.AllowedServiceHostSuffixes);
-        var (sampleMinCol, _, sampleMinRow, _) = ResolveWindow(request.Window, request.MinZoom);
+        var (sampleMinCol, _, sampleMinRow, _) = ResolveWindow(request.Window, request.MinZoom, zoomZeroColumnCount);
         var sampleTileUri = BuildTileUri(
             template,
             serviceUri,
@@ -376,7 +377,7 @@ public sealed partial class OgcTileCacheExportService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var (minCol, maxCol, minRow, maxRow) = ResolveWindow(request.Window, z);
+            var (minCol, maxCol, minRow, maxRow) = ResolveWindow(request.Window, z, zoomZeroColumnCount);
             for (var x = minCol; x <= maxCol; x++)
             {
                 for (var y = minRow; y <= maxRow; y++)
@@ -501,27 +502,40 @@ public sealed partial class OgcTileCacheExportService
         return buffer.ToArray();
     }
 
-    private static (int MinCol, int MaxCol, int MinRow, int MaxRow) ResolveWindow(OgcTileCacheTileWindow? window, int z)
+    private static int ResolveZoomZeroColumnCount(
+        MigrationSourceInventoryArtifact inventory,
+        MigrationManifestPlanEntry tileSetEntry)
     {
-        var grid = checked(1 << z);
+        var dependency = inventory.ExternalDependencies.FirstOrDefault(candidate =>
+            string.Equals(candidate.Id, tileSetEntry.SourceId, StringComparison.Ordinal));
+        return dependency is null ? 1 : OgcWmtsMigrationPlanner.ResolveZoomZeroColumnCount(dependency) ?? 1;
+    }
+
+    private static (int MinCol, int MaxCol, int MinRow, int MaxRow) ResolveWindow(
+        OgcTileCacheTileWindow? window,
+        int z,
+        int zoomZeroColumnCount)
+    {
+        var rowCount = checked(1 << z);
+        var columnCount = checked(rowCount * zoomZeroColumnCount);
         if (window == null)
         {
-            return (0, grid - 1, 0, grid - 1);
+            return (0, columnCount - 1, 0, rowCount - 1);
         }
 
-        var minCol = Math.Clamp(window.MinColumn, 0, grid - 1);
-        var maxCol = Math.Clamp(window.MaxColumn, 0, grid - 1);
-        var minRow = Math.Clamp(window.MinRow, 0, grid - 1);
-        var maxRow = Math.Clamp(window.MaxRow, 0, grid - 1);
+        var minCol = Math.Clamp(window.MinColumn, 0, columnCount - 1);
+        var maxCol = Math.Clamp(window.MaxColumn, 0, columnCount - 1);
+        var minRow = Math.Clamp(window.MinRow, 0, rowCount - 1);
+        var maxRow = Math.Clamp(window.MaxRow, 0, rowCount - 1);
         return (Math.Min(minCol, maxCol), Math.Max(minCol, maxCol), Math.Min(minRow, maxRow), Math.Max(minRow, maxRow));
     }
 
-    private static int ProjectTileCount(OgcTileCacheExportRequest request)
+    private static int ProjectTileCount(OgcTileCacheExportRequest request, int zoomZeroColumnCount)
     {
         long total = 0;
         for (var z = request.MinZoom; z <= request.MaxZoom; z++)
         {
-            var (minCol, maxCol, minRow, maxRow) = ResolveWindow(request.Window, z);
+            var (minCol, maxCol, minRow, maxRow) = ResolveWindow(request.Window, z, zoomZeroColumnCount);
             total += checked((long)(maxCol - minCol + 1) * (maxRow - minRow + 1));
             if (total > int.MaxValue)
             {

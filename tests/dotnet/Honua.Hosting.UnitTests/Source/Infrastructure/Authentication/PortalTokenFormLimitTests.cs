@@ -20,6 +20,10 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 public sealed class PortalTokenFormLimitTests
 {
     private const string Referer = "https://native-proof.example/";
+    private const int PreAuthenticationCeilingBytes = 1_048_576;
+
+    private static readonly byte[] UncredentialedEditForm =
+        Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 20_000_000));
 
     [UnitTest]
     public async Task AuthenticateAsync_ChunkedFormOverReadOnlyCeiling_StopsAtBodyLimitWithoutAuthenticating()
@@ -81,6 +85,95 @@ public sealed class PortalTokenFormLimitTests
     }
 
     [UnitTest]
+    public async Task AuthenticateAsync_ChunkedEditFormWithoutCredentials_StopsAtThePreAuthenticationCeiling()
+    {
+        var context = CreateEditContext(CreateServices(), UncredentialedEditForm);
+
+        await AssertAnonymousWithinThePreAuthenticationCeilingAsync(context);
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_DeclaredLengthEditFormWithoutCredentials_StopsAtThePreAuthenticationCeiling()
+    {
+        var context = CreateEditContext(CreateServices(), UncredentialedEditForm);
+        context.Request.ContentLength = UncredentialedEditForm.Length;
+
+        await AssertAnonymousWithinThePreAuthenticationCeilingAsync(context);
+    }
+
+    private static async Task AssertAnonymousWithinThePreAuthenticationCeilingAsync(DefaultHttpContext context)
+    {
+        var body = (CountingNonSeekableStream)context.Request.Body;
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure.Should().BeNull();
+        body.BytesRead.Should().BeLessThanOrEqualTo(PreAuthenticationCeilingBytes);
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_TokenCutOffByThePreAuthenticationCeiling_IsNotPresentedAsACredential()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        const string Prefix = "f=json&adds=";
+        const string TokenField = "&token=";
+        var tokenBytesInsideCeiling = issued.Token.Length / 2;
+        var filler = PreAuthenticationCeilingBytes - Prefix.Length - TokenField.Length - tokenBytesInsideCeiling;
+        var payload = Encoding.UTF8.GetBytes(Prefix + new string('a', filler) + TokenField + issued.Token);
+        using var body = new CountingNonSeekableStream(payload);
+        var context = CreateEditContext(services, body);
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_TokenEndingJustInsideThePreAuthenticationCeiling_IsRead()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        const string Prefix = "f=json&adds=";
+        var tokenField = "&token=" + issued.Token;
+        var filler = PreAuthenticationCeilingBytes - 1 - Prefix.Length - tokenField.Length;
+        var payload = Encoding.UTF8.GetBytes(Prefix + new string('a', filler) + tokenField);
+        var context = CreateEditContext(services, payload);
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_DifferentTokenPastThePreAuthenticationCeiling_IsRefused()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var context = CreateEditContext(services, EditForm("token=" + Uri.EscapeDataString(issued.Token), "&token=other"));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure!.Message.Should().Contain("Conflicting");
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_SameTokenRepeatedPastThePreAuthenticationCeiling_IsAccepted()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var token = "token=" + Uri.EscapeDataString(issued.Token);
+        var context = CreateEditContext(services, EditForm(token, "&" + token));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task AuthenticateAsync_EditFormWithConflictingTokens_IsRefused()
     {
         await using var services = CreateServices();
@@ -107,16 +200,18 @@ public sealed class PortalTokenFormLimitTests
         result.Succeeded.Should().BeTrue();
     }
 
-    private static byte[] EditForm(string tokenFields)
-        => Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 1_500_000) + "&" + tokenFields);
+    private static byte[] EditForm(string tokenFields, string fieldsAfterTheEdits = "")
+        => Encoding.UTF8.GetBytes("f=json&" + tokenFields + "&adds=" + new string('a', 1_500_000) + fieldsAfterTheEdits);
 
     private static DefaultHttpContext CreateEditContext(IServiceProvider services, byte[] payload)
+        => CreateEditContext(services, new CountingNonSeekableStream(payload));
+
+    private static DefaultHttpContext CreateEditContext(IServiceProvider services, Stream body)
     {
-        var context = CreateChunkedContext(
-            services, "/rest/services/test/FeatureServer/0/applyEdits", new CountingNonSeekableStream(payload));
+        var context = CreateChunkedContext(services, "/rest/services/test/FeatureServer/0/applyEdits", body);
         context.SetEndpoint(new Endpoint(
             _ => Task.CompletedTask,
-            new EndpointMetadataCollection(new AllowAnonymousAttribute()),
+            new EndpointMetadataCollection(new AllowAnonymousAttribute(), HandlerAuthorizedEndpointMetadata.Instance),
             "applyEdits"));
         return context;
     }
