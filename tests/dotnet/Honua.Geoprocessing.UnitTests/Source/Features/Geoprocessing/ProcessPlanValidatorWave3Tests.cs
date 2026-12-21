@@ -51,6 +51,46 @@ public sealed class ProcessPlanValidatorWave3Tests
         violations.Should().NotContain(violation => violation.FieldPath == "steps[s1].inputs.remap");
     }
 
+    [Theory]
+    [InlineData("transform.spatial-filter", "170,-25,-170,-10")]
+    [InlineData("transform.clip", "170,-25,-170,-10")]
+    [Trait("Tier", "Fast")]
+    public void Validate_InvertedRegionBboxCrossingTheAntimeridian_IsAccepted(string processId, string bbox)
+        => RegionBboxViolations(processId, bbox).Should().BeEmpty();
+
+    [Theory]
+    [InlineData("transform.clip", "0,10,10,0")]
+    [InlineData("transform.spatial-filter", "500000,0,400000,10")]
+    [Trait("Tier", "Fast")]
+    public void Validate_InvertedRegionBboxAwayFromTheAntimeridian_IsRejected(string processId, string bbox)
+        => RegionBboxViolations(processId, bbox).Should().NotBeEmpty();
+
+    private static List<string?> RegionBboxViolations(string processId, string bbox)
+    {
+        var plan = new AnalysisPlan
+        {
+            PlanId = "plan-region",
+            IntentId = "intent-region",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "s1",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = processId,
+                    Inputs = new Dictionary<string, string> { ["bbox"] = bbox },
+                },
+            ],
+        };
+
+        var (violations, _) = ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog());
+
+        return violations
+            .Where(violation => violation.FieldPath == "steps[s1].inputs.bbox")
+            .Select(violation => violation.FieldPath)
+            .ToList();
+    }
+
     private static AnalysisPlan ReclassifyPlan(string remap) => new()
     {
         PlanId = "plan-reclassify-wave3",

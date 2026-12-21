@@ -22,7 +22,8 @@ internal static class FlatGeobufStructure
     private const int MaxGeometryNestingDepth = 32;
     private const int MaxColumns = ushort.MaxValue;
 
-    public static void Validate(Stream stream, CancellationToken cancellationToken, ImportLimits? limits = null)
+    // Returns the stream position of the first feature, after the header and any spatial index.
+    public static long Validate(Stream stream, CancellationToken cancellationToken, ImportLimits? limits = null)
     {
         var effective = limits ?? ImportLimits.Default;
         var maxVertices = effective.MaxVertices > 0 ? effective.MaxVertices : ImportLimits.Default.MaxVertices;
@@ -40,9 +41,10 @@ internal static class FlatGeobufStructure
             throw new InvalidDataException("The FlatGeobuf file is incomplete: it ends inside its spatial index.");
         }
 
+        var featuresStart = indexStart + indexSize;
         var present = ValidateFeatures(
             stream,
-            indexStart + indexSize,
+            featuresStart,
             new FeatureBounds(maxVertices, maxRings, maxFrameBytes),
             cancellationToken);
         if (header.FeatureCount > 0 && present != header.FeatureCount)
@@ -52,6 +54,7 @@ internal static class FlatGeobufStructure
         }
 
         stream.Position = start;
+        return featuresStart;
     }
 
     // Whether the declared header size fits in the stream and its interior FlatBuffer tables are valid.

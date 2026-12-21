@@ -255,7 +255,7 @@ public sealed class GeometryExecutorSupportTests
     }
 
     [UnitTest]
-    public void SpatialFilterTransformExecutor_ReadRegion_DeeplyNestedWkt_ThrowsTransformInputException()
+    public void FeatureRegionRead_DeeplyNestedWkt_ThrowsTransformInputException()
     {
         var nestedWkt = string.Concat(Enumerable.Repeat("GEOMETRYCOLLECTION(", 200)) +
                         "POINT(0 0)" +
@@ -265,7 +265,7 @@ public sealed class GeometryExecutorSupportTests
             [Prefix + "wkt"] = nestedWkt,
         });
 
-        var act = () => SpatialFilterTransformExecutor.ReadRegion(inputs);
+        var act = () => FeatureRegion.Read(inputs);
 
         act.Should().Throw<TransformInputException>();
     }

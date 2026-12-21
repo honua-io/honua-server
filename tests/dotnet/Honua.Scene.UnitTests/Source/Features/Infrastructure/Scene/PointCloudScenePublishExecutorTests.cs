@@ -190,6 +190,22 @@ public sealed class PointCloudScenePublishExecutorTests : IDisposable
     }
 
     [UnitTest]
+    public async Task Ingest_CoordinatesOutsideGeographicRange_ThrowsCrsUnknownBeforeStaging()
+    {
+        var projectedLooking = PointCloudSceneFixtures.SinglePointGeographic(lon: 200, lat: 100);
+
+        var act = async () => await _executor.IngestAsync(
+            new PointCloudSceneIngestRequest(projectedLooking, SceneId: "pcloud-projected"),
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ValidationException>())
+            .Which.Message.Should().StartWith($"{SceneGenerationErrorCodes.LayerCrsUnknown}:")
+            .And.Contain("sourceEpsg");
+        _registration.Records.Should().BeEmpty();
+        Directory.Exists(_outputRoot).Should().BeFalse();
+    }
+
+    [UnitTest]
     public async Task Ingest_GarbageBytes_ThrowsLasFormatException()
     {
         var act = async () => await _executor.IngestAsync(
