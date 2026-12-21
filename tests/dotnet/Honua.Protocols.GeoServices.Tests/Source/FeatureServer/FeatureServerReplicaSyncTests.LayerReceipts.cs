@@ -58,6 +58,47 @@ public sealed partial class FeatureServerReplicaSyncTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica, Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task SynchronizeReplica_ManualReviewUploadWithWithheldEdits_KeepsFailingUntilTheyAreSentSeparately()
+    {
+        var committedId = await AddFeatureAsync("withheld-committed-before");
+        var repeatedId = await AddFeatureAsync("withheld-repeated-before");
+        var replicaId = await CreateReplicaAsync("WithheldEdits", "0");
+        await SynchronizeDownloadAsync(replicaId);
+        object Payload(object layer) => new
+        {
+            replicaID = replicaId,
+            syncDirection = "upload",
+            conflictHandling = "manualReview",
+            edits = JsonSerializer.Serialize(new[] { layer }),
+            f = "json"
+        };
+        object NameUpdate(long objectId, string name)
+            => new { attributes = new Dictionary<string, object?> { ["objectid"] = objectId, ["name"] = name } };
+        var partlyWithheld = Payload(new
+        {
+            id = 0,
+            updates = new[] { NameUpdate(committedId, "withheld-committed-after"), NameUpdate(repeatedId, "withheld-repeated-after") },
+            deletes = new[] { repeatedId }
+        });
+
+        var first = await PostSynchronizeReplicaAsync(partlyWithheld);
+        var retry = await PostSynchronizeReplicaAsync(partlyWithheld);
+
+        AssertNamesWithheldEdits(first);
+        AssertNamesWithheldEdits(retry);
+        (await ReadFeatureNameAsync(committedId)).Should().Be("withheld-committed-after");
+        (await ReadFeatureNameAsync(repeatedId)).Should().Be("withheld-repeated-before");
+
+        var separate = await PostSynchronizeReplicaAsync(Payload(new { id = 0, deletes = new[] { repeatedId } }));
+
+        separate.TryGetProperty("error", out _).Should().BeFalse(separate.ToString());
+        (await QueryObjectIdsByNameAsync("withheld-repeated-before")).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
     [Operation(Operations.SynchronizeReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
     public async Task SynchronizeReplica_LayerIndexNowBoundToAnotherLayer_RefusesWithConflict()
@@ -82,6 +123,14 @@ public sealed partial class FeatureServerReplicaSyncTests
 
         root.GetProperty("error").GetProperty("code").GetInt32().Should().Be(409, root.ToString());
         root.GetProperty("error").ToString().Should().Contain("Layer 0 now refers to a different layer");
+    }
+
+    private static void AssertNamesWithheldEdits(JsonElement root)
+    {
+        root.TryGetProperty("error", out var error).Should().BeTrue(root.ToString());
+        error.GetProperty("code").GetInt32().Should().Be(400, root.ToString());
+        error.GetProperty("details").EnumerateArray().Select(detail => detail.GetString())
+            .Should().ContainSingle(detail => detail!.Contains("several operations for the same feature", StringComparison.Ordinal), root.ToString());
     }
 
     private static void AssertNamesRejectedSecondLayer(JsonElement root)

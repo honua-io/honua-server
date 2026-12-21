@@ -151,6 +151,7 @@ public sealed class ReplicaSyncServiceUploadFilterTests
             ImmutableArray<ReplicaUploadEdit> edits,
             bool rollbackOnFailure,
             ImmutableArray<FeatureEditPrecondition> preconditions = default,
+            string? withheldEditsFailure = null,
             CancellationToken cancellationToken = default)
         {
             LastRollbackOnFailure = rollbackOnFailure;
