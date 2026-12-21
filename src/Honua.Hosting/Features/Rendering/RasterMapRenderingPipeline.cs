@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
@@ -79,7 +78,8 @@ internal static partial class RasterMapRenderingPipeline
     internal const int GeographicTileSrid = 4326;
     internal const int MaxFeaturesPerLayer = 10_000;
     private const string InvalidSpatialReferenceMessage = "Invalid spatial reference.";
-    private static readonly ConcurrentDictionary<int, CachedRasterStylePlan> _rasterStylePlanCache = new();
+    private static readonly RasterStyleCache<CachedRasterStylePlan> _rasterStylePlanCache =
+        new(static cached => cached.Plan.MapLibreStyleJson?.Length ?? 0);
 
     internal readonly record struct RenderLayerDescriptor(
         int LayerId,
@@ -625,18 +625,17 @@ internal static partial class RasterMapRenderingPipeline
 
     internal static RasterStylePlan GetRasterStylePlan(LayerStyleDefinition? style, int layerId)
     {
-        if (_rasterStylePlanCache.TryGetValue(layerId, out var cached) &&
-            cached.Matches(style))
+        if (_rasterStylePlanCache.Find(layerId) is { } cached && cached.Matches(style))
         {
             return cached.Plan;
         }
 
         var plan = BuildRasterStylePlan(style);
-        _rasterStylePlanCache[layerId] = new CachedRasterStylePlan
+        _rasterStylePlanCache.Store(layerId, new CachedRasterStylePlan
         {
             StyleVersion = style?.StyleVersion ?? 0,
             Plan = plan
-        };
+        });
 
         return plan;
     }

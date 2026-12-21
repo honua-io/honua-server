@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
@@ -25,7 +24,9 @@ internal static partial class RasterMapRenderingPipeline
 {
     private const string SavedDrawingInfoExtensionKey = "geoservices:drawingInfo";
     private const string LegacyDrawingInfoExtensionKey = "drawingInfo";
-    private static readonly ConcurrentDictionary<int, CachedSavedStyle> _savedDrawingInfoStyleCache = new();
+    private static readonly RasterStyleCache<CachedSavedStyle> _savedDrawingInfoStyleCache =
+        new(static cached => (long)cached.Key.DrawingInfoJson.Length + cached.Key.LayerName.Length +
+            (cached.Style?.MapLibreStyleJson.Length ?? 0));
 
     // A layer's saved presentation (the Console "Layer presentation" override, stored as the
     // resource's geoservices:drawingInfo extension) is the drawingInfo FeatureServer/MapServer
@@ -96,13 +97,13 @@ internal static partial class RasterMapRenderingPipeline
             resource.ReadGeometryType(),
             resource.Metadata.Name,
             drawingInfo.GetRawText());
-        if (_savedDrawingInfoStyleCache.TryGetValue(storageLayerId, out var cached) && cached.Key == key)
+        if (_savedDrawingInfoStyleCache.Find(storageLayerId) is { } cached && cached.Key == key)
         {
             return cached.Style;
         }
 
         var converted = ConvertSavedDrawingInfo(drawingInfo, key, styleConverter);
-        _savedDrawingInfoStyleCache[storageLayerId] = converted;
+        _savedDrawingInfoStyleCache.Store(storageLayerId, converted);
         return converted.Style;
     }
 
