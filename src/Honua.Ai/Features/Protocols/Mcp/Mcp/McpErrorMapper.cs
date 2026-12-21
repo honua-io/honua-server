@@ -9,6 +9,8 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Routing.Features.Routing.Domain;
+using Honua.Routing.Features.Routing.Providers;
 
 namespace Honua.Ai.Protocols.Mcp;
 
@@ -179,6 +181,25 @@ internal static class McpErrorMapper
                 Capability = storeEx.CapabilityId,
                 Remediation = storeEx.Remediation,
                 RemediationRef = storeEx.RemediationRef
+            }
+        },
+
+        RoutingSolveBudgetExceededException budgetEx => new McpJsonRpcError
+        {
+            Code = JsonRpcInvalidParams,
+            Message = budgetEx.Message,
+            Data = new McpErrorData { Code = Codes.InvalidArgument }
+        },
+
+        RoutingSolveCapacityExceededException capacityEx => new McpJsonRpcError
+        {
+            Code = JsonRpcServerError,
+            Message = capacityEx.Message,
+            Data = new McpErrorData
+            {
+                Code = Codes.Unavailable,
+                Retryable = true,
+                RetryAfterSeconds = RoutingSolveCapacityLimiter.RetryAfterSeconds
             }
         },
 

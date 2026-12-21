@@ -903,7 +903,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             {
                 return RequiresNewFolderIdempotencyKey(existing, new FolderProposalReuseContext(request, plan, clock))
                     ? NewIdempotencyKeyRequiredResult(decision)
-                    : ExistingProposalResult(existing, decision, request.IdempotencyKey!);
+                    : ExistingProposalResult(existing, decision, request);
             }
         }
 
@@ -932,7 +932,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             {
                 return RequiresNewFolderIdempotencyKey(existing, new FolderProposalReuseContext(request, plan, clock))
                     ? NewIdempotencyKeyRequiredResult(decision)
-                    : ExistingProposalResult(existing, decision, reservedKey);
+                    : ExistingProposalResult(existing, decision, request);
             }
         }
 
@@ -990,6 +990,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             RequestedByRoles = OperationProposalRoleAuthority.NormalizeNonAgentRoles(request.RequestedByRoles),
             Plan = plan,
             SealedPlanHash = OperationApprovalPlanSeal.Compute(plan),
+            IdempotencyRequestFingerprint = request.IdempotencyRequestFingerprint,
             GuardrailDecision = decision,
             AutonomyMetadata = NormalizeAutonomyContext(request.AutonomyContext, actionDiscriminator: request.ActionDiscriminator),
             Evidence = request.Evidence is null
@@ -1043,7 +1044,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             {
                 return RequiresNewFolderIdempotencyKey(winner, new FolderProposalReuseContext(request, plan, clock))
                     ? NewIdempotencyKeyRequiredResult(decision)
-                    : ExistingProposalResult(winner, decision, request.IdempotencyKey!);
+                    : ExistingProposalResult(winner, decision, request);
             }
 
             proposal = proposal with { ProposalId = renewedId, Audit = proposal.Audit with { ProposalId = renewedId } };
@@ -1143,9 +1144,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
     // An expired approval asks again under a renewed id and hands its open batch on. A proposal for an
     // ops finding also renews after any other ending, closing its batch, because the finding id is the
     // key and the condition can need a fix again; a caller's own key stays sealed once decided.
-    // A finding proposal asks for fresh approval after any ending, so when the invocation under the
-    // finding's stable key has finished, the new proposal gets its own invocation. An active proposal
-    // for the finding is returned before this point, so only a new proposal reaches it.
+    // An active proposal for a finding is returned before this point, so only a new proposal reaches it.
     private async Task<OperationHandle> CreateCanonicalEnvelopeAsync(
         OperationGatewayRequest request, CancellationToken cancellationToken)
     {
@@ -1165,21 +1164,10 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         };
         var renewable = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
             && !string.IsNullOrWhiteSpace(request.AutonomyContext?.FindingId);
-        var operationId = LegacyOperationIds.For(request.Kind);
-        var envelope = await factory.CreateAcceptedAsync(operationId, context, cancellationToken).ConfigureAwait(false);
-        if (!renewable || !IsFinishedInvocation(envelope.Status))
-        {
-            return envelope;
-        }
-
-        var renewedContext = context with { IdempotencyKey = $"{request.IdempotencyKey}:renewal:{Guid.NewGuid():N}" };
-        return await factory.CreateAcceptedAsync(operationId, renewedContext, cancellationToken).ConfigureAwait(false);
+        return renewable
+            ? await FindingInvocation.AcceptAsync(factory, request.Kind, context, cancellationToken).ConfigureAwait(false)
+            : await factory.CreateAcceptedAsync(LegacyOperationIds.For(request.Kind), context, cancellationToken).ConfigureAwait(false);
     }
-
-    private static bool IsFinishedInvocation(OperationHandleStatus status) => status is OperationHandleStatus.Completed
-        or OperationHandleStatus.Rejected
-        or OperationHandleStatus.Cancelled
-        or OperationHandleStatus.Failed;
 
     private async Task<bool> TryRenewFinishedProposalAsync(
         OperationProposal winner, string renewedId, CancellationToken cancellationToken)
@@ -1267,8 +1255,20 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
     private static OperationGatewayResult ExistingProposalResult(
         OperationProposal existing,
         GuardrailDecision decision,
-        string idempotencyKey)
+        OperationGatewayRequest request)
     {
+        var idempotencyKey = request.IdempotencyKey!;
+        if (IsBoundToDifferentRequest(existing, request))
+        {
+            return new OperationGatewayResult
+            {
+                Outcome = OperationGatewayOutcome.Blocked,
+                Decision = decision,
+                IsIdempotencyConflict = true,
+                Message = $"The idempotency key '{idempotencyKey}' is already bound to a different request; use a new key.",
+            };
+        }
+
         if (existing.Status != OperationProposalStatus.AwaitingApproval ||
             string.IsNullOrWhiteSpace(existing.Audit.AuditId))
         {
@@ -1292,6 +1292,10 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                 : $"Existing proposal returned for idempotency key '{idempotencyKey}', with blocking reasons: {string.Join("; ", existing.Plan.BlockingReasons)}",
         };
     }
+
+    private static bool IsBoundToDifferentRequest(OperationProposal existing, OperationGatewayRequest request)
+        => existing.IdempotencyRequestFingerprint is { } bound
+            && !string.Equals(bound, request.IdempotencyRequestFingerprint, StringComparison.Ordinal);
 
     // Derive a stable proposal id from (kind, descriptor, idempotency key) so a repeated proposal
     // maps to the same durable record, or to the same next link once that record expired. This

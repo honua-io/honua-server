@@ -193,6 +193,7 @@ internal sealed class GeoprocessingJobDispatcher
                 ? "Destructive geoprocessing plan requires approval."
                 : $"Geoprocessing plan step '{approvalGatedProcessId}' requires approval.",
             IdempotencyKey = proposalKey,
+            IdempotencyRequestFingerprint = GeoprocessingJobService.CreateRequestFingerprint(plan),
             ExecutionPayload = payload.Serialize(),
             Plan = GeoprocessOperationExecutor.BuildPlanSummary(payload, executionPayload: null),
         };
@@ -221,6 +222,10 @@ internal sealed class GeoprocessingJobDispatcher
         var result = await _operationGateway
             .CreateApprovalProposalAsync(envelope.OperationInstanceId, request, cancellationToken)
             .ConfigureAwait(false);
+        if (result.IsIdempotencyConflict)
+        {
+            throw new GeoprocessingIdempotencyConflictException();
+        }
 
         throw new GeoprocessingApprovalRequiredException(policyRef, detail: null, proposalId: result.ProposalId);
     }
