@@ -171,6 +171,14 @@ jobs:
           HONUA_CITE_SERVER_IMAGE: honua-server:latest
         run: bash docker/cite/shared/tests/test-wcs-bootstrap.sh
 
+      # Maven Central rate-limits hosted runners; a 429 there once left every suite without results.
+      - name: Restore the TeamEngine console archive
+        id: teamengine-console
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docker/cite/shared/teamengine-console-cache/*.zip
+          key: teamengine-console-${{ hashFiles('docker/cite/shared/scripts/fetch-teamengine-console.sh') }}
+
       - name: Run CITE suites
         id: run-cite
         env:
@@ -228,6 +236,13 @@ jobs:
             cat "$exit_codes"
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
+
+      - name: Save the TeamEngine console archive
+        if: ${{ always() && steps.teamengine-console.outputs.cache-hit != 'true' && hashFiles('docker/cite/shared/teamengine-console-cache/*.zip') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docker/cite/shared/teamengine-console-cache/*.zip
+          key: ${{ steps.teamengine-console.outputs.cache-primary-key }}
 
       - name: Build static evidence bundle
         if: always()

@@ -100,6 +100,7 @@ services:
     volumes:
       - ../../../cite-wcs20-results:/results
       - ../shared/scripts:/scripts:ro
+      - ../shared/teamengine-console-cache:/teamengine-console-cache
       - ./config:/cite-config:ro
     networks:
       - cite-wcs20-network
