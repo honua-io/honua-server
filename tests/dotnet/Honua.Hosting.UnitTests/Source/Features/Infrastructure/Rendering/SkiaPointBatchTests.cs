@@ -13,6 +13,58 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 [Trait("Component", "MapServer")]
 public class SkiaPointBatchTests
 {
+    [UnitTest]
+    public void ForStream_Circles_GrowsOnceAndPreservesPixels()
+    {
+        var style = new ResolvedCircleStyle { Radius = 3, FillColor = SKColors.Blue.WithAlpha(118) };
+        AssertStreamPages((batch, canvas, count) => batch.DrawCircles(canvas, count, style));
+    }
+
+    [UnitTest]
+    public void ForStream_DefaultPoints_GrowsOnceAndPreservesPixels()
+    {
+        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(SKColors.Blue.WithAlpha(118), 6);
+        AssertStreamPages((batch, canvas, count) => batch.DrawDefaults(canvas, count, fill));
+    }
+
+    private static void AssertStreamPages(Action<PointDrawBatch, SKCanvas, int> draw)
+    {
+        const int pageSize = 10_000;
+        using var small = new PointDrawBatch(16, Transform);
+        using var streamed = PointDrawBatch.ForStream(pageSize, Transform);
+        using var full = new PointDrawBatch(pageSize, Transform);
+        using var expected = new SKBitmap(256, 256);
+        using var actual = new SKBitmap(256, 256);
+        using var reference = new SKCanvas(expected);
+        using var canvas = new SKCanvas(actual);
+
+        var initial = streamed.Capacity;
+        initial.Should().Be(small.Capacity);
+        var expectedCapacity = initial;
+        foreach (var count in new[] { 0, 16, initial + 1, pageSize, 2, 0 })
+        {
+            reference.Clear(SKColors.Transparent);
+            canvas.Clear(SKColors.Transparent);
+            for (var i = 0; i < count; i++)
+            {
+                var x = i * 193 % 269 - 4.75;
+                var y = i * 19 % 311 - 7.625;
+                full.AddPoint(x, y);
+                streamed.AddPoint(x, y);
+            }
+
+            draw(full, reference, count);
+            draw(streamed, canvas, count);
+            Assert.Equal(expected.Pixels, actual.Pixels);
+            if (count > initial)
+            {
+                expectedCapacity = full.Capacity;
+            }
+
+            streamed.Capacity.Should().Be(expectedCapacity);
+        }
+    }
+
     [UnitTheory]
     [InlineData(6, 1)]
     [InlineData(15, 1)]

@@ -17,6 +17,18 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
     private SKPoint[] _points = ArrayPool<SKPoint>.Shared.Rent(Math.Min(capacity, RasterMapRenderingPipeline.MaxFeaturesPerLayer));
     private int _count;
 
+    internal int Capacity => _points.Length;
+
+    private int StreamPageSize { get; init; }
+
+    // The page size is an upper bound. Keep a small buffer during the read
+    // and grow directly to a full page when the first group overflows.
+    internal static PointDrawBatch ForStream(int pageSize, Func<double, double, SKPoint> transform) =>
+        new(SmallestPooledGroup, transform)
+        {
+            StreamPageSize = Math.Min(pageSize, RasterMapRenderingPipeline.MaxFeaturesPerLayer)
+        };
+
     internal void AddFeatures(IReadOnlyList<Feature> features)
     {
         foreach (var feature in features)
@@ -173,9 +185,9 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
             return;
         }
 
-        if (_points.Length == _count)
+        if (Capacity == _count)
         {
-            var larger = ArrayPool<SKPoint>.Shared.Rent(_count * 2);
+            var larger = ArrayPool<SKPoint>.Shared.Rent(Math.Max(_count * 2, StreamPageSize));
             _points.CopyTo(larger, 0);
             ArrayPool<SKPoint>.Shared.Return(_points);
             _points = larger;

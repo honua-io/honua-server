@@ -115,7 +115,7 @@ internal static partial class RasterMapRenderingPipeline
         CancellationToken cancellationToken)
     {
         var (query, pageSize) = PointStream(draw.Query);
-        using var points = new PointDrawBatch(pageSize, draw.Transform);
+        using var points = PointDrawBatch.ForStream(pageSize, draw.Transform);
         using var symbols = PointSymbolMargin.Create(draw);
         if (symbols?.WorldBoundaryFilter is { } filter)
         {
