@@ -10,6 +10,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -237,7 +238,7 @@ public sealed class OperationGatewayIdempotencyTests
         return envelopes;
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CreateApprovalProposalAsync_SameKeyBoundToDifferentRequest_RefusesInsteadOfReturningOldProposal()
     {
         var store = new MultiProposalStore();
