@@ -194,7 +194,7 @@ internal static class McpToolSchemas
             },
             "contentPayload": {
               "type": ["object", "string"],
-              "description": "Map document or MapLibre style JSON payload to hash and publish."
+              "description": "Map document or MapLibre style JSON to store with the version and serve as contentPayload from the published route."
             },
             "visibility": {
               "type": "string",

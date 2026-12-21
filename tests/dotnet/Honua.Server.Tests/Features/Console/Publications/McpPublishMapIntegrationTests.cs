@@ -88,6 +88,7 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
         view.Kind.Should().Be(ContentPublicationKind.Map);
         view.Visibility.Should().Be(ContentPublicationVisibility.Public);
         view.Revision.Should().Be(1);
+        await AssertServesMapDocumentAsync(published);
     }
 
     [IntegrationTest]
@@ -114,6 +115,7 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
         var routePath = $"/api/v1/published/{slug}";
         using var ownerRead = await human.GetAsync(routePath);
         ownerRead.StatusCode.Should().Be(HttpStatusCode.OK, await ownerRead.Content.ReadAsStringAsync());
+        await AssertServesMapDocumentAsync(ownerRead);
 
         using var otherCallerRead = await _agentClient.GetAsync(routePath);
         otherCallerRead.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -143,6 +145,15 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
         approval.GetProperty("status").GetString().Should().Be("Failed");
         var summary = approval.GetRawText();
         summary.Should().MatchRegex("(?i)(nonexistent-service|published service)");
+    }
+
+    private static async Task AssertServesMapDocumentAsync(HttpResponseMessage published)
+    {
+        using var view = JsonDocument.Parse(await published.Content.ReadAsStringAsync());
+        view.RootElement.TryGetProperty("contentPayload", out var payload).Should().BeTrue("the route must serve the published map document");
+        using var map = JsonDocument.Parse(payload.GetString()!);
+        map.RootElement.GetProperty("version").GetInt32().Should().Be(8);
+        map.RootElement.GetProperty("layers").GetArrayLength().Should().Be(0);
     }
 
     private static async Task<string> ProposePublishMapAsync(HttpClient client, object arguments)

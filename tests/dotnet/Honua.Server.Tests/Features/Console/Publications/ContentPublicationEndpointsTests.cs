@@ -189,6 +189,19 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/console/publications")]
+    public async Task Publish_WithNulCharacterInThePayload_ReturnsBadRequest()
+    {
+        var body = SerializePublish(new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = "nul-map", ContentPayload = "before\0after" });
+        using var requestContent = JsonContent(body);
+
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("/contentPayload");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/console/publications")]
     public async Task Publish_WithNumericUndefinedPolicyVisibility_ReturnsBadRequest()
     {
         const string body = """
