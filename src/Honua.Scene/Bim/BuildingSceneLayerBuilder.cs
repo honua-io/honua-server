@@ -124,7 +124,8 @@ public static class BuildingSceneLayerBuilder
         //    (X_ecef, Z_ecef, -Y_ecef), triangulation, EXT_structural_metadata table)
         //    and the shared tileset writer.
         var warnings = new List<string>();
-        ensureTileFits?.Invoke(SceneOutputProjection.TileBytes(features, extrusion: null, withColors: false));
+        var layout = new SceneTileLayout(Extrusion: null, schemas, WithColors: false);
+        ensureTileFits?.Invoke(SceneOutputProjection.TileBytes(features, layout));
         var glb = GeometryTileBuilder.BuildGlb(
             features,
             schemas,

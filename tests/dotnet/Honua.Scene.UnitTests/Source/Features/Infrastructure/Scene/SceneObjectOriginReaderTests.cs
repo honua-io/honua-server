@@ -96,6 +96,18 @@ public sealed class SceneObjectOriginReaderTests : IDisposable
         storage.OpenContentStreams.Should().Be(0, "a refused or fully read download is released");
     }
 
+    [UnitTest]
+    public async Task OpenReadAsync_DownloadSeekFails_ReleasesTheDownload()
+    {
+        var storage = StoreWith(Payload, CloudStorageProvider.Local);
+        storage.SeekFailure = new IOException("seek failed");
+
+        var act = () => OpenAsync(Reader(storage), StoredScene(), new SceneByteRange(10, 5));
+
+        await act.Should().ThrowAsync<IOException>();
+        storage.OpenContentStreams.Should().Be(0);
+    }
+
     [UnitTheory]
     [InlineData(false)]
     [InlineData(true)]

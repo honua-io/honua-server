@@ -808,7 +808,7 @@ public sealed record SceneAttributeSchema
     public string SchemaComponentType { get; init; } = string.Empty;
 
     public Symbology3DOperandKind OperandKind
-        => SchemaType == "STRING" ? Symbology3DOperandKind.Text : Symbology3DOperandKind.Number;
+        => SchemaType == SceneMetadataColumn.StringSchemaType ? Symbology3DOperandKind.Text : Symbology3DOperandKind.Number;
 
     public static IReadOnlyDictionary<string, Symbology3DOperandKind> OperandKinds(IReadOnlyList<SceneAttributeSchema>? schemas)
     {
@@ -849,6 +849,8 @@ internal sealed class SceneMetadataTable
 
 internal sealed class SceneMetadataColumn
 {
+    internal const string StringSchemaType = "STRING";
+
     public required string PropertyId { get; init; }
     public required string SchemaType { get; init; }
     public required string SchemaComponentType { get; init; }
@@ -871,7 +873,7 @@ internal sealed class SceneMetadataColumn
             "SCALAR" when schema.SchemaComponentType == "FLOAT64" => BuildScalarColumn(schema, ReadColumn(schema, features, ToDouble)),
             "SCALAR" when schema.SchemaComponentType == "INT32" => BuildScalarInt32(schema, features, warnings),
             "SCALAR" when schema.SchemaComponentType == "INT64" => BuildScalarInt64(schema, features, warnings),
-            "STRING" => BuildString(schema, features),
+            StringSchemaType => BuildString(schema, features),
             _ => throw new InvalidOperationException(
                 $"Unsupported attribute schema {schema.SchemaType}/{schema.SchemaComponentType}")
         };
@@ -986,7 +988,7 @@ internal sealed class SceneMetadataColumn
             // to a STRING column) it pins invariant formatting instead of the
             // thread culture's (e.g. "1234.5" not "1234,5").
             encoded[i] = Encoding.UTF8.GetBytes(FormatStringValue(raw));
-            total += encoded[i].Length;
+            total = checked(total + encoded[i].Length);
             offsets[i + 1] = (uint)total;
         }
 
@@ -1011,7 +1013,7 @@ internal sealed class SceneMetadataColumn
             }
         }
 
-        var offsetBytes = new byte[offsets.Length * 4];
+        var offsetBytes = new byte[checked(offsets.Length * 4)];
         for (var i = 0; i < offsets.Length; i++)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(offsetBytes.AsSpan(i * 4, 4), offsets[i]);
@@ -1020,14 +1022,14 @@ internal sealed class SceneMetadataColumn
         return new SceneMetadataColumn
         {
             PropertyId = schema.PropertyId,
-            SchemaType = "STRING",
+            SchemaType = StringSchemaType,
             SchemaComponentType = string.Empty,
             Bytes = values,
             StringOffsetBytes = offsetBytes
         };
     }
 
-    private static string FormatStringValue(object? value) => value switch
+    internal static string FormatStringValue(object? value) => value switch
     {
         null => string.Empty,
         string s => s,

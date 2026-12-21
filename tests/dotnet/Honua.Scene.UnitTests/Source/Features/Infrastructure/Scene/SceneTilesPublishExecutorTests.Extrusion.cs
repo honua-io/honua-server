@@ -65,7 +65,30 @@ public sealed partial class SceneTilesPublishExecutorTests
 
         var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
         refusal.Limit.Should().Be(SceneLimit.OutputBytes);
-        source.Yielded.Should().Be(11);
+        source.Yielded.Should().Be(10, "each feature projects its extruded vertices plus its attribute cells");
+        _registration.Records.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task Execute_ProjectedAttributeColumnsOverBudget_RefusesBeforeCollectingEveryFeature()
+    {
+        const int featureCount = 100;
+        const int labelBytes = 64 * 1024;
+        _metadataProvider.SetGraph(BuildSceneGraph(fields: _extrusionFields));
+        var source = new AttributeSelectingFeatureSource(
+        [
+            .. Enumerable.Range(1, featureCount).Select(id => FootprintWithHeight(id, 10.0) with
+            {
+                Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["name"] = new string('x', labelBytes) }
+            })
+        ]);
+
+        var act = () => ExecutorOver(source, new SceneBudgetOptions { MaxOutputBytes = 10L * labelBytes })
+            .RunDirectAsync(BuildIntent(sceneId: "wide-attributes"), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputBytes);
+        source.Yielded.Should().Be(10);
         _registration.Records.Should().BeEmpty();
     }
 

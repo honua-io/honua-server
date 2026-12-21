@@ -32,8 +32,31 @@ public sealed class SceneOutputProjectionTests
 
         var glb = GeometryTileBuilder.BuildGlb(features, [], extrusion);
 
-        SceneOutputProjection.TileBytes(features, extrusion, withColors: false)
+        SceneOutputProjection.TileBytes(features, new SceneTileLayout(extrusion, [], WithColors: false))
             .Should().Be(PositionAccessorCount(glb) * BytesPerVertex);
+    }
+
+    [UnitTest]
+    public void TileBytes_WithAttributeColumns_MatchesEveryBufferTheBuilderEmits()
+    {
+        SceneAttributeSchema[] attributes =
+        [
+            Schema("height", "SCALAR", "FLOAT64"),
+            Schema("objectid", "SCALAR", "INT32"),
+            Schema("label", "STRING", string.Empty),
+            Schema("missing", "STRING", string.Empty)
+        ];
+        SceneFeature[] features =
+        [
+            WithLabel(Feature(SceneGeometryKind.Polygon, ringPoints: 6), new string('x', 4096)),
+            WithLabel(Feature(SceneGeometryKind.Polygon, ringPoints: 4), "caf\u00e9")
+        ];
+        var extrusion = new MetadataV2ExtrusionInfo { HeightField = "height" };
+
+        var glb = GeometryTileBuilder.BuildGlb(features, attributes, extrusion);
+
+        SceneOutputProjection.TileBytes(features, new SceneTileLayout(extrusion, attributes, WithColors: false))
+            .Should().Be(BufferViewBytes(glb));
     }
 
     [UnitTest]
@@ -60,10 +83,31 @@ public sealed class SceneOutputProjectionTests
         };
     }
 
+    private static SceneAttributeSchema Schema(string field, string type, string componentType)
+        => new() { PropertyId = field, FieldName = field, SchemaType = type, SchemaComponentType = componentType };
+
+    private static SceneFeature WithLabel(SceneFeature feature, string label)
+        => feature with
+        {
+            Attributes = new Dictionary<string, object?>(feature.Attributes, StringComparer.Ordinal) { ["label"] = label }
+        };
+
     private static long PositionAccessorCount(byte[] glb)
     {
-        var jsonLength = (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12, 4));
-        using var json = JsonDocument.Parse(Encoding.UTF8.GetString(glb.AsSpan(20, jsonLength)).TrimEnd('\0', ' '));
+        using var json = ReadJsonChunk(glb);
         return json.RootElement.GetProperty("accessors")[0].GetProperty("count").GetInt64();
+    }
+
+    private static long BufferViewBytes(byte[] glb)
+    {
+        using var json = ReadJsonChunk(glb);
+        return json.RootElement.GetProperty("bufferViews").EnumerateArray()
+            .Sum(static view => view.GetProperty("byteLength").GetInt64());
+    }
+
+    private static JsonDocument ReadJsonChunk(byte[] glb)
+    {
+        var jsonLength = (int)BinaryPrimitives.ReadUInt32LittleEndian(glb.AsSpan(12, 4));
+        return JsonDocument.Parse(Encoding.UTF8.GetString(glb.AsSpan(20, jsonLength)).TrimEnd('\0', ' '));
     }
 }

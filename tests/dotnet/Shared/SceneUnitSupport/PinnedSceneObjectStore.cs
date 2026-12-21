@@ -35,6 +35,8 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
 
     public bool DownloadsCannotSeek { get; set; }
 
+    public Exception? SeekFailure { get; set; }
+
     public int OpenContentStreams => Volatile.Read(ref _openContentStreams);
 
     public override Task<CloudFile?> GetMetadataAsync(string fileId, CancellationToken cancellationToken = default)
@@ -69,6 +71,7 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
         if (content is not null)
         {
             content.Seekable = !DownloadsCannotSeek;
+            content.SeekFailure = SeekFailure;
         }
 
         return Task.FromResult<Stream?>(content);
@@ -127,10 +130,19 @@ internal sealed class PinnedSceneObjectStore : InMemoryCloudFileStorage, ICloudR
 
         public bool Seekable { get; set; } = true;
 
+        public Exception? SeekFailure { get; set; }
+
         public override bool CanSeek => Seekable && base.CanSeek;
 
         public override long Seek(long offset, SeekOrigin loc)
-            => CanSeek ? base.Seek(offset, loc) : throw new NotSupportedException();
+        {
+            if (SeekFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return CanSeek ? base.Seek(offset, loc) : throw new NotSupportedException();
+        }
 
         protected override void Dispose(bool disposing)
         {

@@ -1,40 +1,65 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 
 namespace Honua.Core.Features.Scene.Generation;
 
-// Projects the vertex buffers GeometryTileBuilder will emit, so a job can be refused before the
-// buffers are allocated. Mirrors the builder's triangulation per geometry kind.
+public sealed record SceneTileLayout(
+    MetadataV2ExtrusionInfo? Extrusion,
+    IReadOnlyList<SceneAttributeSchema> Attributes,
+    bool WithColors);
+
+// Projects the binary buffers GeometryTileBuilder will emit (vertex buffers and property table
+// columns), so a job can be refused before the buffers are allocated. Mirrors the builder's
+// triangulation per geometry kind and its column encodings.
 public static class SceneOutputProjection
 {
-    // One GLB is a single managed byte array; a tile's geometry stays well below the array limit so the
-    // property table and JSON chunk still fit beside it.
+    // One GLB is a single managed byte array; a tile's buffers stay well below the array limit so the
+    // JSON chunk and alignment padding still fit beside them.
     public const long MaxTileBytes = 1L << 30;
 
     private const int PositionBytesPerVertex = 3 * sizeof(float);
     private const int FeatureIdBytesPerVertex = sizeof(float);
     private const int ColorBytesPerVertex = 4;
+    private const int StringOffsetBytes = sizeof(uint);
+    private const int EmptyStringColumnPadBytes = 1;
     private const int FlatTriangleFanOffset = 2;
     private const int VerticesPerTriangle = 3;
     private const int ExtrudedVerticesPerRingVertex = 12;
     private const int LineVerticesPerSegment = 2;
 
-    public static long FeatureBytes(SceneFeature feature, MetadataV2ExtrusionInfo? extrusion)
-        => VertexCount(feature, extrusion is not null) * BytesPerVertex(withColors: false);
-
-    public static long TileBytes(IReadOnlyList<SceneFeature> features, MetadataV2ExtrusionInfo? extrusion, bool withColors)
+    public static long FeatureBytes(SceneFeature feature, SceneTileLayout layout)
     {
-        ArgumentNullException.ThrowIfNull(features);
-        var vertices = 0L;
-        foreach (var feature in features)
+        ArgumentNullException.ThrowIfNull(layout);
+        var vertexBytes = VertexCount(feature, layout.Extrusion is not null) * BytesPerVertex(layout.WithColors);
+        var attributeBytes = 0L;
+        foreach (var attribute in layout.Attributes)
         {
-            vertices += VertexCount(feature, extrusion is not null);
+            attributeBytes += CellBytes(attribute, feature);
         }
 
-        return vertices * BytesPerVertex(withColors);
+        return checked(vertexBytes + attributeBytes);
+    }
+
+    public static long TileBytes(IReadOnlyList<SceneFeature> features, SceneTileLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(features);
+        ArgumentNullException.ThrowIfNull(layout);
+        var bytes = 0L;
+        foreach (var feature in features)
+        {
+            bytes = checked(bytes + FeatureBytes(feature, layout));
+        }
+
+        foreach (var attribute in layout.Attributes)
+        {
+            bytes = checked(bytes + ColumnFixedBytes(attribute, features));
+        }
+
+        return bytes;
     }
 
     public static long VertexCount(SceneFeature feature, bool extruded)
@@ -50,6 +75,38 @@ public static class SceneOutputProjection
             _ => 0
         };
     }
+
+    // A string cell is its UTF-8 bytes plus one offset; a numeric cell is one component.
+    private static long CellBytes(SceneAttributeSchema attribute, SceneFeature feature)
+    {
+        if (attribute.SchemaType != SceneMetadataColumn.StringSchemaType)
+        {
+            return ComponentBytes(attribute.SchemaComponentType);
+        }
+
+        feature.Attributes.TryGetValue(attribute.FieldName, out var value);
+        return Encoding.UTF8.GetByteCount(SceneMetadataColumn.FormatStringValue(value)) + StringOffsetBytes;
+    }
+
+    // A string column carries one offset more than it has features, and one pad byte when every value is empty.
+    private static long ColumnFixedBytes(SceneAttributeSchema attribute, IReadOnlyList<SceneFeature> features)
+    {
+        if (attribute.SchemaType != SceneMetadataColumn.StringSchemaType)
+        {
+            return 0;
+        }
+
+        var allEmpty = features.All(feature =>
+            !feature.Attributes.TryGetValue(attribute.FieldName, out var value)
+            || SceneMetadataColumn.FormatStringValue(value).Length == 0);
+        return StringOffsetBytes + (allEmpty ? EmptyStringColumnPadBytes : 0);
+    }
+
+    private static int ComponentBytes(string componentType) => componentType switch
+    {
+        "FLOAT32" or "INT32" => sizeof(int),
+        _ => sizeof(long)
+    };
 
     private static long LineVertexCount(int pointCount)
         => pointCount < LineVerticesPerSegment ? 0 : (long)LineVerticesPerSegment * (pointCount - 1);

@@ -208,20 +208,14 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
             return true;
         }
 
-        if (content.CanSeek)
-        {
-            content.Seek(range.Start, SeekOrigin.Begin);
-            return true;
-        }
-
-        if (range.Start > _options.RangeReadCeilingBytes)
+        if (!content.CanSeek && range.Start > _options.RangeReadCeilingBytes)
         {
             return false;
         }
 
         try
         {
-            await SkipAsync(content, range.Start, cancellationToken).ConfigureAwait(false);
+            await MoveToAsync(content, range.Start, cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch
@@ -231,8 +225,14 @@ internal sealed partial class SceneObjectOriginReader : ISceneObjectOriginReader
         }
     }
 
-    private static async Task SkipAsync(Stream content, long bytesToSkip, CancellationToken cancellationToken)
+    private static async Task MoveToAsync(Stream content, long bytesToSkip, CancellationToken cancellationToken)
     {
+        if (content.CanSeek)
+        {
+            content.Seek(bytesToSkip, SeekOrigin.Begin);
+            return;
+        }
+
         var buffer = new byte[(int)Math.Min(bytesToSkip, FileStreamBufferSize)];
         while (bytesToSkip > 0)
         {

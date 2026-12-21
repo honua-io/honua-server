@@ -173,6 +173,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             var symbology = KeepApplicableRules(resource.Symbology3D, operandKinds);
             var renderingFields = ResolveRenderingFields(resource, extrusion);
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
+            var layout = new SceneTileLayout(extrusion, attributeSchemas, WithColors: symbology is not null);
             var collected = await CollectFeaturesAsync(
                 source,
                 generationOptions with
@@ -181,7 +182,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     ExtrusionOverride = extrusion,
                     IncludeAttributes = includeAttributes.Count == 0 ? [] : [.. includeAttributes, .. renderingFields]
                 },
-                job,
+                new SceneOutputMeter(job, layout),
                 cancellationToken).ConfigureAwait(false);
 
             collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (symbology?.Rules.Count ?? 0));
@@ -310,7 +311,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 else
                 {
                     job.EnsureTileFits(
-                        SceneOutputProjection.TileBytes(collected.Features, extrusion, withColors: symbology is not null),
+                        SceneOutputProjection.TileBytes(collected.Features, layout),
                         new SceneOutputSize(Bytes: 0, Objects: 0));
                     var glb = GeometryTileBuilder.BuildGlb(
                         collected.Features,
@@ -503,13 +504,14 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         CollectContentNodes(tree.Root, contentNodes);
 
         var content = new Dictionary<SceneTileNode, SceneTileContent>(contentNodes.Count);
+        var layout = new SceneTileLayout(extrusion, attributeSchemas, WithColors: symbology is not null);
         var stagedBytes = 0L;
         for (var i = 0; i < contentNodes.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var node = contentNodes[i];
             job.EnsureTileFits(
-                SceneOutputProjection.TileBytes(node.Features, extrusion, withColors: symbology is not null),
+                SceneOutputProjection.TileBytes(node.Features, layout),
                 new SceneOutputSize(stagedBytes, i));
             var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, node.Features);
             var glb = GeometryTileBuilder.BuildGlb(
@@ -629,7 +631,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private async Task<CollectedFeatures> CollectFeaturesAsync(
         SceneSourceLayer source,
         SceneGenerationOptions options,
-        SceneJobLease job,
+        SceneOutputMeter outputMeter,
         CancellationToken cancellationToken)
     {
         var collected = new CollectedFeatures();
@@ -642,7 +644,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         // job's output budget before any tile buffer is allocated.
         var totalVertexCount = 0L;
         const long MaxTotalVertices = 50_000_000L;
-        var projectedOutputBytes = 0L;
 
         await foreach (var streamedFeature in _featureSource
             .StreamAsync(source, options.IncludeAttributes, cancellationToken)
@@ -691,8 +692,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     "reduce feature count or simplify geometry before publishing.");
             }
 
-            projectedOutputBytes += SceneOutputProjection.FeatureBytes(feature, options.ExtrusionOverride);
-            job.EnsureOutputFits(new SceneOutputSize(projectedOutputBytes, Objects: 0));
+            outputMeter.Add(feature);
             collected.Add(feature);
         }
 
