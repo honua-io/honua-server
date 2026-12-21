@@ -44,9 +44,9 @@ internal static class FlatGeobufFormatReader
 
         try
         {
-            FlatGeobufStructure.Validate(readable, cancellationToken, limits);
+            var featuresStart = FlatGeobufStructure.Validate(readable, cancellationToken, limits);
 
-            using var features = FlatGeobufFeatureDecoder.ReadFeatures(readable).GetEnumerator();
+            using var features = FlatGeobufFeatureDecoder.ReadFeatures(readable, featuresStart).GetEnumerator();
             for (var featureIndex = 0; MoveNext(features, featureIndex); featureIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();

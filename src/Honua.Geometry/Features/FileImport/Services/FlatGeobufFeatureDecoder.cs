@@ -4,7 +4,6 @@
 using System.Text;
 using System.Text.Json;
 using FlatGeobuf;
-using FlatGeobuf.Index;
 using FlatGeobuf.NTS;
 using Google.FlatBuffers;
 using NetTopologySuite.Features;
@@ -19,14 +18,10 @@ namespace Honua.Core.Features.FileImport.Services;
 // own property decoding rejects Json and Binary columns, which Honua's FlatGeobuf export writes.
 internal static class FlatGeobufFeatureDecoder
 {
-    private const int PreambleLength = 8 + 4;
-
-    internal static IEnumerable<IFeature> ReadFeatures(Stream stream)
+    internal static IEnumerable<IFeature> ReadFeatures(Stream stream, long featuresStart)
     {
-        var start = stream.Position;
-        var header = Helpers.ReadHeader(stream, out var headerSize).UnPack();
-        var indexSize = header.IndexNodeSize > 0 ? (long)PackedRTree.CalcSize(header.FeaturesCount, header.IndexNodeSize) : 0;
-        stream.Position = start + PreambleLength + headerSize + indexSize;
+        var header = Helpers.ReadHeader(stream).UnPack();
+        stream.Position = featuresStart;
 
         var sequenceFactory = new FlatGeobufCoordinateSequenceFactory();
         var factory = new GeometryFactory(sequenceFactory);

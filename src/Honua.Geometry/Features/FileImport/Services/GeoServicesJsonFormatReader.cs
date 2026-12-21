@@ -17,6 +17,8 @@ namespace Honua.Core.Features.FileImport.Services;
 internal static class GeoServicesJsonFormatReader
 {
     private const int CopyBufferSize = 64 * 1024;
+    private static readonly HashSet<string> _geometryMetadataNames = ["spatialReference", "hasZ", "hasM"];
+
     private readonly record struct GeometryParseContext(
         GeometryFactory Factory,
         int MaxVertices,
@@ -58,7 +60,7 @@ internal static class GeoServicesJsonFormatReader
         foreach (var element in features.EnumerateArray())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return ParseFeature(element, context);
+            yield return UnreadableSourceFeature.AtIndex(ParseFeature(element, context), recordIndex);
 
             if (++recordIndex % 256 == 0)
             {
@@ -111,13 +113,20 @@ internal static class GeoServicesJsonFormatReader
         return buffer;
     }
 
-    private static Feature ParseFeature(JsonElement element, GeometryParseContext context)
+    private static IFeature ParseFeature(JsonElement element, GeometryParseContext context)
     {
         NtsGeometry? geometry = null;
         if (element.TryGetProperty("geometry", out var geometryElement) &&
             geometryElement.ValueKind == JsonValueKind.Object)
         {
-            geometry = ParseGeometry(geometryElement, context);
+            try
+            {
+                geometry = ParseGeometry(geometryElement, context);
+            }
+            catch (UnreadableGeometryException ex)
+            {
+                return UnreadableSourceFeature.Unplaced(ex.Message);
+            }
         }
 
         var attributes = new AttributesTable();
@@ -230,8 +239,19 @@ internal static class GeoServicesJsonFormatReader
             return ParsePolygon(rings, ringContext);
         }
 
-        return null;
+        return IsEmptyGeometry(geometry)
+            ? null
+            : throw new UnreadableGeometryException("the geometry has no readable point, points, paths or rings");
     }
+
+    // An empty GeoServices geometry is {} or a point whose x is null or "NaN".
+    private static bool IsEmptyGeometry(JsonElement geometry)
+        => geometry.EnumerateObject().All(static property => _geometryMetadataNames.Contains(property.Name))
+            || (geometry.TryGetProperty("x", out var x) && IsEmptyOrdinate(x));
+
+    private static bool IsEmptyOrdinate(JsonElement ordinate)
+        => ordinate.ValueKind == JsonValueKind.Null
+            || (ordinate.ValueKind == JsonValueKind.String && ordinate.GetString() == "NaN");
 
     private static bool TryGetPartArray(JsonElement geometry, string linearName, string trueCurveName, out JsonElement parts)
         => (geometry.TryGetProperty(linearName, out parts) && parts.ValueKind == JsonValueKind.Array)
@@ -531,7 +551,7 @@ internal static class GeoServicesJsonFormatReader
         }
         catch (ArgumentException ex)
         {
-            throw new InvalidDataException($"GeoServices JSON true-curve geometry cannot be read: {ex.Message}", ex);
+            throw new UnreadableGeometryException($"the true curve cannot be densified: {ex.Message}");
         }
 
         return densified.Select(vertex => CreateCoordinate(vertex, hasZ, hasM)).ToArray();

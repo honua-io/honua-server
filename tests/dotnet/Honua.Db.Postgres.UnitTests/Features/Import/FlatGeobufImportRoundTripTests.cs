@@ -87,6 +87,28 @@ public sealed class FlatGeobufImportRoundTripTests
         await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*damaged*");
     }
 
+    [Fact]
+    public async Task ReadStreamingAsync_UnknownFeatureCountWithDefaultIndexNodeSize_ReadsFeaturesAfterTheHeader()
+    {
+        var header = new Google.FlatBuffers.FlatBufferBuilder(256);
+        header.FinishSizePrefixed(FlatGeobuf.Header.Pack(header, new FlatGeobuf.HeaderT
+        {
+            GeometryType = FlatGeobuf.GeometryType.Point,
+            FeaturesCount = 0,
+            IndexNodeSize = 16
+        }).Value);
+        var feature = new Google.FlatBuffers.FlatBufferBuilder(256);
+        feature.FinishSizePrefixed(FlatGeobuf.Feature.Pack(feature, new FlatGeobuf.FeatureT
+        {
+            Geometry = new FlatGeobuf.GeometryT { Type = FlatGeobuf.GeometryType.Point, Xy = [3.0, 4.0] }
+        }).Value);
+        byte[] payload = [.. FlatGeobuf.Constants.MagicBytes, .. header.SizedByteArray(), .. feature.SizedByteArray()];
+
+        var point = (await ReadAsync(payload)).Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Subject;
+
+        (point.X, point.Y).Should().Be((3.0, 4.0));
+    }
+
     private static int FindBinaryLengthPrefix(byte[] payload, int valueLength)
     {
         byte[] encoded = [.. BitConverter.GetBytes(valueLength), 1, 2, 3];

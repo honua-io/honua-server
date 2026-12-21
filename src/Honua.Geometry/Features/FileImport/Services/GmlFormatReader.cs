@@ -8,7 +8,6 @@ using System.Text;
 using System.Xml;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Operation.Union;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Shared.Models;
@@ -494,7 +493,7 @@ internal static class GmlFormatReader
     }
 
     // Reads every position of a line or ring in document order: one posList or coordinates list, a run of
-    // pos elements, or the posLists of each LineStringSegment of a Curve joined end to start.
+    // pos elements, or the positions of each LineStringSegment of a Curve joined end to start.
     private static async Task<(Coordinate[] Coordinates, GmlSrs ElementSrs)> ReadLinePositionsAsync(
         XmlReader reader,
         GmlSrs inheritedSrs,
@@ -509,6 +508,7 @@ internal static class GmlFormatReader
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
         var coordinates = new List<Coordinate>();
+        int? segmentStart = null;
 
         while (await reader.ReadAsync())
         {
@@ -532,9 +532,19 @@ internal static class GmlFormatReader
                 throw new UnreadableGeometryException($"the {reader.LocalName} curve segment is not supported");
             }
 
+            if (reader.LocalName is "LineStringSegment" or "posList" or "coordinates")
+            {
+                segmentStart = coordinates.Count;
+            }
+
             if (reader.LocalName is "posList" or "coordinates" or "pos")
             {
                 await AppendPositionsAsync(reader, coordinates, srs.SrsDimension, cancellationToken);
+                if (segmentStart is { } start && coordinates.Count > start)
+                {
+                    DropRepeatedJoinPosition(coordinates, start);
+                    segmentStart = null;
+                }
             }
         }
 
@@ -562,12 +572,18 @@ internal static class GmlFormatReader
         }
         else
         {
-            var segment = ParsePosList(text, dimension);
-            var joinsPreviousSegment = coordinates.Count > 0 && segment.Length > 0 && coordinates[^1].Equals2D(segment[0]);
-            coordinates.AddRange(joinsPreviousSegment ? segment.Skip(1) : segment);
+            coordinates.AddRange(ParsePosList(text, dimension));
         }
 
         BoundedXmlCoordinateTextReader.EnsureVertexCount(coordinates.Count, FormatLabel);
+    }
+
+    private static void DropRepeatedJoinPosition(List<Coordinate> coordinates, int segmentStart)
+    {
+        if (segmentStart > 0 && coordinates[segmentStart].Equals2D(coordinates[segmentStart - 1]))
+        {
+            coordinates.RemoveAt(segmentStart);
+        }
     }
 
     private static bool IsNonLinearCurveSegment(string localName)
@@ -725,7 +741,8 @@ internal static class GmlFormatReader
         throw new UnreadableGeometryException($"the {memberLocalName} has no LinearRing");
     }
 
-    // A Surface is the union of its patches, as WFS transactions read it, so adjacent patches merge into one polygon.
+    // Patches are kept as they are; the import validity gate decides whether overlapping or adjoining patches
+    // are dissolved, refused or stored.
     private static async Task<NtsGeometry> ParseSurfaceAsync(
         XmlReader reader,
         GeometryFactory factory,
@@ -760,16 +777,12 @@ internal static class GmlFormatReader
             }
         }
 
-        var surface = patches.Count switch
+        NtsGeometry surface = patches.Count switch
         {
             0 => throw new UnreadableGeometryException($"the {elementLocalName} has no polygon patch"),
             1 => patches[0],
-            _ => UnaryUnionOp.Union(patches, factory)
+            _ => factory.CreateMultiPolygon(patches.ToArray())
         };
-        if (surface is not (Polygon or MultiPolygon))
-        {
-            throw new UnreadableGeometryException($"the {elementLocalName} patches do not form a polygonal surface");
-        }
 
         if (srs.Srid is { } srid)
         {

@@ -653,7 +653,7 @@ public sealed class GmlFormatReaderTests
     }
 
     [UnitTest]
-    public async Task ReadStreamingAsync_SurfaceWithSeveralPatches_UnionsEveryPolygonPatch()
+    public async Task ReadStreamingAsync_SurfaceWithSeveralPatches_KeepsEveryPolygonPatch()
     {
         var features = await CollectAsync(SingleGeometryFeature("""
             <gml:Surface srsName="EPSG:3857"><gml:patches>
@@ -670,6 +670,39 @@ public sealed class GmlFormatReaderTests
         surface.NumGeometries.Should().Be(2);
         surface.Area.Should().BeApproximately(2, 1e-9);
         surface.SRID.Should().Be(3857);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_SurfaceWithSelfIntersectingPatch_LeavesThePatchToTheValidityGate()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Surface srsName="EPSG:3857"><gml:patches>
+              <gml:PolygonPatch>
+                <gml:exterior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 1 0 0</gml:posList></gml:LinearRing></gml:exterior>
+              </gml:PolygonPatch>
+              <gml:PolygonPatch>
+                <gml:exterior><gml:LinearRing><gml:posList>3 0 4 1 4 0 3 1 3 0</gml:posList></gml:LinearRing></gml:exterior>
+              </gml:PolygonPatch>
+            </gml:patches></gml:Surface>
+            """));
+
+        var surface = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<MultiPolygon>().Subject;
+        surface.NumGeometries.Should().Be(2);
+        surface.IsValid.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_CurveWithPosSegments_JoinsSegmentsEndToStart()
+    {
+        var features = await CollectAsync(SingleGeometryFeature("""
+            <gml:Curve srsName="EPSG:3857"><gml:segments>
+              <gml:LineStringSegment><gml:pos>0 0</gml:pos><gml:pos>1 0</gml:pos></gml:LineStringSegment>
+              <gml:LineStringSegment><gml:pos>1 0</gml:pos><gml:pos>1 1</gml:pos></gml:LineStringSegment>
+            </gml:segments></gml:Curve>
+            """));
+
+        var line = features.Should().ContainSingle().Which.Geometry.Should().BeOfType<LineString>().Subject;
+        line.Coordinates.Select(static c => (c.X, c.Y)).Should().Equal((0d, 0d), (1d, 0d), (1d, 1d));
     }
 
     [UnitTest]
