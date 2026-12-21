@@ -119,7 +119,7 @@ internal sealed partial class Wfs20Handler
     private static WfsQueryException BinaryFormatRequiresSingleType(string normalizedFormat)
         => new(
             "InvalidParameterValue",
-            $"Output format '{normalizedFormat}' requires a single feature type per request.",
+            $"Output format '{normalizedFormat}' requires exactly one visible feature type per request.",
             "typeNames");
 
     private static IFeatureBinaryExporter ResolveBinaryExporter(HttpContext context, string normalizedFormat)

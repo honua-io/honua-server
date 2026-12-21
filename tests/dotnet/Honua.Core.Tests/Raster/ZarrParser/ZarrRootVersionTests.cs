@@ -12,6 +12,8 @@ namespace Honua.Core.Tests.Raster.ZarrParser;
 
 public sealed class ZarrRootVersionTests
 {
+    private const int MaxCatalogRootVersionLength = 255;
+
     [Trait("Tier", "Fast")]
     [Fact]
     public async Task ResolveAsync_V3Root_UsesZarrJsonIdentity()
@@ -24,7 +26,7 @@ public sealed class ZarrRootVersionTests
 
         var version = await ZarrRootVersion.ResolveAsync(reader, new ZarrStoreRoot("bucket", "cube.zarr/"));
 
-        version.Should().Be("zarr.json#|\"v3-etag\"");
+        version.Should().Be("zarr.json#" + ZarrRootVersion.Digest("|\"v3-etag\""));
     }
 
     [Trait("Tier", "Fast")]
@@ -39,7 +41,8 @@ public sealed class ZarrRootVersionTests
 
         var version = await ZarrRootVersion.ResolveAsync(reader, new ZarrStoreRoot("bucket", "cube.zarr"));
 
-        version.Should().Be(".zmetadata#7|\"consolidated\"");
+        version.Should().Be(".zmetadata#" + ZarrRootVersion.Digest("7|\"consolidated\""));
+        version!.Length.Should().BeLessThanOrEqualTo(MaxCatalogRootVersionLength);
     }
 
     [Trait("Tier", "Fast")]
