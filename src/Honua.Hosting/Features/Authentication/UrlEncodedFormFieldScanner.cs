@@ -8,8 +8,9 @@ using Microsoft.Extensions.Primitives;
 
 namespace Honua.Infrastructure.Authentication;
 
-// Reads one field out of an urlencoded body without holding the other fields in memory, so a credential
-// can be found in a large form before the caller is authenticated.
+// Reads one field out of the start of an urlencoded body without holding the other fields in memory, so a
+// credential can be found in a large form before the caller is authenticated. A field that is still open
+// when the scan limit is reached is left out: a cut-off value is not the value the caller sent.
 internal sealed class UrlEncodedFormFieldScanner
 {
     private const int ReadBufferBytes = 16 * 1024;
@@ -30,19 +31,29 @@ internal sealed class UrlEncodedFormFieldScanner
     public static async Task<StringValues> ReadDistinctValuesAsync(
         Stream body,
         string fieldName,
+        long maxScanBytes,
         CancellationToken cancellationToken)
     {
         var scanner = new UrlEncodedFormFieldScanner(fieldName);
         var buffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
         try
         {
-            int read;
-            while ((read = await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            var remaining = maxScanBytes;
+            var reachedEnd = false;
+            while (!reachedEnd && remaining > 0)
             {
+                var read = await body
+                    .ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken)
+                    .ConfigureAwait(false);
+                reachedEnd = read == 0;
                 scanner.Scan(buffer.AsSpan(0, read));
+                remaining -= read;
             }
 
-            scanner.EndPair();
+            if (reachedEnd || await EndsHereAsync(body, buffer, cancellationToken).ConfigureAwait(false))
+            {
+                scanner.EndPair();
+            }
         }
         finally
         {
@@ -51,6 +62,9 @@ internal sealed class UrlEncodedFormFieldScanner
 
         return new StringValues([.. scanner._distinctValues]);
     }
+
+    private static async ValueTask<bool> EndsHereAsync(Stream body, byte[] buffer, CancellationToken cancellationToken)
+        => await body.ReadAsync(buffer.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) == 0;
 
     private void Scan(ReadOnlySpan<byte> bytes)
     {

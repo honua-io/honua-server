@@ -20,6 +20,7 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 public sealed class PortalTokenFormLimitTests
 {
     private const string Referer = "https://native-proof.example/";
+    private const int PreAuthenticationCeilingBytes = 1_048_576;
 
     [UnitTest]
     public async Task AuthenticateAsync_ChunkedFormOverReadOnlyCeiling_StopsAtBodyLimitWithoutAuthenticating()
@@ -64,15 +65,72 @@ public sealed class PortalTokenFormLimitTests
         await using var services = CreateServices();
         var issued = await IssueAsync(services);
         var payload = EditForm("token=" + Uri.EscapeDataString(issued.Token));
-        var context = CreateEditContext(services, payload);
+        using var body = new CountingNonSeekableStream(payload);
+        var context = CreateEditContext(services, body);
         context.Request.ContentLength = declaresLength ? payload.Length : null;
 
         var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
 
         result.Succeeded.Should().BeTrue();
+        body.BytesRead.Should().BeLessThanOrEqualTo(PreAuthenticationCeilingBytes + 1);
         using var replayed = new MemoryStream();
         await context.Request.Body.CopyToAsync(replayed);
         replayed.ToArray().Should().Equal(payload);
+    }
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuthenticateAsync_EditFormOverOneMibWithoutCredentials_StopsAtThePreAuthenticationCeiling(
+        bool declaresLength)
+    {
+        await using var services = CreateServices();
+        var payload = Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 20_000_000));
+        using var body = new CountingNonSeekableStream(payload);
+        var context = CreateEditContext(services, body);
+        context.Request.ContentLength = declaresLength ? payload.Length : null;
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure.Should().BeNull();
+        body.BytesRead.Should().BeLessThanOrEqualTo(PreAuthenticationCeilingBytes + 1);
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_TokenCutOffByThePreAuthenticationCeiling_IsNotPresentedAsACredential()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        const string Prefix = "f=json&adds=";
+        const string TokenField = "&token=";
+        var tokenBytesInsideCeiling = issued.Token.Length / 2;
+        var filler = PreAuthenticationCeilingBytes - Prefix.Length - TokenField.Length - tokenBytesInsideCeiling;
+        var payload = Encoding.UTF8.GetBytes(Prefix + new string('a', filler) + TokenField + issued.Token);
+        using var body = new CountingNonSeekableStream(payload);
+        var context = CreateEditContext(services, body);
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_TokenEndingExactlyAtThePreAuthenticationCeiling_IsRead()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        const string Prefix = "f=json&adds=";
+        var tokenField = "&token=" + issued.Token;
+        var filler = PreAuthenticationCeilingBytes - Prefix.Length - tokenField.Length;
+        var payload = Encoding.UTF8.GetBytes(Prefix + new string('a', filler) + tokenField);
+        payload.Length.Should().Be(PreAuthenticationCeilingBytes);
+        var context = CreateEditContext(services, new CountingNonSeekableStream(payload));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
     }
 
     [UnitTest]
@@ -103,15 +161,17 @@ public sealed class PortalTokenFormLimitTests
     }
 
     private static byte[] EditForm(string tokenFields)
-        => Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 1_500_000) + "&" + tokenFields);
+        => Encoding.UTF8.GetBytes("f=json&" + tokenFields + "&adds=" + new string('a', 1_500_000));
 
     private static DefaultHttpContext CreateEditContext(IServiceProvider services, byte[] payload)
+        => CreateEditContext(services, new CountingNonSeekableStream(payload));
+
+    private static DefaultHttpContext CreateEditContext(IServiceProvider services, Stream body)
     {
-        var context = CreateChunkedContext(
-            services, "/rest/services/test/FeatureServer/0/applyEdits", new CountingNonSeekableStream(payload));
+        var context = CreateChunkedContext(services, "/rest/services/test/FeatureServer/0/applyEdits", body);
         context.SetEndpoint(new Endpoint(
             _ => Task.CompletedTask,
-            new EndpointMetadataCollection(new AllowAnonymousAttribute()),
+            new EndpointMetadataCollection(new AllowAnonymousAttribute(), HandlerAuthorizedEndpointMetadata.Instance),
             "applyEdits"));
         return context;
     }

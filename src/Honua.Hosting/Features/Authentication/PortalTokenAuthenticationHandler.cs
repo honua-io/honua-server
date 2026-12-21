@@ -363,10 +363,10 @@ internal sealed class PortalTokenAuthenticationHandler(
            || path.StartsWithSegments("/sharing", StringComparison.OrdinalIgnoreCase)
            || path.StartsWithSegments("/portal", StringComparison.OrdinalIgnoreCase);
 
+    private LimitsOptions Limits => Context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+
     private long ResolveMaxBodyBytes()
-        => LimitsEnforcementMiddleware.ResolveMaxPayloadSize(
-            Context,
-            Context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value);
+        => LimitsEnforcementMiddleware.ResolveMaxPayloadSize(Context, Limits);
 
     private async Task<StringValues> ReadFormTokenValuesAsync()
     {
@@ -389,8 +389,14 @@ internal sealed class PortalTokenAuthenticationHandler(
         }
 
         return await UrlEncodedFormFieldScanner.ReadDistinctValuesAsync(
-            Request.Body, TokenQueryParameter, Context.RequestAborted).ConfigureAwait(false);
+            Request.Body, TokenQueryParameter, ResolvePreAuthenticationScanBytes(maxBodyBytes), Context.RequestAborted)
+            .ConfigureAwait(false);
     }
+
+    // The caller is unknown while the token is looked for, so the search stops at the ceiling an anonymous
+    // caller gets. The route's own ceiling still bounds the buffered body the handler reads after sign-in.
+    private long ResolvePreAuthenticationScanBytes(long maxBodyBytes)
+        => Math.Min(maxBodyBytes, LimitsEnforcementMiddleware.ResolveReadOnlyCeiling(Limits));
 
     private static (string? Token, bool HasConflictingValues) ReadRepeatedToken(StringValues values)
     {
