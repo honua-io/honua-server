@@ -293,10 +293,20 @@ internal static partial class MapServerEndpoints
                 return renderLayersError;
             }
 
+            var clearColor = parameters.Transparent ? SKColors.Transparent : backgroundColor ?? SKColors.White;
             if (renderLayers.Length == 0)
             {
-                var emptyImage = RenderEmptyExport(
-                    renderExtent, new SKSizeI(imageWidth, imageHeight), (parameters.Transparent, backgroundColor));
+                byte[] emptyImage;
+                using (var blank = CreateRenderSurface(imageWidth, imageHeight))
+                {
+                    if (blank is null)
+                    {
+                        return StandardErrorHelpers.CreateInternalServerError(context, "Failed to allocate render surface.");
+                    }
+
+                    blank.Canvas.Clear(clearColor);
+                    emptyImage = EncodeExport(blank, parameters, trace);
+                }
 
                 stopwatch.Stop();
                 MapServerLog.ExportCompleted(logger, serviceId, 0, stopwatch.Elapsed.TotalMilliseconds);
@@ -341,16 +351,14 @@ internal static partial class MapServerEndpoints
             var totalFeatureCount = 0;
             var spatialFilter = CreateBboxSpatialFilter(extent, bboxSrid.Value);
 
-            using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+            using var surface = CreateRenderSurface(imageWidth, imageHeight);
             if (surface is null)
             {
                 return StandardErrorHelpers.CreateInternalServerError(context, "Failed to allocate render surface.");
             }
 
             var canvas = surface.Canvas;
-
-            canvas.Clear(parameters.Transparent ? SKColors.Transparent : backgroundColor ?? SKColors.White);
-
+            canvas.Clear(clearColor);
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
 
             foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
@@ -472,12 +480,7 @@ internal static partial class MapServerEndpoints
             HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
             activity?.SetTag("honua.mapserver.layer_count", renderLayers.Length);
 
-            // Keep full compression for dense exports, including large images sent as base64.
-            started = trace.Start();
-            var imageBytes = parameters.Transparent
-                ? SkiaMapRenderer.EncodeInteractiveSurface(surface, parameters.Format, pngFilter: null)
-                : SkiaMapRenderer.EncodeSurface(surface, parameters.Format);
-            trace.Record(RasterRenderTrace.Encode, started);
+            var imageBytes = EncodeExport(surface, parameters, trace);
             return await ReturnImageResultAsync(
                 imageBytes,
                 parameters,
@@ -512,22 +515,15 @@ internal static partial class MapServerEndpoints
         }
     }
 
-    private static byte[] RenderEmptyExport(
-        SkiaMapRenderer.RenderExtent extent,
-        SKSizeI size,
-        (bool Transparent, SKColor? Color) background)
+    private static byte[] EncodeExport(SKSurface surface, ExportParameters parameters, RasterRenderTrace trace)
     {
-        using var renderer = new SkiaMapRenderer();
-        return renderer.RenderMap(
-            [],
-            [],
-            extent,
-            size.Width,
-            size.Height,
-            background.Transparent,
-            background.Color,
-            MetadataV2GeometryType.None,
-            RenderZoom.NotDerivable("the export has no render layers"));
+        // Keep full compression for dense exports, including large images sent as base64.
+        var started = trace.Start();
+        var imageBytes = parameters.Transparent
+            ? SkiaMapRenderer.EncodeInteractiveSurface(surface, parameters.Format, pngFilter: null)
+            : SkiaMapRenderer.EncodeSurface(surface, parameters.Format);
+        trace.Record(RasterRenderTrace.Encode, started);
+        return imageBytes;
     }
 
     private static async Task<IResult> ReturnImageResultAsync(

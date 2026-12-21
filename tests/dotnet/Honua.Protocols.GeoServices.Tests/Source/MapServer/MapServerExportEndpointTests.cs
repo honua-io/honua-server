@@ -383,24 +383,47 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [IntegrationTheory]
+    [InlineData("default", "")]
+    [InlineData("dynamic", "")]
+    [InlineData("default", "jpg")]
+    [InlineData("dynamic", "jpeg")]
+    [InlineData("default", "png8")]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapServer_Export_WithAllLayersHidden_ReturnsBlankImage(bool useDynamicLayer)
+    public async Task MapServer_Export_WithAllLayersHidden_ReturnsBlankImage(string layerMode, string format)
     {
-        var dynamicLayers = useDynamicLayer
+        var formatOptions = format.Length == 0 ? string.Empty : $"&format={format}&transparent={format == "png8"}";
+        var dynamicLayers = layerMode == "dynamic"
             ? $"&dynamicLayers={Uri.EscapeDataString(BuildSimpleRendererDynamicLayersJson(dynamicLayerId: 7))}"
             : string.Empty;
-        var response = await Fixture.Client.GetAsync(
+        using var response = await Fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export" +
-            "?bbox=-180,-90,180,90&size=64,64&f=image&layers=show:-1" + dynamicLayers);
+            "?bbox=-180,-90,180,90&size=64,48&f=image&layers=show:-1" + dynamicLayers + formatOptions);
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(content));
+        using var bitmap = SkiaSharp.SKBitmap.Decode(content);
+        bitmap.Should().NotBeNull();
+        bitmap.Width.Should().Be(64);
+        bitmap.Height.Should().Be(48);
+        if (format is "jpg" or "jpeg")
+        {
+            response.Content.Headers.ContentType?.MediaType.Should().Be("image/jpeg");
+            content.Should().StartWith(new byte[] { 0xff, 0xd8, 0xff });
+            bitmap.GetPixel(0, 0).Should().Be(SkiaSharp.SKColors.White);
+            return;
+        }
+
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        content.Should().NotBeEmpty();
+        if (format == "png8")
+        {
+            content[25].Should().Be(3, "PNG8 uses indexed color in IHDR");
+            bitmap.GetPixel(0, 0).Alpha.Should().Be(0);
+            return;
+        }
+
+        bitmap.GetPixel(0, 0).Should().Be(SkiaSharp.SKColors.White);
     }
 
     [IntegrationTest]
