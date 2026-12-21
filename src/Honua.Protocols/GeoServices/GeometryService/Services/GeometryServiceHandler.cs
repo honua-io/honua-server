@@ -427,40 +427,42 @@ internal sealed partial class GeometryServiceHandler(
         return await ExecuteUnionAsync(parameters, request.Scope, ct);
     }
 
-    public async Task<IResult> HandleIntersectAsync(HttpContext context, CancellationToken ct)
-    {
-        return await HandleBinaryGeometryOperationAsync(
-            context,
-            operationName: "intersect",
-            operation: (target, other, srid, token) => _operationService.IntersectAsync(target, other, srid, token),
-            ct);
-    }
+    private sealed record BinaryGeometryOperationSpec(
+        string OperationName,
+        Func<byte[], byte[], int, CancellationToken, Task<byte[]>> Operation,
+        string OperatorParameterName = "geometry");
 
-    public async Task<IResult> HandleClipAsync(HttpContext context, CancellationToken ct)
-    {
+    public Task<IResult> HandleIntersectAsync(HttpContext context, CancellationToken ct)
+        => HandleBinaryGeometryOperationAsync(
+            context,
+            new BinaryGeometryOperationSpec(
+                "intersect",
+                (target, other, srid, token) => _operationService.IntersectAsync(target, other, srid, token)),
+            ct);
+
+    public Task<IResult> HandleClipAsync(HttpContext context, CancellationToken ct)
         // The GeoServices clip operation clips each input geometry to an "envelope"
         // parameter (GSR envelope JSON: {xmin,ymin,xmax,ymax,spatialReference}). This
         // differs from the other binary ops, which take a "geometry" operand. The shared
         // geometry converter already materializes a GSR envelope into a polygon, so we
         // reuse the binary-operation pipeline with the envelope as the clipping operand.
-        return await HandleBinaryGeometryOperationAsync(
+        => HandleBinaryGeometryOperationAsync(
             context,
-            operationName: "clip",
-            operation: (target, other, srid, token) => _operationService.ClipAsync(target, other, srid, token),
-            ct,
-            operatorParameterName: "envelope");
-    }
+            new BinaryGeometryOperationSpec(
+                "clip",
+                (target, other, srid, token) => _operationService.ClipAsync(target, other, srid, token),
+                OperatorParameterName: "envelope"),
+            ct);
 
     private const string DifferenceOperationName = "difference";
 
-    public async Task<IResult> HandleDifferenceAsync(HttpContext context, CancellationToken ct)
-    {
-        return await HandleBinaryGeometryOperationAsync(
+    public Task<IResult> HandleDifferenceAsync(HttpContext context, CancellationToken ct)
+        => HandleBinaryGeometryOperationAsync(
             context,
-            operationName: DifferenceOperationName,
-            operation: (target, other, srid, token) => _operationService.DifferenceAsync(target, other, srid, token),
+            new BinaryGeometryOperationSpec(
+                DifferenceOperationName,
+                (target, other, srid, token) => _operationService.DifferenceAsync(target, other, srid, token)),
             ct);
-    }
 
     public Task<IResult> HandleAreaAsync(HttpContext context, CancellationToken ct)
         => ExecuteOperationAsync(new GeometryOperationSpec(context, "area", ExecuteAreaRequestAsync), ct);
@@ -3086,11 +3088,9 @@ internal sealed partial class GeometryServiceHandler(
 
     private Task<IResult> HandleBinaryGeometryOperationAsync(
         HttpContext context,
-        string operationName,
-        Func<byte[], byte[], int, CancellationToken, Task<byte[]>> operation,
-        CancellationToken ct,
-        string operatorParameterName = "geometry")
-        => ExecuteOperationAsync(new GeometryOperationSpec(context, operationName, async (request, token) =>
+        BinaryGeometryOperationSpec spec,
+        CancellationToken ct)
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, spec.OperationName, async (request, token) =>
         {
             var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
             if (geomInput.Error is not null)
@@ -3098,7 +3098,7 @@ internal sealed partial class GeometryServiceHandler(
                 return geomInput.Error;
             }
 
-            var operatorInput = ParseRequiredSingleGeometry(request, operatorParameterName);
+            var operatorInput = ParseRequiredSingleGeometry(request, spec.OperatorParameterName);
             if (operatorInput.Error is not null)
             {
                 return operatorInput.Error;
@@ -3120,9 +3120,9 @@ internal sealed partial class GeometryServiceHandler(
                 OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
             };
 
-            GeometryServiceLog.RequestParsed(_logger, operationName, parameters.GeometryJsonStrings.Length, parameters.GeometryType);
-            return await ExecuteBinaryOperationAsync(parameters, operationName, operation, request.Scope, token);
-        }, ct);
+            GeometryServiceLog.RequestParsed(_logger, spec.OperationName, parameters.GeometryJsonStrings.Length, parameters.GeometryType);
+            return await ExecuteBinaryOperationAsync(parameters, spec.OperationName, spec.Operation, request.Scope, token);
+        }), ct);
 
     private async Task<IResult> ExecuteBinaryOperationAsync(
         BinaryGeometryOperationParameters parameters,
