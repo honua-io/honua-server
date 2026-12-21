@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Db.Postgres.Features.Alerts;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,6 +14,11 @@ public sealed partial class AlertChangeGenerationEvaluationTests
     private const int DwellSweepLayerId = 386414;
     private const long CooldownDwellRuleId = 38641401;
     private const long RepeatingDwellRuleId = 38641402;
+    private const int ScopedSweepLayerId = 386415;
+    private const long EnterpriseDwellRuleId = 38641501;
+    private const long PendingThresholdRuleId = 38641502;
+    private const long LongDwellRuleId = 38641503;
+    private const long DueDwellRuleId = 38641504;
 
     [IntegrationTest(Timeout = 180000)]
     public async Task GetDwellCandidatesAsync_ManyFeaturesInside_ReturnsOnlyDueRowsEarliestFirst()
@@ -23,8 +29,8 @@ public sealed partial class AlertChangeGenerationEvaluationTests
         {
             var states = new PostgresAlertStateStore(new TestConnectionProvider(database.DataSource), NullLogger<PostgresAlertStateStore>.Instance);
 
-            var due = await states.GetDwellCandidatesAsync(now, 1000);
-            var firstDue = await states.GetDwellCandidatesAsync(now, 1);
+            var due = await states.GetDwellCandidatesAsync(now, AlertEvaluationScopes.EveryRule, 1000);
+            var firstDue = await states.GetDwellCandidatesAsync(now, AlertEvaluationScopes.EveryRule, 1);
 
             due.Where(static state => state.LayerId == DwellSweepLayerId)
                 .Select(static state => (state.RuleId, state.ObjectId))
@@ -38,6 +44,58 @@ public sealed partial class AlertChangeGenerationEvaluationTests
         {
             await database.ExecuteAsync($"DELETE FROM honua.alert_rules WHERE layer_id = {DwellSweepLayerId}");
         }
+    }
+
+    [IntegrationTest(Timeout = 180000)]
+    public async Task GetDwellCandidatesAsync_RulesOutsideScopeAndUnmetLongDwell_AreNotReturned()
+    {
+        var now = new DateTimeOffset(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
+        await SeedScopedSweepStatesAsync(now);
+        try
+        {
+            var states = new PostgresAlertStateStore(new TestConnectionProvider(database.DataSource), NullLogger<PostgresAlertStateStore>.Instance);
+            var proGeofenceScope = new AlertEvaluationScope(
+                new HashSet<AlertTriggerType> { AlertTriggerType.Enter, AlertTriggerType.Exit, AlertTriggerType.Dwell },
+                AlertEdition.Pro);
+
+            var due = await states.GetDwellCandidatesAsync(now, proGeofenceScope, 1000);
+
+            due.Where(static state => state.LayerId == ScopedSweepLayerId)
+                .Select(static state => state.RuleId)
+                .Should().ContainSingle().Which.Should().Be(
+                    DueDwellRuleId,
+                    "rows the sweep would skip, and a dwell time written with leading zeros that has not elapsed, must not be candidates");
+        }
+        finally
+        {
+            await database.ExecuteAsync($"DELETE FROM honua.alert_rules WHERE layer_id = {ScopedSweepLayerId}");
+        }
+    }
+
+    private async Task SeedScopedSweepStatesAsync(DateTimeOffset now)
+    {
+        await using var command = database.DataSource.CreateCommand("""
+            DELETE FROM honua.alert_rules WHERE layer_id = @layer;
+            INSERT INTO honua.alert_rules
+                (rule_id, service_id, layer_id, rule_name, trigger_type, conditions, severity, edition_required, channels, is_active, cooldown_seconds)
+            VALUES (@enterprise_rule, 'scoped-sweep', @layer, 'enterprise dwell', 3, '{"dwellSeconds":60}'::jsonb, 'warning', 2, ARRAY['webhook'], true, 0),
+                   (@threshold_rule, 'scoped-sweep', @layer, 'pending threshold', 4, '{}'::jsonb, 'warning', 1, ARRAY['webhook'], true, 60),
+                   (@long_rule, 'scoped-sweep', @layer, 'long dwell', 3, '{"dwellSeconds":"0000000003600"}'::jsonb, 'warning', 1, ARRAY['webhook'], true, 0),
+                   (@due_rule, 'scoped-sweep', @layer, 'due dwell', 3, '{"dwellSeconds":60}'::jsonb, 'warning', 1, ARRAY['webhook'], true, 0);
+            INSERT INTO honua.alert_state (rule_id, layer_id, objectid, inside, entered_at, last_alert_at, last_generation, threshold_state)
+            VALUES (@enterprise_rule, @layer, 1, true, @now - interval '3 hours', NULL, 1, '{}'::jsonb),
+                   (@threshold_rule, @layer, 2, false, NULL, @now - interval '3 hours', 1,
+                    jsonb_build_object('pendingEdge', 'start', 'pendingDueAt', @now - interval '2 hours')),
+                   (@long_rule, @layer, 3, true, @now - interval '30 minutes', NULL, 1, '{}'::jsonb),
+                   (@due_rule, @layer, 4, true, @now - interval '10 minutes', NULL, 1, '{}'::jsonb);
+            """);
+        command.Parameters.AddWithValue("layer", ScopedSweepLayerId);
+        command.Parameters.AddWithValue("enterprise_rule", EnterpriseDwellRuleId);
+        command.Parameters.AddWithValue("threshold_rule", PendingThresholdRuleId);
+        command.Parameters.AddWithValue("long_rule", LongDwellRuleId);
+        command.Parameters.AddWithValue("due_rule", DueDwellRuleId);
+        command.Parameters.AddWithValue("now", now);
+        await command.ExecuteNonQueryAsync();
     }
 
     private async Task SeedDwellSweepStatesAsync(DateTimeOffset now)

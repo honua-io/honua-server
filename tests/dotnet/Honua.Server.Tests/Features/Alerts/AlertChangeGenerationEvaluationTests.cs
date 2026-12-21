@@ -195,7 +195,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
                 ThresholdStateJson = "{}"
             });
 
-            var candidates = await states.GetDwellCandidatesAsync(due, 5000);
+            var candidates = await states.GetDwellCandidatesAsync(due, AlertEvaluationScopes.EveryRule, 5000);
             candidates.Where(state => state.LayerId == layerId).Select(static state => state.ObjectId)
                 .Should().BeEquivalentTo(new long[] { 1, 3 });
         }
@@ -355,6 +355,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
     {
         var edition = Substitute.For<IAlertEditionPolicy>();
         edition.IsRuleAllowed(Arg.Any<AlertRuleDefinition>()).Returns(true);
+        edition.GetEvaluationScope().Returns(AlertEvaluationScopes.EveryRule);
         edition.IsChannelAllowed(Arg.Any<AlertChannelType>()).Returns(true);
         edition.IsChannelConfigured(Arg.Any<AlertChannelType>()).Returns(true);
         var graph = new TestMetadataV2GraphBuilder()

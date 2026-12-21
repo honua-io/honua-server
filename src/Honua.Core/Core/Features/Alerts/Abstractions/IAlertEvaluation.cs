@@ -22,6 +22,9 @@ public interface IAlertEditionPolicy
 {
     bool IsRuleAllowed(AlertRuleDefinition rule);
 
+    // Null when background evaluation is not licensed at all.
+    AlertEvaluationScope? GetEvaluationScope();
+
     bool IsTriggerAllowed(AlertTriggerType triggerType);
 
     bool IsChannelAllowed(AlertChannelType channelType);

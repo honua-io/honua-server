@@ -20,6 +20,31 @@ namespace Honua.Server.Tests.Features.Alerts;
 
 public sealed class AlertPipelineTests
 {
+    private static readonly AlertEvaluationScope EveryRule = AlertEvaluationScopes.EveryRule;
+
+    [UnitTest]
+    public async Task SweepDwellAsync_EvaluationNotLicensed_ReadsNoCandidates()
+    {
+        var stateStore = Substitute.For<IAlertStateStore>();
+        var editionPolicy = Substitute.For<IAlertEditionPolicy>();
+        editionPolicy.GetEvaluationScope().Returns((AlertEvaluationScope?)null);
+        var sut = new AlertPipeline(
+            Substitute.For<IAlertChangeReader>(),
+            Substitute.For<IAlertRuleRepository>(),
+            stateStore,
+            Substitute.For<IFeatureReader>(),
+            CreateGraphProviderWithService("svc-7", layerId: 7),
+            Substitute.For<IAlertEvaluator>(),
+            editionPolicy,
+            new AlertDispatchWriter(Substitute.For<IAlertOutboxWriter>(), TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
+            NullLogger<AlertPipeline>.Instance);
+
+        var evaluated = await sut.SweepDwellAsync(DateTimeOffset.UtcNow, 10, CancellationToken.None);
+
+        evaluated.Should().Be(0);
+        await stateStore.DidNotReceiveWithAnyArgs().GetDwellCandidatesAsync(default, default!, default, default);
+    }
+
     [UnitTest]
     public async Task ProcessChangesAsync_BatchesRuleZoneAndStateLookups()
     {
@@ -109,7 +134,7 @@ public sealed class AlertPipelineTests
             new AlertStateSnapshot { RuleId = rule.RuleId, LayerId = rule.LayerId, ObjectId = 101, Inside = true, EnteredAt = DateTimeOffset.UtcNow.AddMinutes(-5), LastGeneration = 2 }
         };
 
-        stateStore.GetDwellCandidatesAsync(Arg.Any<DateTimeOffset>(), 10, Arg.Any<CancellationToken>())
+        stateStore.GetDwellCandidatesAsync(Arg.Any<DateTimeOffset>(), EveryRule, 10, Arg.Any<CancellationToken>())
             .Returns(dueStates);
         ruleRepository.GetRulesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertRuleDefinition> { [rule.RuleId] = rule });
@@ -119,7 +144,7 @@ public sealed class AlertPipelineTests
             .Returns(CreateFeature(100));
         featureReader.GetAsync(rule.LayerId, 101, Arg.Any<CancellationToken>())
             .Returns(CreateFeature(101));
-        editionPolicy.IsRuleAllowed(rule).Returns(true);
+        editionPolicy.GetEvaluationScope().Returns(EveryRule);
         evaluator.EvaluateAsync(Arg.Any<AlertChange>(), Arg.Any<Feature?>(), rule, zone, Arg.Any<AlertStateSnapshot?>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns(new AlertEvaluationResult());
 
@@ -240,7 +265,7 @@ public sealed class AlertPipelineTests
             CreateState(rule.RuleId, rule.LayerId, 101, 2) with { Inside = true, EnteredAt = DateTimeOffset.UtcNow.AddMinutes(-5) }
         };
 
-        stateStore.GetDwellCandidatesAsync(Arg.Any<DateTimeOffset>(), 10, Arg.Any<CancellationToken>())
+        stateStore.GetDwellCandidatesAsync(Arg.Any<DateTimeOffset>(), EveryRule, 10, Arg.Any<CancellationToken>())
             .Returns(dueStates);
         ruleRepository.GetRulesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertRuleDefinition> { [rule.RuleId] = rule });
@@ -250,7 +275,7 @@ public sealed class AlertPipelineTests
             .Returns(CreateFeature(100));
         featureReader.GetAsync(rule.LayerId, 101, Arg.Any<CancellationToken>())
             .Returns(CreateFeature(101));
-        editionPolicy.IsRuleAllowed(rule).Returns(true);
+        editionPolicy.GetEvaluationScope().Returns(EveryRule);
         evaluator.EvaluateAsync(Arg.Any<AlertChange>(), Arg.Any<Feature?>(), rule, zone, Arg.Any<AlertStateSnapshot?>(), Arg.Any<DateTimeOffset>(), Arg.Any<CancellationToken>())
             .Returns(
                 new AlertEvaluationResult { UpdatedState = CreateState(rule.RuleId, rule.LayerId, 100, 1) },
@@ -513,14 +538,14 @@ public sealed class AlertPipelineTests
         };
         IReadOnlyList<AlertOutboxEntry>? captured = null;
 
-        stateStore.GetDwellCandidatesAsync(due, 10, Arg.Any<CancellationToken>()).Returns([state]);
+        stateStore.GetDwellCandidatesAsync(due, EveryRule, 10, Arg.Any<CancellationToken>()).Returns([state]);
         ruleRepository.GetRulesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertRuleDefinition> { [rule.RuleId] = rule });
         ruleRepository.GetZonesAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, AlertZoneDefinition>());
         featureReader.GetAsync(rule.LayerId, 100, Arg.Any<CancellationToken>())
             .Returns(FeatureWithValue(100, 10));
-        editionPolicy.IsRuleAllowed(rule).Returns(true);
+        editionPolicy.GetEvaluationScope().Returns(EveryRule);
         outbox.CommitEvaluationAsync(
                 Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
                 Arg.Do<IReadOnlyList<AlertOutboxEntry>>(entries => captured = entries),
