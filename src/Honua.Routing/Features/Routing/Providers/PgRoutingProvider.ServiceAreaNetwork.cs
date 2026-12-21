@@ -45,7 +45,7 @@ internal sealed partial class PgRoutingProvider
     }
 
     // A distance area weighs each edge by its geodesic length in meters and keeps the profile's
-    // closed directions: a negative profile cost marks a direction the network does not allow.
+    // closed directions, which have a negative or null profile cost.
     private static string ServiceAreaEdgesSql(
         NetworkDataset dataset,
         RoutingTravelProfile profile,
@@ -64,7 +64,7 @@ internal sealed partial class PgRoutingProvider
     }
 
     private static string EdgeLengthUnlessClosed(string costColumn)
-        => $"CASE WHEN {costColumn} < 0 THEN -1 ELSE ST_Length(the_geom::geography) END";
+        => $"CASE WHEN {NetworkEdgeCost.ClosedWhenNull(costColumn)} < 0 THEN -1 ELSE ST_Length(the_geom::geography) END";
 
     private double ServiceAreaBreakCost(ServiceAreaSolveRequest request, double toBreak)
         => request.Impedance == ServiceAreaImpedance.Distance

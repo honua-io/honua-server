@@ -90,6 +90,43 @@ public sealed class FileGdbReaderFidelityTests
         reader.ReadGeometry(Blob(0u, [])).Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData(1, false, false)]
+    [InlineData(3, true, false)]
+    [InlineData(5, false, true)]
+    [InlineData(7, true, true)]
+    public void Open_GeometryDescriptorDomains_AreReadFromTheirOwnFlagsInStoredOrder(byte geometryFlags, bool hasM, bool hasZ)
+    {
+        using var table = GeometryOnlyTable.Write(geometryFlags, hasM, hasZ);
+        using var reader = GdbTableReader.Open(table.Path);
+
+        reader.GetGeometryDef().Should().BeEquivalentTo(new GdbGeometryDef
+        {
+            XOrigin = GeometryOnlyTable.XOrigin,
+            YOrigin = GeometryOnlyTable.YOrigin,
+            XYScale = GeometryOnlyTable.XYScale,
+            XYTolerance = GeometryOnlyTable.XYTolerance,
+            HasM = hasM,
+            MOrigin = hasM ? GeometryOnlyTable.MOrigin : 0,
+            MScale = hasM ? GeometryOnlyTable.MScale : 1,
+            HasZ = hasZ,
+            ZOrigin = hasZ ? GeometryOnlyTable.ZOrigin : 0,
+            ZScale = hasZ ? GeometryOnlyTable.ZScale : 1,
+        });
+    }
+
+    [UnitTest]
+    public void Open_FixtureTableWithoutMOrZDomains_ReadsItsGeometryDescriptor()
+    {
+        using var gdb = ExtractedGdb.Open("sparse.gdb");
+        using var reader = GdbTableReader.Open(System.IO.Path.Join(gdb.Path, "a00000004.gdbtable"));
+
+        var geometryDef = reader.GetGeometryDef();
+
+        geometryDef.Should().NotBeNull();
+        (geometryDef!.HasM, geometryDef.HasZ, geometryDef.XYTolerance).Should().Be((false, false, 2e-6));
+    }
+
     [UnitTest]
     public void ConvertFileGdbDate_DateOnlyField_KeepsTheCalendarDay()
     {
@@ -189,6 +226,20 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
+    public void Discover_FeatureClassThatCannotBeRead_IsNamedInAWarningBesideTheReadableOnes()
+    {
+        using var gdb = ExtractedGdb.Open();
+        var before = FileGdbReader.Discover(gdb.Path);
+        before.Warnings.Should().BeEmpty();
+
+        gdb.CorruptTable(before.Layers.Single(layer => layer.Name == "point").FileNumber);
+        var after = FileGdbReader.Discover(gdb.Path);
+
+        after.Layers.Should().BeEquivalentTo(before.Layers.Where(layer => layer.Name != "point"));
+        after.Warnings.Should().Equal("File Geodatabase tables that could not be read are left out: point.");
+    }
+
+    [UnitTest]
     public async Task ReadLayerStreamingAsync_RowDeletedInGsr_KeepsEachRowsObjectIdAsAnAttribute()
     {
         using var gdb = ExtractedGdb.Open();
@@ -229,25 +280,116 @@ public sealed class FileGdbReaderFidelityTests
         return [.. blob];
     }
 
+    private sealed class GeometryOnlyTable : IDisposable
+    {
+        public const double XOrigin = -400;
+        public const double YOrigin = -300;
+        public const double XYScale = 1e9;
+        public const double XYTolerance = 1e-8;
+        public const double MOrigin = -10;
+        public const double MScale = 100;
+        public const double ZOrigin = -500;
+        public const double ZScale = 2000;
+
+        private const int HeaderPaddingLength = 24;
+        private const long FieldDescriptionOffset = 40;
+        private const uint PointLayer = 1;
+
+        private GeometryOnlyTable(string path) => Path = path;
+
+        public string Path { get; }
+
+        public static GeometryOnlyTable Write(byte geometryFlags, bool hasM, bool hasZ)
+        {
+            var table = new GeometryOnlyTable(
+                System.IO.Path.Join(System.IO.Path.GetTempPath(), $"honua-gdb-descriptor-{Guid.NewGuid():N}.gdbtable"));
+            using var writer = new BinaryWriter(File.Create(table.Path));
+            WriteHeader(writer);
+            WriteFieldIdentity(writer);
+            writer.Write(geometryFlags);
+            WriteDoubles(writer, XOrigin, YOrigin, XYScale);
+            WriteDoubles(writer, hasM ? [MOrigin, MScale] : []);
+            WriteDoubles(writer, hasZ ? [ZOrigin, ZScale] : []);
+            WriteDoubles(writer, XYTolerance);
+            WriteDoubles(writer, hasM ? [0.5] : []);
+            WriteDoubles(writer, hasZ ? [0.25] : []);
+            WriteDoubles(writer, double.NaN, double.NaN, double.NaN, double.NaN);
+            WriteSpatialGrid(writer);
+            return table;
+        }
+
+        public void Dispose() => File.Delete(Path);
+
+        private static void WriteHeader(BinaryWriter writer)
+        {
+            const int tableVersion = 3;
+            const int rowCount = 0;
+            const int unusedDescriptionLength = 0;
+            const int fieldDescriptionVersion = 4;
+            const ushort fieldCount = 1;
+            writer.Write(tableVersion);
+            writer.Write(rowCount);
+            writer.Write(new byte[HeaderPaddingLength]);
+            writer.Write(FieldDescriptionOffset);
+            writer.Write(unusedDescriptionLength);
+            writer.Write(fieldDescriptionVersion);
+            writer.Write(PointLayer);
+            writer.Write(fieldCount);
+        }
+
+        private static void WriteFieldIdentity(BinaryWriter writer)
+        {
+            const string fieldName = "SHAPE";
+            const byte aliasLength = 0;
+            const byte reserved = 0;
+            const byte nullable = 1;
+            const ushort spatialReferenceLength = 0;
+            writer.Write((byte)fieldName.Length);
+            writer.Write(System.Text.Encoding.Unicode.GetBytes(fieldName));
+            writer.Write(aliasLength);
+            writer.Write((byte)GdbFieldType.Geometry);
+            writer.Write(reserved);
+            writer.Write(nullable);
+            writer.Write(spatialReferenceLength);
+        }
+
+        private static void WriteSpatialGrid(BinaryWriter writer)
+        {
+            const byte reserved = 0;
+            const int gridCount = 1;
+            writer.Write(reserved);
+            writer.Write(gridCount);
+            WriteDoubles(writer, 0);
+        }
+
+        private static void WriteDoubles(BinaryWriter writer, params double[] values)
+        {
+            foreach (var value in values)
+            {
+                writer.Write(value);
+            }
+        }
+    }
+
     private sealed class ExtractedGdb : IDisposable
     {
         private readonly string _root;
 
-        private ExtractedGdb(string root)
+        private ExtractedGdb(string root, string databaseName)
         {
             _root = root;
-            Path = System.IO.Path.Join(root, "testopenfilegdb.gdb");
+            Path = System.IO.Path.Join(root, databaseName);
         }
 
         public string Path { get; }
 
-        public static ExtractedGdb Open()
+        public static ExtractedGdb Open(string databaseName = "testopenfilegdb.gdb")
         {
             var root = System.IO.Path.Join(System.IO.Path.GetTempPath(), $"honua-gdb-fidelity-{Guid.NewGuid():N}");
             ZipFile.ExtractToDirectory(
-                System.IO.Path.Join(AppContext.BaseDirectory, "Features", "Import", "Fixtures", "testopenfilegdb.gdb.zip"),
+                System.IO.Path.Join(AppContext.BaseDirectory, "Features", "Import", "Fixtures", $"{databaseName}.zip"),
                 root);
-            return new ExtractedGdb(root);
+            return new ExtractedGdb(root, databaseName);
         }
 
         // Models a feature class deleted in GSR: its catalog row is marked deleted in the
@@ -274,6 +416,9 @@ public sealed class FileGdbReaderFidelityTests
             Array.Clear(index, 16 + ((objectId - 1) * entrySize), entrySize);
             File.WriteAllBytes(indexPath, index);
         }
+
+        public void CorruptTable(int fileNumber)
+            => File.WriteAllBytes(System.IO.Path.Join(Path, $"a{fileNumber:x8}.gdbtable"), [0, 1, 2, 3]);
 
         public void Dispose() => Directory.Delete(_root, recursive: true);
     }

@@ -1,9 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Routing.Features.Routing.Abstractions;
+using Honua.Routing.Features.Routing.Domain;
 
 namespace Honua.Routing.Features.Routing.Providers;
 
@@ -14,7 +17,11 @@ public sealed class NetworkTopologyShadowTopologyBuilder
     public NetworkTopologyShadowTopologyBuilder(IDatabaseSessionFactory sessionFactory)
         => _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
 
+    internal static readonly TimeSpan StatementBudget = TimeSpan.FromHours(1);
+
+    private const string UnspecifiedCost = "1.0";
     private const int PostgresMaxIdentifierLength = 63;
+    private const string ShadowSchemaPrefix = "honua.";
     private const string ShadowTablePrefix = "topology_shadow_";
     private const string EdgeTableSuffix = "_edges";
     private const string VertexTableSuffix = "_vertices";
@@ -50,103 +57,195 @@ public sealed class NetworkTopologyShadowTopologyBuilder
             unqualifiedStem = $"{ShadowTablePrefix}{fullHash}";
         }
 
-        return ($"honua.{unqualifiedStem}{EdgeTableSuffix}", $"honua.{unqualifiedStem}{VertexTableSuffix}");
+        return ($"{ShadowSchemaPrefix}{unqualifiedStem}{EdgeTableSuffix}", $"{ShadowSchemaPrefix}{unqualifiedStem}{VertexTableSuffix}");
     }
+
+    internal static bool IsShadowTable(string qualifiedTableName)
+        => qualifiedTableName.StartsWith(ShadowSchemaPrefix + ShadowTablePrefix, StringComparison.Ordinal);
 
     public async Task<ShadowTopologyBuildResult> BuildAsync(
         string datasetId,
         long generation,
         long attempt,
-        int srid,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(datasetId);
 
         var (edgeTable, vertexTable) = ComputeShadowTableNames(datasetId, generation, attempt);
-        var parameters = new Dictionary<string, object?>
-        {
-            ["dataset_id"] = datasetId,
-            ["generation"] = generation,
-            ["srid"] = srid,
-        };
 
         await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // The vertex and edge tables are built by separate statements, so both must read the same snapshot of the network.
+        await using var transaction = await session.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+            .ConfigureAwait(false);
+        await ApplyStatementBudgetAsync(transaction, cancellationToken).ConfigureAwait(false);
 
-        await session.ExecuteAsync($"DROP TABLE IF EXISTS {edgeTable};", parameters: null, cancellationToken).ConfigureAwait(false);
-        await session.ExecuteAsync($"DROP TABLE IF EXISTS {vertexTable};", parameters: null, cancellationToken).ConfigureAwait(false);
+        var build = new ShadowBuild(transaction, edgeTable, vertexTable)
+        {
+            BaseNetwork = await ReadBaseNetworkAsync(transaction, datasetId, generation, cancellationToken).ConfigureAwait(false),
+            DraftParameters = new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation },
+        };
+        var draftEdgesSql = await BuildDraftEdgesSqlAsync(build, cancellationToken).ConfigureAwait(false);
 
-        await session.ExecuteAsync(
+        await CreateVertexTableAsync(build, draftEdgesSql, cancellationToken).ConfigureAwait(false);
+        await CreateEdgeTableAsync(build, draftEdgesSql, cancellationToken).ConfigureAwait(false);
+        var result = await CountAsync(build, cancellationToken).ConfigureAwait(false);
+
+        await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        return result;
+    }
+
+    // A rebuild reads the whole network, so it replaces the serving statement and command timeouts for its transaction.
+    private static async Task ApplyStatementBudgetAsync(IDatabaseSession transaction, CancellationToken cancellationToken)
+    {
+        transaction.CommandTimeout = StatementBudget;
+        await transaction.ExecuteAsync(
+                "SELECT set_config('statement_timeout', @budget, true);",
+                new Dictionary<string, object?>
+                {
+                    ["budget"] = FormattableString.Invariant($"{(long)StatementBudget.TotalMilliseconds}ms"),
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // A generation names its base tables until its rebuild completes.
+    private static async Task<NetworkTopologyBaseNetwork> ReadBaseNetworkAsync(
+        IDatabaseSession transaction,
+        string datasetId,
+        long generation,
+        CancellationToken cancellationToken)
+        => await transaction.QuerySingleOrDefaultAsync(
+                """
+                SELECT edge_table, vertex_table
+                FROM honua.network_topology_generations
+                WHERE dataset_id = @dataset_id AND generation = @generation;
+                """,
+                static row => new NetworkTopologyBaseNetwork(row.GetFieldValue<string>(0), row.GetFieldValue<string>(1)),
+                new Dictionary<string, object?> { ["dataset_id"] = datasetId, ["generation"] = generation },
+                cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new NetworkTopologyGenerationNotFoundException(datasetId, generation);
+
+    private static async Task<string> BuildDraftEdgesSqlAsync(ShadowBuild build, CancellationToken cancellationToken)
+    {
+        var baseNetwork = build.BaseNetwork;
+        var costColumns = await NetworkDatasetRegistry.ReadNumericCostColumnsAsync(
+                build.Transaction, baseNetwork.EdgeTable, [RoutingTravelProfile.Driving], cancellationToken)
+            .ConfigureAwait(false);
+        var cost = costColumns.Contains("cost") ? NetworkEdgeCost.ClosedWhenNull("e.cost") : UnspecifiedCost;
+        var reverseCost = costColumns.Contains("reverse_cost") ? NetworkEdgeCost.ClosedWhenNull("e.reverse_cost") : cost;
+
+        return $"""
+            SELECT edge_id AS edge_ref, source_vertex_id AS source_ref, target_vertex_id AS target_ref,
+                   COALESCE((attributes ->> 'cost')::double precision, {UnspecifiedCost}) AS cost,
+                   {NetworkEdgeCost.ClosedWhenNull("(attributes ->> 'reverse_cost')::double precision")} AS reverse_cost,
+                   geometry AS the_geom
+            FROM honua.network_topology_edge_edits
+            WHERE dataset_id = @dataset_id AND generation = @generation
+            UNION ALL
+            SELECT {baseNetwork.EdgeId}, {baseNetwork.SourceVertexId}, {baseNetwork.TargetVertexId},
+                   ({cost})::double precision, ({reverseCost})::double precision, e.the_geom
+            FROM {baseNetwork.EdgesWithVertices}
+            WHERE NOT EXISTS (
+                      SELECT 1 FROM honua.network_topology_edge_edits staged
+                      WHERE staged.dataset_id = @dataset_id AND staged.generation = @generation
+                        AND staged.edge_id = {baseNetwork.EdgeId})
+              AND NOT EXISTS (
+                      SELECT 1 FROM honua.network_topology_edge_deletions deleted
+                      WHERE deleted.dataset_id = @dataset_id AND deleted.generation = @generation
+                        AND deleted.edge_id = {baseNetwork.EdgeId})
+            """;
+    }
+
+    // A vertex that the base network already has keeps its position. Only vertices introduced by edits take theirs
+    // from an edge endpoint.
+    private static async Task CreateVertexTableAsync(ShadowBuild build, string draftEdgesSql, CancellationToken cancellationToken)
+    {
+        var (transaction, vertexTable) = (build.Transaction, build.VertexTable);
+        await transaction.ExecuteAsync($"DROP TABLE IF EXISTS {vertexTable};", parameters: null, cancellationToken).ConfigureAwait(false);
+        await transaction.ExecuteAsync(
                 $"""
                 CREATE TABLE {vertexTable} AS
-                SELECT row_number() OVER (ORDER BY vertex_ref) AS id, vertex_ref, the_geom
-                FROM (
+                WITH draft_edges AS ({draftEdgesSql}),
+                endpoints AS (
+                    SELECT edge_ref, 'source' AS role, source_ref AS vertex_ref,
+                           ST_StartPoint(ST_GeometryN(the_geom, 1)) AS the_geom
+                    FROM draft_edges
+                    UNION ALL
+                    SELECT edge_ref, 'target', target_ref,
+                           ST_EndPoint(ST_GeometryN(the_geom, ST_NumGeometries(the_geom)))
+                    FROM draft_edges
+                ),
+                vertices AS (
                     SELECT DISTINCT ON (vertex_ref) vertex_ref, the_geom
-                    FROM (
-                        SELECT source_vertex_id AS vertex_ref,
-                               ST_StartPoint(ST_GeometryN(geometry, 1)) AS the_geom
-                        FROM honua.network_topology_edge_edits
-                        WHERE dataset_id = @dataset_id AND generation = @generation
-                        UNION ALL
-                        SELECT target_vertex_id AS vertex_ref,
-                               ST_EndPoint(ST_GeometryN(geometry, 1)) AS the_geom
-                        FROM honua.network_topology_edge_edits
-                        WHERE dataset_id = @dataset_id AND generation = @generation
-                    ) AS endpoints
-                    ORDER BY vertex_ref
-                ) AS distinct_endpoints;
+                    FROM endpoints
+                    WHERE vertex_ref IS NOT NULL
+                    ORDER BY vertex_ref, edge_ref, role
+                )
+                SELECT row_number() OVER (ORDER BY vertices.vertex_ref) AS id, vertices.vertex_ref,
+                       COALESCE(v.the_geom, vertices.the_geom) AS the_geom
+                FROM vertices
+                LEFT JOIN {build.BaseNetwork.VertexTable} v ON {build.BaseNetwork.VertexId} = vertices.vertex_ref;
                 """,
-                parameters,
+                build.DraftParameters,
                 cancellationToken)
             .ConfigureAwait(false);
-        await session.ExecuteAsync($"ALTER TABLE {vertexTable} ADD PRIMARY KEY (id);", parameters: null, cancellationToken)
+        await transaction.ExecuteAsync($"ALTER TABLE {vertexTable} ADD PRIMARY KEY (id);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
-        await session.ExecuteAsync(
+        await transaction.ExecuteAsync(
                 $"CREATE INDEX ON {vertexTable} USING GIST (the_geom);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
+    }
 
-        await session.ExecuteAsync(
+    private static async Task CreateEdgeTableAsync(ShadowBuild build, string draftEdgesSql, CancellationToken cancellationToken)
+    {
+        var (transaction, edgeTable) = (build.Transaction, build.EdgeTable);
+        await transaction.ExecuteAsync($"DROP TABLE IF EXISTS {edgeTable};", parameters: null, cancellationToken).ConfigureAwait(false);
+        await transaction.ExecuteAsync(
                 $"""
                 CREATE TABLE {edgeTable} AS
-                SELECT row_number() OVER (ORDER BY e.edge_id) AS gid,
-                       e.edge_id AS edge_ref,
+                WITH draft_edges AS ({draftEdgesSql})
+                SELECT row_number() OVER (ORDER BY draft_edges.edge_ref) AS gid,
+                       draft_edges.edge_ref,
                        sv.id AS source,
                        tv.id AS target,
-                       COALESCE((e.attributes ->> 'cost')::double precision, 1.0) AS cost,
-                       COALESCE(
-                           (e.attributes ->> 'reverse_cost')::double precision,
-                           (e.attributes ->> 'cost')::double precision,
-                           1.0) AS reverse_cost,
-                       e.geometry AS the_geom
-                FROM honua.network_topology_edge_edits e
-                JOIN {vertexTable} sv ON sv.vertex_ref = e.source_vertex_id
-                JOIN {vertexTable} tv ON tv.vertex_ref = e.target_vertex_id
-                WHERE e.dataset_id = @dataset_id AND e.generation = @generation;
+                       draft_edges.cost,
+                       draft_edges.reverse_cost,
+                       draft_edges.the_geom
+                FROM draft_edges
+                JOIN {build.VertexTable} sv ON sv.vertex_ref = draft_edges.source_ref
+                JOIN {build.VertexTable} tv ON tv.vertex_ref = draft_edges.target_ref;
                 """,
-                parameters,
+                build.DraftParameters,
                 cancellationToken)
             .ConfigureAwait(false);
-        await session.ExecuteAsync($"ALTER TABLE {edgeTable} ADD PRIMARY KEY (gid);", parameters: null, cancellationToken)
+        await transaction.ExecuteAsync($"ALTER TABLE {edgeTable} ADD PRIMARY KEY (gid);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
-        await session.ExecuteAsync($"CREATE INDEX ON {edgeTable} (source);", parameters: null, cancellationToken)
+        await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} (edge_ref);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
-        await session.ExecuteAsync($"CREATE INDEX ON {edgeTable} (target);", parameters: null, cancellationToken)
+        await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} (source);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
-        await session.ExecuteAsync($"CREATE INDEX ON {edgeTable} USING GIST (the_geom);", parameters: null, cancellationToken)
+        await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} (target);", parameters: null, cancellationToken)
             .ConfigureAwait(false);
+        await transaction.ExecuteAsync($"CREATE INDEX ON {edgeTable} USING GIST (the_geom);", parameters: null, cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-        var (edgeCount, vertexCount, selfLoopCount) = await session.QuerySingleOrDefaultAsync(
+    private static async Task<ShadowTopologyBuildResult> CountAsync(ShadowBuild build, CancellationToken cancellationToken)
+    {
+        var (edgeCount, vertexCount, selfLoopCount) = await build.Transaction.QuerySingleOrDefaultAsync(
                 $"""
                 SELECT
-                    (SELECT COUNT(*) FROM {edgeTable})::bigint,
-                    (SELECT COUNT(*) FROM {vertexTable})::bigint,
-                    (SELECT COUNT(*) FROM {edgeTable} WHERE source = target)::bigint;
+                    (SELECT COUNT(*) FROM {build.EdgeTable})::bigint,
+                    (SELECT COUNT(*) FROM {build.VertexTable})::bigint,
+                    (SELECT COUNT(*) FROM {build.EdgeTable} WHERE source = target)::bigint;
                 """,
                 static row => (row.GetFieldValue<long>(0), row.GetFieldValue<long>(1), row.GetFieldValue<long>(2)),
                 parameters: null,
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return new ShadowTopologyBuildResult(edgeTable, vertexTable, edgeCount, vertexCount, selfLoopCount);
+        return new ShadowTopologyBuildResult(build.EdgeTable, build.VertexTable, edgeCount, vertexCount, selfLoopCount);
     }
 
     public static string ComputeEvidenceDigest(
@@ -170,6 +269,13 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         }
 
         return builder.ToString();
+    }
+
+    private sealed record ShadowBuild(IDatabaseSession Transaction, string EdgeTable, string VertexTable)
+    {
+        public required NetworkTopologyBaseNetwork BaseNetwork { get; init; }
+
+        public required IReadOnlyDictionary<string, object?> DraftParameters { get; init; }
     }
 }
 
