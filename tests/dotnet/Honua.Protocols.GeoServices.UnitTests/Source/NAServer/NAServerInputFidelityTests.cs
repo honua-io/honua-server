@@ -135,6 +135,68 @@ public sealed class NAServerInputFidelityTests
         request.Barriers.Should().ContainSingle();
     }
 
+    [UnitTheory]
+    [Operation(Operations.Directions)]
+    [InlineData("findBestSequence", "true")]
+    [InlineData("findBestSequence", "yes")]
+    [InlineData("useTimeWindows", "true")]
+    [InlineData("impedanceAttributeName", "Kilometers")]
+    public void BuildRouteSolveRequest_OptionThatChangesTheAnswer_RejectsNamingTheOption(string option, string value)
+    {
+        var parameters = Parameters(("stops", TwoStops), (option, value));
+
+        var act = () => NAServerParameterTranslation.BuildRouteSolveRequest(parameters);
+
+        act.Should().Throw<NAServerParameterTranslation.NAServerParameterException>()
+            .WithMessage($"*'{option}'*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ServiceArea)]
+    public void BuildServiceAreaSolveRequest_DistanceImpedance_Rejects()
+    {
+        var parameters = Parameters(
+            ("facilities", "-157.85,21.30"),
+            ("defaultBreaks", "5"),
+            ("impedanceAttributeName", "Kilometers"));
+
+        var act = () => NAServerParameterTranslation.BuildServiceAreaSolveRequest(parameters);
+
+        act.Should().Throw<NAServerParameterTranslation.NAServerParameterException>()
+            .WithMessage("*'impedanceAttributeName' value 'Kilometers'*TravelTime*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.ClosestFacility)]
+    public void BuildClosestFacilityOdAndLocationAllocationRequests_DistanceImpedance_Reject()
+    {
+        var closestFacility = () => NAServerParameterTranslation.BuildClosestFacilitySolveRequest(Parameters(
+            ("incidents", "-157.85,21.30"), ("facilities", "-157.86,21.31"), ("impedanceAttributeName", "Kilometers")));
+        var odCostMatrix = () => NAServerParameterTranslation.BuildOdCostMatrixSolveRequest(Parameters(
+            ("origins", "-157.85,21.30"), ("destinations", "-157.86,21.31"), ("impedanceAttributeName", "Kilometers")));
+        var locationAllocation = () => NAServerParameterTranslation.BuildLocationAllocationSolveRequest(Parameters(
+            ("facilities", "-157.85,21.30"), ("demandPoints", "-157.86,21.31"), ("impedanceAttributeName", "Kilometers")));
+
+        closestFacility.Should().Throw<NAServerParameterTranslation.NAServerParameterException>().WithMessage("*impedanceAttributeName*");
+        odCostMatrix.Should().Throw<NAServerParameterTranslation.NAServerParameterException>().WithMessage("*impedanceAttributeName*");
+        locationAllocation.Should().Throw<NAServerParameterTranslation.NAServerParameterException>().WithMessage("*impedanceAttributeName*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Directions)]
+    public void BuildRouteSolveRequest_AdvertisedDefaultsForSolveOptions_AreAccepted()
+    {
+        var parameters = Parameters(
+            ("stops", TwoStops),
+            ("findBestSequence", "false"),
+            ("useTimeWindows", "False"),
+            ("impedanceAttributeName", "travelTime"));
+
+        var request = NAServerParameterTranslation.BuildRouteSolveRequest(parameters);
+
+        request.Stops.Should().HaveCount(2);
+    }
+
     private static Dictionary<string, string> Parameters(params (string Key, string Value)[] entries)
         => entries.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
 }

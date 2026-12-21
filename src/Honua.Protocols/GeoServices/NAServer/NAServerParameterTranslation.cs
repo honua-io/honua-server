@@ -81,6 +81,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, outSrid, "stops");
@@ -122,6 +123,7 @@ internal static class NAServerParameterTranslation
         int? defaultInputSrid)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, defaultInputSrid ?? outSrid, "facilities");
@@ -183,6 +185,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, outSrid, "incidents", "facilities");
@@ -252,6 +255,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outputType = ParseOdOutputType(GetValue(parameters, "outputType"));
 
@@ -320,6 +324,7 @@ internal static class NAServerParameterTranslation
         NAServerInputCaps caps)
     {
         ArgumentNullException.ThrowIfNull(parameters);
+        RejectUnsupportedSolveOptions(parameters);
 
         var outSrid = ParseOutSr(parameters);
         var inSrid = ParseInSr(parameters, outSrid, "facilities", "demandPoints");
@@ -381,6 +386,42 @@ internal static class NAServerParameterTranslation
             Barriers = barriers,
             TravelMode = travelMode,
         };
+    }
+
+    // Solves always minimise travel time over stops in input order without time windows,
+    // so a request for another impedance, a reordered sequence or time windows would get
+    // an answer to a different question.
+    private static void RejectUnsupportedSolveOptions(IReadOnlyDictionary<string, string> parameters)
+    {
+        var impedance = GetValue(parameters, "impedanceAttributeName");
+        if (!string.IsNullOrWhiteSpace(impedance) &&
+            !impedance.Trim().Equals(NAServerMetadata.TimeAttributeName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NAServerParameterException(
+                $"'impedanceAttributeName' value '{impedance}' is not supported; solves use the " +
+                $"{NAServerMetadata.TimeAttributeName} impedance, reported in minutes.");
+        }
+
+        RejectEnabledOption(parameters, "findBestSequence", "stops are visited in input order");
+        RejectEnabledOption(parameters, "useTimeWindows", "time windows are not applied");
+    }
+
+    private static void RejectEnabledOption(
+        IReadOnlyDictionary<string, string> parameters,
+        string parameterName,
+        string unsupportedReason)
+    {
+        var value = GetValue(parameters, parameterName);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        if (!bool.TryParse(value.Trim(), out var enabled) || enabled)
+        {
+            throw new NAServerParameterException(
+                $"'{parameterName}' value '{value}' is not supported; only false is accepted because {unsupportedReason}.");
+        }
     }
 
     public static ClosestFacilityTravelDirection ParseClosestFacilityTravelDirection(string? value)
