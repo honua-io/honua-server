@@ -177,30 +177,7 @@ internal sealed class PostgresChangeTracker : IChangeTracker
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(read.PreserveIndividualChanges ? IndividualChangesSql : CollapsedChangesSql, connection);
-
-        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, read.SinceGeneration);
-        command.Parameters.Add(new NpgsqlParameter { Value = read.LayerIds, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer });
-        command.Parameters.Add(new NpgsqlParameter
-        {
-            Value = read.ObjectIds is null ? DBNull.Value : (object)read.ObjectIds.ToArray(),
-            NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint
-        });
-        command.Parameters.Add(new NpgsqlParameter { Value = (object?)read.ExcludeOriginReplicaId ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
-        // Bounding both CTEs collapses each object's history over the window only, so a later
-        // window reports what happened after this bound rather than a collapse of the whole log.
-        command.Parameters.Add(new NpgsqlParameter { Value = read.ThroughGeneration is long through ? (object)through : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint });
-        // A null limit is LIMIT ALL: replica sync and probes read the whole window.
-        command.Parameters.Add(new NpgsqlParameter { Value = read.Limit is int limit ? (object)limit : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Integer });
-        command.Parameters.Add(new NpgsqlParameter
-        {
-            Value = read.AfterGeneration is long afterGen ? (object)afterGen : DBNull.Value,
-            NpgsqlDbType = NpgsqlDbType.Bigint
-        });
-        command.Parameters.Add(new NpgsqlParameter
-        {
-            Value = read.AfterGeneration.HasValue ? (object)(read.AfterObjectId ?? -1L) : DBNull.Value,
-            NpgsqlDbType = NpgsqlDbType.Bigint
-        });
+        BindChangeLogParameters(command, read);
 
         var changes = new List<FeatureChange>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -228,6 +205,33 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         }
 
         return changes;
+    }
+
+    private static void BindChangeLogParameters(NpgsqlCommand command, ChangeLogRead read)
+    {
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, read.SinceGeneration);
+        command.Parameters.Add(new NpgsqlParameter { Value = read.LayerIds, NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer });
+        command.Parameters.Add(new NpgsqlParameter
+        {
+            Value = read.ObjectIds is null ? DBNull.Value : (object)read.ObjectIds.ToArray(),
+            NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Bigint
+        });
+        command.Parameters.Add(new NpgsqlParameter { Value = (object?)read.ExcludeOriginReplicaId ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+        // Bounding both CTEs collapses each object's history over the window only, so a later
+        // window reports what happened after this bound rather than a collapse of the whole log.
+        command.Parameters.Add(new NpgsqlParameter { Value = read.ThroughGeneration is long through ? (object)through : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint });
+        // A null limit is LIMIT ALL: replica sync and probes read the whole window.
+        command.Parameters.Add(new NpgsqlParameter { Value = read.Limit is int limit ? (object)limit : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Integer });
+        command.Parameters.Add(new NpgsqlParameter
+        {
+            Value = read.AfterGeneration is long afterGen ? (object)afterGen : DBNull.Value,
+            NpgsqlDbType = NpgsqlDbType.Bigint
+        });
+        command.Parameters.Add(new NpgsqlParameter
+        {
+            Value = read.AfterGeneration.HasValue ? (object)(read.AfterObjectId ?? -1L) : DBNull.Value,
+            NpgsqlDbType = NpgsqlDbType.Bigint
+        });
     }
 
     // Every reader of this log sees DEFAULT, so edits in a branch overlay never surface until posted.

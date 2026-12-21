@@ -166,12 +166,16 @@ internal static class MvtTileCache
             cancellationToken).ConfigureAwait(false);
 
         return await BuildPlanAsync(
-            context.RequestServices,
-            storage,
-            storageOptions,
-            snapshot.Etag,
-            request,
-            (rlsFingerprint, maskFingerprint),
+            new MvtTileCachePlanBuildInput
+            {
+                Services = context.RequestServices,
+                Storage = storage,
+                StorageOptions = storageOptions,
+                MetadataEtag = snapshot.Etag,
+                Request = request,
+                RlsFingerprint = rlsFingerprint,
+                FieldMaskFingerprint = maskFingerprint
+            },
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -200,31 +204,38 @@ internal static class MvtTileCache
             },
             cancellationToken);
 
+    private sealed record MvtTileCachePlanBuildInput
+    {
+        public required IServiceProvider Services { get; init; }
+        public required ICloudFileStorage Storage { get; init; }
+        public CloudStorageOptions? StorageOptions { get; init; }
+        public required string MetadataEtag { get; init; }
+        public required MvtTileCachePlanRequest Request { get; init; }
+        public required string RlsFingerprint { get; init; }
+        public required string FieldMaskFingerprint { get; init; }
+    }
+
     private static async Task<MvtTileCachePlan> BuildPlanAsync(
-        IServiceProvider services,
-        ICloudFileStorage storage,
-        CloudStorageOptions? storageOptions,
-        string metadataEtag,
-        MvtTileCachePlanRequest request,
-        (string RlsFingerprint, string FieldMaskFingerprint) policy,
+        MvtTileCachePlanBuildInput input,
         CancellationToken cancellationToken)
     {
         var activeSchema = SchemaContext.AmbientCurrentSchema
-            ?? services.GetService<ISchemaContext>()?.CurrentSchema
+            ?? input.Services.GetService<ISchemaContext>()?.CurrentSchema
             ?? string.Empty;
         var scopeKey = CloudTileCache.FormatScopeKey(tenantId: null, activeSchema);
         var generation = await CloudTileGenerationCache.ResolveAsync(
-            new TileGenerationRequest(storage, storageOptions, services.GetService<IChangeTracker>())
+            new TileGenerationRequest(input.Storage, input.StorageOptions, input.Services.GetService<IChangeTracker>())
             {
                 ScopeKey = scopeKey
             },
             cancellationToken).ConfigureAwait(false);
 
+        var request = input.Request;
         var keyParts = new MvtTileCacheKeyParts
         {
             ServiceKey = string.IsNullOrWhiteSpace(request.ServiceId) ? "all" : request.ServiceId,
             MatrixSetId = string.IsNullOrWhiteSpace(request.TileMatrixSetId) ? DefaultMatrixSetId : request.TileMatrixSetId,
-            MetadataEtag = metadataEtag,
+            MetadataEtag = input.MetadataEtag,
             Generation = generation,
             ScopeKey = scopeKey,
             LayerKey = string.IsNullOrWhiteSpace(request.LayerId)
@@ -235,15 +246,15 @@ internal static class MvtTileCache
             X = request.X,
             Y = request.Y,
             Style = NormalizeStyle(request.Style),
-            RlsFingerprint = policy.RlsFingerprint,
-            FieldMaskFingerprint = policy.FieldMaskFingerprint
+            RlsFingerprint = input.RlsFingerprint,
+            FieldMaskFingerprint = input.FieldMaskFingerprint
         };
 
         return new MvtTileCachePlan
         {
-            Storage = storage,
-            StorageOptions = storageOptions,
-            ObjectKey = BuildObjectKey(storageOptions, keyParts),
+            Storage = input.Storage,
+            StorageOptions = input.StorageOptions,
+            ObjectKey = BuildObjectKey(input.StorageOptions, keyParts),
             KeyParts = keyParts
         };
     }
