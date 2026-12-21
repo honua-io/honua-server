@@ -541,7 +541,15 @@ RDS rejects outright (for example, missing permissions or an unknown subnet grou
 cell on the next deploy or restore. A restore that fails after RDS accepted a restore, when the
 RDS response was lost, or after a prior-image deploy was submitted to a cloud target retains the
 cell ownership record for operator investigation, and deploy create, submit, promote and
-rollback are refused while it remains. No product action clears that record yet.
+rollback are refused with a conflict that names the restore while it remains.
+
+To clear it, first confirm the cell is quiet: no restored RDS instance is still being created
+or modified, and the restore's deployment, if it has one, has finished. Then a person with
+deploy approval authority approves the `release-cell` action on the failed restore operation
+(Admin API operation `releaseRestoreCell`), with the approval review opened from an interactive
+Console session. API keys and MCP tokens cannot release a cell. The approval is recorded on the
+restore, and the next deploy or restore clears the cell. A restore that has not failed, or whose
+deployment is still running, cannot be released.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider

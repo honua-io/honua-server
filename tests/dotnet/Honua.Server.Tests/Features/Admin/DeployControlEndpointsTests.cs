@@ -30,7 +30,7 @@ namespace Honua.Server.Tests.Features.Admin;
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Configuration)]
-public sealed class DeployControlEndpointsTests : IAsyncLifetime
+public sealed partial class DeployControlEndpointsTests : IAsyncLifetime
 {
     private readonly StubDatabaseMigrationRunner _migrationRunner = new();
     private readonly InMemoryWorkflowOperationStore _workflowStore = new();

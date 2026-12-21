@@ -11810,6 +11810,67 @@
         }
       }
     },
+    "/deploy/operations/{operationId}/release-cell": {
+      "post": {
+        "tags": [
+          "Deploy"
+        ],
+        "summary": "Release Restore Cell",
+        "description": "Releases the deploy cell held by a failed pre-migration restore after the operator has confirmed that nothing is still changing the cell. While a failed restore holds the cell, deploy create, submit, promote and rollback return 409 naming the restore. The release needs a human approval capability from the approval review of the release-cell action, opened in an interactive Console session; API keys and MCP tokens cannot release a cell. A restore that is not failed, was already released, or still has a running deployment returns 409. The request body is optional and only carries an operator reason.",
+        "operationId": "releaseRestoreCell",
+        "parameters": [
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "description": "Failed pre-migration restore operation identifier.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRestoreCellRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restore operation with the recorded release approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployOperationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Deploy control is temporarily unavailable."
+          }
+        }
+      }
+    },
     "/proposals": {
       "get": {
         "tags": [
@@ -43740,6 +43801,17 @@
             "type": "string",
             "nullable": true,
             "description": "Operator reason recorded on the promotion."
+          }
+        }
+      },
+      "ReleaseRestoreCellRequest": {
+        "type": "object",
+        "description": "Optional request body for releasing the deploy cell held by a failed restore.",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Operator reason recorded on the restore."
           }
         }
       },

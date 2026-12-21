@@ -11,6 +11,8 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
 {
     internal const string CellOwnerId = "restore-cell-exclusive-owner";
     internal const string RdsRefusedPhase = "rds-refused";
+    internal const string ReleaseCellAction = "release-cell";
+    private const string FencingRestoreKey = "fencing-restore";
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     private static readonly Action<ILogger, string, Exception?> FailedOwnerReleased = LoggerMessage.Define<string>(
         LogLevel.Information, new EventId(9583, "FailedRestoreOwnerReleased"),
@@ -60,7 +62,7 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
                     if ((!allowRestorePromotion && !string.Equals(owner.CurrentPhase, restoreOwnerId, StringComparison.Ordinal)) ||
                         checkpoint?.Phase is not ("awaiting-deploy" or "awaiting-compatible-deploy" or "awaiting-local-deploy") ||
                         !string.Equals(checkpoint.DeployOperationId, workflowId, StringComparison.Ordinal))
-                        throw new ResourceConflictException("Deploy admission is blocked by a durable restore.");
+                        throw CellFenced(owner.CurrentPhase, restore);
                 }
 
             }
@@ -73,6 +75,20 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
         }
     }
 
+    internal static bool IsCellFence(ResourceConflictException exception) => exception.Data.Contains(FencingRestoreKey);
+
+    internal static bool IsReleasedByOperator(WorkflowOperationRecord operation)
+        => operation.Audit.DeployHumanApproval?.Action == ReleaseCellAction;
+
+    private static ResourceConflictException CellFenced(string restoreId, WorkflowOperationRecord? restore)
+    {
+        var exception = new ResourceConflictException(restore?.Status == WorkflowOperationStatus.Failed
+            ? $"Deploy admission is blocked by failed restore '{restoreId}'. Once the cell is quiet, release it with the {ReleaseCellAction} action on that operation."
+            : $"Deploy admission is blocked by restore '{restoreId}' until it finishes.");
+        exception.Data[FencingRestoreKey] = restoreId;
+        return exception;
+    }
+
     internal static void LogFailedOwnerReleased(ILogger? logger, string operationId)
     {
         if (logger is not null) FailedOwnerReleased(logger, operationId, null);
@@ -83,12 +99,15 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
     // Every provider submission checkpoints a later phase or a child id first, so a restore that
     // failed while still "acting" with no child never reached a provider. A database restore the
     // provider refused before creating anything is checkpointed as refused and is equally quiet.
+    // Any other failed restore stays fenced until an operator confirms the cell is quiet and releases it.
     internal static async Task<bool> CanReleaseOwnerAsync(
         IWorkflowOperationStore store, WorkflowOperationRecord? operation, CancellationToken cancellationToken)
     {
         if (operation?.Kind != WorkflowOperationKind.PreMigrationRestore) return false;
         if (operation.Status == WorkflowOperationStatus.Succeeded) return true;
-        if (operation.Status != WorkflowOperationStatus.Failed || operation.PreMigrationRestore is not { } checkpoint) return false;
+        if (operation.Status != WorkflowOperationStatus.Failed) return false;
+        if (IsReleasedByOperator(operation)) return true;
+        if (operation.PreMigrationRestore is not { } checkpoint) return false;
         if (string.IsNullOrWhiteSpace(checkpoint.DeployOperationId)) return checkpoint.Phase is "queued" or "acting" or RdsRefusedPhase;
         var child = await store.GetAsync(checkpoint.DeployOperationId, cancellationToken).ConfigureAwait(false);
         // Remote providers can keep executing after a failed response; their terminal records
