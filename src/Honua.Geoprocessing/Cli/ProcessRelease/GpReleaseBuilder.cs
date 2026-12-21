@@ -484,11 +484,11 @@ internal static class GpReleaseBuilder
         }
 
         // A deleted tracked file is not on disk to be listed as a source path, so deletions
-        // are read under each include root as well.
+        // are read under each include root as well, with a rename reported as its deletion.
         public string[]? DirtyPaths(IEnumerable<string> paths, IEnumerable<string> includeRoots)
         {
             var changed = Status("--untracked-files=all", paths);
-            var underRoots = Status("--untracked-files=no", includeRoots);
+            var underRoots = Status("--no-renames", includeRoots);
             if (changed is null || underRoots is null)
             {
                 return null;
@@ -501,9 +501,9 @@ internal static class GpReleaseBuilder
                 .ToArray();
         }
 
-        private string[]? Status(string untrackedFiles, IEnumerable<string> paths)
+        private string[]? Status(string option, IEnumerable<string> paths)
         {
-            var arguments = new List<string> { "status", "--porcelain", untrackedFiles, "--" };
+            var arguments = new List<string> { "status", "--porcelain", option, "--" };
             arguments.AddRange(paths.Select(p => Path.GetFullPath(p)));
             return Run(_root, arguments.ToArray())?.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         }

@@ -69,8 +69,15 @@ internal sealed partial class GeometryServiceHandler
             return CreateEmptyGeometryElement(shape.GeometryType, srid);
         }
 
-        var shapedWkb = ReferenceEquals(shaped, geometry) ? wkb : new WKBWriter().Write(shaped);
+        var shapedWkb = ReferenceEquals(shaped, geometry) ? wkb : WriteKeepingOrdinates(shaped);
         return _geometryConverter.ConvertWkbToGeoServicesGeometry(shapedWkb, srid);
+    }
+
+    private static byte[] WriteKeepingOrdinates(Geometry geometry)
+    {
+        var first = geometry.Coordinate;
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: !double.IsNaN(first.Z), emitM: !double.IsNaN(first.M));
+        return writer.Write(geometry);
     }
 
     private static Geometry? FitToShape(Geometry geometry, ResultShape shape)

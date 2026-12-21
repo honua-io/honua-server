@@ -525,6 +525,8 @@ public sealed class HonuaLayerSinkExecutorTests
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, "the rows are committed either way");
         result.Warnings.Should().HaveCount(1);
+        await publishing.Received(1).RefreshMaterializedFeaturesForSourceTableAsync(
+            "Host=refresh", "etl", "parcels", Arg.Any<CancellationToken>());
     }
 
     private static async Task<JobExecutionResult> LoadWithPublishingAsync(ILayerPublishingService publishing)
