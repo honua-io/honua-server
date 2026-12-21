@@ -30,13 +30,25 @@ internal sealed record MultidimensionalScanDocument
     public IReadOnlyList<MultidimensionalScanOmission> Omissions { get; init; } = [];
 }
 
-internal sealed record MultidimensionalScanExtent(double MinX, double MinY, double MaxX, double MaxY);
+internal sealed record MultidimensionalScanExtent
+{
+    public required double MinX { get; init; }
+    public required double MinY { get; init; }
+    public required double MaxX { get; init; }
+    public required double MaxY { get; init; }
+}
 
 internal sealed record MultidimensionalScanResolution(double X, double Y);
 
 internal sealed record MultidimensionalScanTemporal(DateTimeOffset Start, DateTimeOffset End, long StepCount);
 
-internal sealed record MultidimensionalScanVertical(double Min, double Max, long StepCount, string Units);
+internal sealed record MultidimensionalScanVertical
+{
+    public required double Min { get; init; }
+    public required double Max { get; init; }
+    public required long StepCount { get; init; }
+    public required string Units { get; init; }
+}
 
 internal sealed record MultidimensionalScanVariable
 {
@@ -59,10 +71,12 @@ internal sealed record MultidimensionalScanVariable
 
 internal sealed record MultidimensionalScanDimension(string Name, long Size, string Axis);
 
-internal sealed record MultidimensionalScanChunkLayout(
-    IReadOnlyList<long> ChunkShape,
-    string Compression,
-    bool ShuffleFilter);
+internal sealed record MultidimensionalScanChunkLayout
+{
+    public required IReadOnlyList<long> ChunkShape { get; init; }
+    public required string Compression { get; init; }
+    public required bool ShuffleFilter { get; init; }
+}
 
 internal sealed record MultidimensionalScanOmission(string Code, string Target, string Reason);
 

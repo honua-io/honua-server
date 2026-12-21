@@ -51,47 +51,44 @@ public class ImageServerTileCacheKeyTests
         int level = 3,
         int row = 2,
         int col = 1,
-        RasterTileWindow? window = null,
-        string? renderSpecHash = null)
-        => renderSpecHash is null
-            ? ImageServerTileCacheKey.Build(
-                storageOptions: null,
-                metadataEtag: "etag-1",
-                publicationId: publicationId,
-                layerId: layerId,
-                tileMatrixSetId: tileMatrixSetId,
-                styleId: styleId,
-                tenantAuthKey: tenantAuthKey,
-                selectedRasters: rasters ?? Rasters,
-                mergeStrategy: RasterMergeStrategy.Newest,
-                timestamp: timestamp,
-                timeStart: timeStart,
-                mosaicRule: string.Empty,
-                rasterFormat: format,
-                level: level,
-                row: row,
-                col: col,
-                window: window)
-            : ImageServerTileCacheKey.Build(new ImageServerTileCacheKeyRequest
-            {
-                MetadataEtag = "etag-1",
-                PublicationId = publicationId,
-                LayerId = layerId,
-                TileMatrixSetId = tileMatrixSetId,
-                StyleId = styleId,
-                TenantAuthKey = tenantAuthKey,
-                SelectedRasters = rasters ?? Rasters,
-                MergeStrategy = RasterMergeStrategy.Newest,
-                Timestamp = timestamp,
-                TimeStart = timeStart,
-                MosaicRule = string.Empty,
-                RasterFormat = format,
-                Level = level,
-                Row = row,
-                Col = col,
-                Window = window,
-                RenderSpecHash = renderSpecHash,
-            });
+        RasterTileWindow? window = null)
+        => ImageServerTileCacheKey.Build(
+            storageOptions: null,
+            metadataEtag: "etag-1",
+            publicationId: publicationId,
+            layerId: layerId,
+            tileMatrixSetId: tileMatrixSetId,
+            styleId: styleId,
+            tenantAuthKey: tenantAuthKey,
+            selectedRasters: rasters ?? Rasters,
+            mergeStrategy: RasterMergeStrategy.Newest,
+            timestamp: timestamp,
+            timeStart: timeStart,
+            mosaicRule: string.Empty,
+            rasterFormat: format,
+            level: level,
+            row: row,
+            col: col,
+            window: window);
+
+    private static string BuildWithRenderSpec(RasterFormat format, string? renderSpecHash)
+        => ImageServerTileCacheKey.Build(new ImageServerTileCacheKeyRequest
+        {
+            MetadataEtag = "etag-1",
+            PublicationId = "publication-7",
+            LayerId = 7,
+            TileMatrixSetId = "WebMercatorQuad",
+            StyleId = "default",
+            TenantAuthKey = string.Empty,
+            SelectedRasters = Rasters,
+            MergeStrategy = RasterMergeStrategy.Newest,
+            MosaicRule = string.Empty,
+            RasterFormat = format,
+            Level = 3,
+            Row = 2,
+            Col = 1,
+            RenderSpecHash = renderSpecHash,
+        });
 
     [UnitTest]
     public void Build_IsDeterministic_ForIdenticalInputs()
@@ -201,8 +198,8 @@ public class ImageServerTileCacheKeyTests
     {
         var baseline = Build(format: RasterFormat.TIFF);
         baseline.Should().Contain("/544a4e5a8d05f5b9/");
-        Build(format: RasterFormat.TIFF, renderSpecHash: null).Should().Be(baseline);
-        Build(format: RasterFormat.TIFF, renderSpecHash: "   ").Should().Be(baseline);
+        BuildWithRenderSpec(RasterFormat.TIFF, renderSpecHash: null).Should().Be(baseline);
+        BuildWithRenderSpec(RasterFormat.TIFF, renderSpecHash: "   ").Should().Be(baseline);
     }
 
     // Protects distinct RasterRenderSpec hashes from colliding in the ImageServer tile cache.
@@ -212,9 +209,9 @@ public class ImageServerTileCacheKeyTests
     public void Build_WithDifferentRenderSpecHashes_ProducesDistinctKeys()
     {
         var defaultKey = Build(format: RasterFormat.PNG);
-        var viridisKey = Build(format: RasterFormat.PNG, renderSpecHash: "abc123");
-        var magmaKey = Build(format: RasterFormat.PNG, renderSpecHash: "def456");
-        var upperViridisKey = Build(format: RasterFormat.PNG, renderSpecHash: " ABC123 ");
+        var viridisKey = BuildWithRenderSpec(RasterFormat.PNG, "abc123");
+        var magmaKey = BuildWithRenderSpec(RasterFormat.PNG, "def456");
+        var upperViridisKey = BuildWithRenderSpec(RasterFormat.PNG, " ABC123 ");
 
         viridisKey.Should().NotBe(defaultKey);
         viridisKey.Should().NotBe(magmaKey);

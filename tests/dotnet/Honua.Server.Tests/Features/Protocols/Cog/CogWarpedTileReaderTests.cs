@@ -11,6 +11,7 @@ using Honua.Server.Features.Protocols.Cog;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Cog;
 
@@ -109,50 +110,12 @@ public sealed partial class CogWarpedTileReaderTests
     [UnitTest]
     public async Task ReadAdmittedTileAsync_ExceedingMaxSourceTiles_ReturnsBudgetExceededWithoutStorageDetails()
     {
-        // 5x5 internal tiles (25 tiles > default budget of 16) with no overviews.
-        const int tileSize = 16;
-        const int tilesPerAxis = 5;
-        const int tileBytes = tileSize * tileSize;
-        var data = new byte[tileBytes * tilesPerAxis * tilesPerAxis];
-        var offsets = Enumerable.Range(0, tilesPerAxis * tilesPerAxis).Select(i => (long)(i * tileBytes)).ToArray();
-        var counts = Enumerable.Repeat(tileBytes, tilesPerAxis * tilesPerAxis).ToArray();
-        var registration = new CogRegistration
-        {
-            Id = 2,
-            LayerId = 1,
-            Name = "no-overview-cog",
-            Provider = CloudStorageProvider.AwsS3,
-            Bucket = "secret-bucket-name",
-            ObjectKey = "private/path/no-overview.tif",
-            ObjectETag = "etag-2",
-            CreatedAt = DateTimeOffset.UtcNow,
-            Metadata = new CogMetadata(
-                Width: tileSize * tilesPerAxis,
-                Height: tileSize * tilesPerAxis,
-                BandCount: 1,
-                PixelType: "uint8",
-                Srid: 4326,
-                Compression: "NONE",
-                TileWidth: tileSize,
-                TileHeight: tileSize,
-                OverviewLevels: [new CogOverviewLevel(0, tileSize * tilesPerAxis, tileSize * tilesPerAxis, 0, offsets, counts)],
-                Extent: new RasterExtent { XMin = -180, YMin = -85.05112878, XMax = 180, YMax = 85.05112878 }),
-        };
+        var (registration, data) = NewTiledRegistration(new TiledFixtureSpec { TilesPerAxis = 5, GapBytes = 0, Bucket = "secret-bucket-name", Key = "private/path/no-overview.tif" });
         using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
-        var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
-        var reader = new CogWarpedTileReader(
-            [new InMemoryRangeReader(data)],
-            registry,
-            new CogControlGridTransformer(transformService: null, cache));
-        var request = new RasterWindowRequest
-        {
-            Target = new RasterWindowTileTarget { TileMatrixSetId = "WebMercatorQuad", TileMatrix = 0, TileRow = 0, TileCol = 0 },
-            TileSize = 256,
-            Resampling = RasterResampling.Nearest,
-        };
+        var reader = CreateWarpedReader(new InMemoryRangeReader(data), cache);
 
         var outcome = await reader.ReadAdmittedTileAsync(
-            new WarpedTileReadRequest { Registration = registration, Request = request },
+            new WarpedTileReadRequest { Registration = registration, Request = WebMercatorZ0Request() },
             CancellationToken.None);
 
         outcome.Block.Should().BeNull();
@@ -167,75 +130,92 @@ public sealed partial class CogWarpedTileReaderTests
     [UnitTest]
     public async Task ReadTileAsync_MultipleDisjointRanges_ReadsConcurrentlyBoundedToFour()
     {
-        const int tileSize = 16;
-        const int tilesPerAxis = 3; // 9 tiles <= 16 budget
-        const int tileBytes = tileSize * tileSize;
-        const int gap = 128 * 1024; // > 64 KiB coalescing gap so every tile is a separate range
-        var stride = tileBytes + gap;
-        var data = new byte[stride * tilesPerAxis * tilesPerAxis];
-        var offsets = Enumerable.Range(0, tilesPerAxis * tilesPerAxis).Select(i => (long)(i * stride)).ToArray();
-        var counts = Enumerable.Repeat(tileBytes, tilesPerAxis * tilesPerAxis).ToArray();
-        var rangeReader = new ConcurrencyTrackingRangeReader(data);
-        var registration = new CogRegistration
-        {
-            Id = 3,
-            LayerId = 1,
-            Name = "disjoint-cog",
-            Provider = CloudStorageProvider.AwsS3,
-            Bucket = "test-bucket",
-            ObjectKey = "disjoint.tif",
-            ObjectETag = "etag-3",
-            CreatedAt = DateTimeOffset.UtcNow,
-            Metadata = new CogMetadata(
-                Width: tileSize * tilesPerAxis,
-                Height: tileSize * tilesPerAxis,
-                BandCount: 1,
-                PixelType: "uint8",
-                Srid: 4326,
-                Compression: "NONE",
-                TileWidth: tileSize,
-                TileHeight: tileSize,
-                OverviewLevels: [new CogOverviewLevel(0, tileSize * tilesPerAxis, tileSize * tilesPerAxis, 0, offsets, counts)],
-                Extent: new RasterExtent { XMin = -180, YMin = -85.05112878, XMax = 180, YMax = 85.05112878 }),
-        };
+        var (registration, data) = NewTiledRegistration(new TiledFixtureSpec { TilesPerAxis = 3, GapBytes = 128 * 1024, Bucket = "test-bucket", Key = "disjoint.tif" });
+        var probe = CreateConcurrencyProbe(data);
         using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
-        var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
-        var reader = new CogWarpedTileReader(
+        var reader = CreateWarpedReader(probe.Reader, cache);
+
+        var block = await reader.ReadTileAsync(registration, WebMercatorZ0Request(), CancellationToken.None);
+
+        block.Should().NotBeNull();
+        probe.ReadCount.Should().Be(9);
+        probe.MaxInFlight.Should().BeGreaterThan(1).And.BeLessOrEqualTo(CogWarpedTileReader.MaxConcurrentRangeReads);
+    }
+
+    private static CogWarpedTileReader CreateWarpedReader(ICloudRangeReader rangeReader, IMemoryCache cache)
+        => new(
             [rangeReader],
-            registry,
+            new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
             new CogControlGridTransformer(transformService: null, cache));
-        var request = new RasterWindowRequest
+
+    private static RasterWindowRequest WebMercatorZ0Request()
+        => new()
         {
             Target = new RasterWindowTileTarget { TileMatrixSetId = "WebMercatorQuad", TileMatrix = 0, TileRow = 0, TileCol = 0 },
             TileSize = 256,
             Resampling = RasterResampling.Nearest,
         };
 
-        var block = await reader.ReadTileAsync(registration, request, CancellationToken.None);
-
-        block.Should().NotBeNull();
-        rangeReader.ReadCount.Should().Be(9);
-        rangeReader.MaxInFlight.Should().BeGreaterThan(1).And.BeLessOrEqualTo(CogWarpedTileReader.MaxConcurrentRangeReads);
+    private sealed record TiledFixtureSpec
+    {
+        public required int TilesPerAxis { get; init; }
+        public required int GapBytes { get; init; }
+        public required string Bucket { get; init; }
+        public required string Key { get; init; }
     }
 
-    private sealed class ConcurrencyTrackingRangeReader(byte[] data) : ICloudRangeReader
+    private static (CogRegistration Registration, byte[] Data) NewTiledRegistration(TiledFixtureSpec spec)
+    {
+        const int tileSize = 16;
+        const int tileBytes = tileSize * tileSize;
+        var stride = tileBytes + spec.GapBytes;
+        var tileCount = spec.TilesPerAxis * spec.TilesPerAxis;
+        var data = new byte[stride * tileCount];
+        var offsets = Enumerable.Range(0, tileCount).Select(i => (long)(i * stride)).ToArray();
+        var counts = Enumerable.Repeat(tileBytes, tileCount).ToArray();
+        var size = tileSize * spec.TilesPerAxis;
+        var registration = new CogRegistration
+        {
+            Id = 2,
+            LayerId = 1,
+            Name = "tiled-cog",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = spec.Bucket,
+            ObjectKey = spec.Key,
+            ObjectETag = "etag-2",
+            CreatedAt = DateTimeOffset.UtcNow,
+            Metadata = new CogMetadata(
+                Width: size,
+                Height: size,
+                BandCount: 1,
+                PixelType: "uint8",
+                Srid: 4326,
+                Compression: "NONE",
+                TileWidth: tileSize,
+                TileHeight: tileSize,
+                OverviewLevels: [new CogOverviewLevel(0, size, size, 0, offsets, counts)],
+                Extent: new RasterExtent { XMin = -180, YMin = -85.05112878, XMax = 180, YMax = 85.05112878 }),
+        };
+        return (registration, data);
+    }
+
+    private sealed class ConcurrencyProbe
     {
         private int _inFlight;
         private int _maxInFlight;
         private int _readCount;
         private readonly TaskCompletionSource _secondEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public required ICloudRangeReader Reader { get; init; }
+        public required byte[] Data { get; init; }
         public int ReadCount => Volatile.Read(ref _readCount);
-
         public int MaxInFlight => Volatile.Read(ref _maxInFlight);
 
-        public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
-
-        public async Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
+        public async Task<byte[]> ReadAsync(long offset, int length, CancellationToken ct)
         {
             var count = Interlocked.Increment(ref _readCount);
             var current = Interlocked.Increment(ref _inFlight);
-            UpdateMax(current);
+            RecordMax(current);
             try
             {
                 if (count >= 2)
@@ -243,8 +223,8 @@ public sealed partial class CogWarpedTileReaderTests
                     _secondEntered.TrySetResult();
                 }
 
-                await Task.WhenAny(_secondEntered.Task, Task.Delay(500, cancellationToken)).ConfigureAwait(false);
-                return data.AsSpan((int)offset, length).ToArray();
+                await Task.WhenAny(_secondEntered.Task, Task.Delay(500, ct)).ConfigureAwait(false);
+                return Data.AsSpan((int)offset, length).ToArray();
             }
             finally
             {
@@ -252,7 +232,7 @@ public sealed partial class CogWarpedTileReaderTests
             }
         }
 
-        private void UpdateMax(int current)
+        private void RecordMax(int current)
         {
             int snapshot;
             while (current > (snapshot = Volatile.Read(ref _maxInFlight)))
@@ -260,18 +240,18 @@ public sealed partial class CogWarpedTileReaderTests
                 Interlocked.CompareExchange(ref _maxInFlight, current, snapshot);
             }
         }
+    }
 
-        public Task<byte[]> ReadRangeAsync(string bucket, string key, long offset, int length, string etag, CancellationToken cancellationToken = default)
-            => ReadRangeAsync(bucket, key, offset, length, cancellationToken);
-
-        public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-            => Task.FromResult<Stream>(new MemoryStream(data, (int)offset, length));
-
-        public Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => Task.FromResult<long>(data.Length);
-
-        public Task<CloudObjectMetadata> GetObjectMetadataAsync(string bucket, string key, CancellationToken cancellationToken = default)
-            => Task.FromResult(new CloudObjectMetadata { SizeBytes = data.Length, ETag = "etag-3" });
+    private static ConcurrencyProbe CreateConcurrencyProbe(byte[] data)
+    {
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(CloudStorageProvider.AwsS3);
+        var probe = new ConcurrencyProbe { Reader = reader, Data = data };
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => probe.ReadAsync(call.ArgAt<long>(2), call.ArgAt<int>(3), call.ArgAt<CancellationToken>(5)));
+        reader.ReadRangeAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => probe.ReadAsync(call.ArgAt<long>(2), call.ArgAt<int>(3), call.ArgAt<CancellationToken>(4)));
+        return probe;
     }
 
     private static CogRegistration NewGeographicRegistration(byte[] tile) => new()

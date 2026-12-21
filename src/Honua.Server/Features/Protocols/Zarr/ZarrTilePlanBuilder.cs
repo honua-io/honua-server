@@ -13,14 +13,24 @@ internal sealed record ZarrStoreResolution(
     ZarrPlanStoreSelection Selection,
     ZarrPlanRefusalReason? Refusal);
 
-internal sealed record ZarrPlanSliceInput(
-    ZarrPlanRequestDescriptor Request,
-    ZarrStoreResolution StoreResolution,
-    ZarrTileBounds Bounds,
-    (DateTimeOffset? Start, DateTimeOffset? End)? Datetime,
-    int? VerticalIndex,
-    int RequestedSrid,
-    long MaxOutputBytes);
+internal sealed record ZarrPlanSliceInput
+{
+    public required ZarrPlanRequestDescriptor Request { get; init; }
+    public required ZarrStoreResolution StoreResolution { get; init; }
+    public required ZarrTileBounds Bounds { get; init; }
+    public (DateTimeOffset? Start, DateTimeOffset? End)? Datetime { get; init; }
+    public int? VerticalIndex { get; init; }
+    public required int RequestedSrid { get; init; }
+    public required long MaxOutputBytes { get; init; }
+}
+
+internal sealed record ZarrPlanRefusalInput
+{
+    public required ZarrPlanRequestDescriptor Request { get; init; }
+    public required ZarrPlanStoreSelection StoreSelection { get; init; }
+    public required string Code { get; init; }
+    public required string Message { get; init; }
+}
 
 internal static class ZarrTilePlanBuilder
 {
@@ -61,19 +71,15 @@ internal static class ZarrTilePlanBuilder
         return Resolved(servable[0], candidateIds, reason);
     }
 
-    public static ZarrTilePlanResponse BuildRefusal(
-        ZarrPlanRequestDescriptor request,
-        ZarrPlanStoreSelection storeSelection,
-        string code,
-        string message)
+    public static ZarrTilePlanResponse BuildRefusal(ZarrPlanRefusalInput input)
         => new()
         {
-            Request = request,
-            StoreSelection = storeSelection,
+            Request = input.Request,
+            StoreSelection = input.StoreSelection,
             Decision = new ZarrPlanDecision
             {
                 Outcome = "refuse",
-                RefusalReasons = [new ZarrPlanRefusalReason { Code = code, Message = TruncateMessage(message) }],
+                RefusalReasons = [new ZarrPlanRefusalReason { Code = input.Code, Message = TruncateMessage(input.Message) }],
             },
             Reads = [],
             Totals = new ZarrPlanTotals
@@ -91,16 +97,24 @@ internal static class ZarrTilePlanBuilder
         {
             var refusal = input.StoreResolution.Refusal
                 ?? new ZarrPlanRefusalReason { Code = "not_found", Message = "No servable Zarr coverage is registered for this layer." };
-            return BuildRefusal(input.Request, input.StoreResolution.Selection, refusal.Code, refusal.Message);
+            return BuildRefusal(new ZarrPlanRefusalInput
+            {
+                Request = input.Request,
+                StoreSelection = input.StoreResolution.Selection,
+                Code = refusal.Code,
+                Message = refusal.Message,
+            });
         }
 
         if (input.RequestedSrid != metadata.Srid)
         {
-            return BuildRefusal(
-                input.Request,
-                input.StoreResolution.Selection,
-                "crs_mismatch",
-                $"Requested CRS EPSG:{input.RequestedSrid.ToString(CultureInfo.InvariantCulture)} does not match coverage CRS EPSG:{metadata.Srid.ToString(CultureInfo.InvariantCulture)}.");
+            return BuildRefusal(new ZarrPlanRefusalInput
+            {
+                Request = input.Request,
+                StoreSelection = input.StoreResolution.Selection,
+                Code = "crs_mismatch",
+                Message = $"Requested CRS EPSG:{input.RequestedSrid.ToString(CultureInfo.InvariantCulture)} does not match coverage CRS EPSG:{metadata.Srid.ToString(CultureInfo.InvariantCulture)}.",
+            });
         }
 
         if (!ZarrTileSlicePlanner.TryPlan(
@@ -114,17 +128,25 @@ internal static class ZarrTilePlanBuilder
                 out var error))
         {
             var (code, message) = ClassifyPlanError(error);
-            return BuildRefusal(input.Request, input.StoreResolution.Selection, code, message);
+            return BuildRefusal(new ZarrPlanRefusalInput
+            {
+                Request = input.Request,
+                StoreSelection = input.StoreResolution.Selection,
+                Code = code,
+                Message = message,
+            });
         }
 
         return BuildFromSlice(input.Request, input.StoreResolution.Selection, slice!);
     }
 
-    private readonly record struct ChunkComputation(
-        ZarrPlanChunkRange[] Ranges,
-        long ChunkCount,
-        long ChunkElements,
-        long OutputElements);
+    private readonly record struct ChunkComputation
+    {
+        public required ZarrPlanChunkRange[] Ranges { get; init; }
+        public required long ChunkCount { get; init; }
+        public required long ChunkElements { get; init; }
+        public required long OutputElements { get; init; }
+    }
 
     private static ZarrTilePlanResponse BuildFromSlice(
         ZarrPlanRequestDescriptor request,
@@ -134,21 +156,9 @@ internal static class ZarrTilePlanBuilder
         var array = slice.Plan.Array;
         var elementSize = ResolveElementSize(array.DataType);
         var chunks = ComputeChunkRanges(array, slice.Plan.Request);
-        var decodedBytes = SaturatingMultiply(SaturatingMultiply(chunks.ChunkCount, chunks.ChunkElements), elementSize);
-        var compressedBytes = SaturatingAdd(decodedBytes, SaturatingMultiply(chunks.ChunkCount, CompressedOverheadPerChunk));
-        var outputBytes = SaturatingMultiply(chunks.OutputElements, elementSize);
-        var read = new ZarrPlanArrayRead
-        {
-            ArrayName = array.Name,
-            Dtype = array.DataType,
-            ChunkShape = array.Chunks,
-            ChunkRanges = chunks.Ranges,
-            ChunkCount = chunks.ChunkCount,
-            EstimatedDecodedBytes = decodedBytes,
-            EstimatedCompressedBytes = compressedBytes,
-        };
-
-        var refusals = CollectLimitRefusals(chunks.ChunkCount, decodedBytes, compressedBytes);
+        var read = BuildArrayRead(array, chunks, elementSize);
+        var totals = BuildTotals(chunks, read, elementSize);
+        var refusals = CollectLimitRefusals(totals.ChunkCount, totals.EstimatedDecodedBytes, totals.EstimatedCompressedBytes);
         return new ZarrTilePlanResponse
         {
             Request = request,
@@ -159,15 +169,33 @@ internal static class ZarrTilePlanBuilder
                 RefusalReasons = refusals,
             },
             Reads = [read],
-            Totals = new ZarrPlanTotals
-            {
-                ChunkCount = chunks.ChunkCount,
-                EstimatedDecodedBytes = decodedBytes,
-                EstimatedCompressedBytes = compressedBytes,
-                EstimatedOutputBytes = outputBytes,
-            },
+            Totals = totals,
         };
     }
+
+    private static ZarrPlanArrayRead BuildArrayRead(ZarrArrayMetadata array, ChunkComputation chunks, long elementSize)
+    {
+        var decodedBytes = SaturatingMultiply(SaturatingMultiply(chunks.ChunkCount, chunks.ChunkElements), elementSize);
+        return new ZarrPlanArrayRead
+        {
+            ArrayName = array.Name,
+            Dtype = array.DataType,
+            ChunkShape = array.Chunks,
+            ChunkRanges = chunks.Ranges,
+            ChunkCount = chunks.ChunkCount,
+            EstimatedDecodedBytes = decodedBytes,
+            EstimatedCompressedBytes = SaturatingAdd(decodedBytes, SaturatingMultiply(chunks.ChunkCount, CompressedOverheadPerChunk)),
+        };
+    }
+
+    private static ZarrPlanTotals BuildTotals(ChunkComputation chunks, ZarrPlanArrayRead read, long elementSize)
+        => new()
+        {
+            ChunkCount = chunks.ChunkCount,
+            EstimatedDecodedBytes = read.EstimatedDecodedBytes,
+            EstimatedCompressedBytes = read.EstimatedCompressedBytes,
+            EstimatedOutputBytes = SaturatingMultiply(chunks.OutputElements, elementSize),
+        };
 
     private static ChunkComputation ComputeChunkRanges(ZarrArrayMetadata array, ZarrSubsetRequest subset)
     {
@@ -192,7 +220,13 @@ internal static class ZarrTilePlanBuilder
             outputElements = SaturatingMultiply(outputElements, Math.Max(0, subset.Stop[i] - subset.Start[i]));
         }
 
-        return new ChunkComputation(chunkRanges, chunkCount, chunkElements, outputElements);
+        return new ChunkComputation
+        {
+            Ranges = chunkRanges,
+            ChunkCount = chunkCount,
+            ChunkElements = chunkElements,
+            OutputElements = outputElements,
+        };
     }
 
     private static ZarrPlanRefusalReason[] CollectLimitRefusals(long chunkCount, long decodedBytes, long compressedBytes)

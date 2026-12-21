@@ -11,57 +11,66 @@ namespace Honua.Server.Features.Protocols.Zarr;
 
 internal sealed partial class ZarrTileService
 {
+    private readonly record struct ParsedAxisFilters
+    {
+        public (DateTimeOffset? Start, DateTimeOffset? End)? Datetime { get; init; }
+        public int? VerticalIndex { get; init; }
+        public string? Error { get; init; }
+    }
+
     public async Task<IResult> HandleTilePlanAsync(
         HttpContext context,
         ZarrTileRouteTarget target,
         CancellationToken cancellationToken)
     {
-        var (layerId, tileMatrixSetId, z, x, y) = target;
-        var denied = await AuthorizeLayerIndexAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        var denied = await AuthorizeLayerIndexAsync(context, target.LayerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
             return denied;
         }
 
-        var requestDesc = BuildTilePlanRequest(context, layerId, new ZarrPlanTileTarget
-        {
-            TileMatrixSetId = tileMatrixSetId,
-            Z = Math.Max(0, z),
-            X = Math.Max(0, x),
-            Y = Math.Max(0, y),
-        });
-        var registrations = await _store.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var requestDesc = BuildTilePlanRequest(context, target);
+        var registrations = await _store.ListByLayerAsync(target.LayerId, cancellationToken).ConfigureAwait(false);
         var storeResolution = ZarrTilePlanBuilder.SelectStore(registrations, GetQueryValue(context, "storeId"));
+        return JsonPlan(BuildTilePlanResult(context, target, (requestDesc, storeResolution)));
+    }
 
-        if (x < 0 || y < 0 || z < 0)
+    private ZarrTilePlanResponse BuildTilePlanResult(
+        HttpContext context,
+        ZarrTileRouteTarget target,
+        (ZarrPlanRequestDescriptor Request, ZarrStoreResolution Store) planInput)
+    {
+        if (target.X < 0 || target.Y < 0 || target.Z < 0)
         {
-            return JsonPlan(ZarrTilePlanBuilder.BuildRefusal(requestDesc, storeResolution.Selection, "axis_out_of_range", "Tile coordinates must be non-negative."));
+            return AxisRefusal(planInput.Request, planInput.Store.Selection, "Tile coordinates must be non-negative.");
         }
 
         var (_, maxZoom) = ResolveSupportedZoomRange(context);
-        if (!_tileMatrixSets.TryGetGeometry(tileMatrixSetId, maxZoom, out var geometry)
-            || geometry.FindLevel(z) is not { } level
-            || x >= level.MatrixWidth
-            || y >= level.MatrixHeight
-            || geometry.GetTileBounds(x, y, z) is not { } bounds)
+        if (!_tileMatrixSets.TryGetGeometry(target.TileMatrixSetId, maxZoom, out var geometry)
+            || geometry.FindLevel(target.Z) is not { } level
+            || target.X >= level.MatrixWidth
+            || target.Y >= level.MatrixHeight
+            || geometry.GetTileBounds(target.X, target.Y, target.Z) is not { } bounds)
         {
-            return JsonPlan(ZarrTilePlanBuilder.BuildRefusal(requestDesc, storeResolution.Selection, "axis_out_of_range", "Requested tile matrix set or coordinates are out of range."));
+            return AxisRefusal(planInput.Request, planInput.Store.Selection, "Requested tile matrix set or coordinates are out of range.");
         }
 
-        if (!TryParseAxisFilters(context, out var datetime, out var verticalIndex, out var axisError))
+        var filters = ParseAxisFilters(context);
+        if (filters.Error is not null)
         {
-            return JsonPlan(ZarrTilePlanBuilder.BuildRefusal(requestDesc, storeResolution.Selection, "axis_out_of_range", axisError!));
+            return AxisRefusal(planInput.Request, planInput.Store.Selection, filters.Error);
         }
 
-        var plan = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput(
-            requestDesc,
-            storeResolution,
-            new ZarrTileBounds(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax),
-            datetime,
-            verticalIndex,
-            geometry.Srid,
-            MaxTileSliceBytes));
-        return JsonPlan(plan);
+        return ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        {
+            Request = planInput.Request,
+            StoreResolution = planInput.Store,
+            Bounds = new ZarrTileBounds(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax),
+            Datetime = filters.Datetime,
+            VerticalIndex = filters.VerticalIndex,
+            RequestedSrid = geometry.Srid,
+            MaxOutputBytes = MaxTileSliceBytes,
+        });
     }
 
     public async Task<IResult> HandleWindowPlanAsync(
@@ -75,48 +84,75 @@ internal sealed partial class ZarrTileService
             return denied;
         }
 
-        var bboxRaw = GetQueryValue(context, "bbox");
-        var crsRaw = GetQueryValue(context, "crs") ?? "EPSG:4326";
         var registrations = await _store.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         var storeResolution = ZarrTilePlanBuilder.SelectStore(registrations, GetQueryValue(context, "storeId"));
+        return JsonPlan(BuildWindowPlanResult(context, layerId, storeResolution));
+    }
 
-        if (!TryParseBbox(bboxRaw, out var bbox) || !TryParseEpsg(crsRaw, out var srid))
+    private static ZarrTilePlanResponse BuildWindowPlanResult(
+        HttpContext context,
+        int layerId,
+        ZarrStoreResolution storeResolution)
+    {
+        var crsRaw = GetQueryValue(context, "crs") ?? "EPSG:4326";
+        var bbox = ParseBbox(GetQueryValue(context, "bbox"));
+        var srid = ParseEpsg(crsRaw);
+        if (bbox is null || srid is null)
         {
             var invalidReq = BuildWindowPlanRequest(context, layerId, new ZarrPlanWindowTarget { Bbox = [0, 0, 0, 0], Crs = crsRaw });
-            return JsonPlan(ZarrTilePlanBuilder.BuildRefusal(invalidReq, storeResolution.Selection, "axis_out_of_range", "Valid 'bbox=minX,minY,maxX,maxY' and 'crs=EPSG:<code>' parameters are required."));
+            return AxisRefusal(invalidReq, storeResolution.Selection, "Valid 'bbox=minX,minY,maxX,maxY' and 'crs=EPSG:<code>' parameters are required.");
         }
 
         var requestDesc = BuildWindowPlanRequest(context, layerId, new ZarrPlanWindowTarget
         {
-            Bbox = [bbox.MinX, bbox.MinY, bbox.MaxX, bbox.MaxY],
+            Bbox = [bbox.Value.MinX, bbox.Value.MinY, bbox.Value.MaxX, bbox.Value.MaxY],
             Crs = crsRaw,
         });
-
-        if (!TryParseAxisFilters(context, out var datetime, out var verticalIndex, out var axisError))
+        var filters = ParseAxisFilters(context);
+        if (filters.Error is not null)
         {
-            return JsonPlan(ZarrTilePlanBuilder.BuildRefusal(requestDesc, storeResolution.Selection, "axis_out_of_range", axisError!));
+            return AxisRefusal(requestDesc, storeResolution.Selection, filters.Error);
         }
 
-        var plan = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput(
-            requestDesc,
-            storeResolution,
-            bbox,
-            datetime,
-            verticalIndex,
-            srid,
-            ZarrTilePlanConstants.MaxDecodedBytes));
-        return JsonPlan(plan);
+        return ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        {
+            Request = requestDesc,
+            StoreResolution = storeResolution,
+            Bounds = bbox.Value,
+            Datetime = filters.Datetime,
+            VerticalIndex = filters.VerticalIndex,
+            RequestedSrid = srid.Value,
+            MaxOutputBytes = ZarrTilePlanConstants.MaxDecodedBytes,
+        });
     }
+
+    private static ZarrTilePlanResponse AxisRefusal(
+        ZarrPlanRequestDescriptor request,
+        ZarrPlanStoreSelection selection,
+        string message)
+        => ZarrTilePlanBuilder.BuildRefusal(new ZarrPlanRefusalInput
+        {
+            Request = request,
+            StoreSelection = selection,
+            Code = "axis_out_of_range",
+            Message = message,
+        });
 
     private static IResult JsonPlan(ZarrTilePlanResponse plan)
         => Results.Json(plan, ZarrJsonContext.Default.ZarrTilePlanResponse);
 
-    private static ZarrPlanRequestDescriptor BuildTilePlanRequest(HttpContext context, int layerId, ZarrPlanTileTarget tile)
+    private static ZarrPlanRequestDescriptor BuildTilePlanRequest(HttpContext context, ZarrTileRouteTarget target)
         => new()
         {
-            LayerId = layerId.ToString(CultureInfo.InvariantCulture),
+            LayerId = target.LayerId.ToString(CultureInfo.InvariantCulture),
             RequestKind = "tile",
-            Tile = tile,
+            Tile = new ZarrPlanTileTarget
+            {
+                TileMatrixSetId = target.TileMatrixSetId,
+                Z = Math.Max(0, target.Z),
+                X = Math.Max(0, target.X),
+                Y = Math.Max(0, target.Y),
+            },
             Variable = GetQueryValue(context, "variable"),
             Datetime = GetQueryValue(context, "datetime"),
             Elevation = GetQueryValue(context, "elevation"),
@@ -133,23 +169,15 @@ internal sealed partial class ZarrTileService
             Elevation = GetQueryValue(context, "elevation"),
         };
 
-    private static bool TryParseAxisFilters(
-        HttpContext context,
-        out (DateTimeOffset? Start, DateTimeOffset? End)? datetime,
-        out int? verticalIndex,
-        out string? error)
+    private static ParsedAxisFilters ParseAxisFilters(HttpContext context)
     {
-        datetime = null;
-        verticalIndex = null;
-        error = null;
-
+        (DateTimeOffset? Start, DateTimeOffset? End)? datetime = null;
         var datetimeRaw = GetQueryValue(context, "datetime");
         if (!string.IsNullOrWhiteSpace(datetimeRaw))
         {
             if (!Iso8601TemporalIntervalParser.TryParseRange(datetimeRaw, out var start, out var end, out var dtError))
             {
-                error = dtError ?? "Invalid datetime parameter.";
-                return false;
+                return new ParsedAxisFilters { Error = dtError ?? "Invalid datetime parameter." };
             }
 
             datetime = (start, end);
@@ -160,22 +188,20 @@ internal sealed partial class ZarrTileService
         {
             if (!int.TryParse(elevationRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) || parsed < 0)
             {
-                error = "The elevation parameter must be a non-negative grid index.";
-                return false;
+                return new ParsedAxisFilters { Error = "The elevation parameter must be a non-negative grid index." };
             }
 
-            verticalIndex = parsed;
+            return new ParsedAxisFilters { Datetime = datetime, VerticalIndex = parsed };
         }
 
-        return true;
+        return new ParsedAxisFilters { Datetime = datetime };
     }
 
-    private static bool TryParseBbox(string? raw, out ZarrTileBounds bounds)
+    private static ZarrTileBounds? ParseBbox(string? raw)
     {
-        bounds = default;
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return false;
+            return null;
         }
 
         var parts = raw.Split(',', StringSplitOptions.TrimEntries);
@@ -187,22 +213,22 @@ internal sealed partial class ZarrTileService
             || !double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY)
             || maxX <= minX || maxY <= minY)
         {
-            return false;
+            return null;
         }
 
-        bounds = new ZarrTileBounds(minX, minY, maxX, maxY);
-        return true;
+        return new ZarrTileBounds(minX, minY, maxX, maxY);
     }
 
-    private static bool TryParseEpsg(string raw, out int srid)
+    private static int? ParseEpsg(string raw)
     {
-        srid = 0;
         var trimmed = raw.Trim();
         if (trimmed.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed[5..];
         }
 
-        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid) && srid > 0;
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) && srid > 0
+            ? srid
+            : null;
     }
 }

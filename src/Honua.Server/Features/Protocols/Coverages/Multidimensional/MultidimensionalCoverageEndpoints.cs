@@ -149,11 +149,11 @@ internal static class MultidimensionalCoverageEndpoints
     }
 
     private static async Task<IResult> HandleGet(
-        long id,
         HttpContext context,
         [FromServices] IMultidimensionalCoverageStore store,
         CancellationToken cancellationToken)
     {
+        var id = Convert.ToInt64(context.Request.RouteValues["id"], System.Globalization.CultureInfo.InvariantCulture);
         var registration = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
         if (registration is null)
         {

@@ -54,14 +54,14 @@ public sealed class ZarrTilePlanExplainTests
             Variable = "temperature",
         };
 
-        var plan = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput(
-            request,
-            resolution,
-            new ZarrTileBounds(-180, -90, 0, 90),
-            Datetime: null,
-            VerticalIndex: null,
-            RequestedSrid: 4326,
-            MaxOutputBytes: 4L * 1024 * 1024));
+        var plan = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        {
+            Request = request,
+            StoreResolution = resolution,
+            Bounds = new ZarrTileBounds(-180, -90, 0, 90),
+            RequestedSrid = 4326,
+            MaxOutputBytes = 4L * 1024 * 1024,
+        });
 
         plan.Schema.Should().Be(ZarrTilePlanConstants.SchemaId);
         plan.Decision.Outcome.Should().Be("allow");
@@ -96,26 +96,26 @@ public sealed class ZarrTilePlanExplainTests
             Variable = "temperature",
         };
 
-        var crsRefusal = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput(
-            request,
-            resolution,
-            new ZarrTileBounds(-10, -10, 10, 10),
-            Datetime: null,
-            VerticalIndex: null,
-            RequestedSrid: 3857,
-            MaxOutputBytes: ZarrTilePlanConstants.MaxDecodedBytes));
+        var crsRefusal = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        {
+            Request = request,
+            StoreResolution = resolution,
+            Bounds = new ZarrTileBounds(-10, -10, 10, 10),
+            RequestedSrid = 3857,
+            MaxOutputBytes = ZarrTilePlanConstants.MaxDecodedBytes,
+        });
         crsRefusal.Decision.Outcome.Should().Be("refuse");
         crsRefusal.Decision.RefusalReasons.Should().ContainSingle(r => r.Code == "crs_mismatch");
         crsRefusal.Reads.Should().BeEmpty();
 
-        var missingVar = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput(
-            request with { Variable = "does_not_exist" },
-            resolution,
-            new ZarrTileBounds(-10, -10, 10, 10),
-            Datetime: null,
-            VerticalIndex: null,
-            RequestedSrid: 4326,
-            MaxOutputBytes: ZarrTilePlanConstants.MaxDecodedBytes));
+        var missingVar = ZarrTilePlanBuilder.BuildPlan(new ZarrPlanSliceInput
+        {
+            Request = request with { Variable = "does_not_exist" },
+            StoreResolution = resolution,
+            Bounds = new ZarrTileBounds(-10, -10, 10, 10),
+            RequestedSrid = 4326,
+            MaxOutputBytes = ZarrTilePlanConstants.MaxDecodedBytes,
+        });
         missingVar.Decision.Outcome.Should().Be("refuse");
         missingVar.Decision.RefusalReasons.Should().ContainSingle(r => r.Code == "variable_not_found");
     }

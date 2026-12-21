@@ -77,7 +77,9 @@ public static partial class Extensions
         // Replica conflict resolution and the Zarr slice readers declare their own sources;
         // unless they are subscribed here their spans are dropped.
         "Honua.Server.ReplicaConflicts",
-        "Honua.Core.Raster.Zarr"
+        "Honua.Core.Raster.Zarr",
+        // GDAL worker raster execution spans (placement, worker version, outcome, reason code).
+        "Honua.Worker.Gdal.RasterExecution"
     ];
 
     public static IHostApplicationBuilder AddTelemetryDefaults(this IHostApplicationBuilder builder)

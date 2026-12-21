@@ -24,12 +24,14 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Zarr;
 
-internal readonly record struct ZarrTileRouteTarget(
-    int LayerId,
-    string TileMatrixSetId,
-    int Z,
-    int X,
-    int Y);
+internal readonly record struct ZarrTileRouteTarget
+{
+    public required int LayerId { get; init; }
+    public required string TileMatrixSetId { get; init; }
+    public required int Z { get; init; }
+    public required int X { get; init; }
+    public required int Y { get; init; }
+}
 
 internal interface IZarrTileService
 {

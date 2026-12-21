@@ -204,21 +204,7 @@ internal sealed class CogTileEndpointService
 
         if (outcome.BudgetExceededMessage is { } budgetMessage)
         {
-            var payload = new CogUnsupportedCapabilityProblem
-            {
-                Type = "https://honua.io/problems/raster-budget-exceeded",
-                Title = "Bad Request",
-                Status = StatusCodes.Status400BadRequest,
-                Detail = budgetMessage,
-                Instance = context.Request.Path.Value,
-                Code = "raster_budget_exceeded",
-                Disposition = "BudgetExceeded",
-            };
-            return Results.Json(
-                payload,
-                CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
-                contentType: RasterAdmissionHttpResults.ProblemMediaType,
-                statusCode: StatusCodes.Status400BadRequest);
+            return CreateBudgetExceededResult(context, budgetMessage);
         }
 
         if (outcome.SupportFailure is { } supportFailure)
@@ -247,6 +233,25 @@ internal sealed class CogTileEndpointService
         }
 
         return Results.Bytes(tile.Data, tile.ContentType);
+    }
+
+    private static IResult CreateBudgetExceededResult(HttpContext context, string budgetMessage)
+    {
+        var payload = new CogUnsupportedCapabilityProblem
+        {
+            Type = "https://honua.io/problems/raster-budget-exceeded",
+            Title = "Bad Request",
+            Status = StatusCodes.Status400BadRequest,
+            Detail = budgetMessage,
+            Instance = context.Request.Path.Value,
+            Code = "raster_budget_exceeded",
+            Disposition = "BudgetExceeded",
+        };
+        return Results.Json(
+            payload,
+            CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
+            contentType: RasterAdmissionHttpResults.ProblemMediaType,
+            statusCode: StatusCodes.Status400BadRequest);
     }
 
     private bool IsCloudCogEntitled()

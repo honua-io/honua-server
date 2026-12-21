@@ -93,45 +93,55 @@ public sealed class MultidimensionalScanDocumentTests
     }
 
     [UnitTest]
-    public void BuildDerivedLinks_UsesExactStoreIdAndOnlyIncludesServiceLinksWhenResolved()
+    public void BuildDerivedLinks_UnresolvedService_OmitsServiceLinks()
     {
-        var registration = new MultidimensionalCoverageRegistration
-        {
-            Id = 12,
-            LayerId = 42,
-            Name = "climate",
-            Format = MultidimensionalCoverageFormat.NetCdf4,
-            Provider = CloudStorageProvider.AwsS3,
-            Bucket = "bucket",
-            ObjectKey = "climate.nc",
-            Variables = ["temperature"],
-            CreatedAt = DateTimeOffset.UtcNow,
-        };
-        var derived = new ZarrRegistration
-        {
-            Id = 99,
-            LayerId = 42,
-            Name = "climate (Zarr)",
-            Description = "Derived from multidimensional coverage 12.",
-            Provider = CloudStorageProvider.AwsS3,
-            Bucket = "bucket",
-            RootPath = "derived/climate.zarr",
-            CreatedAt = DateTimeOffset.UtcNow,
-        };
+        var (registration, derived) = CreateDerivedPair();
 
         MultidimensionalScanDocumentBuilder.FindDerivedZarr(registration, [derived]).Should().BeSameAs(derived);
 
-        var unresolvedLinks = MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId: null);
-        unresolvedLinks!.ZarrStoreId.Should().Be(99);
-        unresolvedLinks.ZarrTilesTemplate.Should().Contain("storeId=99");
-        unresolvedLinks.ZarrPlanUrl.Should().Be("/api/v1/datacubes/42/plan?storeId=99");
-        unresolvedLinks.OgcCoveragesUrl.Should().BeNull();
-        unresolvedLinks.WcsUrl.Should().BeNull();
-        unresolvedLinks.ImageServerUrl.Should().BeNull();
-
-        var resolvedLinks = MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId: "climate-svc");
-        resolvedLinks!.OgcCoveragesUrl.Should().Be("/ogc/coverages/collections/climate-svc/coverage");
-        resolvedLinks.WcsUrl.Should().Be("/ogc/wcs/climate-svc");
-        resolvedLinks.ImageServerUrl.Should().Be("/rest/services/climate-svc/ImageServer");
+        var links = MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId: null);
+        links!.ZarrStoreId.Should().Be(99);
+        links.ZarrTilesTemplate.Should().Contain("storeId=99");
+        links.ZarrPlanUrl.Should().Be("/api/v1/datacubes/42/plan?storeId=99");
+        links.OgcCoveragesUrl.Should().BeNull();
+        links.WcsUrl.Should().BeNull();
+        links.ImageServerUrl.Should().BeNull();
     }
+
+    [UnitTest]
+    public void BuildDerivedLinks_ResolvedService_IncludesServiceLinks()
+    {
+        var (registration, derived) = CreateDerivedPair();
+
+        var links = MultidimensionalScanDocumentBuilder.BuildDerivedLinks(registration, derived, serviceId: "climate-svc");
+        links!.OgcCoveragesUrl.Should().Be("/ogc/coverages/collections/climate-svc/coverage");
+        links.WcsUrl.Should().Be("/ogc/wcs/climate-svc");
+        links.ImageServerUrl.Should().Be("/rest/services/climate-svc/ImageServer");
+    }
+
+    private static (MultidimensionalCoverageRegistration Registration, ZarrRegistration Derived) CreateDerivedPair()
+        => (
+            new MultidimensionalCoverageRegistration
+            {
+                Id = 12,
+                LayerId = 42,
+                Name = "climate",
+                Format = MultidimensionalCoverageFormat.NetCdf4,
+                Provider = CloudStorageProvider.AwsS3,
+                Bucket = "bucket",
+                ObjectKey = "climate.nc",
+                Variables = ["temperature"],
+                CreatedAt = DateTimeOffset.UtcNow,
+            },
+            new ZarrRegistration
+            {
+                Id = 99,
+                LayerId = 42,
+                Name = "climate (Zarr)",
+                Description = "Derived from multidimensional coverage 12.",
+                Provider = CloudStorageProvider.AwsS3,
+                Bucket = "bucket",
+                RootPath = "derived/climate.zarr",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
 }

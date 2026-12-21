@@ -17,6 +17,28 @@ internal static class MultidimensionalScanDocumentBuilder
             return null;
         }
 
+        var omissions = CollectHeaderOmissions(metadata);
+        var variables = metadata.Variables.Select(variable => MapVariable(variable, omissions)).ToArray();
+        var resolution = metadata.Resolution is { X: not 0, Y: not 0 }
+            ? new MultidimensionalScanResolution(metadata.Resolution.X, metadata.Resolution.Y)
+            : null;
+
+        return new MultidimensionalScanDocument
+        {
+            Format = metadata.Format.ToString(),
+            Srid = metadata.Srid > 0 ? metadata.Srid : null,
+            Extent = MapExtent(metadata.Extent),
+            Resolution = resolution,
+            Temporal = metadata.Temporal is { } t ? new(t.Start, t.End, t.StepCount) : null,
+            Vertical = MapVertical(metadata.Vertical),
+            YAxisAscending = metadata.HasYAxisOrientation ? metadata.YAxisAscending : null,
+            Variables = variables,
+            Omissions = omissions,
+        };
+    }
+
+    private static List<MultidimensionalScanOmission> CollectHeaderOmissions(MultidimensionalCoverageMetadata metadata)
+    {
         var omissions = new List<MultidimensionalScanOmission>();
         if (metadata.Srid <= 0)
         {
@@ -33,30 +55,14 @@ internal static class MultidimensionalScanDocumentBuilder
             omissions.Add(new("y_axis_orientation_unknown", "yAxisAscending", "Source did not declare coordinate endpoint order for the vertical spatial axis."));
         }
 
-        var variables = metadata.Variables.Select(variable => MapVariable(variable, omissions)).ToArray();
-        var resolution = metadata.Resolution is { X: not 0, Y: not 0 }
-            ? new MultidimensionalScanResolution(metadata.Resolution.X, metadata.Resolution.Y)
-            : null;
-
-        return new MultidimensionalScanDocument
-        {
-            Format = metadata.Format.ToString(),
-            Srid = metadata.Srid > 0 ? metadata.Srid : null,
-            Extent = metadata.Extent is { } ext
-                ? new MultidimensionalScanExtent(ext.XMin, ext.YMin, ext.XMax, ext.YMax)
-                : null,
-            Resolution = resolution,
-            Temporal = metadata.Temporal is { } t
-                ? new MultidimensionalScanTemporal(t.Start, t.End, t.StepCount)
-                : null,
-            Vertical = metadata.Vertical is { } v
-                ? new MultidimensionalScanVertical(v.Min, v.Max, v.StepCount, v.Units)
-                : null,
-            YAxisAscending = metadata.HasYAxisOrientation ? metadata.YAxisAscending : null,
-            Variables = variables,
-            Omissions = omissions,
-        };
+        return omissions;
     }
+
+    private static MultidimensionalScanExtent? MapExtent(RasterExtent? extent)
+        => extent is null ? null : new() { MinX = extent.XMin, MinY = extent.YMin, MaxX = extent.XMax, MaxY = extent.YMax };
+
+    private static MultidimensionalScanVertical? MapVertical(VerticalExtent? vertical)
+        => vertical is null ? null : new() { Min = vertical.Min, Max = vertical.Max, StepCount = vertical.StepCount, Units = vertical.Units };
 
     public static MultidimensionalCoverageDerivedLinks? BuildDerivedLinks(
         MultidimensionalCoverageRegistration registration,
@@ -118,7 +124,12 @@ internal static class MultidimensionalScanDocumentBuilder
                 .Select(static d => new MultidimensionalScanDimension(d.Name, d.Size, d.Axis.ToString()))
                 .ToArray(),
             ChunkLayout = variable.ChunkLayout is { } layout
-                ? new MultidimensionalScanChunkLayout(layout.ChunkShape, layout.Compression, layout.ShuffleFilter)
+                ? new MultidimensionalScanChunkLayout
+                {
+                    ChunkShape = layout.ChunkShape,
+                    Compression = layout.Compression,
+                    ShuffleFilter = layout.ShuffleFilter,
+                }
                 : null,
             Units = variable.Units,
             LongName = variable.LongName,
