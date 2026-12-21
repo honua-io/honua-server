@@ -809,7 +809,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             EnsureValidTarget(target, requireAlbRouting: !singleServiceImageRollout);
             var observation = singleServiceImageRollout
                 ? await ObserveSingleServiceImageAsync(operation, spec, target, cancellationToken).ConfigureAwait(false)
-                : await ObserveCanaryRolloutAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
+                : await ObserveCanaryRolloutAsync(operation, target, cancellationToken).ConfigureAwait(false);
             return ForgetTargetReplacementUnlessWaiting(spec, observation);
         }
         catch (Exception ex) when (IsAwsRuntimeException(ex))
@@ -829,10 +829,10 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
     private async Task<DeployObservation> ObserveCanaryRolloutAsync(
         WorkflowOperationRecord operation,
-        DeployOperationSpec spec,
         AwsEcsAlbDeployTarget target,
         CancellationToken cancellationToken)
     {
+        var spec = operation.Deploy!;
         _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var desiredCanaryWeight, out _);
         if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && spec.CanaryRamp is { IsValid: true } ramp)
         {

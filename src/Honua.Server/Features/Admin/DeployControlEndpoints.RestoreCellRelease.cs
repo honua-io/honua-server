@@ -3,6 +3,7 @@
 
 using Honua.ControlPlane;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -12,9 +13,8 @@ namespace Honua.Server.Features.Admin;
 internal static partial class DeployControlEndpoints
 {
     private static async Task<IResult> HandleReleaseRestoreCell(
-        string operationId,
+        [AsParameters] RestoreCellReleaseTarget target,
         [FromBody] ReleaseRestoreCellRequest? request,
-        [FromServices] DeployWorkflowService deployWorkflowService,
         HttpContext context)
     {
         if (PlatformDeployAuthority.Deny(context) is { } platformDenied)
@@ -24,21 +24,14 @@ internal static partial class DeployControlEndpoints
 
         try
         {
-            var restore = await deployWorkflowService.ReleaseRestoreCellAsync(
-                    operationId,
-                    Honua.Infrastructure.Security.CanonicalSecurityActor.Resolve(context.User)?.ActorId,
-                    request?.Reason,
+            var restore = await target.DeployWorkflowService.ReleaseRestoreCellAsync(
+                    new RestoreCellReleaseCommand(
+                        target.OperationId,
+                        Honua.Infrastructure.Security.CanonicalSecurityActor.Resolve(context.User)?.ActorId,
+                        request?.Reason),
                     context.RequestAborted)
                 .ConfigureAwait(false);
-            if (restore is null)
-            {
-                return ProblemDetailsHelpers.CreateAdminProblem(
-                    StatusCodes.Status404NotFound,
-                    ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
-                    $"Restore operation '{operationId}' was not found.");
-            }
-
-            return Results.Json(MapOperationResponse(restore), DeployControlJsonContext.Default.DeployOperationResponse);
+            return RestoreCellReleased(target.OperationId, restore);
         }
         catch (HumanApprovalRequiredException exception)
         {
@@ -60,10 +53,27 @@ internal static partial class DeployControlEndpoints
         }
     }
 
+    private static IResult RestoreCellReleased(string operationId, WorkflowOperationRecord? restore)
+        => restore is null
+            ? ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status404NotFound,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
+                $"Restore operation '{operationId}' was not found.")
+            : Results.Json(MapOperationResponse(restore), DeployControlJsonContext.Default.DeployOperationResponse);
+
     // A restore fence names the restore and how to release it; other conflicts stay generic.
     private static IResult DeployConflict(ResourceConflictException exception)
         => ProblemDetailsHelpers.CreateAdminProblem(
             StatusCodes.Status409Conflict,
             ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
             RestoreDeployAdmission.IsCellFence(exception) ? exception.Message : DeployConflictMessage);
+}
+
+internal sealed class RestoreCellReleaseTarget
+{
+    [FromRoute(Name = "operationId")]
+    public string OperationId { get; init; } = null!;
+
+    [FromServices]
+    public DeployWorkflowService DeployWorkflowService { get; init; } = null!;
 }

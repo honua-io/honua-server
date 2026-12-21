@@ -12,18 +12,40 @@ internal sealed partial class DeployWorkflowService
     // operator has confirmed the cell is quiet, a human-approved release records that on the restore,
     // and the next deploy admission or restore claim clears the fence.
     public async Task<WorkflowOperationRecord?> ReleaseRestoreCellAsync(
-        string restoreOperationId,
-        string? requestedBy,
-        string? reason,
+        RestoreCellReleaseCommand command,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(command);
         EnsureDurableStoreConfigured();
-        var restore = await _workflowStore!.GetAsync(restoreOperationId, cancellationToken).ConfigureAwait(false);
+        var restore = await _workflowStore!.GetAsync(command.RestoreOperationId, cancellationToken).ConfigureAwait(false);
         if (restore is null)
         {
             return null;
         }
 
+        await EnsureCellReleasableAsync(restore, cancellationToken).ConfigureAwait(false);
+        var approval = await VerifyManualApprovalAsync(restore, RestoreDeployAdmission.ReleaseCellAction, command.RequestedBy, cancellationToken)
+            .ConfigureAwait(false);
+        var released = restore with
+        {
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Audit = restore.Audit with
+            {
+                ApprovedBy = approval.ActorId,
+                DeployHumanApproval = approval,
+                Reason = command.Reason ?? restore.Audit.Reason
+            }
+        };
+        if (!await _workflowStore.TrySetAsync(released, cancellationToken: cancellationToken).ConfigureAwait(false))
+        {
+            throw new ResourceConflictException("The restore changed while its release was being approved.");
+        }
+
+        return released with { Version = released.Version + 1 };
+    }
+
+    private async Task EnsureCellReleasableAsync(WorkflowOperationRecord restore, CancellationToken cancellationToken)
+    {
         if (restore.Kind != WorkflowOperationKind.PreMigrationRestore || restore.Status != WorkflowOperationStatus.Failed)
         {
             throw new ResourceConflictException("Only a failed restore can be released.");
@@ -33,25 +55,6 @@ internal sealed partial class DeployWorkflowService
         {
             throw new ResourceConflictException("The restore's deployment is still running; wait for it to finish before releasing the cell.");
         }
-
-        var approval = await VerifyManualApprovalAsync(restore, RestoreDeployAdmission.ReleaseCellAction, requestedBy, cancellationToken)
-            .ConfigureAwait(false);
-        var released = restore with
-        {
-            UpdatedAt = DateTimeOffset.UtcNow,
-            Audit = restore.Audit with
-            {
-                ApprovedBy = approval.ActorId,
-                DeployHumanApproval = approval,
-                Reason = reason ?? restore.Audit.Reason
-            }
-        };
-        if (!await _workflowStore.TrySetAsync(released, cancellationToken: cancellationToken).ConfigureAwait(false))
-        {
-            throw new ResourceConflictException("The restore changed while its release was being approved.");
-        }
-
-        return released with { Version = released.Version + 1 };
     }
 
     private async Task<bool> HasRunningChildAsync(WorkflowOperationRecord restore, CancellationToken cancellationToken)
@@ -66,3 +69,5 @@ internal sealed partial class DeployWorkflowService
             or WorkflowOperationStatus.RollbackRequested;
     }
 }
+
+internal sealed record RestoreCellReleaseCommand(string RestoreOperationId, string? RequestedBy, string? Reason);

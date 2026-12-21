@@ -172,15 +172,7 @@ internal sealed partial class DeployWorkflowReconciler(
                 return;
             }
 
-            // A pass that gets through without a transient provider error ends the retry streak. Steps that
-            // write their own record start from the cleared copy, and a pass that writes nothing saves it.
-            var operation = WithoutTransientDeferral(stored!);
-            var updated = await EvaluateDeployOperationAsync(operation, token).ConfigureAwait(false) ?? operation;
-            if (!Equals(updated, stored)
-                && await workflowStore.TrySetAsync(updated, cancellationToken: token).ConfigureAwait(false))
-            {
-                Log.WorkflowOperationReconciled(logger, operationId, updated.Status.ToString());
-            }
+            await ReconcileStoredOperationAsync(stored!, token).ConfigureAwait(false);
         }
         catch (DeployAdmissionBlockedException ex)
         {
@@ -196,6 +188,19 @@ internal sealed partial class DeployWorkflowReconciler(
         {
             await MarkDeployReconciliationFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private async Task ReconcileStoredOperationAsync(WorkflowOperationRecord stored, CancellationToken cancellationToken)
+    {
+        // A pass that gets through without a transient provider error ends the retry streak. Steps that
+        // write their own record start from the cleared copy, and a pass that writes nothing saves it.
+        var operation = WithoutTransientDeferral(stored);
+        var updated = await EvaluateDeployOperationAsync(operation, cancellationToken).ConfigureAwait(false) ?? operation;
+        if (!Equals(updated, stored)
+            && await workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
+        {
+            Log.WorkflowOperationReconciled(logger, stored.OperationId, updated.Status.ToString());
         }
     }
 
@@ -343,23 +348,23 @@ internal sealed partial class DeployWorkflowReconciler(
 
         if (operation is { Kind: WorkflowOperationKind.Deploy, Deploy: not null } && !IsTerminal(operation.Status))
         {
-            await RequireManualInterventionAsync(
-                    operation,
-                    "Deploy reconciliation failed and requires manual intervention.",
-                    $"Deploy reconciliation failed due to {ex.GetType().Name}.",
+            await SaveUnlessCancelledAsync(
+                    RequiringManualIntervention(
+                        operation,
+                        "Deploy reconciliation failed and requires manual intervention.",
+                        $"Deploy reconciliation failed due to {ex.GetType().Name}."),
                     reconciliationCancellation)
                 .ConfigureAwait(false);
         }
     }
 
-    private async Task RequireManualInterventionAsync(
+    private static WorkflowOperationRecord RequiringManualIntervention(
         WorkflowOperationRecord operation,
         string phase,
-        string errorMessage,
-        CancellationTokenSource reconciliationCancellation)
+        string errorMessage)
     {
         var failedAt = DateTimeOffset.UtcNow;
-        var failedOperation = operation with
+        return operation with
         {
             Status = WorkflowOperationStatus.ManualInterventionRequired,
             UpdatedAt = failedAt,
@@ -367,14 +372,19 @@ internal sealed partial class DeployWorkflowReconciler(
             CurrentPhase = phase,
             ErrorMessage = errorMessage
         };
+    }
 
+    private async Task SaveUnlessCancelledAsync(
+        WorkflowOperationRecord operation,
+        CancellationTokenSource reconciliationCancellation)
+    {
         try
         {
-            await workflowStore.TrySetAsync(failedOperation, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
+            await workflowStore.TrySetAsync(operation, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (reconciliationCancellation.IsCancellationRequested)
         {
-            // Lease or caller cancellation won the race; skip writing stale failure state.
+            // Lease or caller cancellation won the race; skip the stale write and let the next pass decide.
         }
     }
 

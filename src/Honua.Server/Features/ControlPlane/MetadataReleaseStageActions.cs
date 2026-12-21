@@ -371,7 +371,7 @@ internal sealed class MetadataReleaseSmokeChecker(
             .ConfigureAwait(false);
 
         var rowCount = result.TotalCount > 0 ? result.TotalCount : result.Items.Length;
-        if (rowCount == 0 && await ReturnsRowsAsync(router, baseline, resource.Metadata.Id, cancellationToken).ConfigureAwait(false))
+        if (rowCount == 0 && await ReturnsRowsAsync(router, new RevisionResource(baseline, resource.Metadata.Id), cancellationToken).ConfigureAwait(false))
         {
             return Failed(newFieldPresent,
                 $"Canonical query of the {label} (layer {storageLayerId}) returned no rows, although baseline revision {baseline!.Revision} returns rows.");
@@ -394,12 +394,12 @@ internal sealed class MetadataReleaseSmokeChecker(
     // An empty layer is valid; zero rows is a regression only when the baseline revision still returns rows.
     private static async Task<bool> ReturnsRowsAsync(
         FeatureProviderQueryRouter router,
-        MetadataV2GraphSnapshot? snapshot,
-        string resourceId,
+        RevisionResource revisionResource,
         CancellationToken cancellationToken)
     {
+        var snapshot = revisionResource.Snapshot;
         if (snapshot is null ||
-            !snapshot.Index.ResourcesById.TryGetValue(resourceId, out var resource) ||
+            !snapshot.Index.ResourcesById.TryGetValue(revisionResource.ResourceId, out var resource) ||
             FindPublication(snapshot, resource) is not { } publication ||
             snapshot.ResolveStorageBinding(publication)?.StorageLayerId is not int storageLayerId)
         {
@@ -418,6 +418,8 @@ internal sealed class MetadataReleaseSmokeChecker(
         var result = await reader.QueryAsync(storageLayerId, new FeatureQuery { Limit = 1 }, cancellationToken).ConfigureAwait(false);
         return result.Items.Length > 0 || result.TotalCount > 0;
     }
+
+    private sealed record RevisionResource(MetadataV2GraphSnapshot? Snapshot, string ResourceId);
 
     private static MetadataReleaseSmokeResult Failed(bool newFieldPresent, string message)
         => new() { Passed = false, NewFieldPresent = newFieldPresent, Message = message };

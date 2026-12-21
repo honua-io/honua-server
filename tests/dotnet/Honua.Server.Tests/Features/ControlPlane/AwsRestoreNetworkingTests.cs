@@ -68,23 +68,36 @@ public sealed class AwsRestoreNetworkingTests
 
     [UnitTheory]
     [Operation(Operations.TestInfrastructure)]
-    [InlineData(ErrorType.Sender, "AccessDenied", true)]
-    [InlineData(ErrorType.Sender, "DBSubnetGroupNotFoundFault", true)]
-    [InlineData(ErrorType.Sender, "DBInstanceAlreadyExists", false)]
-    [InlineData(ErrorType.Receiver, "InternalFailure", false)]
-    public async Task BeginRestore_ProviderRejection_ReportsRefusalOnlyWhenNothingCanExist(
-        ErrorType errorType, string errorCode, bool refusedBeforeCreation)
+    [InlineData(ErrorType.Sender, "AccessDenied")]
+    [InlineData(ErrorType.Sender, "DBSubnetGroupNotFoundFault")]
+    public async Task BeginRestore_CallerSideRejection_ReportsRefusalBeforeCreation(ErrorType errorType, string errorCode)
+    {
+        var start = await BeginRejectedRestoreAsync(errorType, errorCode);
+        Assert.Null(start.ResourceId);
+        Assert.True(start.RefusedBeforeCreation);
+    }
+
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(ErrorType.Sender, "DBInstanceAlreadyExists")]
+    [InlineData(ErrorType.Receiver, "InternalFailure")]
+    public async Task BeginRestore_RejectionWhereAnInstanceCanExist_IsNotTreatedAsRefusal(ErrorType errorType, string errorCode)
+    {
+        var start = await BeginRejectedRestoreAsync(errorType, errorCode);
+        Assert.Null(start.ResourceId);
+        Assert.False(start.RefusedBeforeCreation);
+    }
+
+    private static async Task<AwsRdsRestoreStart> BeginRejectedRestoreAsync(ErrorType errorType, string errorCode)
     {
         var rds = Substitute.For<IAmazonRDS>();
         rds.RestoreDBInstanceFromDBSnapshotAsync(Arg.Any<RestoreDBInstanceFromDBSnapshotRequest>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<RestoreDBInstanceFromDBSnapshotResponse>(
                 new AmazonRDSException("rejected") { ErrorType = errorType, ErrorCode = errorCode }));
         using var client = new AwsRdsCellRestoreClient(rds);
-        var start = await client.BeginAsync(new AwsRdsRestoreCommand(
+        return await client.BeginAsync(new AwsRdsRestoreCommand(
             "honua-cert-snapshot", "honua-cert-restore-0123456789abcdef", "honua-cert-", "honua-cert-subnet", "cert", 10,
             ["sg-01234567"]), CancellationToken.None);
-        Assert.Null(start.ResourceId);
-        Assert.Equal(refusedBeforeCreation, start.RefusedBeforeCreation);
     }
 
     [UnitTest]

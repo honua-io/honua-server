@@ -33,36 +33,38 @@ internal sealed partial class DeployWorkflowReconciler
         if (now - failingSince >= TransientFailureLimit)
         {
             Log.TransientProviderErrorEscalated(logger, operation.OperationId, failure.Message);
-            await RequireManualInterventionAsync(
-                    operation,
-                    "Provider calls kept failing transiently past the retry limit; verify provider state before retrying.",
-                    failure.Message,
+            await SaveUnlessCancelledAsync(
+                    RequiringManualIntervention(
+                        operation,
+                        "Provider calls kept failing transiently past the retry limit; verify provider state before retrying.",
+                        failure.Message),
                     reconciliationCancellation)
                 .ConfigureAwait(false);
             return;
         }
 
         Log.TransientProviderErrorDeferred(logger, operation.OperationId, failure.Message);
-        var deferred = operation with
+        var deferred = WithTransientDeferral(operation, failingSince, failure.Message) with { UpdatedAt = now };
+        await SaveUnlessCancelledAsync(deferred, reconciliationCancellation).ConfigureAwait(false);
+    }
+
+    private static WorkflowOperationRecord WithTransientDeferral(
+        WorkflowOperationRecord operation,
+        DateTimeOffset failingSince,
+        string failureMessage)
+    {
+        var since = failingSince.ToString("O", CultureInfo.InvariantCulture);
+        return operation with
         {
-            UpdatedAt = now,
-            ErrorMessage = $"{TransientRetryMessagePrefix} since {failingSince.ToString("O", CultureInfo.InvariantCulture)}: {failure.Message}",
-            Deploy = operation.Deploy with
+            ErrorMessage = $"{TransientRetryMessagePrefix} since {since}: {failureMessage}",
+            Deploy = operation.Deploy! with
             {
                 Parameters = new Dictionary<string, string>(operation.Deploy.Parameters, StringComparer.Ordinal)
                 {
-                    [TransientFailureSinceParameterKey] = failingSince.ToString("O", CultureInfo.InvariantCulture)
+                    [TransientFailureSinceParameterKey] = since
                 }
             }
         };
-        try
-        {
-            await workflowStore.TrySetAsync(deferred, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (reconciliationCancellation.IsCancellationRequested)
-        {
-            // Lease or caller cancellation won the race; the next pass records the retry.
-        }
     }
 
     private static WorkflowOperationRecord WithoutTransientDeferral(WorkflowOperationRecord operation)

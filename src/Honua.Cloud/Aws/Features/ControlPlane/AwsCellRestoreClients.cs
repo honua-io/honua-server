@@ -15,7 +15,10 @@ internal sealed record AwsRdsSnapshotView(string SnapshotId, string Status, int?
 
 internal sealed record AwsRdsInstanceView(bool Available, string? Endpoint);
 
-internal sealed record AwsRdsRestoreStart(string? ResourceId, bool RefusedBeforeCreation);
+internal sealed record AwsRdsRestoreStart(string? ResourceId)
+{
+    public bool RefusedBeforeCreation { get; init; }
+}
 
 internal sealed record AwsRdsRestoreCommand(
     string SnapshotId,
@@ -167,17 +170,16 @@ internal sealed class AwsRdsCellRestoreClient : IDisposable
                     ]
                 }, cancellationToken).ConfigureAwait(false);
             return new AwsRdsRestoreStart(
-                string.IsNullOrWhiteSpace(result.DBInstance?.DbiResourceId) ? null : result.DBInstance.DbiResourceId,
-                RefusedBeforeCreation: false);
+                string.IsNullOrWhiteSpace(result.DBInstance?.DbiResourceId) ? null : result.DBInstance.DbiResourceId);
         }
         catch (AmazonServiceException ex) when (IsRefusedBeforeCreation(ex))
         {
-            return new AwsRdsRestoreStart(null, RefusedBeforeCreation: true);
+            return new AwsRdsRestoreStart(null) { RefusedBeforeCreation = true };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // A pre-existing or unconfirmed instance cannot prove approved provenance.
-            return new AwsRdsRestoreStart(null, RefusedBeforeCreation: false);
+            return new AwsRdsRestoreStart(null);
         }
     }
 
