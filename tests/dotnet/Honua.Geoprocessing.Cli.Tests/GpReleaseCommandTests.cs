@@ -112,6 +112,42 @@ public sealed class GpReleaseCommandTests : IDisposable
     }
 
     [Fact]
+    public void Release_IncludeEntryWithOnlyGitIgnoredFiles_IsRefusedByName()
+    {
+        var project = CreateProject();
+        var descriptor = Path.Join(project, "tools", "summary", "honua-gp.yaml");
+        File.WriteAllText(descriptor, File.ReadAllText(descriptor).Replace(
+            "    - requirements.lock\n", "    - requirements.lock\n    - weights.bin\n", StringComparison.Ordinal));
+        File.AppendAllText(Path.Join(project, ".gitignore"), "*.bin\n");
+        File.WriteAllText(Path.Join(project, "tools", "summary", "weights.bin"), "local model weights");
+        Git(project, "add", ".");
+        Git(project, "commit", "-qm", "include model weights");
+        WriteReceipt(project);
+
+        var result = Run(project, "out");
+
+        result.Exit.Should().Be(1);
+        result.Stderr.Should().Contain("artifacts.include entry 'weights.bin' has no files tracked by git");
+        File.Exists(Path.Join(project, "out", "process-release-lock.json")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Release_IncludedDirectoryWithASubmodule_IsRefusedByName()
+    {
+        var project = CreateProject();
+        var head = Git(project, "rev-parse", "HEAD");
+        Git(project, "update-index", "--add", "--cacheinfo", $"160000,{head},tools/summary/process/vendor");
+        Directory.CreateDirectory(Path.Join(project, "tools", "summary", "process", "vendor"));
+        Git(project, "commit", "-qm", "vendor a submodule");
+        WriteReceipt(project);
+
+        var result = Run(project, "out");
+
+        result.Exit.Should().Be(1);
+        result.Stderr.Should().Contain("artifacts.include entry 'process' reaches git submodule 'process/vendor'");
+    }
+
+    [Fact]
     public void Release_RefusesADirtyCheckout()
     {
         var project = CreateProject();
