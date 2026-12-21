@@ -22,21 +22,24 @@ SCORECARD = "aot-soak-scorecard.json"
 SOAK_SCRIPT = Path(__file__).with_name("run-aot-soak.py")
 
 
-def resolve_soak_digest(env: dict[str, str] | None = None) -> str:
-    """Resolve the platform digest for the memory soak (SOAK_DIGEST, else ARM64_DIGEST, else AMD64_DIGEST)."""
+def resolve_soak_target(env: dict[str, str] | None = None) -> tuple[str, str]:
+    """The soak architecture (SOAK_ARCH) and its platform digest (SOAK_DIGEST, else <ARCH>_DIGEST)."""
     source = os.environ if env is None else env
-    digest = (
-        source.get("SOAK_DIGEST")
-        or source.get("ARM64_DIGEST")
-        or source.get("AMD64_DIGEST")
-    )
+    architecture = source.get("SOAK_ARCH", "")
+    if architecture not in ("amd64", "arm64"):
+        raise KeyError("SOAK_ARCH must be amd64 or arm64")
+    by_architecture = source.get(f"{architecture.upper()}_DIGEST")
+    digest = source.get("SOAK_DIGEST") or by_architecture
     if not digest:
-        raise KeyError("SOAK_DIGEST, ARM64_DIGEST, or AMD64_DIGEST must be set")
-    return digest
+        raise KeyError(f"SOAK_DIGEST or {architecture.upper()}_DIGEST must be set")
+    if by_architecture and digest != by_architecture:
+        raise KeyError(f"SOAK_DIGEST differs from {architecture.upper()}_DIGEST")
+    return architecture, digest
 
 
 def main() -> int:
-    image = f"ghcr.io/honua-io/honua-server@{resolve_soak_digest()}"
+    architecture, platform_digest = resolve_soak_target()
+    image = f"ghcr.io/honua-io/honua-server@{platform_digest}"
     options = ContainerOptions(
         boot_timeout=90,
         environment=(
@@ -65,6 +68,8 @@ def main() -> int:
             "--image-digest", os.environ["SERVER_DIGEST"],
             "--lock-digest", os.environ["LOCK_DIGEST"],
             "--soak-scorecard", SCORECARD,
+            "--architecture", architecture,
+            "--platform-digest", platform_digest,
             "--memory-limit-bytes", str(MEMORY_LIMIT_BYTES),
             "--swap-disabled",
             "--oom-kill-count", str(oom_count),

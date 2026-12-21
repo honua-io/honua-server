@@ -146,7 +146,7 @@ internal sealed partial class McpDataAccessSurface
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             McpLog.DispatchFailed(_logger, request.Method, ex);
-            return ErrorResponse(request.Id, McpErrorMapper.Map(ex));
+            return ErrorResponse(request.Id, McpUntrustedDataFrame.FailureError(ex));
         }
     }
 
@@ -517,7 +517,7 @@ internal sealed partial class McpDataAccessSurface
             McpLog.AuthorizationDenied(_logger, "tools/call", authenticated: false);
             var authResult = McpToolHelpers.ErrorResult(
                 new GeoprocessingAuthorizationException(requiresAuthentication: true));
-            return SuccessResponse(request.Id, authResult, McpJsonContext.Default.McpToolsCallResult);
+            return ToolResultResponse(request.Id, tool: null, authResult);
         }
 
         try
@@ -533,10 +533,7 @@ internal sealed partial class McpDataAccessSurface
                 new KeyValuePair<string, object?>("status", McpTelemetry.Status.Error),
                 new KeyValuePair<string, object?>("workflow_family", McpTelemetry.WorkflowFamily.Unknown));
             McpLog.AuthorizationDenied(_logger, "tools/call", authenticated: true);
-            return SuccessResponse(
-                request.Id,
-                McpToolHelpers.ErrorResult(ex),
-                McpJsonContext.Default.McpToolsCallResult);
+            return ToolResultResponse(request.Id, tool: null, McpToolHelpers.ErrorResult(ex));
         }
 
         McpToolsCallParams? parameters;
@@ -593,10 +590,6 @@ internal sealed partial class McpDataAccessSurface
             result = await McpCentralApprovalGate
                 .InvokeAsync(httpContext, new McpGatedToolCall(tool, parameters.Arguments), cancellationToken)
                 .ConfigureAwait(false);
-            if (!result.IsError && result.InputRequired is null && tool.OutputTrust == McpToolOutputTrust.Untrusted)
-            {
-                result = McpToolHelpers.EnsureUntrustedFramed(result);
-            }
             RecordToolCompletion(execution, result);
         }
         catch (OperationCanceledException)
@@ -632,8 +625,11 @@ internal sealed partial class McpDataAccessSurface
 
         return result.InputRequired is { } inputRequired
             ? new McpJsonRpcResponse { Id = request.Id, Result = McpModernResults.InputRequired(inputRequired) }
-            : SuccessResponse(request.Id, result, McpJsonContext.Default.McpToolsCallResult);
+            : ToolResultResponse(request.Id, tool, result);
     }
+
+    private static McpJsonRpcResponse ToolResultResponse(JsonElement? id, IMcpTool? tool, McpToolsCallResult result)
+        => SuccessResponse(id, McpUntrustedDataFrame.FrameToolResult(tool, result), McpJsonContext.Default.McpToolsCallResult);
 
     private sealed record AgentUsageCall
     {
@@ -875,7 +871,9 @@ internal sealed partial class McpDataAccessSurface
                         parameters.Cursor,
                         maxChars,
                         out var nextCursor);
-                    result = new McpResourcesReadResult { Contents = page, NextCursor = nextCursor };
+                    result = McpUntrustedDataFrame.FrameResourceResult(
+                        parameters.Uri,
+                        new McpResourcesReadResult { Contents = page, NextCursor = nextCursor });
                 }
                 catch (GeoprocessingValidationException ex)
                 {
@@ -899,7 +897,7 @@ internal sealed partial class McpDataAccessSurface
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var error = McpErrorMapper.Map(ex);
+            var error = McpUntrustedDataFrame.FailureError(ex);
             McpTelemetry.ResourceReadCount.Add(
                 1,
                 new KeyValuePair<string, object?>("resource_family", resourceFamily),
@@ -978,6 +976,6 @@ internal sealed partial class McpDataAccessSurface
     private static McpJsonRpcResponse ErrorResponse(JsonElement? id, McpJsonRpcError error) => new()
     {
         Id = id,
-        Error = error
+        Error = McpUntrustedDataFrame.MarkError(error)
     };
 }

@@ -74,6 +74,83 @@ public sealed class GeometryEditOperationsTests
     }
 
     [UnitTest]
+    [Operation(Operations.Reshape)]
+    public void Reshape_NewBoundaryCrossingHole_KeepsUncoveredPartOfHoleOpen()
+    {
+        var shell = Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0));
+        var hole = Ring((4, 4), (6, 4), (6, 6), (4, 6), (4, 4));
+        var target = Factory.CreatePolygon(shell, [hole]);
+        var reshaper = Line((-1, 5), (11, 5));
+
+        var reshaped = GeometryServiceHandler.ReshapeGeometry(target, reshaper);
+
+        reshaped.IsValid.Should().BeTrue();
+        reshaped.Area.Should().BeApproximately(48, 1e-9);
+        reshaped.Intersection(Factory.CreatePolygon(hole)).Area.Should().BeApproximately(0, 1e-9);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_PolygonByCutterEndingOnBoundary_ReturnsTwoHalves()
+    {
+        var target = Factory.CreatePolygon(Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0)));
+        var cutter = Line((0, 5), (10, 5));
+
+        var pieces = GeometryServiceHandler.CutGeometry(target, cutter);
+
+        pieces.Should().HaveCount(2);
+        pieces.Should().OnlyContain(piece => Math.Abs(piece.Area - 50) < 1e-9);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_PolygonByCutterTouchingBoundaryOnly_ReturnsNoPieces()
+    {
+        var target = Factory.CreatePolygon(Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0)));
+        var cutter = Line((-5, 0), (15, 0));
+
+        GeometryServiceHandler.CutGeometry(target, cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterAlongSharedBottomEdge_ReturnsNoPieces()
+    {
+        var cutter = Line((-5, 0), (35, 0));
+
+        GeometryServiceHandler.CutGeometry(TwoSquares(), cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterInsideOnePart_ReturnsNoPieces()
+    {
+        var cutter = Line((2, 5), (8, 5));
+
+        GeometryServiceHandler.CutGeometry(TwoSquares(), cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterTouchingOnePartFromOutside_ReturnsNoPieces()
+    {
+        var cutter = Line((10, 5), (15, 5));
+
+        GeometryServiceHandler.CutGeometry(TwoSquares(), cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterDividingOnePart_ReturnsBothHalvesAndTheOtherPart()
+    {
+        var cutter = Line((0, 5), (10, 5));
+
+        var pieces = GeometryServiceHandler.CutGeometry(TwoSquares(), cutter);
+
+        pieces.Select(piece => piece.Area).Should().BeEquivalentTo([50d, 50d, 100d]);
+    }
+
+    [UnitTest]
     [Operation(Operations.TrimExtend)]
     public void TrimExtend_TrimLineOrientedNorth_KeepsWestPart()
     {
@@ -114,6 +191,34 @@ public sealed class GeometryEditOperationsTests
         extended.Coordinates[^1].Y.Should().BeApproximately(0, 1e-9);
     }
 
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_MultipartPolylineCrossingTrimLine_TrimsEachPathSeparately()
+    {
+        var polyline = Factory.CreateMultiLineString([Line((0, 0), (10, 0)), Line((0, 5), (10, 5))]);
+        var trim = Line((3, -9), (3, 9));
+
+        var trimmed = GeometryServiceHandler.TrimOrExtend(polyline, trim);
+
+        trimmed.Should().BeOfType<MultiLineString>();
+        trimmed.EqualsTopologically(Factory.CreateMultiLineString([Line((0, 0), (3, 0)), Line((0, 5), (3, 5))]))
+            .Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_MultipartPolylineDisjointFromTrimLine_ExtendsEachPathSeparately()
+    {
+        var polyline = Factory.CreateMultiLineString([Line((0, 0), (2, 0)), Line((0, 5), (2, 5))]);
+        var trim = Line((5, -9), (5, 9));
+
+        var extended = GeometryServiceHandler.TrimOrExtend(polyline, trim);
+
+        extended.Should().BeOfType<MultiLineString>();
+        extended.EqualsTopologically(Factory.CreateMultiLineString([Line((0, 0), (5, 0)), Line((0, 5), (5, 5))]))
+            .Should().BeTrue();
+    }
+
     private static Polygon Square()
         => Factory.CreatePolygon(
         [
@@ -123,6 +228,16 @@ public sealed class GeometryEditOperationsTests
             new Coordinate(0, 1),
             new Coordinate(0, 0),
         ]);
+
+    private static MultiPolygon TwoSquares()
+        => Factory.CreateMultiPolygon(
+        [
+            Factory.CreatePolygon(Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0))),
+            Factory.CreatePolygon(Ring((20, 0), (20, 10), (30, 10), (30, 0), (20, 0))),
+        ]);
+
+    private static LinearRing Ring(params (double X, double Y)[] coordinates)
+        => Factory.CreateLinearRing(coordinates.Select(coordinate => new Coordinate(coordinate.X, coordinate.Y)).ToArray());
 
     private static LineString Line(params (double X, double Y)[] coordinates)
         => Factory.CreateLineString(coordinates.Select(coordinate => new Coordinate(coordinate.X, coordinate.Y)).ToArray());

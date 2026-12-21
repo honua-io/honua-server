@@ -175,14 +175,15 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
     }
 
     private static string OutboundEdgesSql(NetworkDataset dataset, RoutingTravelProfile profile)
-        => $"SELECT gid AS id, source, target, {profile.ForwardCostColumn} AS cost, " +
-           $"{profile.ReverseCostColumn} AS reverse_cost FROM {dataset.EdgeTable}";
+        => $"SELECT gid AS id, source, target, {NetworkEdgeCost.ClosedWhenNull(profile.ForwardCostColumn)} AS cost, " +
+           $"{NetworkEdgeCost.ClosedWhenNull(profile.ReverseCostColumn)} AS reverse_cost FROM {dataset.EdgeTable}";
 
     // Swap only the cost columns (not source/target as well): swapping both pairs cancels out
     // under pgRouting directed => true and leaves the original edge direction unchanged.
     internal static string ReversedEdgesSql(NetworkDataset dataset, RoutingTravelProfile profile)
         => $"SELECT gid AS id, source, target, " +
-           $"{profile.ReverseCostColumn} AS cost, {profile.ForwardCostColumn} AS reverse_cost " +
+           $"{NetworkEdgeCost.ClosedWhenNull(profile.ReverseCostColumn)} AS cost, " +
+           $"{NetworkEdgeCost.ClosedWhenNull(profile.ForwardCostColumn)} AS reverse_cost " +
            $"FROM {dataset.EdgeTable}";
 
     private static string RouteBaseEdgesSqlFor(NetworkDataset dataset, RoutingTravelProfile profile)

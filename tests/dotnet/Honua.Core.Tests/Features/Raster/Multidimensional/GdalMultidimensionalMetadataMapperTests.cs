@@ -248,4 +248,22 @@ public sealed class GdalMultidimensionalMetadataMapperTests
         MultidimensionalCoverageUnsupportedLayoutException.ProblemCode
             .Should().Be("HONUA-COV-HDF-UNSUPPORTED-LAYOUT");
     }
+
+    [Theory]
+    [InlineData("\"scale\":0.0015,\"offset\":270")]
+    [InlineData("\"attributes\":{\"scale_factor\":0.0015,\"add_offset\":270}")]
+    [Trait("Tier", "Fast")]
+    public void Map_PackedVariable_DescribesItsPhysicalValues(string packing)
+    {
+        var json = $$"""
+            {"type":"group","name":"/","arrays":{"t2m":{"datatype":"Int16","dimensions":["/time"],"dimension_size":[3],
+             "unit":"K","nodata_value":-32768,{{packing}}} } }
+            """;
+
+        var variable = GdalMultidimensionalMetadataMapper.Map(json, MultidimensionalCoverageFormat.NetCdf4, [])
+            .Variables.Should().ContainSingle().Subject;
+
+        variable.DataType.Should().Be("Float64");
+        variable.NoData.Should().BeNull("the stored sentinel is not a physical value");
+    }
 }

@@ -12553,7 +12553,7 @@
           "Network Datasets"
         ],
         "summary": "Allocate Draft Topology Generation",
-        "description": "Allocates a new `draft` topology generation, seeded from the dataset's current active generation, to receive batched content edits. Does not change the active-generation pointer. Takes no request body.",
+        "description": "Allocates a new `draft` topology generation, seeded from the dataset's current active generation, to receive batched content edits. The draft contains every active edge under its existing edge id; edges from the registered source tables use their `gid` as the edge id and `source`/`target` as vertex ids. The draft can be promoted only while that active generation is still active. Does not change the active-generation pointer. Takes no request body.",
         "operationId": "allocateNetworkTopologyDraftGeneration",
         "parameters": [
           {
@@ -12598,7 +12598,7 @@
           "Network Datasets"
         ],
         "summary": "Apply Topology Edit Batch",
-        "description": "Applies an all-or-nothing edge and turn-restriction content edit to one non-active topology generation, atomically transitioning it to `dirty`. Requires an `Idempotency-Key` header and an `If-Match` header carrying the generation's current `rowVersion`; replaying the same key with an identical payload returns the original result with `wasIdempotentReplay` set. Edge attribute keys are restricted to the dataset's declared travel-profile forward/reverse cost columns, and edge geometry SRID must match the generation SRID. The response carries the new row version in an `ETag` header.",
+        "description": "Applies an all-or-nothing edge and turn-restriction content edit to one non-active topology generation, atomically transitioning it to `dirty`. Requires an `Idempotency-Key` header and an `If-Match` header carrying the generation's current `rowVersion`; replaying the same key with an identical payload returns the original result with `wasIdempotentReplay` set. Edge attribute keys are restricted to the dataset's declared travel-profile forward/reverse cost columns, and edge geometry SRID must match the generation SRID. An edge without a `cost` costs 1 in its forward direction; an edge without a `reverse_cost` is closed in its reverse direction. The response carries the new row version in an `ETag` header.",
         "operationId": "applyNetworkTopologyEditBatch",
         "parameters": [
           {
@@ -12842,7 +12842,7 @@
           "Network Datasets"
         ],
         "summary": "Promote Topology Generation",
-        "description": "Atomically promotes a `ready` generation to active. Requires an `Idempotency-Key` header, and the body must carry `targetGeneration`, `expectedActiveGeneration` and `expectedActiveRowVersion` (all positive) so a concurrent promotion is fenced off. Returns 404 when the active generation or the candidate cannot be found, and 409 for every other precondition/state rejection.",
+        "description": "Atomically promotes a `ready` generation to active. Requires an `Idempotency-Key` header, and the body must carry `targetGeneration`, `expectedActiveGeneration` and `expectedActiveRowVersion` (all positive) so a concurrent promotion is fenced off. A candidate can be promoted only while the generation it was allocated from is still active: once another generation has been promoted or rolled back to, the candidate is refused with 409 and its edits must be applied to a new draft allocated from the current active generation. Returns 404 when the active generation or the candidate cannot be found, and 409 for every other precondition/state rejection.",
         "operationId": "promoteNetworkTopologyGeneration",
         "parameters": [
           {
@@ -41818,7 +41818,8 @@
         "required": [
           "verified",
           "rowsChecked",
-          "unhashedRows"
+          "unhashedRows",
+          "anchorStatus"
         ],
         "properties": {
           "verified": {
@@ -41839,6 +41840,17 @@
             "type": "integer",
             "format": "int64",
             "description": "Unhashed rows after the chain started that a keyed downgrade-gap attestation declares. They carry no tamper evidence of their own."
+          },
+          "anchorStatus": {
+            "type": "string",
+            "enum": [
+              "NotConfigured",
+              "NotPublished",
+              "Checked",
+              "Rejected",
+              "Unavailable"
+            ],
+            "description": "Whether the rows were compared with the chain head published outside the database."
           },
           "firstBrokenAuditId": {
             "type": "integer",

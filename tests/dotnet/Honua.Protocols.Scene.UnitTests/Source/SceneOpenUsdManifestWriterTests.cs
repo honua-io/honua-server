@@ -18,9 +18,9 @@ public sealed class SceneOpenUsdManifestWriterTests
 
         first.Content.Should().Be(second.Content);
         first.ETag.Should().Be(second.ETag);
-        first.Content.Should().Contain("honua:sourceFormat = \"OGC 3D Tiles\"");
-        first.Content.Should().Contain("honua:nativeUsdGeometry = \"false\"");
-        first.Content.Should().Contain("honua:projectId = \"project-1\"");
+        first.Content.Should().Contain("\"honua:sourceFormat\" = \"OGC 3D Tiles\"");
+        first.Content.Should().Contain("\"honua:nativeUsdGeometry\" = \"false\"");
+        first.Content.Should().Contain("\"honua:projectId\" = \"project-1\"");
         first.Content.Should().Contain("Observation_obs_001");
         first.Content.Should().NotContain("evidenceUris");
     }
@@ -36,8 +36,42 @@ public sealed class SceneOpenUsdManifestWriterTests
 
         var manifest = OpenUsdSceneManifestWriter.Write(input);
 
-        manifest.Content.Should().Contain("honua:name = \"Quoted \\\"Scene\\\"\"");
-        manifest.Content.Should().Contain("honua:description = \"Line one\\nLine two\"");
+        manifest.Content.Should().Contain("\"honua:name\" = \"Quoted \\\"Scene\\\"\"");
+        manifest.Content.Should().Contain("\"honua:description\" = \"Line one\\nLine two\"");
+    }
+
+    [UnitTest]
+    public void Write_DictionaryKeys_AreQuotedSoNamespacedKeysParse()
+    {
+        var content = OpenUsdSceneManifestWriter.Write(BuildInput()).Content;
+
+        content.Should().Contain("string \"honua:exportSchemaVersion\" = \"1.0\"");
+        content.Should().MatchRegex(@"double ""honua:\w+"" = ");
+        content.Should().MatchRegex(@"int ""honua:\w+"" = ");
+        content.Should().MatchRegex(@"string\[\] ""honua:\w+"" = \[");
+        content.Should().NotMatchRegex(@"(string|string\[\]|double|int) honua:");
+    }
+
+    [UnitTest]
+    public void Write_ObservationIdsThatSanitizeAlike_GetDistinctPrimNames()
+    {
+        var input = BuildInput() with
+        {
+            Observations = new OpenUsdObservationsManifestInput
+            {
+                SchemaVersion = "1.0",
+                Observations =
+                [
+                    new OpenUsdObservation { Id = "A-1", Kind = "progress" },
+                    new OpenUsdObservation { Id = "A_1", Kind = "progress" },
+                ]
+            }
+        };
+
+        var content = OpenUsdSceneManifestWriter.Write(input).Content;
+
+        content.Should().Contain("def Scope \"Observation_A_1\" (");
+        content.Should().Contain("def Scope \"Observation_A_1_2\" (");
     }
 
     private static OpenUsdSceneManifestInput BuildInput()

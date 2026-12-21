@@ -64,7 +64,7 @@ internal sealed partial class WfsDagSource : IDagFeatureSource
             page++;
             var url = BuildGetFeatureUri(request, startIndex, pageSize);
             var fetched = await GeoJsonPageReader
-                .FetchPageAsync(_httpClient, url, request.Username, request.Password, cancellationToken)
+                .FetchPageAsync(_httpClient, url, (request.Username, request.Password), cancellationToken)
                 .ConfigureAwait(false);
 
             if (fetched.Features.Count == 0)

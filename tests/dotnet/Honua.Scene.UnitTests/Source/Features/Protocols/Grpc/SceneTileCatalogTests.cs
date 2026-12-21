@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Scene.Grpc;
 using Honua.TestKit.Attributes;
@@ -61,14 +62,15 @@ public sealed class SceneTileCatalogTests
     }
 
     [UnitTest]
-    public void ToBoundingVolume_ConvertsRadiansToDegrees()
+    public void ToBoundingVolume_Region_KeepsRadiansAsTheContractRequires()
     {
-        var volume = SceneTileCatalog.ToBoundingVolume(new Domain.BoundingVolume { Region = [0, 0, Math.PI, Math.PI / 2, 5, 25] });
+        var volume = SceneTileCatalog.ToBoundingVolume(new Domain.BoundingVolume { Region = [-2.1, 0.6, -2.0, 0.7, 5, 25] });
 
         volume.Should().NotBeNull();
-        volume!.Region.Extent.Xmin.Should().BeApproximately(0, 1e-9);
-        volume.Region.Extent.Xmax.Should().BeApproximately(180, 1e-9);
-        volume.Region.Extent.Ymax.Should().BeApproximately(90, 1e-9);
+        volume!.Region.Extent.Xmin.Should().Be(-2.1);
+        volume.Region.Extent.Ymin.Should().Be(0.6);
+        volume.Region.Extent.Xmax.Should().Be(-2.0);
+        volume.Region.Extent.Ymax.Should().Be(0.7);
         volume.Region.MinHeight.Should().Be(5);
         volume.Region.MaxHeight.Should().Be(25);
     }
@@ -95,6 +97,45 @@ public sealed class SceneTileCatalogTests
         var volume = new Domain.BoundingVolume { Region = new double[length] };
 
         SceneTileCatalog.ToBoundingVolume(volume).Should().BeNull();
+    }
+
+    private static Domain.TileNode ParseNode(string json)
+        => JsonSerializer.Deserialize(json, Domain.TilesetJsonContext.Default.TileNode)!;
+
+    [UnitTest]
+    public void ToBoundingVolume_BoxOnlyNode_MapsToBoxVariant()
+    {
+        var node = ParseNode("""{"boundingVolume":{"box":[1,2,3,10,0,0,0,20,0,0,0,30]},"geometricError":1}""");
+
+        var volume = SceneTileCatalog.ToBoundingVolume(node.BoundingVolume);
+
+        volume.Should().NotBeNull();
+        volume!.VolumeCase.Should().Be(Proto.BoundingVolume.VolumeOneofCase.Box);
+        volume.Box.Components.Should().Equal(1, 2, 3, 10, 0, 0, 0, 20, 0, 0, 0, 30);
+    }
+
+    [UnitTest]
+    public void ToBoundingVolume_SphereOnlyNode_MapsToSphereVariant()
+    {
+        var node = ParseNode("""{"boundingVolume":{"sphere":[1,2,3,40]},"geometricError":1}""");
+
+        var volume = SceneTileCatalog.ToBoundingVolume(node.BoundingVolume);
+
+        volume.Should().NotBeNull();
+        volume!.VolumeCase.Should().Be(Proto.BoundingVolume.VolumeOneofCase.Sphere);
+        volume.Sphere.CenterX.Should().Be(1);
+        volume.Sphere.CenterY.Should().Be(2);
+        volume.Sphere.CenterZ.Should().Be(3);
+        volume.Sphere.Radius.Should().Be(40);
+    }
+
+    [UnitTest]
+    public void IntersectsExtent_BoxOnlyNode_IsKeptUnderAnyFilter()
+    {
+        var node = ParseNode("""{"boundingVolume":{"box":[1,2,3,10,0,0,0,20,0,0,0,30]},"geometricError":1}""");
+        var filter = new Proto.Extent3D { Extent = new Proto.Extent { Xmin = 100, Ymin = 10, Xmax = 110, Ymax = 20 } };
+
+        SceneTileCatalog.IntersectsExtent(node, filter).Should().BeTrue();
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

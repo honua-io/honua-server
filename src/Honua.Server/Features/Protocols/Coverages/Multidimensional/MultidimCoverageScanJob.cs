@@ -255,21 +255,25 @@ internal static class MultidimCoverageScanJob
         var tDim = zarrMetadata.TemporalDimension ?? FindDimension(primary, IsTimeDimension);
 
         var axes = zarrMetadata.Axes;
-        if (sourceMetadata.Vertical is { } vertical && primary is not null)
+        if (sourceMetadata.Vertical is { StoredLevels: { Length: > 0 } levels } vertical && primary is not null)
         {
             var axisName = primary.DimensionNames.FirstOrDefault(name =>
                 !IsSame(name, xDim) && !IsSame(name, yDim) && !IsSame(name, tDim));
-            if (axisName is not null && axes.All(axis => !IsSame(axis.Name, axisName)))
+
+            // Levels that do not describe every stored index cannot locate a slice, so no axis is declared
+            // and a level request is rejected.
+            if (axisName is not null && axes.All(axis => !IsSame(axis.Name, axisName)) &&
+                primary.Shape[Array.IndexOf(primary.DimensionNames, axisName)] == levels.Length)
             {
                 axes =
                 [
                     ..axes,
                     new ZarrAxis(
                         axisName,
-                        primary.Shape[Array.IndexOf(primary.DimensionNames, axisName)],
-                        Coordinates: null,
-                        vertical.Min,
-                        vertical.Max,
+                        levels.Length,
+                        levels,
+                        levels[0],
+                        levels[^1],
                         vertical.Units,
                         Positive: null),
                 ];

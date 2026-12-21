@@ -23,6 +23,9 @@ internal static class SceneAssetHydration
     internal static string BuildToken(Guid datasetId, string prefix) =>
         string.Create(CultureInfo.InvariantCulture, $"{datasetId:N}|{prefix}");
 
+    internal static bool IsDirectoryWithoutMarker(string path) =>
+        Directory.Exists(path) && !File.Exists(Path.Join(path, MarkerFileName));
+
     internal static bool IsMarkerCurrent(string localAssetRoot, string expectedToken)
     {
         // Safe: MarkerFileName is a hardcoded constant (".honua-hydration"), never

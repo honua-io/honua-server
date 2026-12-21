@@ -62,6 +62,17 @@ public sealed record GeoprocessingProgress : IOperationProgress, ICancellableOpe
             CurrentPhase = currentPhase
         };
 
+    public GeoprocessingProgress AwaitingRetry(string? currentPhase)
+        => this with
+        {
+            WorkflowStatus = GeoprocessingWorkflowStatus.AwaitingExecution,
+            CurrentStageStatus = GeoprocessingStageStatus.Pending,
+            CurrentPhase = currentPhase ?? CurrentPhase,
+            StepsCompleted = 0,
+            ErrorMessage = null,
+            CompletedAt = null
+        };
+
     public static GeoprocessingProgress CreateInitial(string operationId)
         => new()
         {

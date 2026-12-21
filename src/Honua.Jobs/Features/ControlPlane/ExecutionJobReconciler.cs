@@ -163,6 +163,11 @@ internal sealed partial class ExecutionJobReconciler(
             else
             {
                 reconcileOutcome = "unchanged";
+                if (job.Spec.Kind == ExecutionJobKind.Geoprocessing
+                    && string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal))
+                {
+                    await ProjectCurrentRecordOntoProgressStoreAsync(job, reconciliationCancellation.Token).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception ex) when (licenseCancellation.IsCancellationRequested && ex is not OutOfMemoryException)
@@ -532,17 +537,8 @@ internal sealed partial class ExecutionJobReconciler(
 
             if (existing != null && existing.WorkflowStatus != GeoprocessingWorkflowStatus.AwaitingExecution)
             {
-                var bridged = existing with
-                {
-                    WorkflowStatus = GeoprocessingWorkflowStatus.AwaitingExecution,
-                    CurrentStageStatus = GeoprocessingStageStatus.Pending,
-                    CurrentPhase = job.CurrentPhase ?? existing.CurrentPhase,
-                    StepsCompleted = 0,
-                    ErrorMessage = null,
-                    CompletedAt = null
-                };
                 await progressStore
-                    .SetProgressAsync(job.OperationId, bridged, ProgressRetention, cancellationToken)
+                    .SetProgressAsync(job.OperationId, existing.AwaitingRetry(job.CurrentPhase), ProgressRetention, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -568,17 +564,22 @@ internal sealed partial class ExecutionJobReconciler(
             return;
         }
 
+        await ProjectOntoProgressStoreAsync(updated, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ProjectOntoProgressStoreAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    {
         try
         {
             var existing = await progressStore
-                .GetProgressAsync<GeoprocessingProgress>(updated.OperationId, cancellationToken)
+                .GetProgressAsync<GeoprocessingProgress>(job.OperationId, cancellationToken)
                 .ConfigureAwait(false);
 
-            var bridged = BuildProgress(updated, existing);
-            if (bridged != null)
+            var bridged = BuildProgress(job, existing);
+            if (bridged != null && bridged != existing)
             {
                 await progressStore
-                    .SetProgressAsync(updated.OperationId, bridged, ProgressRetention, cancellationToken)
+                    .SetProgressAsync(job.OperationId, bridged, ProgressRetention, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -587,7 +588,42 @@ internal sealed partial class ExecutionJobReconciler(
             // Deliberately broad: bridging progress is a best-effort side effect of
             // reconciliation and must not fail the reconcile cycle that already persisted
             // the durable job-status transition.
-            Log.ExecutionJobProgressBridgeFailed(logger, updated.OperationId, ex);
+            Log.ExecutionJobProgressBridgeFailed(logger, job.OperationId, ex);
+        }
+    }
+
+    private async Task ProjectCurrentRecordOntoProgressStoreAsync(ExecutionJobRecord snapshot, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var existing = await progressStore
+                .GetProgressAsync<GeoprocessingProgress>(snapshot.OperationId, cancellationToken)
+                .ConfigureAwait(false);
+            if (BuildProgress(snapshot, existing) == existing)
+            {
+                return;
+            }
+
+            // The worker ends the record before its terminal callback writes progress, so a
+            // record that is still live after the progress read proves the entry predates that callback.
+            var current = await jobStore.GetAsync(snapshot.OperationId, cancellationToken).ConfigureAwait(false);
+            if (current == null || current.Status.IsTerminal())
+            {
+                return;
+            }
+
+            var projected = BuildProgress(current, existing);
+            if (projected != null && projected != existing)
+            {
+                await progressStore
+                    .TryReplaceProgressAsync(new OperationProgressWrite(current.OperationId, projected, ProgressRetention), existing, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Deliberately broad: projecting live progress is best effort and must not fail the reconcile pass.
+            Log.ExecutionJobProgressBridgeFailed(logger, snapshot.OperationId, ex);
         }
     }
 

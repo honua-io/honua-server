@@ -44,6 +44,23 @@ public sealed class LasPointCloudReaderTests
     }
 
     [UnitTest]
+    public void ReadPoints_LegacyFormatWithFlagBits_ReturnsOnlyTheClassBits()
+    {
+        const byte ground = 2;
+        const byte keyPointFlag = 0x40;
+        const byte withheldFlag = 0x80;
+        var las = LasFixtureBuilder.BuildFormat3(
+        [
+            new LasFixtureBuilder.Point(1, 1, 1, 10, ground | keyPointFlag, 0, 0, 0),
+            new LasFixtureBuilder.Point(2, 2, 2, 10, ground | withheldFlag, 0, 0, 0),
+        ]);
+
+        var decoded = LasPointCloudReader.ReadPoints(las).ToList();
+
+        decoded.Select(point => point.Classification).Should().Equal(ground, ground);
+    }
+
+    [UnitTest]
     public void ReadHeader_NonLasSignature_Throws()
     {
         var garbage = new byte[300];

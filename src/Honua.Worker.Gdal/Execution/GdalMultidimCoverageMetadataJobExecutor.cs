@@ -166,6 +166,10 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
                 },
                 linked.Token).ConfigureAwait(false);
 
+            // The conversion's own trust ended when it returned, and the coordinate read below
+            // opens the same derived store.
+            using var derivedStoreScope = GdalRemoteInputScope.Trust(vsiOut);
+
             cancellationToken.ThrowIfCancellationRequested();
             await context.ReportProgressAsync(80, "Reading coverage extent", cancellationToken).ConfigureAwait(false);
 

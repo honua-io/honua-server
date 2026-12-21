@@ -124,7 +124,7 @@ internal sealed partial class NetworkTopologyRebuildJobExecutor : IJobExecutor
 
         buildToken.ThrowIfCancellationRequested();
         await run.Context.ReportProgressAsync(25, "build", buildToken).ConfigureAwait(false);
-        var built = await run.ShadowBuilder.BuildAsync(run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, run.Request.Srid, buildToken)
+        var built = await run.ShadowBuilder.BuildAsync(run.Request.DatasetId, run.Request.Generation, run.Request.Attempt, buildToken)
             .ConfigureAwait(false);
         await WriteCheckpointAsync(run, new CheckpointEntry(NetworkTopologyRebuildStage.Build, NetworkTopologyRebuildCheckpointStatus.Completed, $"edges={built.EdgeCount} vertices={built.VertexCount}"), buildToken)
             .ConfigureAwait(false);

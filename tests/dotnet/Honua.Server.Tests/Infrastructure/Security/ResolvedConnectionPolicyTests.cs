@@ -168,7 +168,7 @@ public sealed class ResolvedConnectionPolicyTests
         var encryption = Substitute.For<IConnectionEncryptionService>();
         encryption.DecryptConnectionStringAsync(Arg.Any<Guid>(), Arg.Any<byte[]>(), Arg.Any<int>()).Returns(connectionString);
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
-        secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(connectionString);
+        secrets.ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(connectionString);
         var hosts = Substitute.For<IConnectionHostAllowlist>();
         hosts.IsEnforced.Returns(true);
         hosts.EvaluateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>

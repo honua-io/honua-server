@@ -219,7 +219,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
-            var fillValue = slice.Plan.Array.FillValue;
+            var fillValue = slice.Plan.Array.ServedFillValue;
             var stretchRange = ResolveStretchRange(request.Stretch);
             var rgba = await ZarrRasterSliceWarper.RenderSliceRgbaAsync(
                     new ZarrRasterSliceWarper.SliceRenderContext

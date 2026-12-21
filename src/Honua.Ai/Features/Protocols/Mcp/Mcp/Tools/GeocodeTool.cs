@@ -94,7 +94,7 @@ internal sealed class GeocodeTool : IMcpTool
             Candidates = await ProjectCandidatesAsync(projection, result.Data, cancellationToken).ConfigureAwait(false)
         };
 
-        return McpToolHelpers.SuccessUntrustedResult(output, LocationJsonContext.Default.McpGeocodeOutput);
+        return McpToolHelpers.SuccessResult(output, LocationJsonContext.Default.McpGeocodeOutput);
     }
 
     private static async Task<List<McpGeocodeCandidate>> ProjectCandidatesAsync(

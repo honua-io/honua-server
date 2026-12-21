@@ -4,6 +4,7 @@ set -euo pipefail
 
 CITE_COMPOSE_FILE="docker/cite/ogc-api-edr/compose.yml"
 CITE_CONFIG_FILE="docker/cite/ogc-api-edr/config/test-run-props.xml"
+CITE_SEED_FILE="docker/cite/ogc-api-edr/seed.sql"
 ETS_PIN_FILE="scripts/conformance/edr/ets_pin.json"
 CITE_RESULTS_DIR="${HONUA_CITE_EDR_RESULTS_DIR:-cite-edr-results}"
 CITE_TIMEOUT="${HONUA_CITE_EDR_TIMEOUT:-2400}"
@@ -103,12 +104,27 @@ record_server_provenance() {
         --output "$CITE_RESULTS_DIR/honua-server-provenance.json" "${extra[@]}"
 }
 
-preflight_edr_endpoints() {
-    local base="http://localhost:${HONUA_CITE_EDR_SERVER_PORT}" deadline=$((SECONDS + HEALTHCHECK_TIMEOUT))
-    until curl -sfm 5 "${base}/healthz/ready" >/dev/null; do
+wait_for_server() {
+    local deadline=$((SECONDS + HEALTHCHECK_TIMEOUT))
+    until curl -sfm 5 "http://localhost:${HONUA_CITE_EDR_SERVER_PORT}/healthz/ready" >/dev/null; do
         (( SECONDS < deadline )) || { echo "Timed out waiting for Honua Server" >&2; exit 2; }
         sleep 5
     done
+}
+
+# The server's first boot creates the schema; it is stopped while the coverages are written so
+# it reads the seeded catalog when it starts again.
+seed_coverages() {
+    wait_for_server
+    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" stop honua-server
+    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" exec -T postgres \
+        psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite_edr < "$CITE_SEED_FILE" >/dev/null
+    "${COMPOSE_CMD[@]}" -f "$CITE_COMPOSE_FILE" up -d honua-server
+}
+
+preflight_edr_endpoints() {
+    local base="http://localhost:${HONUA_CITE_EDR_SERVER_PORT}"
+    wait_for_server
     curl -sSfm 20 -H 'Accept: application/json' "${base}/edr" > "$CITE_RESULTS_DIR/landing-page.json"
     curl -sSfm 20 -H 'Accept: application/json' "${base}/edr/conformance" > "$CITE_RESULTS_DIR/conformance.json"
     curl -sSfm 20 -H 'Accept: application/json' "${base}/edr/collections" > "$CITE_RESULTS_DIR/collections.json"
@@ -156,6 +172,7 @@ parse_args "$@"
 validate_environment
 trap cleanup EXIT
 prepare_server
+seed_coverages
 record_server_provenance
 preflight_edr_endpoints
 run_ets_and_parse

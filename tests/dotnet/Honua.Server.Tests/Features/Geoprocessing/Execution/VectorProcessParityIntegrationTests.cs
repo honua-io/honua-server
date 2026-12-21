@@ -969,7 +969,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             ? code.GetString()
             : "unknown";
         hasError.Should().BeFalse($"MCP job results returned error class {errorClass}");
-        resource.RootElement.GetProperty("result").GetProperty("contents")[0]
+        resource.RootElement.GetProperty("result").GetProperty("contents")[1]
             .GetProperty("text").GetString().Should().Contain(artifactId);
     }
 
@@ -984,7 +984,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
         });
         serviceResourceResponse.EnsureSuccessStatusCode();
         using var serviceResource = JsonDocument.Parse(await serviceResourceResponse.Content.ReadAsStringAsync());
-        var serviceUri = serviceResource.RootElement.GetProperty("result").GetProperty("contents")[0].GetProperty("uri").GetString();
+        var serviceUri = serviceResource.RootElement.GetProperty("result").GetProperty("contents")[1].GetProperty("uri").GetString();
         serviceUri.Should().Be($"honua://published-services/{service}");
     }
 

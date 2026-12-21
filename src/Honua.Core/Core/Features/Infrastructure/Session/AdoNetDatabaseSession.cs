@@ -29,6 +29,8 @@ public class AdoNetDatabaseSession : IDatabaseSession
 
     public bool IsTransactional => _transaction is not null;
 
+    public TimeSpan? CommandTimeout { get; set; }
+
     public async Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
@@ -199,6 +201,11 @@ public class AdoNetDatabaseSession : IDatabaseSession
         if (_transaction is not null)
         {
             command.Transaction = _transaction;
+        }
+
+        if (CommandTimeout is { } timeout)
+        {
+            command.CommandTimeout = (int)Math.Ceiling(timeout.TotalSeconds);
         }
 
         ParameterBinder.Bind(command, parameters);

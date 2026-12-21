@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Xunit;
@@ -481,6 +482,115 @@ public sealed class GpCliEndToEndTests
             {
                 File.Delete(outPath);
             }
+        }
+    }
+
+    private const string ParcelsGeoJson = """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[0,0]}},
+          {"type":"Feature","properties":{"id":1},"geometry":{"type":"Point","coordinates":[1,1]}},
+          {"type":"Feature","properties":{"id":2},"geometry":{"type":"Point","coordinates":[2,2]}}]}
+        """;
+
+    [Fact]
+    public async Task RunAsync_Run_GeoJsonInputFile_FeedsAFeatureCollectionTransform()
+    {
+        var output = await RunWithInputFileAsync(
+            "transform.dedup", (".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson)), "--param", "keys=id");
+
+        output.GetProperty("features").GetArrayLength().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_Run_GeoJsonInputFile_FeedsTheGeoJsonSource()
+    {
+        var output = await RunWithInputFileAsync("source.geojson", (".geojson", Encoding.UTF8.GetBytes(ParcelsGeoJson)));
+
+        output.GetProperty("features").GetArrayLength().Should().Be(3);
+    }
+
+    [Fact]
+    public async Task RunAsync_Run_CsvInputFile_FeedsTheInlineCsvSource()
+    {
+        const string csv = "name,lon,lat\nfirst,0,0\nsecond,1,1\n";
+
+        var output = await RunWithInputFileAsync("source.csv", (".csv", Encoding.UTF8.GetBytes(csv)));
+
+        output.GetProperty("features").GetArrayLength().Should().Be(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_Run_CsvInputFileWithByteOrderMark_KeepsTheLeadingCoordinateColumn()
+    {
+        const string csv = "lon,lat,name\n0,0,first\n1,1,second\n";
+        var withByteOrderMark = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv)).ToArray();
+
+        var output = await RunWithInputFileAsync("source.csv", (".csv", withByteOrderMark));
+
+        var features = output.GetProperty("features").EnumerateArray().ToList();
+        features.Should().HaveCount(2);
+        features.Should().OnlyContain(feature => feature.GetProperty("geometry").ValueKind == JsonValueKind.Object);
+    }
+
+    [Fact]
+    public async Task RunAsync_Run_OutputAboveTheInlineThreshold_WritesTheStreamedFeatureCollection()
+    {
+        const int featureCount = 10_000;
+        var padding = new string('x', 120);
+        var features = Enumerable.Range(0, featureCount).Select(id =>
+            $$$"""{"type":"Feature","properties":{"id":{{{id}}},"note":"{{{padding}}}"},"geometry":{"type":"Point","coordinates":[{{{id % 180}}},{{{id % 90}}}]}}""");
+        var parcels = $$$"""{"type":"FeatureCollection","features":[{{{string.Join(',', features)}}}]}""";
+
+        var output = await RunWithInputFileAsync(
+            "transform.dedup", (".geojson", Encoding.UTF8.GetBytes(parcels)), "--param", "keys=id");
+
+        output.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        output.GetProperty("features").GetArrayLength().Should().Be(featureCount);
+    }
+
+    [Fact]
+    public async Task RunAsync_Plan_InputFileForEnrichment_BindsTheGeoJsonDataUriParameter()
+    {
+        var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}.geojson");
+        try
+        {
+            await File.WriteAllTextAsync(inputPath, ParcelsGeoJson);
+
+            var (exit, stdout, stderr) = await InvokeAsync(
+                "plan", "enrichment.enrich", "--input", inputPath, "--param", "datasetId=parcels-dataset");
+
+            exit.Should().NotBe(2, stderr);
+            var lines = stdout.Split('\n');
+            lines.Should().Contain(line => line.Contains("- datasetId [") && line.Contains("= parcels-dataset  (caller)"));
+            lines.Should().Contain(line => line.Contains("- input [") && line.Contains("chars>  (caller)"));
+        }
+        finally
+        {
+            File.Delete(inputPath);
+        }
+    }
+
+    private static async Task<JsonElement> RunWithInputFileAsync(
+        string processId, (string Extension, byte[] Content) input, params string[] extraArgs)
+    {
+        var inputPath = Path.Join(Path.GetTempPath(), $"gp-cli-in-{Guid.NewGuid():N}{input.Extension}");
+        var outPath = Path.Join(Path.GetTempPath(), $"gp-cli-out-{Guid.NewGuid():N}.geojson");
+        try
+        {
+            await File.WriteAllBytesAsync(inputPath, input.Content);
+
+            var (exit, stdout, stderr) = await InvokeAsync(
+                new[] { "run", processId, "--in-process", "--no-receipt", "--input", inputPath, "--out", outPath }
+                    .Concat(extraArgs).ToArray());
+
+            exit.Should().Be(0, stdout + stderr);
+            using var output = JsonDocument.Parse(await File.ReadAllTextAsync(outPath));
+            return output.RootElement.Clone();
+        }
+        finally
+        {
+            File.Delete(inputPath);
+            File.Delete(outPath);
         }
     }
 

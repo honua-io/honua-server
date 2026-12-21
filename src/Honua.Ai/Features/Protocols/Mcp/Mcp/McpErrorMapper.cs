@@ -7,6 +7,7 @@ using Honua.Core.Exceptions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
+using Honua.Infrastructure.Services;
 using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Routing.Features.Routing.Domain;
@@ -217,6 +218,8 @@ internal static class McpErrorMapper
         // Must run before InvalidOperationException because transient database failures
         // can arrive wrapped in an InvalidOperationException from data/pool layers.
         _ when ExceptionMapper.IsRetryableServiceUnavailable(ex) => MapRetryableServiceUnavailable(ex),
+
+        TemporaryStorageLimitExceededException => MapRetryableServiceUnavailable(ex),
 
         InvalidOperationException => new McpJsonRpcError
         {

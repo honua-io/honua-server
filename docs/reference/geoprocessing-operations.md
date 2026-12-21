@@ -207,7 +207,7 @@ Bulk, layer-level mutation workflows. `delete-features` and `calculate-field` ar
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `import.dataset` | End-to-end durable import: stage → import/chunk → publish with one field per typed source attribute → optional raster tiling → extent/MVT refresh → provenance. The canonical execution layer the geospatial-mcp `publish_data` family submits into. Managed. | `connection`, `sourcePath`, `fileName`, `tableName`, `layerName`, `serviceName`, `targetSrid`, `rasterLayerId`, … | job, workflow |
+| `import.dataset` | End-to-end durable import: stage → import/chunk → publish with one field per typed source attribute → optional raster tiling → extent/MVT refresh → provenance. Running it again replaces the rows and refreshes the layer it published. The canonical execution layer the geospatial-mcp `publish_data` family submits into. Managed. | `connection`, `sourcePath`, `fileName`, `tableName`, `layerName`, `serviceName`, `targetSrid`, `rasterLayerId`, … | job, workflow |
 
 ## Transform (12)
 
@@ -223,8 +223,8 @@ GeoETL transform nodes: read a FeatureCollection data URI on `input`, emit a Fea
 | `transform.aggregate` | Group-by aggregate (count/sum/min/max/mean/stddev/first/collect; stddev is the sample standard deviation) with optional geometry reduction. | `input`, `groupBy`, `aggregates`, `geometry` | job, workflow |
 | `transform.pivot` | Reshape long → wide: `pivotField` values become columns sourced from `valueField`. | `groupBy`, `pivotField`, `valueField`, `prefix` | job, workflow |
 | `transform.unpivot` | Melt wide → long: one output feature per `fields` column. | `fields`, `keep`, `nameField`, `valueField`, `dropNulls` | job, workflow |
-| `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. | `bbox` or `wkt`, `predicate` | job, workflow |
-| `transform.clip` | Clip feature geometries to a region, dropping features outside it. | `bbox` or `wkt` | job, workflow |
+| `transform.spatial-filter` | Keep features intersecting/within a bbox or WKT region. On longitude/latitude features, a `bbox` whose minX is greater than its maxX crosses the antimeridian. | `bbox` or `wkt`, `predicate` | job, workflow |
+| `transform.clip` | Clip feature geometries to a region, dropping features outside it. On longitude/latitude features, a `bbox` whose minX is greater than its maxX crosses the antimeridian. | `bbox` or `wkt` | job, workflow |
 | `transform.dedup` | Keep the first feature per distinct attribute and/or geometry key. | `keys`, `geometry` | job, workflow |
 | `transform.reproject` | Managed reprojection (4326 ↔ Web Mercator and aliases); datum-shift pairs are rejected — use `gdal.gdalwarp`. | `fromSrid`, `toSrid` | job, workflow |
 
@@ -252,7 +252,7 @@ Terminate a workflow by writing the input FeatureCollection and emitting a resul
 | `sink.geojson-file` | Write an immutable GeoJSON file in the admitted job and attempt namespace. | `input`, `path` | workflow |
 | `sink.quarantine` | Write immutable job-owned rejected rows with batch id and reason. | `input`, `path`, `reasonField`, `batchId` | workflow |
 | `sink.external-postgis` | Load features into a customer-owned PostGIS database via a registered secure connection (never a raw connection string). Geometry is transformed from the features' SRID into `targetSrid`. | `input`, `connectionName`/`connectionId`, `table`, `targetSrid`, `schema`, `geometryColumn`, `batchSize` | workflow |
-| `sink.honua-layer` | Load features into a table in the Honua catalog database (append/replace/upsert). Fields are written by name to the destination's typed columns; a field with no matching column or a value of the wrong type fails the load and names the field. Geometry is transformed into the destination's SRID. A missing table is created with typed columns and a generated `id` key (`honua_id` when the features carry their own `id`) and is not published until you publish it as a layer. Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
+| `sink.honua-layer` | Load features into a table in the Honua catalog database (append/replace/upsert). Fields are written by name to the destination's typed columns; a field with no matching column or a value of the wrong type fails the load and names the field. Geometry is transformed into the destination's SRID. A missing table is created with typed columns and a generated `id` key (`honua_id` when the features carry their own `id`) and is not published until you publish it as a layer. Loading into a published layer's table needs insert permission on the layer, plus delete for `replace` and update and delete for `upsert`, and refreshes the layer's extent, tiles and caches. Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
 
 Native-format sinks (shapefile, GeoPackage) are deferred to the GDAL worker stream; for those, convert with `gdal.ogr2ogr`.
 

@@ -955,6 +955,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
             "access-token",
             "id-token",
             [
+                new AdminAuthSessionClaim { Type = "iss", Value = "https://issuer.example.com" },
                 new AdminAuthSessionClaim { Type = "name", Value = "Operator Admin" },
                 new AdminAuthSessionClaim { Type = ClaimTypes.NameIdentifier, Value = "operator-1" },
                 new AdminAuthSessionClaim { Type = ClaimTypes.Role, Value = "admin" }

@@ -72,6 +72,10 @@ public sealed record GeoservicesCredentialDescriptor
 
     public string? SecretPrincipalId { get; init; }
 
+    // Set when the token or password came from a secret reference: the only origins it may be sent to.
+    [JsonIgnore]
+    public IReadOnlyList<Uri> ResolvedSecretOrigins { get; init; } = [];
+
     [JsonIgnore]
     public bool HasCredentialMaterial =>
         !string.IsNullOrWhiteSpace(AccessToken) ||
