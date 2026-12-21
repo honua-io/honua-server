@@ -50,19 +50,20 @@ public sealed class SpecGroundingOnlyFilterTests
             .Which.Cql2Text.Should().Be(expectedCql2);
     }
 
-    [Theory]
-    [InlineData("Public and Private Schools", "schools", "only private", "type = 'private'")]
-    [InlineData("Hazard Areas", "flood_zones", "only AE flood zones", "zone = 'AE'")]
-    public async Task Mutate_OnlyClause_SeparatesValueWordsFromSourceAndLayerWords(
-        string layerName,
-        string sourceId,
-        string turn,
-        string expectedCql2)
+    public static TheoryData<OnlyFilterCase> SourceAndLayerWordCases => new()
     {
-        var fieldName = expectedCql2.Split(' ')[0];
+        new OnlyFilterCase(new FilteredSource("Public and Private Schools", "schools"), "only private", "type = 'private'"),
+        new OnlyFilterCase(new FilteredSource("Hazard Areas", "flood_zones"), "only AE flood zones", "zone = 'AE'"),
+    };
+
+    [Theory]
+    [MemberData(nameof(SourceAndLayerWordCases))]
+    public async Task Mutate_OnlyClause_SeparatesValueWordsFromSourceAndLayerWords(OnlyFilterCase filterCase)
+    {
+        var fieldName = filterCase.ExpectedCql2.Split(' ')[0];
         using var harness = new SpecGroundingHarness(SpecGroundingTestSupport.CreateLayer(
             1,
-            layerName,
+            filterCase.Source.LayerName,
             fields:
             [
                 SpecGroundingTestSupport.Field("objectid", MetadataV2FieldType.Integer, nullable: false),
@@ -71,15 +72,15 @@ public sealed class SpecGroundingOnlyFilterTests
         var currentSpec = harness.Parse(
             $$"""
             grammar "v1.0"
-            source {{sourceId}} { type = "layer", ref = "catalog:layer:1" }
+            source {{filterCase.Source.SourceId}} { type = "layer", ref = "catalog:layer:1" }
             """);
 
-        var result = await harness.MutateAsync(currentSpec, turn);
+        var result = await harness.MutateAsync(currentSpec, filterCase.Turn);
 
         result.ErrorKind.Should().BeNull(result.ErrorMessage);
         result.Mutation!.NextSpec.Scopes.Should().ContainSingle()
             .Which.Where.Should().BeOfType<Cql2Expression>()
-            .Which.Cql2Text.Should().Be(expectedCql2);
+            .Which.Cql2Text.Should().Be(filterCase.ExpectedCql2);
     }
 
     [Fact]
@@ -134,4 +135,8 @@ public sealed class SpecGroundingOnlyFilterTests
         result.ErrorKind.Should().Be(SpecGroundingErrorKind.InvalidMutation);
         result.Mutation.Should().BeNull();
     }
+
+    public sealed record FilteredSource(string LayerName, string SourceId);
+
+    public sealed record OnlyFilterCase(FilteredSource Source, string Turn, string ExpectedCql2);
 }

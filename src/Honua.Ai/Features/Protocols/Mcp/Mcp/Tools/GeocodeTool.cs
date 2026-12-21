@@ -87,11 +87,12 @@ internal sealed class GeocodeTool : IMcpTool
                 $"Geocoding failed: {result.ErrorMessage ?? "no provider produced a result."}");
         }
 
+        var projection = new GeocodeOutputProjection(httpContext.RequestServices, outSrid);
         var candidates = new List<McpGeocodeCandidate>(result.Data.Count);
         foreach (var candidate in result.Data)
         {
-            var (x, y) = await GeocodeOutputProjection
-                .ToOutputSridAsync(httpContext.RequestServices, (candidate.X, candidate.Y), outSrid, cancellationToken)
+            var (x, y) = await projection
+                .ToOutputSridAsync((candidate.X, candidate.Y), cancellationToken)
                 .ConfigureAwait(false);
             candidates.Add(new McpGeocodeCandidate
             {

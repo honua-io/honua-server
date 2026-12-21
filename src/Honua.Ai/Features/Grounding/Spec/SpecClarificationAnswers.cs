@@ -28,19 +28,18 @@ internal sealed class SpecClarificationAnswers
         => FirstUnconfirmedCard ?? WithAnswersSoFar(card);
 
     // A question asked again later in the turn takes the next value in its answer array.
-    public bool TryTake(SpecClarificationEnvelope card, Func<string, bool> isAcceptable, out string answer)
+    public string? Take(SpecClarificationEnvelope card, Func<string, bool> isAcceptable)
     {
-        answer = string.Empty;
         var questionId = card.Request.Questions[0].QuestionId;
         if (_response is null || !_response.Answers.TryGetValue(questionId, out var values))
         {
-            return false;
+            return null;
         }
 
         var index = _answersTakenByQuestion.GetValueOrDefault(questionId);
         if (index >= values.Count || string.IsNullOrWhiteSpace(values[index]) || !isAcceptable(values[index]))
         {
-            return false;
+            return null;
         }
 
         var issuedCard = WithAnswersSoFar(card);
@@ -53,10 +52,10 @@ internal sealed class SpecClarificationAnswers
             FirstUnconfirmedCard ??= issuedCard;
         }
 
-        answer = values[index];
+        var answer = values[index];
         _answersTakenByQuestion[questionId] = index + 1;
         _acceptedAnswers.Add($"{card.Request.IntentId}|{questionId}={answer}");
-        return true;
+        return answer;
     }
 
     public static string IntentIdFor(string fingerprint)

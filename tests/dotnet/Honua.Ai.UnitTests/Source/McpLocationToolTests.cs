@@ -462,10 +462,11 @@ public sealed class McpLocationToolTests
         ICoordinateTransformService transform,
         string argumentsJson)
     {
-        var services = BuildServices(
+        var registrations = RegisterServices(
             ActiveLicense(GeocodeTool.FailoverEntitlementKey),
-            geocodeCoordinator: coordinator,
-            coordinateTransform: transform);
+            geocodeCoordinator: coordinator);
+        registrations.AddSingleton(transform);
+        var services = registrations.BuildServiceProvider();
         var surface = new McpDataAccessSurface(
             [new GeocodeTool(_jobService, NullLogger<GeocodeTool>.Instance)],
             [],
@@ -507,16 +508,16 @@ public sealed class McpLocationToolTests
     private static ServiceProvider BuildServices(
         ILicenseEntitlementService license,
         IGeocodeCoordinatorService? geocodeCoordinator = null,
-        IRoutingProvider? routingProvider = null,
-        ICoordinateTransformService? coordinateTransform = null)
+        IRoutingProvider? routingProvider = null)
+        => RegisterServices(license, geocodeCoordinator, routingProvider).BuildServiceProvider();
+
+    private static ServiceCollection RegisterServices(
+        ILicenseEntitlementService license,
+        IGeocodeCoordinatorService? geocodeCoordinator = null,
+        IRoutingProvider? routingProvider = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(license);
-        if (coordinateTransform is not null)
-        {
-            services.AddSingleton(coordinateTransform);
-        }
-
         if (geocodeCoordinator is not null)
         {
             services.AddSingleton(geocodeCoordinator);
@@ -527,7 +528,7 @@ public sealed class McpLocationToolTests
             services.AddSingleton(routingProvider);
         }
 
-        return services.BuildServiceProvider();
+        return services;
     }
 
     private static ILicenseEntitlementService ActiveLicense(string entitlementKey)

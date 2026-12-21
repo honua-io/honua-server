@@ -82,6 +82,7 @@ internal sealed class GeocodeAddressesTool : IMcpTool
             .CheckEntitlement(httpContext.RequestServices, GeocodeTool.FailoverEntitlementKey)
             .IsActive;
 
+        var projection = new GeocodeOutputProjection(httpContext.RequestServices, outSrid);
         var results = new List<McpGeocodeAddressResult>(addresses.Count);
         var succeeded = 0;
 
@@ -98,8 +99,8 @@ internal sealed class GeocodeAddressesTool : IMcpTool
                 .ConfigureAwait(false);
             if (item.Location is { } location)
             {
-                (location.X, location.Y) = await GeocodeOutputProjection
-                    .ToOutputSridAsync(httpContext.RequestServices, (location.X, location.Y), outSrid, cancellationToken)
+                (location.X, location.Y) = await projection
+                    .ToOutputSridAsync((location.X, location.Y), cancellationToken)
                     .ConfigureAwait(false);
                 location.Srid = outSrid;
             }
