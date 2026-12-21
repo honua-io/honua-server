@@ -294,6 +294,7 @@ internal static partial class MapServerEndpoints
             }
 
             var clearColor = parameters.Transparent ? SKColors.Transparent : backgroundColor ?? SKColors.White;
+            var encoder = new ExportEncoder(parameters, trace);
             if (renderLayers.Length == 0)
             {
                 byte[] emptyImage;
@@ -305,7 +306,7 @@ internal static partial class MapServerEndpoints
                     }
 
                     blank.Canvas.Clear(clearColor);
-                    emptyImage = EncodeExport(blank, parameters, trace);
+                    emptyImage = encoder.Encode(blank);
                 }
 
                 stopwatch.Stop();
@@ -360,6 +361,7 @@ internal static partial class MapServerEndpoints
             var canvas = surface.Canvas;
             canvas.Clear(clearColor);
             var transform = SkiaMapRenderer.BuildTransform(renderExtent, imageWidth, imageHeight);
+            RasterStylePlan? singlePointLayer = null;
 
             foreach (var renderLayer in MapServerPaintOrder.BottomFirst(renderLayers))
             {
@@ -402,6 +404,7 @@ internal static partial class MapServerEndpoints
                 var sqlFilter = filterResult.SqlFilter;
 
                 var boundLayer = layer.ToServiceLayer(service, snapshot);
+                var geometryType = resource.ReadGeometryType();
                 FeatureProviderQueryRouter.StyledQuery? prepared = null;
                 RasterStylePlan stylePlan;
                 if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
@@ -413,7 +416,7 @@ internal static partial class MapServerEndpoints
                             dynamicDrawingInfoJson,
                             layer.StorageLayerId,
                             layer.Name,
-                            resource.ReadGeometryType(),
+                            geometryType,
                             geoServicesStyleConverter,
                             out var dynamicMapLibreStyleJson,
                             out var dynamicStyleError,
@@ -462,7 +465,7 @@ internal static partial class MapServerEndpoints
                         Trace = trace,
                         RenderLease = renderScope?.RenderLease,
                         LayerId = layer.StorageLayerId,
-                        GeometryType = resource.ReadGeometryType(),
+                        GeometryType = geometryType,
                         StylePlan = stylePlan,
                         Query = featureQuery,
                         Extent = renderExtent,
@@ -472,6 +475,10 @@ internal static partial class MapServerEndpoints
                         Zoom = renderZoom
                     },
                     cancellationToken).ConfigureAwait(false);
+                if (renderLayers.Length == 1 && geometryType == MetadataV2GeometryType.Point && totalFeatureCount > 0)
+                {
+                    singlePointLayer = stylePlan;
+                }
             }
 
             stopwatch.Stop();
@@ -480,7 +487,7 @@ internal static partial class MapServerEndpoints
             HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
             activity?.SetTag("honua.mapserver.layer_count", renderLayers.Length);
 
-            var imageBytes = EncodeExport(surface, parameters, trace);
+            var imageBytes = encoder.Encode(surface, singlePointLayer);
             return await ReturnImageResultAsync(
                 imageBytes,
                 parameters,
@@ -513,17 +520,6 @@ internal static partial class MapServerEndpoints
             MapServerLog.ExportFailed(logger, serviceId, ex.Message, ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "MapServer export failed.");
         }
-    }
-
-    private static byte[] EncodeExport(SKSurface surface, ExportParameters parameters, RasterRenderTrace trace)
-    {
-        // Keep full compression for dense exports, including large images sent as base64.
-        var started = trace.Start();
-        var imageBytes = parameters.Transparent
-            ? SkiaMapRenderer.EncodeInteractiveSurface(surface, parameters.Format, pngFilter: null)
-            : SkiaMapRenderer.EncodeSurface(surface, parameters.Format);
-        trace.Record(RasterRenderTrace.Encode, started);
-        return imageBytes;
     }
 
     private static async Task<IResult> ReturnImageResultAsync(

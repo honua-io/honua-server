@@ -89,6 +89,37 @@ public sealed class MapServerExportDrawOrderTests : MapServerEndpointTestBase
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_SmallOpaqueCirclesOnTransparency_PreservesStraightRgbaWithPointEncoding()
+    {
+        var serviceName = await SeedGenerateKmlGeometryServiceAsync();
+        var styles = Fixture.GetService<ILayerStyleCatalog>();
+        await styles.SetMapLibreStyleAsync(
+            PointLayerId,
+            """{"version":8,"layers":[{"id":"point","type":"circle","paint":{"circle-color":"#ff0000","circle-radius":5}}]}""");
+        var query = $"bbox=-157.9,21.2,-157.7,21.4&bboxSR=4326&imageSR=4326&layers=show:{PointLayerId}&transparent=true&f=image";
+
+        var reference = await ExportPngAsync(serviceName, $"{query}&size=64,64&format=png32");
+        var png = await ExportPngAsync(serviceName, $"{query}&size=64,64&format=png");
+        var info = new SKImageInfo(64, 64, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        using var expected = SKBitmap.Decode(reference, info);
+        using var actual = SKBitmap.Decode(png, info);
+        actual.GetPixel(32, 32).Should().Be(SKColors.Red);
+        actual.GetPixel(0, 0).Alpha.Should().Be(0);
+        actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()).Should().BeTrue();
+
+        using var surface = SKSurface.Create(info.WithAlphaType(SKAlphaType.Premul));
+        surface.Canvas.Clear(SKColors.Transparent);
+        surface.Canvas.DrawBitmap(expected, 0, 0);
+        png.Should().Equal(SkiaMapRenderer.EncodeInteractiveSurface(surface, "png", SKPngEncoderFilterFlags.None));
+
+        var narrow = await ExportPngAsync(serviceName, $"{query}&size=63,64&format=png");
+        var fullCompression = await ExportPngAsync(serviceName, $"{query}&size=63,64&format=png32");
+        narrow.Should().Equal(fullCompression, "the point encoder declines images narrower than 64 pixels");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
     public async Task MapServer_Export_DenseTransparentPng_KeepsFullCompression()
     {
         var serviceName = await SeedGenerateKmlGeometryServiceAsync();
