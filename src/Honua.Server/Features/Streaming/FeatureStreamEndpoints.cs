@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Realtime;
@@ -313,7 +314,7 @@ internal static partial class FeatureStreamEndpoints
         async Task<bool?> ProbeBaselineCompletionAsync(int layerId)
         {
             context.RequestAborted.ThrowIfCancellationRequested();
-            if (SourceBackedWriteGuardFeatureWriter.FindSourceTable(snapshot, layerId) is not null)
+            if (StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId))
             {
                 return false;
             }

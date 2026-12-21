@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 
 namespace Honua.Server.Features.Streaming;
@@ -24,6 +25,7 @@ internal sealed class StreamSubscriptionFilter
     private readonly StreamTemporalFilter? _temporalFilter;
     private readonly string[] _valueFilterFields;
     private readonly FeatureStreamRoutabilityGuard? _routabilityGuard;
+    private readonly int? _layerOutsideChangeLog;
 
     public StreamSubscriptionFilter(
         string? serviceId = null,
@@ -35,7 +37,8 @@ internal sealed class StreamSubscriptionFilter
         FilterExpression? attributeFilter = null,
         StreamTemporalFilter? temporalFilter = null,
         FeatureStreamRoutabilityGuard? routabilityGuard = null,
-        StreamSubscriberSecurity? subscriberSecurity = null)
+        StreamSubscriberSecurity? subscriberSecurity = null,
+        MetadataV2GraphSnapshot? metadataSnapshot = null)
     {
         _subscriberSecurity = subscriberSecurity;
         _serviceId = serviceId;
@@ -50,6 +53,7 @@ internal sealed class StreamSubscriptionFilter
         _temporalFilter = temporalFilter;
         _valueFilterFields = CollectValueFilterFields(attributeFilter, temporalFilter);
         _routabilityGuard = routabilityGuard;
+        _layerOutsideChangeLog = metadataSnapshot is null ? null : FindLayerOutsideChangeLog(metadataSnapshot, layerIds);
     }
 
     public string? ServiceId => _serviceId;
@@ -73,9 +77,11 @@ internal sealed class StreamSubscriptionFilter
         _subscriberSecurity?.HasRowPredicates == true ||
         _bbox is not null || _attributeFilter is not null || _temporalFilter is not null;
 
+    internal int? LayerOutsideChangeLog => _layerOutsideChangeLog;
+
     // The change log records edits to the server's own features table only.
-    internal int? FindLayerOutsideChangeLog()
-        => _layerIds?.Cast<int?>().FirstOrDefault(layerId => _routabilityGuard?.IsPublishedFromSourceTable(layerId!.Value) == true);
+    private static int? FindLayerOutsideChangeLog(MetadataV2GraphSnapshot metadataSnapshot, int[]? layerIds)
+        => layerIds?.Cast<int?>().FirstOrDefault(layerId => StorageLayerFeatureReaders.IsSourceBacked(metadataSnapshot, layerId!.Value));
 
     public string Summary
     {
