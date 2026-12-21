@@ -120,6 +120,15 @@ Conversion can copy the source to worker scratch storage during metadata fallbac
 it is not a guarantee of source-native bounded HDF5/NetCDF access. The optional
 rehearsal in [CNG status](../../cng-status.md) is engineering evidence only.
 
+With PostgreSQL configured, Zarr registrations (including derived Zarr stores) persist in
+`zarr_store_catalog` and survive restarts; they are never written to the COG-only
+`cloud_raster_catalog`. The multidimensional catalog holds only the HDF5/NetCDF/GRIB source
+object and the Zarr catalog holds only the derived Zarr root, so
+`/api/v1/admin/multidim-coverages` and `/api/v1/admin/zarr-stores` never list the same root.
+`POST /api/v1/admin/zarr-stores/{id}/refresh` records the provider version of the root metadata
+object (`zarr.json`, else `.zmetadata`, else `.zgroup`); when it changes, the cached metadata is
+dropped before the rescan, so a rewritten root is never served from the previous scan.
+
 The Zarr reader (`ZarrMetadataExtractor`/`ZarrSubsetReader`) reads both **Zarr v2** (`.zgroup`/`.zarray`/`.zattrs`) and **Zarr v3** (`zarr.json`, `node_type` group/array). For v3 it normalizes the `data_type` name (e.g. `float32` → numpy `<f4`), reads the `c/`-prefixed default chunk-key encoding (or the `v2` dotted encoding), and gates the codec pipeline — uncompressed and `gzip`-coded little-endian chunks are supported; `blosc`, `zstd`, sharding, `crc32c`, and big-endian are rejected cleanly.
 
 ### Zarr metadata, chunk integrity, and compatibility
