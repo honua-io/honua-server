@@ -386,4 +386,5 @@ internal sealed record WarpedTileReadResult
 {
     public RasterBlock? Block { get; init; }
     public RasterAdmissionDecision? AdmissionDenial { get; init; }
+    public string? BudgetExceededMessage { get; init; }
 }

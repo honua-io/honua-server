@@ -202,6 +202,25 @@ internal sealed class CogTileEndpointService
             return RasterAdmissionHttpResults.ToHttpResult(context, denial);
         }
 
+        if (outcome.BudgetExceededMessage is { } budgetMessage)
+        {
+            var payload = new CogUnsupportedCapabilityProblem
+            {
+                Type = "https://honua.io/problems/raster-budget-exceeded",
+                Title = "Bad Request",
+                Status = StatusCodes.Status400BadRequest,
+                Detail = budgetMessage,
+                Instance = context.Request.Path.Value,
+                Code = "raster_budget_exceeded",
+                Disposition = "BudgetExceeded",
+            };
+            return Results.Json(
+                payload,
+                CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
+                contentType: RasterAdmissionHttpResults.ProblemMediaType,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
         if (outcome.SupportFailure is { } supportFailure)
         {
             return await _problemWriter

@@ -55,6 +55,11 @@ internal sealed partial class CogTileResolver
             return new CogStandaloneTileOutcome { AdmissionDenial = outcome.AdmissionDenial, ObjectETag = serve.Pinned.ETag };
         }
 
+        if (outcome.BudgetExceededMessage is not null)
+        {
+            return new CogStandaloneTileOutcome { BudgetExceededMessage = outcome.BudgetExceededMessage, ObjectETag = serve.Pinned.ETag };
+        }
+
         if (outcome.Block is null || CogWarpedTileReader.EncodeBlockPng(outcome.Block, serve.Pinned.Metadata) is not { } png)
         {
             return LogWarpedNotFound(serve);
