@@ -316,8 +316,22 @@ public sealed class GeometryServiceEditOperationsTests
         ShoelaceArea(ring).Should().BeApproximately(142, 1e-6);
     }
 
-    private async Task<JsonElement> OffsetSquareAsync(double offsetDistance, string offsetHow)
+    [IntegrationTest]
+    [Operation(Operations.Offset)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/offset")]
+    public async Task Offset_PostPolygonMiteredBeyondBevelRatio_BevelsCorners()
     {
+        // A square corner mitres out to about 1.41 times the distance, past a bevelRatio of 1.
+        var ring = await OffsetSquareAsync(offsetDistance: -1, offsetHow: "esriGeometryOffsetMitered", bevelRatio: 1);
+
+        ShoelaceArea(ring).Should().BeInRange(142 - 1e-6, 143.5);
+    }
+
+    private async Task<JsonElement> OffsetSquareAsync(double offsetDistance, string offsetHow, double? bevelRatio = null)
+    {
+        var bevelRatioMember = bevelRatio is { } ratio
+            ? $", \"bevelRatio\": {ratio.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            : string.Empty;
         var body = $$"""
         {
             "geometries": {
@@ -328,7 +342,7 @@ public sealed class GeometryServiceEditOperationsTests
             },
             "sr": "3857",
             "offsetDistance": {{offsetDistance.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
-            "offsetHow": "{{offsetHow}}"
+            "offsetHow": "{{offsetHow}}"{{bevelRatioMember}}
         }
         """;
 

@@ -11,7 +11,8 @@ namespace Honua.Protocols.GeoServices.GeometryService.Services;
 // Both offsets are drawn by buffering, which nodes curves that can cross far more often than the
 // input does; the buffer is counted against the overlay budget as it nodes them.
 // A positive distance offsets to the right of each curve. Polygon shells run clockwise, so the
-// right side of a polygon is its inside and a positive distance shrinks it.
+// right side of a polygon is its inside and a positive distance shrinks it. OffsetCurve puts a
+// positive distance on the left of a line, so both branches negate the distance.
 internal static class GeometryServiceOffset
 {
     public static Geometry Draw(Geometry geometry, JoinStyle joinStyle, OffsetParameters parameters)
@@ -21,7 +22,7 @@ internal static class GeometryServiceOffset
 
         var distance = parameters.OffsetDistance;
         var quadrantSegments = NtsBufferParameters.DefaultQuadrantSegments;
-        var mitreLimit = Math.Max(parameters.BevelRatio, NtsBufferParameters.DefaultMitreLimit);
+        var mitreLimit = parameters.BevelRatio;
         var bufferParameters = new NtsBufferParameters(quadrantSegments, EndCapStyle.Round, joinStyle, mitreLimit);
         if (geometry is IPolygonal)
         {

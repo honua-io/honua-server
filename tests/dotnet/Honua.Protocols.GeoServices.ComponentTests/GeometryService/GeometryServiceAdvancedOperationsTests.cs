@@ -1240,6 +1240,18 @@ public sealed class GeometryServiceAdvancedOperationsTests
         paths.GetArrayLength().Should().Be(1);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Intersect)]
+    [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/intersect")]
+    public async Task Intersect_PolygonByPolylineCrossingAndTouchingCorner_ReturnsThePathInside()
+    {
+        var geometry = await IntersectUnitSquareAsync("""{"paths": [[[-1,0.5],[2,0.5]], [[2,2],[1,1],[2,1.5]]]}""");
+
+        geometry.TryGetProperty("paths", out var paths).Should().BeTrue();
+        paths.GetArrayLength().Should().Be(1);
+        paths[0].EnumerateArray().Should().OnlyContain(vertex => Math.Abs(vertex[1].GetDouble() - 0.5) < 1e-9);
+    }
+
     private async Task<JsonElement> IntersectPolygonRingsAsync(string operatorPolygon)
     {
         var geometry = await IntersectUnitSquareAsync(operatorPolygon);

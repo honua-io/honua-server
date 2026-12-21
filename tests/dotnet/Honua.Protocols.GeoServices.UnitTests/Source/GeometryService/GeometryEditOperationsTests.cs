@@ -113,6 +113,44 @@ public sealed class GeometryEditOperationsTests
     }
 
     [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterAlongSharedBottomEdge_ReturnsNoPieces()
+    {
+        var cutter = Line((-5, 0), (35, 0));
+
+        GeometryServiceHandler.CutGeometry(TwoSquares(), cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterInsideOnePart_ReturnsNoPieces()
+    {
+        var cutter = Line((2, 5), (8, 5));
+
+        GeometryServiceHandler.CutGeometry(TwoSquares(), cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterTouchingOnePartFromOutside_ReturnsNoPieces()
+    {
+        var cutter = Line((10, 5), (15, 5));
+
+        GeometryServiceHandler.CutGeometry(TwoSquares(), cutter).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_MultiPolygonByCutterDividingOnePart_ReturnsBothHalvesAndTheOtherPart()
+    {
+        var cutter = Line((0, 5), (10, 5));
+
+        var pieces = GeometryServiceHandler.CutGeometry(TwoSquares(), cutter);
+
+        pieces.Select(piece => piece.Area).Should().BeEquivalentTo([50d, 50d, 100d]);
+    }
+
+    [UnitTest]
     [Operation(Operations.TrimExtend)]
     public void TrimExtend_TrimLineOrientedNorth_KeepsWestPart()
     {
@@ -189,6 +227,13 @@ public sealed class GeometryEditOperationsTests
             new Coordinate(1, 1),
             new Coordinate(0, 1),
             new Coordinate(0, 0),
+        ]);
+
+    private static MultiPolygon TwoSquares()
+        => Factory.CreateMultiPolygon(
+        [
+            Factory.CreatePolygon(Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0))),
+            Factory.CreatePolygon(Ring((20, 0), (20, 10), (30, 10), (30, 0), (20, 0))),
         ]);
 
     private static LinearRing Ring(params (double X, double Y)[] coordinates)
