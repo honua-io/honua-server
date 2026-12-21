@@ -17,7 +17,7 @@ Serve I3S metadata previews through Enterprise-gated SceneServer handlers. Off b
 | Category | Serve |
 | Edition | Enterprise |
 | Status | experimental |
-| Surface maturity | 16 implemented |
+| Surface maturity | 16 experimental |
 | Registry entries | 16 |
 | Proving tests | 77 |
 

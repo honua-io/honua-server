@@ -193,6 +193,10 @@ public sealed class FeatureCatalogDriftTests
             .Should().Be("scene.bim-ingest");
         FeatureCatalogGenerator.ResolveDescriptorIdForRoute("/scenes/{sceneId}/tileset.json")
             .Should().Be("serve.3d-tiles-scene");
+        FeatureCatalogGenerator.ResolveDescriptorIdForRoute("/rest/services/{sceneId}/SceneServer")
+            .Should().Be("serve.i3s-scene");
+        FeatureCatalogGenerator.ResolveDescriptorIdForRoute("/scenes/{sceneId}/SceneServer/layers/{layerId:int}")
+            .Should().Be("serve.i3s-scene");
     }
 
     [ArchitectureTest]

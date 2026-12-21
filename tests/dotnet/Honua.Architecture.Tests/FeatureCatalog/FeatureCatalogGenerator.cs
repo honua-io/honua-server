@@ -279,9 +279,14 @@ internal static class FeatureCatalogGenerator
             return "scene.pointcloud-ingest";
         }
 
+        // I3S SceneServer routes are built-experimental behind the serve.i3s-scene flag.
+        if (route.Contains("/SceneServer", StringComparison.OrdinalIgnoreCase))
+        {
+            return "serve.i3s-scene";
+        }
+
         // Hosted 3D Tiles routes are built-experimental and share the serve.3d-tiles-scene flag.
-        if (route.StartsWith("/scenes/", StringComparison.OrdinalIgnoreCase)
-            && !route.Contains("/SceneServer", StringComparison.OrdinalIgnoreCase))
+        if (route.StartsWith("/scenes/", StringComparison.OrdinalIgnoreCase))
         {
             return "serve.3d-tiles-scene";
         }
