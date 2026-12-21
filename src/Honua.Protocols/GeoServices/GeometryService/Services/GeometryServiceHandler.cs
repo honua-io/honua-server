@@ -3949,6 +3949,7 @@ internal sealed class GeometryServiceHandler(
         var operatorWkb = _geometryConverter.ConvertGeoServicesJsonToWkb(parameters.OperatorGeometryJson);
         var reader = new WKBReader();
         var operatorGeometry = reader.Read(operatorWkb);
+        var resultDimension = Math.Min(TargetDimensionFor(parameters.GeometryType), (int)operatorGeometry.Dimension);
         var results = new List<byte[]>(parameters.GeometryJsonStrings.Length);
 
         foreach (var geomJson in parameters.GeometryJsonStrings)
@@ -3956,13 +3957,35 @@ internal sealed class GeometryServiceHandler(
             var targetWkb = _geometryConverter.ConvertGeoServicesJsonToWkb(geomJson);
             parameters.OverlayBudget.Check(reader.Read(targetWkb), operatorGeometry);
             var result = await operation(targetWkb, operatorWkb, parameters.SR, ct).ConfigureAwait(false);
-            results.Add(parameters.ResultBudget.Add(result));
+            results.Add(parameters.ResultBudget.Add(EmptyWhenBelowDimension(result, resultDimension)));
         }
 
         var response = ConvertToResponse(results, parameters.SR, parameters.GeometryType);
         GeometryServiceLog.BinaryOperationCompleted(_logger, operationName, parameters.GeometryJsonStrings.Length);
         scope.SetSuccess(results.Count);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
+    }
+
+    // Inputs that only touch overlap in a shared edge or corner, which GSR reports as an empty
+    // result of the expected geometry type rather than as a lower-dimension geometry.
+    private static byte[] EmptyWhenBelowDimension(byte[] resultWkb, int resultDimension)
+    {
+        if (resultDimension <= 0 || resultWkb is not { Length: > 0 })
+        {
+            return resultWkb;
+        }
+
+        Geometry result;
+        try
+        {
+            result = new WKBReader().Read(resultWkb);
+        }
+        catch (Exception ex) when (ex is ParseException or FormatException)
+        {
+            return resultWkb;
+        }
+
+        return !result.IsEmpty && (int)result.Dimension < resultDimension ? [] : resultWkb;
     }
 
     private async Task<IResult> ExecuteAreasAndLengthsAsync(
