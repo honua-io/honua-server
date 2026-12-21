@@ -29,20 +29,16 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
 
     internal ReplicaLayerReceiptTracker? ReceiptTracker { get; set; }
 
-    public async Task<ReplicaLayerApplyResult> ApplyAsync(
-        string serviceId,
-        int publicLayerId,
-        ImmutableArray<ReplicaUploadEdit> edits,
-        bool rollbackOnFailure,
-        ImmutableArray<FeatureEditPrecondition> preconditions = default,
-        string? withheldEditsFailure = null,
-        CancellationToken cancellationToken = default)
+    public async Task<ReplicaLayerApplyResult> ApplyAsync(ReplicaLayerEditBatch batch, CancellationToken cancellationToken = default)
     {
+        var publicLayerId = batch.PublicLayerId;
+        var edits = batch.Edits;
+        var withheldEditsFailure = batch.WithheldEditsFailure;
         if (ReceiptTracker is not null && !_trackingLayer)
         {
             return await ExecuteTrackedAsync(
                 publicLayerId,
-                () => ApplyAsync(serviceId, publicLayerId, edits, rollbackOnFailure, preconditions, withheldEditsFailure, cancellationToken),
+                () => ApplyAsync(batch, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -65,16 +61,16 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             Adds = partitioned.Adds.Count > 0 ? partitioned.Adds.ToArray() : null,
             Updates = partitioned.Updates.Count > 0 ? partitioned.Updates.ToArray() : null,
             Deletes = partitioned.Deletes.Count > 0 ? partitioned.Deletes.ToArray() : null,
-            RollbackOnFailure = rollbackOnFailure,
+            RollbackOnFailure = batch.RollbackOnFailure,
             RollbackOnFailureExplicitlySet = true,
             // Server-side only: binds the rows detection judged non-conflicting to the state it saw.
-            Preconditions = preconditions,
+            Preconditions = batch.Preconditions,
         };
 
         using var evidenceScope = FeatureOperationEvidenceScope.Begin();
         LastApplyDispatched = true;
         var editResult = await _editsHandler.HandleApplyEditsAsync(
-            serviceId, publicLayerId, request, _editLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
+            batch.ServiceId, publicLayerId, request, _editLimits, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         if (editResult is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
         {

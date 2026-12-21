@@ -228,11 +228,11 @@ public sealed class OgcFeaturesBoundWriterTests
             SupportsTransactionalOutbox = false,
             ThrowNotSupported = mode == HarnessMode.Unsupported
         };
-        var services = BuildServiceProvider(
+        var router = BoundSqlServerEditFixture.CreateRouter(
             connectionId,
-            bundle.Snapshot,
             CreateBoundReader(mode == HarnessMode.WritableWithoutReadback ? boundWriter : null),
             mode == HarnessMode.ReadOnly ? null : boundWriter);
+        var services = BuildServiceProvider(bundle.Snapshot, router);
         var publisher = Substitute.For<IFeatureChangeEventPublisher>();
         var dependencies = CreateDependencies(hostWriter, publisher);
         return new Harness
@@ -247,7 +247,7 @@ public sealed class OgcFeaturesBoundWriterTests
     }
 
     private static ServiceProvider BuildServiceProvider(
-        Guid connectionId, MetadataV2GraphSnapshot snapshot, IFeatureReader boundReader, IFeatureWriter? boundWriter)
+        MetadataV2GraphSnapshot snapshot, Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter boundRouter)
     {
         var snapshotProvider = Substitute.For<IMetadataV2GraphProvider>();
         snapshotProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
@@ -255,7 +255,7 @@ public sealed class OgcFeaturesBoundWriterTests
             .AddLogging()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton(snapshotProvider)
-            .AddSingleton(BoundSqlServerEditFixture.CreateRouter(connectionId, boundReader, boundWriter))
+            .AddSingleton(boundRouter)
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
             .AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }))
             .BuildServiceProvider();

@@ -130,14 +130,25 @@ internal sealed class ExportLayerSource
         var storageLayerId = snapshot.ResolveStorageLayerId(published.Publication)
             ?? snapshot.ResolveStorageLayerId(published.Resource)
             ?? layerId;
-        var target = new OpenTarget(snapshot, published, storageLayerId, new ExportTarget(serviceId, layerId));
+        var target = new OpenTarget
+        {
+            Snapshot = snapshot,
+            Published = published,
+            StorageLayerId = storageLayerId,
+            Export = new ExportTarget(serviceId, layerId)
+        };
         return mode == ExportBindingMode.SourceBacked
             ? await OpenSourceBackedAsync(target, services, cancellationToken).ConfigureAwait(false)
             : await OpenManagedAsync(target, services, cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed record OpenTarget(
-        MetadataV2GraphSnapshot Snapshot, PMTilesPublishedSource Published, int StorageLayerId, ExportTarget Export);
+    private sealed record OpenTarget
+    {
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required PMTilesPublishedSource Published { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required ExportTarget Export { get; init; }
+    }
 
     private static async Task<ExportLayerSource> OpenManagedAsync(
         OpenTarget target,

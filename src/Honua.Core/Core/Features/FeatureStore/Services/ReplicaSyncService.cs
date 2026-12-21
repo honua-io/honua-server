@@ -422,12 +422,15 @@ public sealed partial class ReplicaSyncService
                 ? new ReplicaLayerApplyResult(layer.PublicLayerId, 0, 0, 0, Failed: false, FailureMessage: null)
                 : await editApplier
                     .ApplyAsync(
-                        request.ServiceId,
-                        layer.PublicLayerId,
-                        editsToApply.ToImmutable(),
-                        request.RollbackOnFailure,
-                        preconditions,
-                        withheldEditsFailure,
+                        new ReplicaLayerEditBatch
+                        {
+                            ServiceId = request.ServiceId,
+                            PublicLayerId = layer.PublicLayerId,
+                            Edits = editsToApply.ToImmutable(),
+                            RollbackOnFailure = request.RollbackOnFailure,
+                            Preconditions = preconditions,
+                            WithheldEditsFailure = withheldEditsFailure,
+                        },
                         cancellationToken)
                     .ConfigureAwait(false);
 
