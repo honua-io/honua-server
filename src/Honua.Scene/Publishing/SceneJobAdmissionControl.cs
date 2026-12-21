@@ -88,6 +88,29 @@ internal sealed partial class SceneJobAdmissionControl(
         }
     }
 
+    // Returns the objects left behind, or null when an active scene serves the output or the ledger
+    // cannot tell; the reclaim sweep deletes whatever this leaves once no scene can serve it.
+    public async Task<SceneUsageTotal?> RollBackUnservedOutputAsync(
+        Guid jobId,
+        Func<Task<SceneUsageTotal>> deleteUploadedOutput)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(ClosureTimeout);
+            if (await ledger.IsOutputServedAsync(jobId, timeout.Token).ConfigureAwait(false))
+            {
+                return null;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.RollbackDeferred(logger, jobId, ex);
+            return null;
+        }
+
+        return await deleteUploadedOutput().ConfigureAwait(false);
+    }
+
     public void ReplaceInstanceCapacity(SceneJobSource source, long previousBytes)
     {
         lock (_capacityLock)
@@ -154,5 +177,9 @@ internal sealed partial class SceneJobAdmissionControl(
         [LoggerMessage(EventId = 8531, Level = LogLevel.Warning,
             Message = "Scene job {JobId} could not be closed in the job ledger; its capacity is released when its lease expires.")]
         public static partial void ClosureNotRecorded(ILogger logger, Guid jobId, Exception exception);
+
+        [LoggerMessage(EventId = 8534, Level = LogLevel.Warning,
+            Message = "Scene job {JobId} failed after its upload, and the job ledger could not confirm that no scene serves the objects; the reclaim sweep deletes them later.")]
+        public static partial void RollbackDeferred(ILogger logger, Guid jobId, Exception exception);
     }
 }

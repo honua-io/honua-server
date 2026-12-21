@@ -15,6 +15,7 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
     private long? _startedAt;
     private bool _outputMayRemain;
     private SceneUsageTotal? _outputRemaining;
+    private Func<Task<SceneUsageTotal>>? _deleteUploadedOutput;
     private int _closed;
 
     public Guid JobId { get; } = Guid.NewGuid();
@@ -92,6 +93,10 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         _outputMayRemain = destination.StoragePrefix is not null;
     }
 
+    // Lets a job that fails after its upload completed delete the objects it sent.
+    public void HoldUploadedOutput(Func<Task<SceneUsageTotal>> deleteUploadedOutput)
+        => _deleteUploadedOutput = deleteUploadedOutput;
+
     public void RecordUploadRollback(SceneUsageTotal remaining)
     {
         _outputMayRemain = remaining.Count > 0;
@@ -117,6 +122,13 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         if (outcome == SceneJobOutcome.Published && _reservedOutput is { } output)
         {
             SceneJobMetrics.RecordPublished(_source.Kind, output);
+        }
+
+        if (outcome != SceneJobOutcome.Published
+            && _deleteUploadedOutput is { } deleteUploadedOutput
+            && await control.RollBackUnservedOutputAsync(JobId, deleteUploadedOutput).ConfigureAwait(false) is { } remaining)
+        {
+            RecordUploadRollback(remaining);
         }
 
         await control.CloseInLedgerAsync(new SceneJobClosure(JobId, outcome, runTime)

@@ -54,6 +54,7 @@ internal static class SceneAssetStorageUploader
         try
         {
             await writer.SendTreeAsync(upload.StagingDirectory, files, cancellationToken).ConfigureAwait(false);
+            job.HoldUploadedOutput(writer.DeleteSentAsync);
             return prefix;
         }
         catch

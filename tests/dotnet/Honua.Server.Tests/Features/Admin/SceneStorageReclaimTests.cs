@@ -1,0 +1,291 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Scene.Abstractions;
+using Honua.Core.Features.Scene.Domain;
+using Honua.Infrastructure.Scene;
+using Honua.Server.Features.Admin.Models;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Honua.Server.Tests.Features.Admin;
+
+[Collection("Database")]
+[Protocol(TestProtocols.Admin)]
+[Operation(Operations.Configuration)]
+public sealed class SceneStorageReclaimTests : IAsyncLifetime
+{
+    private const string AdminPassword = "scene-reclaim-admin-key";
+    private const string UsagePath = "/api/v1/admin/scenes/usage";
+    private const string ModelPath = "/api/v1/admin/scenes/ingest/model";
+    private const string SampleObj = "v -5 0 -5\nv 5 0 -5\nv 5 0 5\nv -5 10 0\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
+
+    private static readonly SceneLedgerLimits Limits = new()
+    {
+        MaxJobs = 4,
+        MaxInFlightBytes = 1000,
+        MaxJobDuration = TimeSpan.FromMinutes(1),
+        JobLease = TimeSpan.FromMinutes(2),
+    };
+
+    private readonly string _outputRoot = Path.Join(Path.GetTempPath(), $"scene-reclaim-{Guid.NewGuid():N}");
+    private readonly RegistrationRendezvous _rendezvous = new();
+    private readonly WebAppFixture _fixture;
+    private HttpClient _client = null!;
+
+    public SceneStorageReclaimTests()
+        => _fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .WithTestLicense(HonuaEdition.Enterprise)
+            .UsePrivateDatabase()
+            .ConfigureServices(services =>
+            {
+                var registry = services.Last(descriptor => descriptor.ServiceType == typeof(ISceneRegistrationService));
+                services.AddScoped<ISceneRegistrationService>(provider => new RendezvousRegistration(
+                    (ISceneRegistrationService)registry.ImplementationFactory!(provider), _rendezvous));
+            })
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                builder.UseSetting("SceneGeneration:OutputRoot", _outputRoot);
+            });
+
+    private ISceneJobLedger Ledger => _fixture.Services.GetRequiredService<ISceneJobLedger>();
+
+    private ICloudFileStorage Storage => _fixture.Services.GetRequiredService<ICloudFileStorage>();
+
+    public async Task InitializeAsync()
+    {
+        await _fixture.InitializeAsync();
+        _client = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _fixture.DisposeAsync();
+        if (Directory.Exists(_outputRoot))
+        {
+            Directory.Delete(_outputRoot, recursive: true);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/model")]
+    public async Task IngestModel_TwoConcurrentWithOneSceneId_LoserLeavesNoStoredBytes()
+    {
+        _rendezvous.Expect(registrations: 2);
+
+        var responses = await Task.WhenAll(PostModelAsync("raced-scene"), PostModelAsync("raced-scene"));
+
+        _rendezvous.Arrived.Should().Be(2, "both ingests must finish their upload before either registers");
+        responses.Select(response => response.StatusCode)
+            .Should().BeEquivalentTo([HttpStatusCode.Created, HttpStatusCode.Conflict]);
+        var storage = (await GetUsageAsync()).Storage;
+        storage.Active.Jobs.Should().Be(1);
+        storage.Abandoned.Should().Be(new SceneStorageTotal(Jobs: 0, Bytes: 0));
+        storage.Reclaimed.Jobs.Should().Be(1);
+        storage.StoredBytes.Should().Be(storage.Active.Bytes);
+        var winner = await FindSceneAsync("raced-scene");
+        (await ListAsync("scenes/raced-scene"))
+            .Should().NotBeEmpty().And.OnlyContain(key => key.StartsWith(winner.AssetStoragePrefix + "/", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_JobWhoseCloseWasLost_DeletesItsObjectsAndCountsThemReclaimed()
+    {
+        var reservation = Reservation();
+        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
+        var prefix = await StoreOutputAsync(reservation, "lost-close");
+        await Ledger.ReserveCapacityAsync(reservation, Limits with { JobLease = TimeSpan.FromMilliseconds(1) }, CancellationToken.None);
+        await Task.Delay(50);
+        (await GetUsageAsync()).Storage.Abandoned.Jobs.Should().Be(1);
+
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(1);
+
+        (await ListAsync(prefix)).Should().BeEmpty();
+        var storage = (await GetUsageAsync()).Storage;
+        storage.Abandoned.Should().Be(new SceneStorageTotal(Jobs: 0, Bytes: 0));
+        storage.Reclaimed.Jobs.Should().Be(1);
+        storage.StoredBytes.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_DeactivatedPublishedScene_KeepsItsObjectsForReactivation()
+    {
+        var reservation = Reservation();
+        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
+        var prefix = await StoreOutputAsync(reservation, "deactivated");
+        await RegisterAsync(reservation, "deactivated", prefix);
+        await Ledger.CloseAsync(new SceneJobClosure(reservation.JobId, SceneJobOutcome.Published, RunTime: null), CancellationToken.None);
+        await using (var scope = _fixture.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>().DeactivateAsync(reservation.DatasetId);
+        }
+
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(0);
+
+        (await ListAsync(prefix)).Should().NotBeEmpty();
+        (await GetUsageAsync()).Storage.Superseded.Jobs.Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_FailedJobWhoseSceneWasDeactivated_DeletesItsObjects()
+    {
+        var reservation = Reservation();
+        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
+        var prefix = await StoreOutputAsync(reservation, "compensated");
+        await RegisterAsync(reservation, "compensated", prefix);
+        await using (var scope = _fixture.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>().DeactivateAsync(reservation.DatasetId);
+        }
+
+        await Ledger.CloseAsync(new SceneJobClosure(reservation.JobId, SceneJobOutcome.Failed, RunTime: null), CancellationToken.None);
+
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(1);
+        (await ListAsync(prefix)).Should().BeEmpty();
+        (await GetUsageAsync()).Storage.Reclaimed.Jobs.Should().Be(1);
+    }
+
+    private SceneStorageReclaimer CreateReclaimer()
+        => new(Ledger, TimeProvider.System, NullLogger<SceneStorageReclaimer>.Instance, Storage) { Grace = TimeSpan.Zero };
+
+    private static SceneJobReservation Reservation()
+        => new(Guid.NewGuid(), Guid.NewGuid(), SceneSourceKind.Model, SourceBytes: 1);
+
+    private async Task<string> StoreOutputAsync(SceneJobReservation reservation, string sceneId)
+    {
+        var prefix = $"scenes/{sceneId}/{reservation.DatasetId:N}";
+        foreach (var name in new[] { "tileset.json", "0.glb" })
+        {
+            await using var content = new MemoryStream(Encoding.UTF8.GetBytes(name));
+            var stored = await Storage.UploadAsync(new FileUploadRequest
+            {
+                Content = content,
+                FileName = name,
+                ContentType = "application/octet-stream",
+                ObjectKeyOverride = $"{prefix}/{name}",
+            });
+            stored.Success.Should().BeTrue();
+        }
+
+        var output = new SceneOutputReservation(reservation.JobId, Bytes: 20, Objects: 2)
+        {
+            AssetRoot = $"/scenes/{sceneId}",
+            StoragePrefix = prefix,
+        };
+        (await Ledger.ReserveOutputAsync(output, Limits, CancellationToken.None)).Should().BeNull();
+        return prefix;
+    }
+
+    private async Task RegisterAsync(SceneJobReservation reservation, string sceneId, string prefix)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>().RegisterAsync(new SceneDatasetRecord
+        {
+            DatasetId = reservation.DatasetId,
+            Id = sceneId,
+            Name = sceneId,
+            AssetRoot = $"/scenes/{sceneId}",
+            AssetStoragePrefix = prefix,
+            CreatedBy = "test",
+        });
+    }
+
+    private async Task<SceneDatasetRecord> FindSceneAsync(string sceneId)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var record = await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>().GetBySceneIdAsync(sceneId);
+        return record!;
+    }
+
+    private async Task<IReadOnlyList<string>> ListAsync(string prefix)
+        => (await Storage.ListFilesAsync(prefix, int.MaxValue, includeMetadata: false)).Select(file => file.FileId).ToArray();
+
+    private async Task<SceneUsageResponse> GetUsageAsync()
+        => (await _client.GetFromJsonAsync<SceneUsageResponse>(UsagePath))!;
+
+    private async Task<HttpResponseMessage> PostModelAsync(string sceneId)
+    {
+        using var form = new MultipartFormDataContent
+        {
+            { new ByteArrayContent(Encoding.UTF8.GetBytes(SampleObj)), "file", "tower.obj" },
+            { new StringContent(sceneId), "sceneId" },
+            { new StringContent("-157.8581"), "longitude" },
+            { new StringContent("21.3069"), "latitude" },
+        };
+        return await _client.PostAsync(ModelPath, form);
+    }
+
+    // Holds each expected registration until all of them arrive, so concurrent ingests all pass their
+    // conflict check and finish their upload before any of them registers.
+    private sealed class RegistrationRendezvous
+    {
+        private static readonly TimeSpan MostWait = TimeSpan.FromSeconds(30);
+
+        private readonly TaskCompletionSource _allArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _expected;
+        private int _arrived;
+
+        public int Arrived => Volatile.Read(ref _arrived);
+
+        public void Expect(int registrations) => _expected = registrations;
+
+        public async Task WaitAsync()
+        {
+            if (_expected == 0)
+            {
+                return;
+            }
+
+            if (Interlocked.Increment(ref _arrived) >= _expected)
+            {
+                _allArrived.TrySetResult();
+            }
+
+            await _allArrived.Task.WaitAsync(MostWait);
+        }
+    }
+
+    private sealed class RendezvousRegistration(ISceneRegistrationService inner, RegistrationRendezvous rendezvous)
+        : ISceneRegistrationService
+    {
+        public async Task<SceneDatasetRecord> RegisterAsync(SceneDatasetRecord record, CancellationToken cancellationToken = default)
+        {
+            await rendezvous.WaitAsync();
+            return await inner.RegisterAsync(record, cancellationToken);
+        }
+
+        public Task<SceneDatasetRecord?> GetAsync(Guid datasetId, CancellationToken cancellationToken = default)
+            => inner.GetAsync(datasetId, cancellationToken);
+
+        public Task<SceneDatasetRecord?> GetBySceneIdAsync(string id, CancellationToken cancellationToken = default)
+            => inner.GetBySceneIdAsync(id, cancellationToken);
+
+        public Task<IReadOnlyList<SceneDatasetRecord>> ListAsync(bool includeInactive = false, CancellationToken cancellationToken = default)
+            => inner.ListAsync(includeInactive, cancellationToken);
+
+        public Task<SceneDatasetRecord> UpdateAsync(SceneDatasetRecord record, CancellationToken cancellationToken = default)
+            => inner.UpdateAsync(record, cancellationToken);
+
+        public Task<bool> DeactivateAsync(Guid datasetId, CancellationToken cancellationToken = default)
+            => inner.DeactivateAsync(datasetId, cancellationToken);
+    }
+}

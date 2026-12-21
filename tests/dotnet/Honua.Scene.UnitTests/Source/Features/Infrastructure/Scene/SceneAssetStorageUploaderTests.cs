@@ -158,6 +158,61 @@ public sealed class SceneAssetStorageUploaderTests : IDisposable
         closure.OutputRemaining.Should().Be(new SceneUsageTotal(Count: 1, Bytes: 4));
     }
 
+    [UnitTheory]
+    [InlineData(SceneJobOutcome.Failed)]
+    [InlineData(SceneJobOutcome.Cancelled)]
+    [InlineData(SceneJobOutcome.LimitExceeded)]
+    public async Task CloseAsync_JobEndsUnpublishedAfterItsUpload_DeletesTheUploadedObjects(SceneJobOutcome outcome)
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var ledger = new RecordingSceneJobLedger();
+        var job = await SceneJobTestSupport.AdmitAsync(ledger: ledger);
+        await UploadAsync(storage, "registration-lost", Task.FromResult(job));
+        storage.Keys.Should().NotBeEmpty();
+
+        await job.CloseAsync(outcome);
+
+        storage.Keys.Should().BeEmpty();
+        ledger.Closures.Should().ContainSingle().Which.OutputReclaimed.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CloseAsync_FailedAfterUploadWithoutProofNoSceneServesIt_KeepsTheObjects(
+        bool served, bool ledgerUnavailable)
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var ledger = new RecordingSceneJobLedger
+        {
+            OutputServed = served,
+            ServedCheckFailure = ledgerUnavailable ? new TimeoutException("ledger down") : null,
+        };
+        var job = await SceneJobTestSupport.AdmitAsync(ledger: ledger);
+        await UploadAsync(storage, "served", Task.FromResult(job));
+        var uploaded = storage.Keys;
+
+        await job.CloseAsync(SceneJobOutcome.Failed);
+
+        storage.Keys.Should().BeEquivalentTo(uploaded);
+        ledger.Closures.Should().ContainSingle().Which.OutputReclaimed.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task CloseAsync_PublishedAfterUpload_KeepsTheObjects()
+    {
+        var storage = new InMemoryCloudFileStorage();
+        var ledger = new RecordingSceneJobLedger();
+        var job = await SceneJobTestSupport.AdmitAsync(ledger: ledger);
+        await UploadAsync(storage, "published", Task.FromResult(job));
+        var uploaded = storage.Keys;
+
+        await job.CloseAsync(SceneJobOutcome.Published);
+
+        storage.Keys.Should().BeEquivalentTo(uploaded);
+        ledger.Closures.Should().ContainSingle().Which.OutputReclaimed.Should().BeFalse();
+    }
+
     private void AddTiles(int count)
     {
         for (var i = 0; i < count; i++)

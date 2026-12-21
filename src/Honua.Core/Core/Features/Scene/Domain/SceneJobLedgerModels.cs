@@ -21,6 +21,8 @@ public sealed record SceneJobClosure(Guid JobId, SceneJobOutcome Outcome, TimeSp
     public SceneUsageTotal? OutputRemaining { get; init; }
 }
 
+public sealed record SceneStoredOutput(Guid JobId, string StoragePrefix);
+
 public sealed record SceneLedgerLimits
 {
     public required int MaxJobs { get; init; }

@@ -25,4 +25,16 @@ public interface ISceneJobLedger
     Task CloseAsync(SceneJobClosure closure, CancellationToken cancellationToken);
 
     Task<SceneUsage> ReadUsageAsync(CancellationToken cancellationToken);
+
+    // True while an active scene serves the objects this job stored.
+    Task<bool> IsOutputServedAsync(Guid jobId, CancellationToken cancellationToken);
+
+    // Stored output no scene can serve any more, from jobs that closed or expired at least the grace
+    // period ago, oldest first.
+    Task<IReadOnlyList<SceneStoredOutput>> ListUnservedOutputAsync(
+        TimeSpan grace,
+        int maxRows,
+        CancellationToken cancellationToken);
+
+    Task MarkReclaimedAsync(Guid jobId, CancellationToken cancellationToken);
 }
