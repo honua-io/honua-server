@@ -15,6 +15,8 @@ internal static class GeoprocessingConversionHelpers
 {
     internal const string ErrorCodeDetailKey = "error_code";
 
+    private const double MaxEstimatedSeconds = 1e15;
+
     // -----------------------------------------------------------------------
     // Proto → Domain
     // -----------------------------------------------------------------------
@@ -92,7 +94,7 @@ internal static class GeoprocessingConversionHelpers
             Valid = true,
             Result = new Proto.DryRunResult
             {
-                EstimatedDurationSeconds = (long)Math.Ceiling(result.EstimatedDurationSeconds)
+                EstimatedDurationSeconds = ToWholeSeconds(result.EstimatedDurationSeconds)
             }
         };
 
@@ -191,14 +193,18 @@ internal static class GeoprocessingConversionHelpers
     // Individual type conversions
     // -----------------------------------------------------------------------
 
+    // An estimate that is not a finite count of seconds a long can hold reads as unknown (zero).
+    private static long ToWholeSeconds(double seconds)
+        => double.IsFinite(seconds) && seconds is > 0 and < MaxEstimatedSeconds ? (long)Math.Ceiling(seconds) : 0;
+
     private static Proto.JobProgress ToProtoJobProgress(ExecutionJobRecord job)
     {
         var progress = new Proto.JobProgress
         {
             JobId = job.OperationId,
             State = ToProtoJobState(job.Status),
-            ProgressPercent = job.PercentComplete.HasValue
-                ? (int)Math.Clamp(Math.Round(job.PercentComplete.Value), 0, 100)
+            ProgressPercent = job.PercentComplete is { } percent && double.IsFinite(percent)
+                ? (int)Math.Clamp(Math.Round(percent), 0, 100)
                 : 0,
             StartedAt = job.CreatedAt.ToUnixTimeMilliseconds(),
             UpdatedAt = job.UpdatedAt.ToUnixTimeMilliseconds()

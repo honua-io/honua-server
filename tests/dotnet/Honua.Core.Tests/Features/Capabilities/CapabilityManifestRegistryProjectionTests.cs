@@ -48,7 +48,6 @@ public sealed class CapabilityManifestRegistryProjectionTests
         "alerts.geofence",
         "jobs.runner",
         "ai.spec-apply",
-        "ai.grounding",
         "gitops.release-manifest",
         "transport.grpc",
         "transport.grpc-web",

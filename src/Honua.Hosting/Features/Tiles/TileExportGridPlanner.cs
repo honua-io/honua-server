@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Infrastructure.Tiles;
@@ -27,6 +28,11 @@ internal static class TileExportGridPlanner
         var selected = Math.Min(total, plan.MaxTiles);
         return new(total, selected, total > selected, Enumerate(ranges, selected));
     }
+
+    internal static string DescribeTransferLimit(long requestedTileCount, long maxTiles)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"exportTiles requested {requestedTileCount} tiles, which exceeds the permitted maximum of {maxTiles}. Use estimateExportTilesSize to inspect the full count. The package was not created.");
 
     private static IEnumerable<TileExportCoordinate> Enumerate(TileRange[] ranges, long limit)
     {

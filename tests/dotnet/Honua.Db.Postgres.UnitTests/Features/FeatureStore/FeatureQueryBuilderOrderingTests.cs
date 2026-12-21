@@ -35,6 +35,22 @@ public sealed class FeatureQueryBuilderOrderingTests
         result.Sql.Should().NotContain("::double precision");
     }
 
+    [Theory]
+    [InlineData("created_at")]
+    [InlineData("updated_at")]
+    [InlineData("layer_id")]
+    public void BuildQuery_OrderByNameSharedWithRowColumn_ReadsTheAttributeOnlyWhenSchemaBound(string field)
+    {
+        var rowColumnOrder = CreateBuilder().BuildSelectRawGeoJsonQuery(
+            layerId: 1, new FeatureQuery { OrderBy = [new OrderByClause(field)] });
+        var attributeOrder = CreateBuilder().BuildSelectRawGeoJsonQuery(
+            layerId: 1, new FeatureQuery { OrderBy = [new OrderByClause(field, fieldType: MetadataV2FieldType.DateTime)] });
+
+        rowColumnOrder.Sql.Should().Contain($"ORDER BY {field} ASC");
+        attributeOrder.Sql.Should().NotContain($"ORDER BY {field} ASC");
+        attributeOrder.WhereParameters.Should().Contain(field);
+    }
+
     [Fact]
     public void BuildQuery_OrderByWithoutNullOrdering_EmitsNoNullsQualifier()
     {

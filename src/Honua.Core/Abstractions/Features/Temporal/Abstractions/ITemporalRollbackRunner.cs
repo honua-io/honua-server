@@ -9,10 +9,6 @@ namespace Honua.Core.Features.Temporal.Abstractions;
 public interface ITemporalRollbackRunner
 {
     Task<TemporalRollbackJobHandle> SubmitRollbackAsync(
-        string serviceId,
-        int layerId,
-        int storageLayerId,
-        ResolvedTemporalCheckpoint target,
-        string? reason,
+        TemporalRollbackSubmission submission,
         CancellationToken cancellationToken = default);
 }

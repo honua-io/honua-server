@@ -56,10 +56,18 @@ guess:
 
 `GET /api/v1/operate/status` returns one `healthy`, `degraded`, or `unhealthy`
 verdict plus rollups for deploys, jobs, alerts, migrations, findings, telemetry
-backends, an explicitly sourced platform-SLO posture, and a separately named node-local retained-tail
+backends, agent usage, an explicitly sourced platform-SLO posture, and a separately named node-local retained-tail
 diagnostic. An `ops:read` key can read
 this and the read-only observability surfaces without gaining rollback or
 proposal authority.
+
+`agentUsage` lists, for this replica and the configured window, the layers
+agents use most through MCP tools and the layers and tools whose requests were
+refused, split into authorization and capability refusals, with bytes returned.
+The same counts are exported as the `honua.mcp.agent.usage.requests` and
+`honua.mcp.agent.usage.bytes` metrics without layer labels. Intent hints are
+off unless `Mcp:AgentUsage:CaptureAgentIntent` is set for the install; see the
+[MCP agent usage settings](../../reference/configuration/environment-variables.md#mcp-agent-usage).
 
 The retained tail is replica-local and HTTP-5xx-only. It is not platform
 availability or an error budget, and it cannot satisfy a protected update's

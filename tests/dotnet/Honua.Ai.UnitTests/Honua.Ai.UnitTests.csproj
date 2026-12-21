@@ -39,9 +39,6 @@
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../Shared/ProtocolUnits/Ai/SpecGroundingTestSupport.cs" Link="Shared/SpecGroundingTestSupport.cs" />
-  </ItemGroup>
-  <ItemGroup>
     <Compile Include="../Shared/ProtocolUnits/Ai/McpServiceCollectionExtensionsTests.Shared.cs" Link="Shared/McpServiceCollectionExtensionsTests.Shared.cs" />
   </ItemGroup>
 </Project>

@@ -20,6 +20,8 @@ internal sealed partial class PostgresContentPublicationStore : IContentPublicat
         "app_manifest_id, app_bundle_artifact_id, default_view_bbox, policy, dependencies, provenance, " +
         "job_id, operation_id, correlation_id, audit_ref, created_by, created_at";
 
+    private const string VersionColumnsWithPayload = VersionColumns + ", content_payload";
+
     private const string RouteColumns =
         "publication_id, route_slug, route_path, kind, active_version_id, active_revision, previous_version_id, " +
         "rollback_target_version_id, lifecycle, policy, generation, etag, updated_by, updated_at, created_at";
@@ -78,11 +80,11 @@ internal sealed partial class PostgresContentPublicationStore : IContentPublicat
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
-            $"SELECT {VersionColumns} FROM {_versionsTable} WHERE publication_id = @publication_id AND version_id = @version_id", connection);
+            $"SELECT {VersionColumnsWithPayload} FROM {_versionsTable} WHERE publication_id = @publication_id AND version_id = @version_id", connection);
         command.Parameters.AddWithValue("@publication_id", publicationGuid);
         command.Parameters.AddWithValue("@version_id", versionGuid);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? MapVersion(reader) : null;
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? MapVersionWithPayload(reader) : null;
     }
 
     public async Task<ContentPublicationVersion?> GetVersionByRevisionAsync(string publicationId, long revision, CancellationToken cancellationToken = default)
@@ -94,11 +96,11 @@ internal sealed partial class PostgresContentPublicationStore : IContentPublicat
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
-            $"SELECT {VersionColumns} FROM {_versionsTable} WHERE publication_id = @publication_id AND revision = @revision", connection);
+            $"SELECT {VersionColumnsWithPayload} FROM {_versionsTable} WHERE publication_id = @publication_id AND revision = @revision", connection);
         command.Parameters.AddWithValue("@publication_id", publicationGuid);
         command.Parameters.AddWithValue("@revision", revision);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? MapVersion(reader) : null;
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? MapVersionWithPayload(reader) : null;
     }
 
     public async Task<IReadOnlyList<ContentPublicationVersion>> ListVersionsAsync(string publicationId, int limit, CancellationToken cancellationToken = default)
@@ -403,11 +405,11 @@ internal sealed partial class PostgresContentPublicationStore : IContentPublicat
     private async Task InsertVersionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, ContentPublicationVersion version, CancellationToken cancellationToken)
     {
         var sql = $"""
-            INSERT INTO {_versionsTable} ({VersionColumns})
+            INSERT INTO {_versionsTable} ({VersionColumnsWithPayload})
             VALUES (@version_id, @publication_id, @revision, @kind, @route_slug, @route_path, @title, @source_content_id,
                     @source_package_id, @content_hash, @content_version_id, @source_metadata_revision, @source_metadata_etag,
                     @app_manifest_id, @app_bundle_artifact_id, @default_view_bbox, @policy, @dependencies, @provenance,
-                    @job_id, @operation_id, @correlation_id, @audit_ref, @created_by, @created_at)
+                    @job_id, @operation_id, @correlation_id, @audit_ref, @created_by, @created_at, @content_payload)
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("@version_id", Guid.Parse(version.VersionId));
@@ -420,6 +422,7 @@ internal sealed partial class PostgresContentPublicationStore : IContentPublicat
         command.Parameters.AddWithValue("@source_content_id", NullableText(version.SourceContentId));
         command.Parameters.AddWithValue("@source_package_id", NullableText(version.SourcePackageId));
         command.Parameters.AddWithValue("@content_hash", NullableText(version.ContentHash));
+        command.Parameters.AddWithValue("@content_payload", NullableText(version.ContentPayload));
         command.Parameters.AddWithValue("@content_version_id", NullableText(version.ContentVersionId));
         command.Parameters.AddWithValue("@source_metadata_revision", (object?)version.SourceMetadataRevision ?? DBNull.Value);
         command.Parameters.AddWithValue("@source_metadata_etag", NullableText(version.SourceMetadataEtag));
@@ -524,6 +527,9 @@ internal sealed partial class PostgresContentPublicationStore : IContentPublicat
         command.Parameters.AddWithValue("@created_at", auditEvent.CreatedAt);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private static ContentPublicationVersion MapVersionWithPayload(NpgsqlDataReader reader)
+        => MapVersion(reader) with { ContentPayload = StringOrNull(reader, reader.GetOrdinal("content_payload")) };
 
     private static ContentPublicationVersion MapVersion(NpgsqlDataReader reader) => new()
     {

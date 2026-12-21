@@ -111,6 +111,19 @@ public sealed class ContentPublicationBodyValidatorTests
         Capture(ContentPublicationKind.Map, payload).Should().BeEmpty();
     }
 
+    [Trait("Tier", "Fast")]
+    [Operation(Operations.Create)]
+    [Theory]
+    [InlineData(ContentPublicationKind.Map)]
+    [InlineData(ContentPublicationKind.App)]
+    [InlineData(ContentPublicationKind.Report)]
+    [InlineData(ContentPublicationKind.Dashboard)]
+    public void Validate_PayloadWithNulCharacter_IsRejected(ContentPublicationKind kind)
+    {
+        Capture(kind, "before\0after")
+            .Should().ContainSingle().Which.Path.Should().Be("/contentPayload");
+    }
+
     private static string Payload(string panelJson) =>
         $$"""{"bindings":[{"alias":"parcels","contentRef":"svc.parcels"}],"panels":[{{panelJson}}]}""";
 

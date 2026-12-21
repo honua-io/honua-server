@@ -368,6 +368,38 @@ public class DatabricksFeatureQueryBuilderTests
         Assert.DoesNotContain("->>", statement.Sql, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void BuildSelect_PrimaryProviderSqlFilterWithSourceExpression_RetranslatesForDatabricks()
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("owner"), BinaryOperator.Equal, new Literal("acme", LiteralType.Text));
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("(attributes->>'owner') = @p0", new object?[] { "acme" })
+            {
+                SourceExpression = expression,
+            },
+        };
+
+        var statement = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+
+        Assert.Contains("WHERE (`owner` = :f0)", statement.Sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("->>", statement.Sql, StringComparison.Ordinal);
+        Assert.Contains(statement.Parameters, parameter => parameter.Name == "f0" && parameter.Value == "acme");
+    }
+
+    [Fact]
+    public void BuildSelect_PrimaryProviderSqlFilterWithoutSourceExpression_Throws()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("(attributes->>'owner') = @p0", new object?[] { "acme" }),
+        };
+
+        var ex = Assert.Throws<NotSupportedException>(() => DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query));
+        Assert.Contains("provider-neutral filter expression", ex.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(SpatialRelationship.Intersects, "st_intersects(`geom`, st_geomfromwkb(unhex(:geom0), 4326))")]
     [InlineData(SpatialRelationship.Contains, "st_contains(st_geomfromwkb(unhex(:geom0), 4326), `geom`)")]

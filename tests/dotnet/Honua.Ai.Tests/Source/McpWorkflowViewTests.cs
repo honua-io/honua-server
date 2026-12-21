@@ -85,7 +85,7 @@ public sealed partial class McpWorkflowViewTests
 
         anonymous.Names.Should().BeEmpty();
         authenticated.Names.Should().Contain(["honua_publish_service", "honua_publish_map"]);
-        McpWorkflowViewCatalog.Setup.Revision.Should().Be("setup.v8");
+        McpWorkflowViewCatalog.Setup.Revision.Should().Be("setup.v9");
 
         foreach (var name in new[] { "honua_publish_service", "honua_publish_map" })
         {
@@ -124,14 +124,13 @@ public sealed partial class McpWorkflowViewTests
             "honua_get_style",
             "honua_apply_style_preset",
             "honua_render_map",
-            "honua_plan_analysis",
             "honua_validate_plan",
             "honua_dry_run_plan",
             "honua_execute_plan",
             "honua_list_jobs",
             "honua_get_job_results",
         ]);
-        view.Names.Should().HaveCount(19);
+        view.Names.Should().HaveCount(18);
 
         var stages = view.Meta.GetProperty("stages").EnumerateArray().ToArray();
         stages.Select(s => s.GetProperty("id").GetString()).Should().Equal(
@@ -498,7 +497,6 @@ public sealed partial class McpWorkflowViewTests
             "honua_list_capabilities",
             "honua_resolve_entity",
             "honua_describe_layer",
-            "honua_plan_analysis",
             "honua_execute_plan",
             "honua_list_jobs",
             "honua_get_job_results",
@@ -694,7 +692,7 @@ public sealed partial class McpWorkflowViewTests
 
         after.Names.Should().NotContain("honua_op_import_geojson")
             .And.NotContain("honua_op_service_promote");
-        after.Names.Should().HaveCount(19);
+        after.Names.Should().HaveCount(18);
 
         // Removing the operation drops it again, still with no edit.
         var removed = await ListToolsAsync(BuildFullSurface(), McpWorkflowViewCatalog.SetupViewName);
@@ -727,7 +725,7 @@ public sealed partial class McpWorkflowViewTests
 
         var baseline = McpWorkflowViewProjector.Project(McpWorkflowViewCatalog.Setup, BuildCatalogEntries());
         names.Should().Equal(baseline.Members.Select(m => m.ToolName));
-        names.Should().HaveCount(19);
+        names.Should().HaveCount(18);
     }
 
     [UnitTest]
@@ -765,7 +763,7 @@ public sealed partial class McpWorkflowViewTests
 
         response!.Error.Should().BeNull();
         var tools = response.Result!.Value.GetProperty("tools");
-        tools.GetArrayLength().Should().Be(19);
+        tools.GetArrayLength().Should().Be(18);
         tools.EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .Should().NotContain(name => name!.StartsWith("honua_op_import_", StringComparison.Ordinal));
     }

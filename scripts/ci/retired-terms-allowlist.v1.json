@@ -2828,12 +2828,6 @@
       "reason": "Pinned upstream JSON Schema explicitly rejects the retired identity; additionalProperties remains extensible for other fields."
     },
     {
-      "path": "tests/dotnet/Honua.Ai.UnitTests/Source/OperationsDashboardPlanAnalysisTests.cs",
-      "rule": "app-envelope",
-      "line": "        body.TryGetProperty(\"appPackage\", out _).Should().BeFalse();",
-      "reason": "Negative contract assertion rejects the retired Map/App envelope or identity; this is not a supported alias."
-    },
-    {
       "path": "tests/dotnet/Honua.Core.Tests/Features/PackageReview/PackageReviewVocabularyTests.cs",
       "rule": "dataset-reference",
       "line": "        var descriptor = new CapabilityRegistry().Find(CapabilityRegistry.McpResourceIdPrefix + family);",

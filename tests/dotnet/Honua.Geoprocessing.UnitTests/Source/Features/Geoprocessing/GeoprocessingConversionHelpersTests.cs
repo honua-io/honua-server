@@ -145,9 +145,30 @@ public sealed class GeoprocessingConversionHelpersTests
         response.Result.SideEffects.Should().ContainSingle().Which.Description.Should().Be("Creates temporary layer");
     }
 
+    [UnitTheory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(1e300)]
+    public void ToProtoDryRunResponse_UnusableEstimate_ReportsZeroSeconds(double estimate)
+    {
+        var response = GeoprocessingConversionHelpers.ToProtoDryRunResponse(new DryRunResult { EstimatedDurationSeconds = estimate });
+
+        response.Result.EstimatedDurationSeconds.Should().Be(0);
+    }
+
     // -----------------------------------------------------------------------
     // ToProtoExecutionJob
     // -----------------------------------------------------------------------
+
+    [UnitTheory]
+    [InlineData(double.NaN)]
+    [InlineData(double.NegativeInfinity)]
+    public void ToProtoGetJobResponse_NonFinitePercentComplete_ReportsZeroProgress(double percent)
+    {
+        var job = CreateMinimalJob(ExecutionJobStatus.Running) with { PercentComplete = percent };
+
+        GeoprocessingConversionHelpers.ToProtoGetJobResponse(job).Progress.ProgressPercent.Should().Be(0);
+    }
 
     [UnitTest]
     public void ToProtoExecutionJob_MapsAllFields()

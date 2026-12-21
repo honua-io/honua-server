@@ -23,7 +23,7 @@ public sealed class TileRendererWkbTests
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public void RenderTilePng_LittleEndianWkbPoint_ProducesNonEmptyImage()
+    public void Draw_LittleEndianWkbPoint_ProducesNonEmptyImage()
     {
         var wkb = BuildPointWkb(128.0, 128.0, littleEndian: true);
         var feature = Feature.Create(1, wkb);
@@ -38,7 +38,7 @@ public sealed class TileRendererWkbTests
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public void RenderTilePng_BigEndianWkbPoint_ProducesNonEmptyImage()
+    public void Draw_BigEndianWkbPoint_ProducesNonEmptyImage()
     {
         var wkb = BuildPointWkb(128.0, 128.0, littleEndian: false);
         var feature = Feature.Create(1, wkb);
@@ -53,7 +53,7 @@ public sealed class TileRendererWkbTests
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public void RenderTilePng_BigAndLittleEndian_ProduceSameImage()
+    public void Draw_BigAndLittleEndian_ProduceSameImage()
     {
         var lePng = RenderTile(
             new(ImmutableArray.Create(Feature.Create(1, BuildPointWkb(128.0, 128.0, littleEndian: true))), MetadataV2GeometryType.Point, []),
@@ -70,7 +70,7 @@ public sealed class TileRendererWkbTests
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public void RenderTilePng_Wgs84SourceIntoWebMercatorGrid_ReprojectsBeforeRendering()
+    public void Draw_Wgs84SourceIntoWebMercatorGrid_ReprojectsBeforeRendering()
     {
         const double longitude = -157.8583;
         const double latitude = 21.3069;
@@ -99,7 +99,7 @@ public sealed class TileRendererWkbTests
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public void RenderTilePng_BigAndLittleEndianMultiPoint_ProduceSameImage()
+    public void Draw_BigAndLittleEndianMultiPoint_ProduceSameImage()
     {
         var littleEndian = RenderTile(
             new(ImmutableArray.Create(Feature.Create(1, BuildMultiPointWkb([(64d, 64d), (192d, 192d)], littleEndian: true))), MetadataV2GeometryType.MultiPoint, []),
@@ -115,7 +115,7 @@ public sealed class TileRendererWkbTests
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    public void RenderTilePng_PolygonHole_RendersDifferentlyFromSolidPolygon()
+    public void Draw_PolygonHole_RendersDifferentlyFromSolidPolygon()
     {
         var polygonWithHole = RenderTile(
             new(ImmutableArray.Create(Feature.Create(1, BuildPolygonWkb(
@@ -139,7 +139,9 @@ public sealed class TileRendererWkbTests
         var canvas = new TileRenderer.TileCanvas(
             bounds,
             RenderZoom.FromExtent(extent, TileRenderer.TileSize, TileRenderer.TileSize, layer.TargetSrid ?? 3857));
-        return TileRenderer.RenderTilePng([layer], canvas);
+        using var renderer = new TileRenderer(canvas);
+        renderer.Draw(layer);
+        return renderer.EncodePng();
     }
 
     private static byte[] BuildPointWkb(double x, double y, bool littleEndian)

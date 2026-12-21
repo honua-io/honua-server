@@ -115,22 +115,4 @@ public sealed class DeterministicNlQueryPlanProviderTests
         result.IsSuccess.Should().BeFalse();
         result.ErrorMessage.Should().NotBeNullOrWhiteSpace();
     }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    public async Task GeneratePlanAsync_OperationsDashboardSuccessPrompt_ReturnsClarificationReasonBecauseNoFilterPlan()
-    {
-        // The operations-dashboard success scenario produces a CanonicalSpec
-        // draft rather than a FilterPlan; from the NL-filter planner's perspective
-        // it is a non-filter outcome and should surface as a structured failure.
-        var provider = CreateProvider();
-        var request = new NlQueryPlanRequest(
-            Query: "Build an operations dashboard for this saved map showing a map, incident list, incident count, incidents by type chart, and district filter.",
-            Resource: TestResource);
-
-        var result = await provider.GeneratePlanAsync(request);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("success");
-    }
 }

@@ -1,6 +1,6 @@
 {
   "schema": "honua.server-protocol-harness-assignments/v1",
-  "revision": "2026-11-26.1",
+  "revision": "2026-12-21.1",
   "tracking_issue": "https://github.com/honua-io/honua-server/issues/3388",
   "canonical_client": "Honua server public protocol integration harness",
   "client_lane": "server-protocol-harness",
@@ -8,13 +8,6 @@
   "auth_policy_revision": "server-test-host-v1",
   "required_tier": "nightly",
   "assignments": [
-    {
-      "capability_key": "ai.grounding",
-      "surface": "spec-grounding",
-      "operation": "POST /v1/grounding/spec/mutate",
-      "test_ids": ["SpecGroundingEndpointTests.Mutate_EmptySpecUseDataset_ReturnsValidatedMutationPlan"],
-      "scenario_facets": ["positive"]
-    },
     {
       "capability_key": "alerts.evaluation",
       "surface": "control-plane-admin",

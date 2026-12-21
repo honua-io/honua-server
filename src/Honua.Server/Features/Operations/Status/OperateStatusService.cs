@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Ai.Protocols.Mcp;
 using Honua.Alerts;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -16,7 +17,7 @@ namespace Honua.Server.Features.Operations.Status;
 
 internal sealed class OperateStatusService
 {
-    internal const string SchemaVersion = "1.1";
+    internal const string SchemaVersion = "1.2";
 
     private const int MaxTopFindings = 5;
 
@@ -25,6 +26,7 @@ internal sealed class OperateStatusService
     private readonly IOptionsMonitor<OperateSloOptions> _sloOptions;
     private readonly IOptionsMonitor<ControlPlaneOptions> _controlPlaneOptions;
     private readonly IWorkflowOperationStore? _workflowStore;
+    private readonly McpAgentUsageTracker? _agentUsage;
     private readonly bool _alertsServed;
 
     public OperateStatusService(
@@ -33,14 +35,15 @@ internal sealed class OperateStatusService
         IOptionsMonitor<OperateSloOptions> sloOptions,
         IOptionsMonitor<ControlPlaneOptions> controlPlaneOptions,
         IConfiguration configuration,
-        IWorkflowOperationStore? workflowStore = null)
+        OperateOptionalSources optionalSources)
     {
         _alertsServed = GeofenceAlertsCapability.IsEnabled(configuration);
         _healthSnapshot = healthSnapshot;
         _findings = findings;
         _sloOptions = sloOptions;
         _controlPlaneOptions = controlPlaneOptions;
-        _workflowStore = workflowStore;
+        _workflowStore = optionalSources.WorkflowStore;
+        _agentUsage = optionalSources.AgentUsage;
     }
 
     public async Task<OperateStatusResponse> GetAsync(CancellationToken cancellationToken = default)
@@ -83,6 +86,7 @@ internal sealed class OperateStatusService
                 Migrations = migrations,
                 Findings = findingsView,
                 TelemetryBackends = telemetryBackends,
+                AgentUsage = OperateAgentUsageView.From(_agentUsage),
             },
             Slo = slo,
         };
@@ -271,3 +275,6 @@ internal sealed class OperateStatusService
         };
     }
 }
+
+// Sources an install may not register: no deploy workflow store, or MCP turned off.
+internal sealed record OperateOptionalSources(IWorkflowOperationStore? WorkflowStore, McpAgentUsageTracker? AgentUsage);

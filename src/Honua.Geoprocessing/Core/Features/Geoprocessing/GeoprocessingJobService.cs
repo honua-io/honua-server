@@ -24,6 +24,7 @@ using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Shared.Services;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Geoprocessing.Execution;
 using Honua.Geoprocessing.ProcessRelease;
@@ -2013,7 +2014,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
     private static OperationPriority ResolvePriority(Dictionary<string, string> specParams)
     {
         if (specParams.TryGetValue("admission.priority", out var raw)
-            && Enum.TryParse<OperationPriority>(raw, ignoreCase: true, out var parsed))
+            && DefinedEnumParser.ParseOrNull<OperationPriority>(raw) is { } parsed)
         {
             return parsed;
         }

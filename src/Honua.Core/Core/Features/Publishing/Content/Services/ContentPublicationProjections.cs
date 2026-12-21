@@ -33,6 +33,7 @@ public static class ContentPublicationProjections
             AppManifestId = version.AppManifestId,
             AppBundleArtifactId = version.AppBundleArtifactId,
             ContentHash = version.ContentHash,
+            ContentPayload = version.ContentPayload,
             Dependencies = includeDependencies ? version.Dependencies : null,
             UpdatedAt = version.CreatedAt,
         };

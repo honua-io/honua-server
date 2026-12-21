@@ -89,8 +89,6 @@ public static class FeatureCatalog
 
     public const string AiSpecApplyKey = "ai.spec-apply";
 
-    public const string AiGroundingKey = "ai.grounding";
-
     public const string GpuGeoprocessingKey = "gp.gpu-packs";
 
     public const string PluginSdkKey = "plugin.sdk";
@@ -315,8 +313,6 @@ public static class FeatureCatalog
         // AI operations — Pro (read/discovery/query surfaces remain Community)
         new(AiSpecApplyKey, "Spec Apply Execution", Categories.Ai,
             HonuaEdition.Pro, "Apply executable specs and submit MCP plan execution jobs from agentic tooling."),
-        new(AiGroundingKey, "Spec Grounding Mutations", Categories.Ai,
-            HonuaEdition.Pro, "Ground natural-language turns into validated spec mutation plans."),
         new(GpuGeoprocessingKey, "Managed GPU Geoprocessing Packs", Categories.Analytics,
             HonuaEdition.Pro, "Run release-pinned Earth Observation and GeoAI GPU packs (such as NVIDIA GeoNeMo) across MCP, OGC API Processes, and GeoServices GPServer on scale-to-zero GPU compute."),
 
@@ -336,7 +332,7 @@ public static class FeatureCatalog
 
         // AI — Pro (validation layer for agent-initiated change)
         new(AiOperationsKey, "Agent Operations (Validation Layer)", Categories.Ai,
-            HonuaEdition.Pro, "Agent-initiated changes run through a validation layer — planned, dry-run, validated, with a pre-change snapshot/backup gate before apply (spec apply, NL grounding mutations, workflow generation, and MCP execute tools)."),
+            HonuaEdition.Pro, "Agent-initiated changes run through a validation layer — planned, dry-run, validated, with a pre-change snapshot/backup gate before apply (spec apply, workflow generation, and MCP execute tools)."),
 
         // AI — Enterprise (approval + policy on top of the validation layer)
         new(AiApprovalWorkflowsKey, "Agent Approval Workflows", Categories.Ai,

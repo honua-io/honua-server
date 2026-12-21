@@ -16,7 +16,6 @@ namespace Honua.Server.Features.Protocols.Grpc;
 internal static class GrpcTypedValues
 {
     private const string DateFormat = "yyyy'-'MM'-'dd";
-    private const string TimeFormat = "HH':'mm':'ss.FFFFFFF";
 
     public static DateOnly ParseDate(string value) => ExactAttributeValues.ParseDate(value);
     public static TimeOnly ParseTime(string value) => ExactAttributeValues.ParseTime(value);
@@ -53,8 +52,7 @@ internal static class GrpcTypedValues
 
     public static string FormatDate(DateOnly date) => date.ToString(DateFormat, CultureInfo.InvariantCulture);
 
-    // Without trailing fractional zeros.
-    public static string FormatTime(TimeOnly time) => time.ToString(TimeFormat, CultureInfo.InvariantCulture);
+    public static string FormatTime(TimeOnly time) => ExactAttributeValues.FormatTime(time);
 
     public static GrpcExactValue ExactDecimal(string value)
     {

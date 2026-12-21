@@ -47,6 +47,10 @@ on:
         description: Nightly orchestrator correlation ID (nightly-certification-<run>-<attempt>), recorded in each executed evidence receipt
         required: false
         type: string
+      requirements_context:
+        description: Bounded governed requirements context (honua.protocol-producer-context/v1) for receipt v2
+        required: false
+        type: string
 
   workflow_call:
     inputs:
@@ -67,6 +71,9 @@ on:
         required: true
         type: string
       nightly_dispatch_id:
+        required: false
+        type: string
+      requirements_context:
         required: false
         type: string
 
@@ -279,6 +286,7 @@ jobs:
           SERVER_IMAGE: ${{ inputs.server_image }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           CUT_AT: ${{ inputs.candidate_cut_at }}
+          CNG_REQUIREMENTS_CONTEXT: ${{ inputs.requirements_context || '' }}
           HONUA_CNG_DERIVED_ZARR: ${{ inputs.derived_zarr_rehearsal || false }}
           HONUA_CNG_WORKER_IMAGE: ${{ inputs.derived_zarr_rehearsal && format('localhost:5000/cng-zarr-worker@{0}', steps.zarr_worker.outputs.digest) || '' }}
           HONUA_CNG_SKIP_BUILD: ${{ inputs.server_image != '' }}
@@ -339,6 +347,11 @@ jobs:
             source_sha="$harness_sha"
             candidate_cut_at="$(git show -s --format=%cI HEAD)"
           fi
+          context_args=()
+          if [[ -n "$CNG_REQUIREMENTS_CONTEXT" ]]; then
+            printf '%s' "$CNG_REQUIREMENTS_CONTEXT" > "$RUNNER_TEMP/cng-requirements-context.json"
+            context_args=(--requirements-context "$RUNNER_TEMP/cng-requirements-context.json")
+          fi
           client_exit=0
           python3 ./scripts/conformance/cng/validate-canonical-artifacts.py \
             --artifacts cng-results/artifacts \
@@ -351,7 +364,8 @@ jobs:
             --fixture-revision "docker/cng/seed.sql@$harness_sha" \
             --evidence-uri "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --base-url "http://localhost:8094" \
-            --nightly-dispatch-id "$HONUA_NIGHTLY_DISPATCH_ID" || client_exit=$?
+            --nightly-dispatch-id "$HONUA_NIGHTLY_DISPATCH_ID" \
+            "${context_args[@]}" || client_exit=$?
 
           docker compose "${compose_args[@]}" logs --no-color honua-server \
             > cng-results/honua-server.log 2>&1 || true

@@ -52,10 +52,6 @@ public sealed partial class McpTaxonomyAlignmentTests
             new PublishServiceTool(NullLogger<PublishServiceTool>.Instance),
             new PublishMapTool(NullLogger<PublishMapTool>.Instance),
             new PublishResultTool(jobService, NullLogger<PublishResultTool>.Instance),
-            new PlanAnalysisTool(
-                Substitute.For<Honua.Ai.AiBuilder.Planning.IPlanAnalysisService>(),
-                jobService,
-                NullLogger<PlanAnalysisTool>.Instance),
             new GroundCandidatesTool(groundingService, jobService, NullLogger<GroundCandidatesTool>.Instance),
             new ClarifyIntentTool(groundingService, jobService, NullLogger<ClarifyIntentTool>.Instance),
             new GeocodeTool(jobService, NullLogger<GeocodeTool>.Instance),

@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Services;
 using Honua.Server.Features.Protocols.Grpc;
 using Honua.TestKit.Attributes;
@@ -244,12 +245,12 @@ public sealed class GrpcWave3Tests
     }
 
     [UnitTest]
-    public void ConfigureReadOnlyEndpoints_MarksOnlyReadOnlyRpcRoutesWithReadOnlyRequestMetadata()
+    public void DeclareRequestKinds_MarksReadRpcsReadOnlyAndWriteRpcsHandlerAuthorized()
     {
         var conventions = new List<Action<EndpointBuilder>>();
         var builder = new CapturingEndpointConventionBuilder(conventions);
 
-        HonuaFeatureService.ConfigureReadOnlyEndpoints(builder);
+        HonuaFeatureService.DeclareRequestKinds(builder);
 
         var queryEndpoint = BuildEndpoint("/geospatial.v1.FeatureService/QueryFeatures", conventions);
         var streamEndpoint = BuildEndpoint("/geospatial.v1.FeatureService/QueryFeaturesStream", conventions);
@@ -262,6 +263,9 @@ public sealed class GrpcWave3Tests
         applyEditsEndpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>().Should().BeNull();
         serviceEditsEndpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>().Should().BeNull();
         uploadEndpoint.Metadata.GetMetadata<ReadOnlyRequestMetadata>().Should().BeNull();
+        queryEndpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>().Should().BeNull();
+        serviceEditsEndpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>().Should().NotBeNull();
+        uploadEndpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>().Should().NotBeNull();
     }
 
     private static (HonuaFeatureService Sut, IFeatureReader Reader, IResourceValidator Validator) CreateServiceUnderTest(

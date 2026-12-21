@@ -22,7 +22,6 @@ public sealed record PublishContentRequest
     [JsonPropertyName("sourcePackageId")]
     public string? SourcePackageId { get; init; }
 
-    // The server hashes the raw content and never stores it.
     [JsonPropertyName("contentPayload")]
     public string? ContentPayload { get; init; }
 

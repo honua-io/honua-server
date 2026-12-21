@@ -167,6 +167,30 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
     [IntegrationTest]
     [Protocol(TestProtocols.FeatureServer)]
     [Operation(Operations.QueryH3)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
+    public async Task QueryH3_OutStatistics_CarryTheirFieldTypesToTheReader()
+    {
+        _fixture.SecondaryReader.ClearReceivedCalls();
+        var statistics = Uri.EscapeDataString("""
+            [{"statisticType":"max","onStatisticField":"observed_at","outStatisticFieldName":"latest"},
+             {"statisticType":"max","onStatisticField":"objectid","outStatisticFieldName":"last_id"}]
+            """);
+
+        var response = await _fixture.App.Client.GetAsync(
+            $"/rest/services/routed/FeatureServer/0/queryH3?resolution=5&outStatistics={statistics}&f=json");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await _fixture.SecondaryReader.Received().QueryH3Async(
+            41,
+            Arg.Any<FeatureQuery>(),
+            Arg.Is<H3AggregationQuery>(query => query.OutStatistics!.Value.Select(statistic => statistic.FieldType)
+                .SequenceEqual(new MetadataV2FieldType?[] { MetadataV2FieldType.DateTime, MetadataV2FieldType.BigInteger })),
+            Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.QueryH3)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
     public async Task QueryH3Summaries_SourceBackedLayer_UsesBindingScopedFeatureReader()
     {

@@ -37,12 +37,7 @@ internal static class MetadataV2GroundingCatalog
                 continue;
             }
 
-            layers.Add(new GroundingCatalogLayer(
-                layerId.Value,
-                name,
-                resource.Metadata.Description,
-                resource.ReadSrid(),
-                resource.VisibleSchemaFields().Select(MapField).ToArray()));
+            layers.Add(new GroundingCatalogLayer(layerId.Value, name, resource.Metadata.Description));
         }
 
         return layers
@@ -50,14 +45,6 @@ internal static class MetadataV2GroundingCatalog
             .ThenBy(layer => layer.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
-
-    private static GroundingCatalogField MapField(MetadataV2Field field)
-        => new(
-            field.Name,
-            field.Type,
-            field.Alias ?? field.Title ?? field.Description,
-            field.Description,
-            field.Nullable);
 
     private static bool IsDatasetResource(MetadataV2ObjectType type)
         => type is MetadataV2ObjectType.FeatureDataset
@@ -69,20 +56,4 @@ internal static class MetadataV2GroundingCatalog
 internal sealed record GroundingCatalogLayer(
     int LayerId,
     string Name,
-    string? Description,
-    int? SpatialReferenceId,
-    IReadOnlyList<GroundingCatalogField> Fields);
-
-internal sealed record GroundingCatalogField(
-    string Name,
-    MetadataV2FieldType Type,
-    string? Label,
-    string? Description,
-    bool Nullable)
-{
-    public string DisplayName => string.IsNullOrWhiteSpace(Label) ? Name : Label;
-
-    public bool IsGeometry => Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography;
-
-    public bool IsString => Type == MetadataV2FieldType.String;
-}
+    string? Description);

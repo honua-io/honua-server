@@ -3,6 +3,7 @@
 
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Stac;
@@ -28,14 +29,7 @@ internal sealed class PortalTokenAuthenticationHandler(
     private const string InvalidTokenMessage = "The supplied portal token is invalid, expired, or bound to a different client.";
     private const string SourceRefusedMessage = "Too many failed authentication attempts from this source.";
     private const int PortalTokenLength = 64;
-    private const long MaxFormTokenBodyBytes = 1_048_576;
     private const int FormTokenBufferThresholdBytes = 32 * 1024;
-
-    private static readonly FormOptions FormTokenOptions = new()
-    {
-        ValueLengthLimit = (int)MaxFormTokenBodyBytes,
-        BufferBodyLengthLimit = MaxFormTokenBodyBytes,
-    };
 
     private readonly IPortalTokenIssuer _tokenIssuer = tokenIssuer ?? throw new ArgumentNullException(nameof(tokenIssuer));
 
@@ -325,19 +319,8 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         try
         {
-            var form = await ReadBoundedFormAsync().ConfigureAwait(false);
-            if (form is null
-                || !form.TryGetValue(TokenQueryParameter, out var formToken)
-                || StringValues.IsNullOrEmpty(formToken))
-            {
-                return default;
-            }
-
-            return ReadRepeatedToken(formToken);
-        }
-        catch (InvalidDataException)
-        {
-            return default;
+            var formToken = await ReadFormTokenValuesAsync().ConfigureAwait(false);
+            return StringValues.IsNullOrEmpty(formToken) ? default : ReadRepeatedToken(formToken);
         }
         catch (IOException) when (!Context.RequestAborted.IsCancellationRequested)
         {
@@ -356,7 +339,7 @@ internal sealed class PortalTokenAuthenticationHandler(
     {
         if (!LimitsEnforcementMiddleware.HasRequestBody(Context)
             || !HasFormUrlEncodedContentType(Request)
-            || Request.ContentLength is > MaxFormTokenBodyBytes
+            || Request.ContentLength > ResolveMaxBodyBytes()
             || !IsFormTokenPath(Request.Path))
         {
             return false;
@@ -380,27 +363,33 @@ internal sealed class PortalTokenAuthenticationHandler(
            || path.StartsWithSegments("/sharing", StringComparison.OrdinalIgnoreCase)
            || path.StartsWithSegments("/portal", StringComparison.OrdinalIgnoreCase);
 
-    private async Task<IFormCollection?> ReadBoundedFormAsync()
+    private long ResolveMaxBodyBytes()
+        => LimitsEnforcementMiddleware.ResolveMaxPayloadSize(
+            Context,
+            Context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value);
+
+    private async Task<StringValues> ReadFormTokenValuesAsync()
     {
         if (Context.Features.Get<IFormFeature>()?.Form is { } existing)
         {
-            return existing;
+            return existing[TokenQueryParameter];
         }
 
+        var maxBodyBytes = ResolveMaxBodyBytes();
         if (Request.Body.CanSeek)
         {
-            if (Request.Body.Length - Request.Body.Position > MaxFormTokenBodyBytes)
+            if (Request.Body.Length - Request.Body.Position > maxBodyBytes)
             {
-                return null;
+                return default;
             }
         }
         else
         {
-            Request.EnableBuffering(FormTokenBufferThresholdBytes, MaxFormTokenBodyBytes);
+            Request.EnableBuffering(FormTokenBufferThresholdBytes, maxBodyBytes);
         }
 
-        var boundedFormFeature = new FormFeature(Request, FormTokenOptions);
-        return await boundedFormFeature.ReadFormAsync(Context.RequestAborted).ConfigureAwait(false);
+        return await UrlEncodedFormFieldScanner.ReadDistinctValuesAsync(
+            Request.Body, TokenQueryParameter, Context.RequestAborted).ConfigureAwait(false);
     }
 
     private static (string? Token, bool HasConflictingValues) ReadRepeatedToken(StringValues values)
