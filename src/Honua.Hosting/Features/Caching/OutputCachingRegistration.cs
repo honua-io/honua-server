@@ -510,7 +510,7 @@ internal static class OutputCachingRegistration
             options.AddPolicy("LayerStyle", policy =>
             {
                 policy.Expire(ttl.LayerStyle);
-                policy.SetVaryByRouteValue("publicationId");
+                policy.SetVaryByRouteValue("layerId");
                 policy.SetVaryByQuery("theme");
                 policy.Tag("layer-styles", "metadata");
             });

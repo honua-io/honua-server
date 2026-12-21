@@ -885,7 +885,7 @@ internal sealed partial class TileOperationExecutionCore
 
         var coverage = BuildTileCoverage(writtenCoordinates);
         var layerName = resource?.Metadata.Title ?? resource?.Metadata.Name ?? $"Layer {layerId}";
-        var vectorFields = BuildVectorFields(resource);
+        var vectorFields = BuildVectorFields(resource, inputs?.MaskedFields ?? []);
         if (inputs?.TextProperty is { } textField && vectorFields.TryGetValue(textField, out var declaredType) && declaredType is "integer" or "number")
         {
             vectorFields[textField] = "string";
@@ -976,7 +976,7 @@ internal sealed partial class TileOperationExecutionCore
         }
     }
 
-    private static string BuildPublishObjectKey(
+    internal static string BuildPublishObjectKey(
         string? providerKeyPrefix,
         string publishKeyPrefix,
         string? serviceId,
@@ -1024,7 +1024,7 @@ internal sealed partial class TileOperationExecutionCore
             }
         }
 
-        return builder.Length == 0 ? "_" : builder.ToString();
+        return builder.ToString().Trim('.').Length == 0 ? "_" : builder.ToString();
     }
 
     private static string ResolvePublishBucket(CloudStorageOptions options)
@@ -1166,7 +1166,7 @@ internal sealed partial class TileOperationExecutionCore
         return hidden is { Count: > 0 } ? new FeatureQuery { EnforcedMaskedFields = [.. hidden] } : null;
     }
 
-    private static Dictionary<string, string> BuildVectorFields(MetadataV2Object? resource)
+    internal static Dictionary<string, string> BuildVectorFields(MetadataV2Object? resource, ImmutableArray<string> maskedFields)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (resource is null)
@@ -1177,7 +1177,7 @@ internal sealed partial class TileOperationExecutionCore
         var geometryField = resource.FindPrimaryGeometryField();
         foreach (var field in resource.SchemaFields)
         {
-            if (field.Hidden || (geometryField is not null &&
+            if (field.Hidden || maskedFields.Contains(field.Name, StringComparer.OrdinalIgnoreCase) || (geometryField is not null &&
                 string.Equals(field.Name, geometryField.Name, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;

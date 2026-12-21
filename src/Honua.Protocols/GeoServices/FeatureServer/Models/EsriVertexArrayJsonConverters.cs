@@ -84,12 +84,13 @@ internal static class GeoServicesVertexJson
         {
             ordinates.Add(reader.TokenType switch
             {
-                JsonTokenType.Number => reader.GetDouble(),
+                JsonTokenType.Number when reader.TryGetDouble(out var number) && double.IsFinite(number) => number,
                 // Only a Z or M slot may be missing; x and y are required.
                 JsonTokenType.Null when ordinates.Count >= 2 => double.NaN,
                 JsonTokenType.String when ordinates.Count >= 2 && reader.ValueTextEquals("NaN") => double.NaN,
                 JsonTokenType.String when (options.NumberHandling & JsonNumberHandling.AllowReadingFromString) != 0
-                    && double.TryParse(reader.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+                    && double.TryParse(reader.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                    && double.IsFinite(parsed) => parsed,
                 _ => throw new JsonException("Coordinate ordinates must be numbers; only a Z or M slot may be null.")
             });
         }
@@ -105,7 +106,7 @@ internal static class GeoServicesVertexJson
             writer.WriteStartArray();
             foreach (var ordinate in vertex)
             {
-                if (double.IsNaN(ordinate))
+                if (!double.IsFinite(ordinate))
                 {
                     writer.WriteNullValue();
                 }

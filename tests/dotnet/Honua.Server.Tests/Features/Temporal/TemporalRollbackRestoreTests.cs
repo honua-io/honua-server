@@ -13,6 +13,7 @@ using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Server.Features.ControlPlane;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Server.Tests.Realtime;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -69,6 +70,25 @@ public sealed class TemporalRollbackRestoreTests(FeatureChangeDatabaseFixture da
         await RollbackAsync(layer.LayerId, checkpoint!.Value);
 
         (await ReadLayerAsync(layer.LayerId)).Should().BeEquivalentTo(expected);
+    }
+
+    [IntegrationTest(Timeout = 120000)]
+    public async Task UpgradeOfCompactedHistory_DoesNotDateTheCompactedRangeFromSurvivingChanges()
+    {
+        await using var layer = await FeatureChangeTestLayer.CreateAsync(database, 736106);
+        await using var otherLayer = await FeatureChangeTestLayer.CreateAsync(database, 736107);
+        await layer.InsertAsync("""{"name":"kept"}""");
+        var beforeDroppedChanges = DateTimeOffset.UtcNow;
+        var dropped = await otherLayer.InsertAsync("""{"name":"dropped"}""");
+        await otherLayer.DeleteAsync(dropped);
+        var compactedThrough = await layer.HeadAsync();
+        await CompactAllAsync();
+        await ExecuteAsync("ALTER TABLE honua.feature_change_prefix DROP COLUMN compacted_through_changed_at");
+
+        await ExecuteAsync(await File.ReadAllTextAsync(
+            RepositoryPaths.Resolve("src", "Honua.Server", "Migrations", "277_RecordFeatureChangeCompactionTime.sql")));
+
+        (await ResolveTimestampAsync(layer.LayerId, beforeDroppedChanges)).Should().NotBe(compactedThrough);
     }
 
     [IntegrationTest(Timeout = 120000)]
