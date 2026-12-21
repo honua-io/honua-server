@@ -276,9 +276,6 @@ internal static partial class ProcessPlanValidator
     private static readonly HashSet<string> AttributeCastOnErrorValues =
         new(ProcessValueDomains.AttributeCastOnError, StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> ComputedFieldOps =
-        new(ProcessValueDomains.ComputedFieldOp, StringComparer.OrdinalIgnoreCase);
-
     private static readonly HashSet<string> AttributeFilterOps =
         new(ProcessValueDomains.AttributeFilterOp, StringComparer.OrdinalIgnoreCase);
 
@@ -298,53 +295,6 @@ internal static partial class ProcessPlanValidator
             && !AttributeCastOnErrorValues.Contains(onErrorRaw.Trim()))
         {
             AddEnumViolation(step, "onError", onErrorRaw, "drop, null, keep", violations);
-        }
-    }
-
-    private static void ValidateComputedFieldSemantics(
-        AnalysisPlanStep step,
-        List<GeoprocessingValidationFailure> violations)
-    {
-        var hasExpression = step.Inputs.TryGetValue("expression", out var expressionRaw)
-            && !string.IsNullOrWhiteSpace(expressionRaw);
-
-        if (!step.Inputs.TryGetValue("op", out var opRaw) || string.IsNullOrWhiteSpace(opRaw))
-        {
-            // Absent 'op' is only legal in expression mode: ComputedFieldTransformExecutor
-            // infers op=expression when 'expression' is supplied and otherwise throws
-            // "missing required input 'op'". Returning silently let a mapping of input+target
-            // alone be certified as translated when it can never run.
-            if (!hasExpression)
-            {
-                violations.Add(new GeoprocessingValidationFailure
-                {
-                    Code = "MISSING_REQUIRED_PARAMETER",
-                    Message = $"Step '{step.StepId}' must supply 'op' or 'expression' for process "
-                        + $"'{step.ProcessId}': the computed-field transform infers op=expression only "
-                        + "when 'expression' is present, and fails at execution otherwise.",
-                    FieldPath = $"steps[{step.StepId}].inputs.op"
-                });
-            }
-
-            return;
-        }
-
-        var op = opRaw.Trim();
-        if (!ComputedFieldOps.Contains(op))
-        {
-            AddEnumViolation(step, "op", op, "concat, add, subtract, multiply, divide, const", violations);
-            return;
-        }
-
-        // Conditional requiredness mirrors the executor's RequireOption calls.
-        if (string.Equals(op, "concat", StringComparison.OrdinalIgnoreCase))
-        {
-            RequireConditionalParameter(step, "fields", "op=concat", violations);
-        }
-        else if (!string.Equals(op, "const", StringComparison.OrdinalIgnoreCase))
-        {
-            RequireConditionalParameter(step, "left", $"op={op}", violations);
-            RequireConditionalParameter(step, "right", $"op={op}", violations);
         }
     }
 
