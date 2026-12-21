@@ -21,6 +21,8 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
     private const long NorthOfBoxId = 2;
     private const long InsideNearNorthEdgeId = 3;
 
+    private static readonly (double MinX, double MinY, double MaxX, double MaxY) WideBox = (-125, 25, -65, 50);
+
     [RequiredEnvironmentFact(TestMySqlEnvVar, "1", skipReason: "Set HONUA_TEST_MYSQL=1 to run MySQL Testcontainers integration tests.")]
     public async Task BuildObjectIdsQuery_WideGeographicEnvelope_MatchesTheRectangle()
     {
@@ -34,6 +36,16 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
 
         await using var dataSource = new MySqlDataSourceBuilder(container.GetConnectionString()).Build();
         await using var connection = await dataSource.OpenConnectionAsync();
+        await CreatePlacesAsync(connection);
+
+        var ids = await ReadIdsAsync(
+            connection, PlacesQueryBuilder().BuildObjectIdsQuery(LayerId, IntersectsEnvelope(WideBox)));
+
+        Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId], ids.Order());
+    }
+
+    private static async Task CreatePlacesAsync(MySqlConnection connection)
+    {
         await ExecuteAsync(connection, "CREATE TABLE places (id BIGINT PRIMARY KEY, geom POINT NOT NULL SRID 4326)");
         await ExecuteAsync(connection, $"""
             INSERT INTO places VALUES
@@ -41,8 +53,10 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
                 ({NorthOfBoxId}, ST_SRID(POINT(-97.5, 50.5), 4326)),
                 ({InsideNearNorthEdgeId}, ST_SRID(POINT(-97.5, 49.5), 4326))
             """);
+    }
 
-        var builder = new MySqlFeatureQueryBuilder(new MySqlLayerMappingRegistry([new MySqlLayerMapping
+    private static MySqlFeatureQueryBuilder PlacesQueryBuilder()
+        => new(new MySqlLayerMappingRegistry([new MySqlLayerMapping
         {
             LayerId = LayerId,
             TableName = "places",
@@ -52,23 +66,20 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
             AttributeColumns = [],
             GeometryType = GeometryType.Point
         }]));
-        var query = new FeatureQuery
+
+    private static FeatureQuery IntersectsEnvelope((double MinX, double MinY, double MaxX, double MaxY) box)
+        => new()
         {
             SpatialFilter = SpatialFilter.Create(
-                geometry: EnvelopePolygonWkb(-125, 25, -65, 50),
+                geometry: EnvelopePolygonWkb(box),
                 spatialRelationship: SpatialRelationship.Intersects,
                 srid: 4326,
                 isSimpleEnvelope: true,
-                envelopeMinX: -125,
-                envelopeMinY: 25,
-                envelopeMaxX: -65,
-                envelopeMaxY: 50)
+                envelopeMinX: box.MinX,
+                envelopeMinY: box.MinY,
+                envelopeMaxX: box.MaxX,
+                envelopeMaxY: box.MaxY)
         };
-
-        var ids = await ReadIdsAsync(connection, builder.BuildObjectIdsQuery(LayerId, query));
-
-        Assert.Equal([InsideNearSouthEdgeId, InsideNearNorthEdgeId], ids.Order());
-    }
 
     private static async Task<ImmutableArray<long>> ReadIdsAsync(MySqlConnection connection, ParameterizedQuery query)
     {
@@ -96,8 +107,9 @@ public sealed class MySqlGeographicEnvelopeIntegrationTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private static byte[] EnvelopePolygonWkb(double minX, double minY, double maxX, double maxY)
+    private static byte[] EnvelopePolygonWkb((double MinX, double MinY, double MaxX, double MaxY) box)
     {
+        var (minX, minY, maxX, maxY) = box;
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
         writer.Write((byte)1);

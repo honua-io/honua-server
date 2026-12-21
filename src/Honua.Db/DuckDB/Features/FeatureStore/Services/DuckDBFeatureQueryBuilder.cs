@@ -582,12 +582,10 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                 layerId, query, dateBinDef with { OutStatistics = binDefinition.OutStatistics }, geometryStorageType);
         }
 
-        if (binDefinition.Type == BinType.Classification)
-        {
-            return BuildClassificationBinsQuery(mapping, query, binDefinition, fieldExpr);
-        }
-
-        return BuildNumericBinsQuery(mapping, query, binDefinition, fieldExpr);
+        var source = new BinQuerySource(mapping, query, fieldExpr);
+        return binDefinition.Type == BinType.Classification
+            ? BuildClassificationBinsQuery(source, binDefinition)
+            : BuildNumericBinsQuery(source, binDefinition);
     }
 
     public ParameterizedQuery BuildMvtTileQuery(

@@ -46,19 +46,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder
 
     private static NumericBinSql DescribeFixedIntervalBin(BinDefinition bin, string valueExpr)
     {
-        var size = bin.IntervalSize ?? throw new ArgumentException("A fixed interval bin requires IntervalSize.", nameof(bin));
-        if (!double.IsFinite(size) || size <= 0)
-        {
-            throw new ArgumentException(
-                $"Invalid IntervalSize: {size.ToString(CultureInfo.InvariantCulture)}. IntervalSize must be a finite, positive value.");
-        }
-
-        var start = bin.IntervalStart ?? 0;
-        if (!double.IsFinite(start))
-        {
-            throw new ArgumentOutOfRangeException(nameof(bin), start, "IntervalStart must be a finite value.");
-        }
-
+        var size = RequireIntervalSize(bin);
+        var start = RequireIntervalStart(bin);
         var startSql = SqlNumber(start);
         var sizeSql = SqlNumber(size);
         var rowBinIndex = $"CAST(FLOOR(({valueExpr} - {startSql}) / {sizeSql}) AS BIGINT)";
@@ -84,6 +73,29 @@ internal sealed partial class DuckDBFeatureQueryBuilder
             UpperBoundary = $"({lowerBoundary} + {sizeSql})",
             RangePredicate = rangePredicate,
         };
+    }
+
+    private static double RequireIntervalSize(BinDefinition bin)
+    {
+        var size = bin.IntervalSize ?? throw new ArgumentException("A fixed interval bin requires IntervalSize.", nameof(bin));
+        if (!double.IsFinite(size) || size <= 0)
+        {
+            throw new ArgumentException(
+                $"Invalid IntervalSize: {size.ToString(CultureInfo.InvariantCulture)}. IntervalSize must be a finite, positive value.");
+        }
+
+        return size;
+    }
+
+    private static double RequireIntervalStart(BinDefinition bin)
+    {
+        var start = bin.IntervalStart ?? 0;
+        if (!double.IsFinite(start))
+        {
+            throw new ArgumentOutOfRangeException(nameof(bin), start, "IntervalStart must be a finite value.");
+        }
+
+        return start;
     }
 
     private static NumericBinSql DescribeAutoIntervalBin(BinDefinition bin, string valueExpr)
@@ -149,13 +161,12 @@ internal sealed partial class DuckDBFeatureQueryBuilder
         };
     }
 
-    private ParameterizedQuery BuildNumericBinsQuery(
-        DuckDBLayerMapping mapping,
-        FeatureQuery query,
-        BinDefinition bin,
-        string fieldExpr)
+    private sealed record BinQuerySource(DuckDBLayerMapping Mapping, FeatureQuery Query, string FieldExpr);
+
+    private ParameterizedQuery BuildNumericBinsQuery(BinQuerySource source, BinDefinition bin)
     {
-        var numericBin = DescribeNumericBin(bin, fieldExpr);
+        var mapping = source.Mapping;
+        var numericBin = DescribeNumericBin(bin, source.FieldExpr);
         var parameters = new List<object>();
         var paramIndex = 1;
         var sb = new StringBuilder();
@@ -169,28 +180,26 @@ internal sealed partial class DuckDBFeatureQueryBuilder
         AppendBinStatisticColumns(sb, mapping, bin);
         sb.Append(CultureInfo.InvariantCulture,
             $" FROM (SELECT *, {numericBin.RowBinIndex} AS {RowBinIndexColumn} FROM (SELECT *{numericBin.RangeColumns} FROM {mapping.QuotedTableName} WHERE {numericBin.Value} IS NOT NULL{numericBin.RangePredicate}");
-        AppendWhereClause(sb, mapping, query, ref paramIndex, parameters);
-        AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
+        AppendWhereClause(sb, mapping, source.Query, ref paramIndex, parameters);
+        AppendSpatialFilter(sb, mapping, source.Query, ref paramIndex, parameters);
         sb.Append(CultureInfo.InvariantCulture,
             $") AS bin_source) AS binned_rows GROUP BY {RowBinIndexColumn}{numericBin.RangeGroupColumns} ORDER BY {RowBinIndexColumn}");
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
 
-    private ParameterizedQuery BuildClassificationBinsQuery(
-        DuckDBLayerMapping mapping,
-        FeatureQuery query,
-        BinDefinition bin,
-        string fieldExpr)
+    private ParameterizedQuery BuildClassificationBinsQuery(BinQuerySource source, BinDefinition bin)
     {
+        var mapping = source.Mapping;
+        var fieldExpr = source.FieldExpr;
         var parameters = new List<object>();
         var paramIndex = 1;
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture, $"SELECT {fieldExpr}");
         AppendBinStatisticColumns(sb, mapping, bin);
         sb.Append(CultureInfo.InvariantCulture, $" FROM {mapping.QuotedTableName} WHERE 1=1");
-        AppendWhereClause(sb, mapping, query, ref paramIndex, parameters);
-        AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
+        AppendWhereClause(sb, mapping, source.Query, ref paramIndex, parameters);
+        AppendSpatialFilter(sb, mapping, source.Query, ref paramIndex, parameters);
         sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {fieldExpr} ORDER BY {fieldExpr}");
 
         return new ParameterizedQuery(sb.ToString(), parameters);
