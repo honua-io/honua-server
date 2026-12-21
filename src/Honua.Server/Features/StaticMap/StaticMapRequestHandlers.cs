@@ -35,6 +35,7 @@ internal static partial class StaticMapEndpoints
     private const int MinDimension = 1;
     private const int MaxZoom = 22;
     private const int MaxFeaturesPerLayer = 10_000;
+    private const float MaxPathStrokeWidth = 100f;
     // Safety cap on render surface allocation. At high DPI the effective pixel count
     // can exceed edition dimension limits, so both checks are needed. For example,
     // 4096x4096 at 150 DPI (~72.8 M pixels) exceeds this cap — users must reduce
@@ -605,8 +606,7 @@ internal static partial class StaticMapEndpoints
             if (styleParts.Length >= 2)
             {
                 if (!float.TryParse(styleParts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var sw) ||
-                    !float.IsFinite(sw) ||
-                    sw <= 0f)
+                    sw is not (> 0f and <= MaxPathStrokeWidth))
                 {
                     error = "Invalid path stroke width.";
                     return false;

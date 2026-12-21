@@ -283,17 +283,20 @@ internal static class TileCacheExecutionSpecBuilder
         };
     }
 
+    public const string KnownOperationsMessage = "Operation must be one of: seed, warm, invalidate, purge, archive, publish, export.";
+
+    public static bool IsKnownOperation(string? normalizedOperation)
+        => normalizedOperation is "seed" or "warm" or "invalidate" or "purge" or "archive" or "publish" or ExportOperation;
+
     private static string NormalizeOperation(string? operation)
     {
         var normalized = operation?.Trim().ToLowerInvariant();
-        if (normalized is not ("seed" or "warm" or "invalidate" or "purge" or "archive" or "publish" or ExportOperation))
+        if (!IsKnownOperation(normalized))
         {
-            throw new ArgumentException(
-                "Operation must be one of: seed, warm, invalidate, purge, archive, publish, export.",
-                nameof(operation));
+            throw new ArgumentException(KnownOperationsMessage, nameof(operation));
         }
 
-        return normalized;
+        return normalized!;
     }
 
     // Resolved layer sets for one grid and style share a coarse partition and exclusive lease so overlapping jobs on one window never run at once.
