@@ -154,6 +154,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             _options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
 
         var intent = PublishIntent.CreateDraft(

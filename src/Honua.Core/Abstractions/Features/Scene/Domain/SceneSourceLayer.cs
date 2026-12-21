@@ -8,4 +8,6 @@ namespace Honua.Core.Features.Scene.Domain;
 public sealed record SceneSourceLayer(MetadataV2Object Resource, int StorageLayerId)
 {
     public MetadataV2StorageBinding? StorageBinding { get; init; }
+
+    public MetadataV2GraphSnapshot? Snapshot { get; init; }
 }

@@ -59,7 +59,7 @@ internal static class I3sPersistedResourceEncoder
             var values = features.Select(feature => feature.Attributes.GetValueOrDefault(name)).Where(value => value is not null).ToArray();
             var type = values.All(value => value is string) ? "String"
                 : values.All(value => value is bool) ? "UInt8"
-                : values.All(value => value is long or int) ? "Int64"
+                : values.All(value => value is long or int) ? IntegerValueType(values, hasNulls: values.Length < features.Count)
                 : values.All(value => value is long or int or double or float) ? "Float64"
                 : throw new InvalidDataException("Incompatible scene attribute types.");
             result.Add(Descriptor("f_" + result.Count.ToString(CultureInfo.InvariantCulture), name, type));
@@ -67,6 +67,11 @@ internal static class I3sPersistedResourceEncoder
 
         return result;
     }
+
+    // An I3S integer buffer cannot hold a null. A Float64 buffer holds one as NaN, so it is used when it
+    // keeps every value exact.
+    private static string IntegerValueType(object?[] values, bool hasNulls)
+        => !hasNulls ? "Int64" : values.All(IsExactlyRepresentable) ? "Float64" : "String";
 
     public static IReadOnlyList<I3sField> BuildFields(IReadOnlyList<I3sAttributeStorageInfo> attributes) => attributes.Select(field => new I3sField
     {
@@ -254,7 +259,7 @@ internal static class I3sPersistedResourceEncoder
         var type = field.AttributeValues!.ValueType;
         if (type == "String")
         {
-            var strings = values.Select(value => value is null ? [] : Encoding.UTF8.GetBytes((string)value + '\0')).ToArray();
+            var strings = values.Select(value => value is null ? [] : Encoding.UTF8.GetBytes(Convert.ToString(value, CultureInfo.InvariantCulture) + '\0')).ToArray();
             var result = new byte[checked(8 + features.Length * 4 + strings.Sum(value => value.Length))];
             BinaryPrimitives.WriteUInt32LittleEndian(result, (uint)features.Length);
             BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), (uint)strings.Sum(value => value.Length));

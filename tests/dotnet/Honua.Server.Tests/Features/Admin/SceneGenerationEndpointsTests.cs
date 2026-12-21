@@ -4,6 +4,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Scene.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Models;
@@ -80,6 +82,32 @@ public class SceneGenerationEndpointsTests : IAsyncLifetime
         Assert.Contains("SceneGeneration:OutputRoot", body);
         Assert.DoesNotContain(_outputRoot, body);
         Assert.DoesNotContain("retry", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/generate")]
+    public async Task Generate_LayerNamedByFieldMaskPolicy_Returns400WithoutRegisteringScene()
+    {
+        var sceneId = $"masked-{Guid.NewGuid():N}";
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var masks = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
+        var policy = await masks.CreatePolicyAsync(
+            new FieldMaskPolicy { Role = "viewer", Service = "*", Layer = "*", Attribute = "name" });
+        try
+        {
+            using var response = await _client.PostAsJsonAsync(
+                "/api/v1/admin/scenes/generate",
+                new GenerateSceneRequest { LayerId = 1, SceneId = sceneId },
+                _jsonOptions);
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains("SCENE_SOURCE_LAYER_RESTRICTED", await response.Content.ReadAsStringAsync());
+            Assert.Null(await scope.ServiceProvider.GetRequiredService<ISceneDatasetRegistry>().FindAsync(sceneId));
+        }
+        finally
+        {
+            await masks.DeletePolicyAsync(policy.PolicyId);
+        }
     }
 
     [IntegrationTest]

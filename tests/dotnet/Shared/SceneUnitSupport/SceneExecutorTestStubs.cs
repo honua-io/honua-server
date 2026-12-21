@@ -28,7 +28,12 @@ internal sealed class StubFeatureSource : ISceneFeatureSource
         foreach (var feature in Features)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return feature;
+            yield return includeAttributes.Count == 0 ? feature : feature with
+            {
+                Attributes = feature.Attributes
+                    .Where(attribute => includeAttributes.Contains(attribute.Key, StringComparer.OrdinalIgnoreCase))
+                    .ToDictionary(StringComparer.Ordinal)
+            };
             await Task.Yield();
         }
     }
@@ -73,6 +78,13 @@ internal sealed class StubRegistrationService : ISceneRegistrationService
         Records[idx] = Records[idx] with { Status = SceneDatasetStatus.Inactive };
         return Task.FromResult(true);
     }
+}
+
+internal sealed class EmptyServices : IServiceProvider
+{
+    public static EmptyServices Instance { get; } = new();
+
+    public object? GetService(Type serviceType) => null;
 }
 
 internal sealed class TestHostEnvironment : IHostEnvironment

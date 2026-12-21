@@ -46,6 +46,7 @@ public sealed class ConstructionDemoGenerationTests : IDisposable
             options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
     }
 
@@ -137,7 +138,7 @@ public sealed class ConstructionDemoGenerationTests : IDisposable
 
         properties.TryGetProperty("height_m", out var heightSchema).Should().BeTrue();
         heightSchema.GetProperty("type").GetString().Should().Be("SCALAR");
-        heightSchema.GetProperty("componentType").GetString().Should().Be("FLOAT32");
+        heightSchema.GetProperty("componentType").GetString().Should().Be("FLOAT64");
 
         // Phase strings must round-trip exactly so the demo client can drive
         // its work-package legend off the picked feature's metadata column.

@@ -75,6 +75,7 @@ public sealed partial class SceneTilesPublishExecutorTests
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _outputRoot, Budgets = budgets }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(budgets),
+            EmptyServices.Instance,
             _registration);
 
     private static SceneFeature FootprintWithHeight(long id, object height)

@@ -233,6 +233,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             registration);
 
         var intent = PublishIntent.CreateDraft(
@@ -403,6 +404,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             new StubRegistrationService());
 
         var intent = PublishIntent.CreateDraft(

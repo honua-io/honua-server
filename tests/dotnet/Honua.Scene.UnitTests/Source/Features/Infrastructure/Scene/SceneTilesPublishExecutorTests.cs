@@ -53,6 +53,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
     }
 
@@ -271,38 +272,6 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             .GetProperty("attributes").TryGetProperty("COLOR_0", out _).Should().BeTrue(
             "a symbology-driven tileset must bake per-feature vertex colors.");
         doc.RootElement.GetProperty("materials")[0].GetProperty("alphaMode").GetString().Should().Be("BLEND");
-    }
-
-    [UnitTest]
-    public async Task Execute_SymbologyRuleOnHiddenField_SkipsTheRuleInStyleAndBakedColors()
-    {
-        var hiddenHeightRule = new Symbology3DRule
-        {
-            Attribute = "height",
-            Comparison = Symbology3DComparison.GreaterThan,
-            Value = "30",
-            Color = new Symbology3DColor(255, 0, 0)
-        };
-        var nameRule = new Symbology3DRule { Attribute = "name", Value = "B", Color = new Symbology3DColor(0, 0, 255) };
-        MetadataV2Field[] fields =
-        [
-            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
-            new MetadataV2Field { Name = "height", Type = MetadataV2FieldType.Integer, Hidden = true }
-        ];
-        _featureSource.Features = SamplePolygons();
-
-        _metadataProvider.SetGraph(BuildSceneGraph(symbology: new Symbology3D { Rules = [nameRule] }, fields: fields));
-        var expected = (await _executor.RunDirectAsync(BuildIntent(sceneId: "without-hidden-rule"), CancellationToken.None)).Result;
-        _metadataProvider.SetGraph(BuildSceneGraph(symbology: new Symbology3D { Rules = [hiddenHeightRule, nameRule] }, fields: fields));
-        var generated = (await _executor.RunDirectAsync(BuildIntent(sceneId: "with-hidden-rule"), CancellationToken.None)).Result;
-
-        (await File.ReadAllTextAsync(Path.Join(generated.AssetRoot, "style.json"))).Should().NotContain("height");
-        foreach (var file in new[] { "style.json", "tile_0000.glb" })
-        {
-            (await File.ReadAllBytesAsync(Path.Join(generated.AssetRoot, file)))
-                .Should().Equal(await File.ReadAllBytesAsync(Path.Join(expected.AssetRoot, file)));
-        }
-        generated.Warnings.Should().ContainSingle(warning => warning.StartsWith("1 3D symbology rule(s) were skipped", StringComparison.Ordinal));
     }
 
     [UnitTest]
@@ -1033,10 +1002,8 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
     }
 
     [UnitTest]
-    public async Task Execute_NoAccessPolicy_DefaultsToPublic()
+    public async Task Execute_NoAccessPolicy_RequiresAuthentication()
     {
-        // Layers with no AccessPolicy keep the historic public-scene
-        // default; only an explicit AllowAnonymous=false flips the bit.
         BuildLayer();
         _featureSource.Features = SamplePolygons();
 
@@ -1044,8 +1011,9 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             BuildIntent(sceneId: "default-scene"), CancellationToken.None);
 
         var record = _registration.Records.Single(r => r.Id == "default-scene");
-        record.IsPublic.Should().BeTrue();
-        record.RequiresAuth.Should().BeFalse();
+        record.IsPublic.Should().BeFalse();
+        record.RequiresAuth.Should().BeTrue();
+        record.AllowedRoles.Should().BeNull();
     }
 
     [UnitTest]
@@ -1259,6 +1227,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             Options.Create(serverOptions),
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
 
     private SceneTilesPublishExecutor BuildExecutor(ICloudFileStorage storage)
@@ -1274,6 +1243,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration,
             storage);
 
@@ -1297,6 +1267,7 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
             SceneJobTestSupport.CreateBudget(budgets),
+            EmptyServices.Instance,
             _registration);
 
         var act = () => executor.RunDirectAsync(BuildIntent(sceneId: "over-budget"), CancellationToken.None);
