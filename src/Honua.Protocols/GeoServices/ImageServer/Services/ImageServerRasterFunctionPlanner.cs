@@ -316,14 +316,9 @@ internal sealed class ImageServerRasterFunctionPlanner
             else if (string.Equals(current.RasterFunction, "Clip", StringComparison.OrdinalIgnoreCase))
             {
                 var mapping = MapClipArguments(arguments);
-                if (!mapping.Supported)
+                if (!mapping.Supported || NestsAnother(clipRegion, mapping.ClipRegion))
                 {
-                    return mapping;
-                }
-
-                if (clipRegion is not null && mapping.ClipRegion is not null)
-                {
-                    return NestedFunctionNotImplemented("Clip");
+                    return RefusalOf(mapping, "Clip");
                 }
 
                 clipRegion ??= mapping.ClipRegion;
@@ -375,14 +370,9 @@ internal sealed class ImageServerRasterFunctionPlanner
             else if (string.Equals(current.RasterFunction, "BandArithmetic", StringComparison.OrdinalIgnoreCase))
             {
                 var mapping = MapBandArithmeticArguments(arguments);
-                if (!mapping.Supported)
+                if (!mapping.Supported || NestsAnother(bandArithmetic, mapping.BandArithmetic))
                 {
-                    return mapping;
-                }
-
-                if (bandArithmetic is not null && mapping.BandArithmetic is not null)
-                {
-                    return NestedFunctionNotImplemented("BandArithmetic");
+                    return RefusalOf(mapping, "BandArithmetic");
                 }
 
                 bandArithmetic ??= mapping.BandArithmetic;
@@ -392,14 +382,9 @@ internal sealed class ImageServerRasterFunctionPlanner
                      string.Equals(current.RasterFunction, "Aspect", StringComparison.OrdinalIgnoreCase))
             {
                 var mapping = MapTerrainArguments(current.RasterFunction, arguments);
-                if (!mapping.Supported)
+                if (!mapping.Supported || NestsAnother(terrain, mapping.Terrain))
                 {
-                    return mapping;
-                }
-
-                if (terrain is not null && mapping.Terrain is not null)
-                {
-                    return NestedFunctionNotImplemented("terrain (Hillshade/Slope/Aspect)");
+                    return RefusalOf(mapping, "terrain (Hillshade/Slope/Aspect)");
                 }
 
                 terrain ??= mapping.Terrain;
@@ -433,9 +418,14 @@ internal sealed class ImageServerRasterFunctionPlanner
         return RenderingRuleMapping.Executable(stretch, colormap, clipRegion, bands, bandArithmetic, terrain);
     }
 
-    private static RenderingRuleMapping NestedFunctionNotImplemented(string function)
-        => RenderingRuleMapping.NotImplemented(
-            $"A renderingRule that nests one {function} function inside another is not implemented.");
+    private static bool NestsAnother(object? outerFunction, object? innerFunction)
+        => outerFunction is not null && innerFunction is not null;
+
+    private static RenderingRuleMapping RefusalOf(RenderingRuleMapping mapping, string function)
+        => mapping.Supported
+            ? RenderingRuleMapping.NotImplemented(
+                $"A renderingRule that nests one {function} function inside another is not implemented.")
+            : mapping;
 
     // Translates a Hillshade/Slope/Aspect raster function into the canonical
     // RasterTerrainFunction. GSR encodes hillshade illumination as Azimuth/Altitude and a
