@@ -43,10 +43,15 @@ public sealed class EndpointDeclaredLimitsTests
     public async Task RequestTimeout_OnUnaryGrpcCall_CancelsTheRequest()
         => (await RunPastRequestTimeoutAsync(GrpcMethod(MethodType.Unary))).Should().BeTrue();
 
-    [UnitTheory]
-    [InlineData(4096L, false)]
-    [InlineData(null, true)]
-    public async Task RequestTimeout_AfterTheResponseStarts_StopsOnlyWhenTheLengthIsKnown(long? contentLength, bool cancelsTheTransfer)
+    [UnitTest]
+    public async Task RequestTimeout_AfterAResponseWithAKnownLengthStarts_LetsTheTransferFinish()
+        => (await RunPastRequestTimeoutAfterTheResponseStartsAsync(contentLength: 4096)).Should().BeFalse();
+
+    [UnitTest]
+    public async Task RequestTimeout_AfterAResponseOfUnknownLengthStarts_CancelsTheTransfer()
+        => (await RunPastRequestTimeoutAfterTheResponseStartsAsync(contentLength: null)).Should().BeTrue();
+
+    private static async Task<bool> RunPastRequestTimeoutAfterTheResponseStartsAsync(long? contentLength)
     {
         var limits = new LimitsOptions { Connections = new ConnectionLimits { RequestTimeout = TimeSpan.FromMilliseconds(40) } };
         var context = Request(HttpMethods.Get);
@@ -62,7 +67,7 @@ public sealed class EndpointDeclaredLimitsTests
             cancelled = current.RequestAborted.IsCancellationRequested;
         }).InvokeAsync(context);
 
-        cancelled.Should().Be(cancelsTheTransfer);
+        return cancelled;
     }
 
     [UnitTest]
@@ -98,16 +103,21 @@ public sealed class EndpointDeclaredLimitsTests
         bodyLimit.MaxRequestBodySize.Should().Be(ArtifactCeiling);
     }
 
-    [UnitTheory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task AnonymousClamp_KeepsDeclaredUploadCeilingOnlyWhenTheHandlerValidatesTheCredential(
-        bool handlerValidatesCredential,
-        bool reachesHandler)
+    [UnitTest]
+    public async Task AnonymousClamp_WhenTheHandlerValidatesTheCredential_KeepsTheDeclaredUploadCeiling()
+        => (await ReachesHandlerThroughAnonymousClampAsync(
+            new AllowAnonymousAttribute(),
+            StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling),
+            new EndpointValidatesApiKeyHeader())).Should().BeTrue();
+
+    [UnitTest]
+    public async Task AnonymousClamp_WhenNothingValidatesTheCredential_RefusesTheDeclaredUploadCeiling()
+        => (await ReachesHandlerThroughAnonymousClampAsync(
+            new AllowAnonymousAttribute(),
+            StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling))).Should().BeFalse();
+
+    private static async Task<bool> ReachesHandlerThroughAnonymousClampAsync(params object[] metadata)
     {
-        object[] metadata = handlerValidatesCredential
-            ? [new AllowAnonymousAttribute(), StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling), new EndpointValidatesApiKeyHeader()]
-            : [new AllowAnonymousAttribute(), StreamedUploadEndpointMetadata.WithCeiling(ArtifactCeiling)];
         var context = Request(HttpMethods.Put, metadata);
         context.Request.ContentLength = ArtifactCeiling;
         var called = false;
@@ -116,7 +126,7 @@ public sealed class EndpointDeclaredLimitsTests
             _ => { called = true; return Task.CompletedTask; },
             Options.Create(new LimitsOptions())).InvokeAsync(context);
 
-        called.Should().Be(reachesHandler);
+        return called;
     }
 
     private static async Task<bool> RunPastRequestTimeoutAsync(object metadata)

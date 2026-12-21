@@ -1,10 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -15,13 +15,14 @@ using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Forms;
 
 public sealed partial class FormPackageEndpointsTests
 {
     private readonly RecordingSubmissionHooks _editHooks = new();
-    private readonly RecordingOutputCacheStore _outputCache = new();
+    private readonly IOutputCacheStore _outputCache = Substitute.For<IOutputCacheStore>();
 
     private void ObserveEditPipeline(IServiceCollection services)
     {
@@ -38,7 +39,7 @@ public sealed partial class FormPackageEndpointsTests
     {
         var published = await PublishPackageAsync(CreatePackage("Change event"));
         var submission = CreateSubmission("pipeline-event-1", "Observed feature");
-        _outputCache.EvictedTags.Clear();
+        _outputCache.ClearReceivedCalls();
 
         var accepted = await SubmitAsync(published, submission, HttpStatusCode.OK);
         var replay = await SubmitAsync(published, submission, HttpStatusCode.OK);
@@ -51,7 +52,7 @@ public sealed partial class FormPackageEndpointsTests
             """);
         outbox.Should().Be(string.Create(CultureInfo.InvariantCulture,
             $"{WebAppFixture.TestServiceId}/{WebAppFixture.TestLayerId}/{accepted.TargetFeatureId}/create"));
-        _outputCache.EvictedTags.Should().Contain($"layer:{WebAppFixture.TestLayerId}");
+        await _outputCache.Received().EvictByTagAsync($"layer:{WebAppFixture.TestLayerId}", Arg.Any<CancellationToken>());
         var after = _editHooks.AfterCalls.Should().ContainSingle().Subject;
         after.Scope.LayerId.Should().Be(WebAppFixture.TestLayerId);
         after.Scope.ServiceId.Should().Be(WebAppFixture.TestServiceId);
@@ -132,7 +133,7 @@ public sealed partial class FormPackageEndpointsTests
     {
         const long missingFeatureId = 987_654_321;
         var published = await PublishPackageAsync(
-            CreatePackage("Missing target", allowedOperation: FormSubmissionOperations.Update));
+            CreateUpdateOnlyPackage("Missing target"));
         var submission = CreateSubmission(
             "pipeline-missing-1", "Missing target row", FormSubmissionOperations.Update, targetFeatureId: missingFeatureId);
 
@@ -168,6 +169,13 @@ public sealed partial class FormPackageEndpointsTests
         return await command.ExecuteScalarAsync();
     }
 
+    private static FormPackageDocument CreateUpdateOnlyPackage(string title)
+    {
+        var package = JsonSerializer.SerializeToNode(CreatePackage(title), FormPackageJsonContext.Default.FormPackageDocument)!;
+        package["submitPolicy"]!["allowedOperations"] = new JsonArray(FormSubmissionOperations.Update);
+        return package.Deserialize(FormPackageJsonContext.Default.FormPackageDocument)!;
+    }
+
     private sealed class RecordingSubmissionHooks : IFeatureEditHooks
     {
         public string? RejectionMessage { get; set; }
@@ -187,21 +195,5 @@ public sealed partial class FormPackageEndpointsTests
             AfterCalls.Add((scope, outcome));
             return Task.CompletedTask;
         }
-    }
-
-    private sealed class RecordingOutputCacheStore : IOutputCacheStore
-    {
-        public ConcurrentBag<string> EvictedTags { get; } = [];
-
-        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken)
-        {
-            EvictedTags.Add(tag);
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask<byte[]?> GetAsync(string key, CancellationToken cancellationToken) => ValueTask.FromResult<byte[]?>(null);
-
-        public ValueTask SetAsync(string key, byte[] value, string[]? tags, TimeSpan validFor, CancellationToken cancellationToken)
-            => ValueTask.CompletedTask;
     }
 }

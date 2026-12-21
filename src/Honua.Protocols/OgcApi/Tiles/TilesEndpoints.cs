@@ -832,7 +832,13 @@ internal static partial class TilesEndpoints
         using var renderer = new TileRenderer(tileCanvas);
         foreach (var layer in layers)
         {
-            var layerDraw = new RasterTileLayerDraw(renderer, renderContext, layer, GetTemporalFilterForLayer(layer, temporalFilters));
+            var layerDraw = new RasterTileLayerDraw
+            {
+                Renderer = renderer,
+                RenderContext = renderContext,
+                Layer = layer,
+                TemporalFilter = GetTemporalFilterForLayer(layer, temporalFilters)
+            };
             if (await DrawRasterTileLayerAsync(context, layerDraw, providerQueryRouter, cancellationToken).ConfigureAwait(false) is { } error)
             {
                 return error;
@@ -861,7 +867,7 @@ internal static partial class TilesEndpoints
         FeatureProviderQueryRouter? providerQueryRouter,
         CancellationToken cancellationToken)
     {
-        var (renderer, renderContext, layer, temporalFilter) = layerDraw;
+        var (renderer, renderContext, layer, temporalFilter) = (layerDraw.Renderer, layerDraw.RenderContext, layerDraw.Layer, layerDraw.TemporalFilter);
         var stylePlan = await ResolveTileStylePlanAsync(context, layer, cancellationToken).ConfigureAwait(false);
         if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderer.Zoom))
         {
@@ -2085,11 +2091,16 @@ internal static partial class TilesEndpoints
         public MetadataV2GeometryType GeometryType => Resource.ReadGeometryType();
     }
 
-    private sealed record RasterTileLayerDraw(
-        TileRenderer Renderer,
-        RasterTileRenderContext RenderContext,
-        TileRequestLayer Layer,
-        TemporalFilter? TemporalFilter);
+    private sealed record RasterTileLayerDraw
+    {
+        public required TileRenderer Renderer { get; init; }
+
+        public required RasterTileRenderContext RenderContext { get; init; }
+
+        public required TileRequestLayer Layer { get; init; }
+
+        public required TemporalFilter? TemporalFilter { get; init; }
+    }
 
     private readonly record struct TileRequestLayerResolution(TileRequestLayer? Layer, IResult? Error);
 

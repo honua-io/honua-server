@@ -44,10 +44,7 @@ internal static class WfsXmlRequestBody
         var limits = isTransaction && acceptsEditSizedTransaction
             ? ResolveTransactionLimits(edits)
             : new XmlDocumentLimits(maxQueryBytes, XmlReaderLimits.Default);
-        if (Encoding.UTF8.GetByteCount(body) > limits.MaxCharactersInDocument)
-        {
-            throw BodyTooLarge(limits.MaxCharactersInDocument);
-        }
+        EnsureWithinDocumentLimit(body, limits);
 
         try
         {
@@ -60,6 +57,14 @@ internal static class WfsXmlRequestBody
         catch (XmlException ex)
         {
             throw new InvalidDataException("Invalid WFS XML request body.", ex);
+        }
+    }
+
+    private static void EnsureWithinDocumentLimit(string body, XmlDocumentLimits limits)
+    {
+        if (Encoding.UTF8.GetByteCount(body) > limits.MaxCharactersInDocument)
+        {
+            throw BodyTooLarge(limits.MaxCharactersInDocument);
         }
     }
 

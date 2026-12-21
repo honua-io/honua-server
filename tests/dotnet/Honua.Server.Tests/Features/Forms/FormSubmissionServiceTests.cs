@@ -697,9 +697,7 @@ public sealed partial class FormSubmissionServiceTests
         FakeFeatureWriter writer,
         IFeatureChangeEventPublisher? publisher = null)
         => new(
-            new PassThroughEditProcessor(),
-            reader,
-            writer,
+            new FormTargetStore(new PassThroughEditProcessor(), reader, writer),
             new FeatureMutationEventService(publisher ?? Substitute.For<IFeatureChangeEventPublisher>()),
             NullLogger<FormSubmissionEdits>.Instance);
 
@@ -709,7 +707,7 @@ public sealed partial class FormSubmissionServiceTests
         ServiceDependencies? dependencies = null)
     {
         var targetMetadataResolver = new FormTargetMetadataResolver(
-            CreateMetadataProvider(dependencies?.OwnerPolicy, dependencies?.Editing, dependencies?.NameDomain, dependencies?.Subtypes));
+            CreateMetadataProvider(dependencies));
         return new FormSubmissionService(
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
@@ -735,11 +733,7 @@ public sealed partial class FormSubmissionServiceTests
         return reader;
     }
 
-    private static TestMetadataV2GraphProvider CreateMetadataProvider(
-        MetadataV2OwnerEditPolicy? ownerPolicy = null,
-        MetadataV2ObjectEditing? editing = null,
-        MetadataV2FieldDomain? nameDomain = null,
-        MetadataV2Subtypes? subtypes = null)
+    private static TestMetadataV2GraphProvider CreateMetadataProvider(ServiceDependencies? target = null)
     {
         var builder = new TestMetadataV2GraphBuilder()
             .AddConnection("managed", "Managed")
@@ -749,7 +743,7 @@ public sealed partial class FormSubmissionServiceTests
                 fields:
                 [
                     new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, Nullable = false, Editable = true },
-                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Length = 255, Editable = true, Domain = nameDomain },
+                    new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Length = 255, Editable = true, Domain = target?.NameDomain },
                     new MetadataV2Field { Name = "owner", Type = MetadataV2FieldType.String, Length = 255, Editable = true },
                     new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Editable = false }
                 ],
@@ -789,12 +783,12 @@ public sealed partial class FormSubmissionServiceTests
                 layerIndex: TargetLayerId,
                 storageBindingId: "binding-inspections",
                 publicationType: MetadataV2LayerType.EsriFeatureLayer);
-        if (subtypes is not null)
+        if (target?.Subtypes is { } subtypes)
         {
             builder.WithSubtypes("resource-inspections", subtypes);
         }
 
-        return WithTargetSettings(builder, ownerPolicy, editing).BuildProvider();
+        return WithTargetSettings(builder, target?.OwnerPolicy, target?.Editing).BuildProvider();
     }
 
     private static TestMetadataV2GraphBuilder WithTargetSettings(

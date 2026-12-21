@@ -159,7 +159,7 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     [Endpoint("GET /api/v1/published/{*routeSlug}")]
     public async Task GeneratedApp_ReopenOlderRevision_AfterRouteMoved_ReturnsThatRevision()
     {
-        var detail = await PublishAsync("demo-app", ContentPublicationKind.App, manifestId: "manifest-v1", bundleId: "bundle-v1");
+        var detail = await PublishAppAsync("demo-app", "manifest-v1", "bundle-v1");
         await SetVisibilityPublicAsync(detail.Route.PublicationId);
 
         // Republish to v2 with a new manifest; the active route now points at v2.
@@ -188,7 +188,7 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     {
         const string original = """{ "version": 8, "name": "original" }""";
         const string revised = """{ "version": 8, "name": "revised" }""";
-        var publicationId = (await PublishAsync("document-map", ContentPublicationKind.Map, contentPayload: original)).Route.PublicationId;
+        var publicationId = (await PublishMapDocumentAsync("document-map", original)).Route.PublicationId;
         await SetVisibilityPublicAsync(publicationId);
         (await ReadDocumentAsync("document-map")).Should().Be(original);
 
@@ -215,12 +215,22 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    private async Task<ContentPublicationDetail> PublishAsync(
-        string slug, ContentPublicationKind kind, string? manifestId = null, string? bundleId = null, string? contentPayload = null)
+    private Task<ContentPublicationDetail> PublishAsync(string slug, ContentPublicationKind kind)
+        => PostPublicationAsync(new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug });
+
+    private Task<ContentPublicationDetail> PublishAppAsync(string slug, string manifestId, string bundleId)
+        => PostPublicationAsync(new PublishContentRequest
+        {
+            Kind = ContentPublicationKind.App, RouteSlug = slug, Title = slug, AppManifestId = manifestId, AppBundleArtifactId = bundleId
+        });
+
+    private Task<ContentPublicationDetail> PublishMapDocumentAsync(string slug, string contentPayload)
+        => PostPublicationAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = slug, Title = slug, ContentPayload = contentPayload });
+
+    private async Task<ContentPublicationDetail> PostPublicationAsync(PublishContentRequest request)
     {
-        var body = JsonSerializer.Serialize(
-            new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug, AppManifestId = manifestId, AppBundleArtifactId = bundleId, ContentPayload = contentPayload },
-            ContentPublicationJsonContext.Default.PublishContentRequest);
+        var body = JsonSerializer.Serialize(request, ContentPublicationJsonContext.Default.PublishContentRequest);
         var response = await _adminClient.PostAsync("/api/v1/console/publications", JsonContent(body));
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         return (await DeserializeAsync(response, ContentPublicationJsonContext.Default.ContentPublicationDetail))!;

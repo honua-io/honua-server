@@ -11,8 +11,10 @@ public sealed record TemporalRevision(
     long Generation,
     TemporalChangeKind Operation,
     DateTimeOffset ChangedAtUtc,
-    TemporalAttribution? Attribution,
-    bool IsCompactedBaseline);
+    TemporalAttribution? Attribution)
+{
+    public bool IsCompactedBaseline { get; init; }
+}
 
 public sealed record TemporalTimeline(
     string ServiceId,

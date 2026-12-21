@@ -26,7 +26,7 @@ public sealed class TemporalRollbackAnnouncerTests
         var announcer = new TemporalRollbackAnnouncer(new FeatureMutationEventService(
             Substitute.For<IFeatureChangeEventPublisher>(), outboxCapabilityProvider: outbox));
 
-        var scope = await announcer.CreateOutboxScopeAsync(Submission(), [Updated(1, geometryDiffers: true), Updated(2, geometryDiffers: false)]);
+        var scope = await announcer.CreateOutboxScopeAsync(Submission(), [Updated(1) with { GeometryDiffers = true }, Updated(2)]);
 
         var events = new List<FeatureChangeOutboxEntry?>();
         foreach (var objectId in new[] { 1L, 2L })
@@ -44,8 +44,8 @@ public sealed class TemporalRollbackAnnouncerTests
         events[1]!.EventPayload.Should().NotMatchRegex("(?i)\"geometryChanged\":\\s*true");
     }
 
-    private static TemporalRollbackFeature Updated(long objectId, bool geometryDiffers)
-        => new() { ObjectId = objectId, ExistedAtCheckpoint = true, ExistsNow = true, GeometryDiffers = geometryDiffers };
+    private static TemporalRollbackFeature Updated(long objectId)
+        => new() { ObjectId = objectId, ExistedAtCheckpoint = true, ExistsNow = true };
 
     private static TemporalRollbackSubmission Submission() => new()
     {

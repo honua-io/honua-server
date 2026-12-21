@@ -50,22 +50,22 @@ public sealed class ReadPolicyCdnInvalidationTests : IAsyncLifetime
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTheory]
-    [InlineData(RowPolicies, RowPolicyBody, CdnInvalidationOutcome.Submitted, "submitted")]
-    [InlineData(FieldMasks, FieldMaskBody, CdnInvalidationOutcome.Submitted, "submitted")]
-    [InlineData(RowPolicies, RowPolicyBody, CdnInvalidationOutcome.Failed, "failed")]
-    [InlineData(FieldMasks, FieldMaskBody, CdnInvalidationOutcome.Failed, "failed")]
+    [InlineData(RowPolicies, CdnInvalidationOutcome.Submitted, "submitted")]
+    [InlineData(FieldMasks, CdnInvalidationOutcome.Submitted, "submitted")]
+    [InlineData(RowPolicies, CdnInvalidationOutcome.Failed, "failed")]
+    [InlineData(FieldMasks, CdnInvalidationOutcome.Failed, "failed")]
     [Operation(Operations.Metadata)]
     [Endpoint("POST /api/v1/admin/rls-policies")]
     [Endpoint("DELETE /api/v1/admin/rls-policies/{id}")]
     [Endpoint("POST /api/v1/admin/field-mask-policies")]
     [Endpoint("DELETE /api/v1/admin/field-mask-policies/{id}")]
     public async Task ReadPolicyChange_WithACdn_InvalidatesEverythingAndReportsTheOutcome(
-        string route, string body, CdnInvalidationOutcome outcome, string reported)
+        string route, CdnInvalidationOutcome outcome, string reported)
     {
         _cdn.Outcome = outcome;
         using var admin = _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
 
-        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+        using var content = new StringContent(PolicyBody(route), Encoding.UTF8, "application/json");
         _cdn.Clear();
         using var created = await admin.PostAsync(route, content);
         var createSubmissions = _cdn.Submissions;
@@ -88,6 +88,8 @@ public sealed class ReadPolicyCdnInvalidationTests : IAsyncLifetime
 
     private static void AssertEverythingInvalidated(string operation, IReadOnlyList<string[]> submissions)
         => submissions.SelectMany(paths => paths).Should().Equal(CdnPaths.Everything, "{0} invalidates everything once", operation);
+
+    private static string PolicyBody(string route) => route == RowPolicies ? RowPolicyBody : FieldMaskBody;
 
     private static string? ReportedOutcome(HttpResponseMessage response)
         => response.Headers.TryGetValues(CdnInvalidationService.ResultHeader, out var values) ? values.Single() : null;

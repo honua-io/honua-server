@@ -202,8 +202,11 @@ internal sealed partial class FormSubmissionService
             var submissionEdit = new FormSubmissionEdit(
                 submissionId,
                 targetMetadata,
-                BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource));
-            var editAttempt = await _edits.SubmitAsync(context, submissionEdit, dispatch, postClaimToken).ConfigureAwait(false);
+                BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource))
+            {
+                Dispatch = dispatch
+            };
+            var editAttempt = await _edits.SubmitAsync(context, submissionEdit, postClaimToken).ConfigureAwait(false);
             if (editAttempt.Edit is not { } submittedEdit)
             {
                 return await RejectEditAsync(context, new(submissionId, packageVersion, request), editAttempt.Refusal!).ConfigureAwait(false);

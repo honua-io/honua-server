@@ -141,8 +141,10 @@ public sealed partial class TemporalHistoryService
                 Generation: row.Generation,
                 Operation: row.Operation,
                 ChangedAtUtc: row.ChangedAtUtc.ToUniversalTime(),
-                Attribution: row.Attribution,
-                IsCompactedBaseline: row.Generation <= compactedThrough));
+                Attribution: row.Attribution)
+            {
+                IsCompactedBaseline = row.Generation <= compactedThrough
+            });
         }
 
         var nextCursor = hasMore && pageRows.Count > 0

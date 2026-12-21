@@ -17,9 +17,7 @@ namespace Honua.Server.Features.Forms;
 
 // Runs a form submission through the same edit gate, change-event outbox and cache eviction as a protocol edit.
 internal sealed class FormSubmissionEdits(
-    IEditProcessor processor,
-    IFeatureReader features,
-    IFeatureWriter writer,
+    FormTargetStore store,
     FeatureMutationEventService events,
     ILogger<FormSubmissionEdits> logger)
 {
@@ -31,9 +29,9 @@ internal sealed class FormSubmissionEdits(
     public async Task<FormEditAttempt> SubmitAsync(
         HttpContext context,
         FormSubmissionEdit submission,
-        FormEditDispatch dispatch,
         CancellationToken cancellationToken)
     {
+        var dispatch = submission.Dispatch;
         for (var attempt = 1; ; attempt++)
         {
             var (prepared, refusal) = await PrepareAsync(context, submission, cancellationToken).ConfigureAwait(false);
@@ -57,11 +55,19 @@ internal sealed class FormSubmissionEdits(
         HttpContext context,
         FormSubmissionEdit submission,
         CancellationToken cancellationToken)
+        => await CheckTargetAsync(context, submission, cancellationToken).ConfigureAwait(false) is { } refused
+            ? refused
+            : await PassEditGateAsync(context, submission, cancellationToken).ConfigureAwait(false);
+
+    private async Task<FormEditPreparation?> CheckTargetAsync(
+        HttpContext context,
+        FormSubmissionEdit submission,
+        CancellationToken cancellationToken)
     {
         var (target, edit) = (submission.Target, submission.Edit);
         var resource = target.Resource!;
         var storageLayerId = target.StorageLayerId!.Value;
-        if (!processor.ValidateEdit(edit, resource).IsValid)
+        if (!store.Processor.ValidateEdit(edit, resource).IsValid)
         {
             return FormEditPreparation.Refuse(FormEditRefusal.EditValidationFailed, "Submission did not satisfy target edit validation.");
         }
@@ -73,7 +79,7 @@ internal sealed class FormSubmissionEdits(
         }
 
         if (await FormTargetAttributeValidation.FindErrorAsync(
-                features, new FormTargetEdit(resource, storageLayerId, edit), cancellationToken).ConfigureAwait(false) is { } fieldError)
+                store.Features, new FormTargetEdit(resource, storageLayerId, edit), cancellationToken).ConfigureAwait(false) is { } fieldError)
         {
             // The field error can describe the stored row, so only a caller allowed to edit that row sees it.
             return await IsOwnerDeniedAsync(context, submission, cancellationToken).ConfigureAwait(false)
@@ -81,10 +87,21 @@ internal sealed class FormSubmissionEdits(
                 : FormEditPreparation.Refuse(FormEditRefusal.TargetFieldRuleViolated, fieldError);
         }
 
+        return null;
+    }
+
+    private async Task<FormEditPreparation> PassEditGateAsync(
+        HttpContext context,
+        FormSubmissionEdit submission,
+        CancellationToken cancellationToken)
+    {
+        var (target, edit) = (submission.Target, submission.Edit);
+        var resource = target.Resource!;
+        var storageLayerId = target.StorageLayerId!.Value;
         var gateTarget = new ProtocolEditGate.Target(context, resource)
         {
             LayerId = storageLayerId,
-            Reader = features,
+            Reader = store.Features,
             ServiceName = target.Service!.Metadata.Name,
             PublicLayerId = target.Publication!.LayerIndex,
             StoredRows = await ReadDeletedRowAsync(storageLayerId, edit, cancellationToken).ConfigureAwait(false),
@@ -93,7 +110,7 @@ internal sealed class FormSubmissionEdits(
         };
         var gate = await ProtocolEditGate.PrepareAsync(
             gateTarget,
-            processor.ToFeatureEditBatch(processor.OptimizeEdit(edit, resource), resource),
+            store.Processor.ToFeatureEditBatch(store.Processor.OptimizeEdit(edit, resource), resource),
             cancellationToken).ConfigureAwait(false);
         if (gate.Ended is not null)
         {
@@ -123,7 +140,7 @@ internal sealed class FormSubmissionEdits(
         dispatch.MayHaveCommitted = true;
         try
         {
-            return await writer.ApplyEditsAsync(prepared.GateTarget.LayerId, prepared.Batch, cancellationToken).ConfigureAwait(false);
+            return await store.Writer.ApplyEditsAsync(prepared.GateTarget.LayerId, prepared.Batch, cancellationToken).ConfigureAwait(false);
         }
         catch (ReadOnlyFeatureWriteException)
         {
@@ -140,7 +157,7 @@ internal sealed class FormSubmissionEdits(
     {
         var targetFeatureId = TargetFeatureId(submission.Edit);
         var decision = await OwnerEditPolicyFieldAccess.AuthorizeAsync(
-            features,
+            store.Features,
             submission.Target.StorageLayerId!.Value,
             targetFeatureId,
             submission.Target.Resource!.OwnerEditPolicy,
@@ -157,7 +174,7 @@ internal sealed class FormSubmissionEdits(
         UnifiedEditRequest edit,
         CancellationToken cancellationToken)
         => TargetFeatureId(edit) is { } featureId &&
-           await features.GetAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false) is null
+           await store.Features.GetAsync(storageLayerId, featureId, cancellationToken).ConfigureAwait(false) is null
             ? FormEditPreparation.Refuse(FormEditRefusal.TargetFeatureNotFound, "The target feature was not found.")
             : FormEditPreparation.Refuse(FormEditRefusal.OwnerEditDenied, "Edit not permitted.");
 
@@ -192,7 +209,7 @@ internal sealed class FormSubmissionEdits(
         var kind = FeatureEditRows.Enumerate(prepared.Batch)[0].Kind;
         var stored = kind == FeatureEditOperationKind.Delete
             ? null
-            : await features.GetAsync(storageLayerId, objectId, CancellationToken.None).ConfigureAwait(false);
+            : await store.Features.GetAsync(storageLayerId, objectId, CancellationToken.None).ConfigureAwait(false);
         await events.PublishAsync(
             prepared.GateTarget.Context!,
             storageLayerId,
@@ -212,13 +229,15 @@ internal sealed class FormSubmissionEdits(
         UnifiedEditRequest edit,
         CancellationToken cancellationToken)
         => edit.Deletes is { IsDefaultOrEmpty: false } deletes &&
-           await features.GetAsync(storageLayerId, deletes[0], cancellationToken).ConfigureAwait(false) is { } stored
+           await store.Features.GetAsync(storageLayerId, deletes[0], cancellationToken).ConfigureAwait(false) is { } stored
             ? new Dictionary<long, Feature> { [stored.Id] = stored }
             : null;
 }
 
 internal sealed record FormSubmissionEdit(Guid SubmissionId, FormTargetMetadataResolution Target, UnifiedEditRequest Edit)
 {
+    public required FormEditDispatch Dispatch { get; init; }
+
     public string EventRequestId => SubmissionId.ToString("D");
 
     public bool ChangesGeometry
@@ -240,6 +259,16 @@ internal sealed record FormEditRefusal(string Code, string Message)
     public const string TargetFeatureNotFound = "targetFeatureNotFound";
 
     public bool IsPermissionDenied => Code == OwnerEditDenied;
+}
+
+// The target layer's edit rules, stored rows and writer.
+internal sealed class FormTargetStore(IEditProcessor processor, IFeatureReader features, IFeatureWriter writer)
+{
+    public IEditProcessor Processor { get; } = processor;
+
+    public IFeatureReader Features { get; } = features;
+
+    public IFeatureWriter Writer { get; } = writer;
 }
 
 // Tells the submission's error handling whether a write may have been saved, even when the edit throws.

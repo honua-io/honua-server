@@ -72,7 +72,7 @@ public sealed partial class Wcs20ScopedKeyAuthorizationTests
         {
             Services = original.Services.Select(service => service with
             {
-                ServiceType = MetadataV2ServiceType.EsriMapService,
+                ServiceType = MetadataV2ServiceType.Wms,
                 Protocols = MapProtocols,
                 EnabledProtocols = MapProtocols
             }).ToArray(),
