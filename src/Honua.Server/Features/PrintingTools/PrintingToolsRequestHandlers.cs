@@ -17,8 +17,10 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Rendering;
@@ -249,7 +251,8 @@ internal static partial class PrintingToolsRequestHandlers
                 SpatialFilter = spatialFilter,
                 SpatialReferenceSrid = serviceSrid,
                 OutputSrid = extentSrid,
-                Limit = MaxFeaturesPerLayer
+                Limit = MaxFeaturesPerLayer,
+                SqlFilter = resolved.SqlFilter
             };
             // Render this layer's features directly onto the composite canvas
             using var opacityPaint = ResolveLayerOpacityAlpha(resolved.OperationalLayer.Opacity) is byte alpha
@@ -292,6 +295,7 @@ internal static partial class PrintingToolsRequestHandlers
         CancellationToken cancellationToken)
     {
         var layers = new List<ResolvedLayer>();
+        var styleSources = new RasterStyleSources(styleCatalog, authorizationServices?.GetService<IGeoServicesStyleConverter>());
         var snapshot = await metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         await foreach (var resolved in ResolveVisibleLayersAsync(
             webMap,
@@ -302,10 +306,10 @@ internal static partial class PrintingToolsRequestHandlers
             tenantId,
             cancellationToken))
         {
-            // Pre-fetch and parse style so both render and legend paths share the result
-            var style = await styleCatalog.GetLayerStyleAsync(resolved.StorageLayerId, cancellationToken);
-            var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
-            layers.Add(resolved with { StyleLayers = styleLayers });
+            // The map frame and the legend draw the same style, as MapServer export and legend do.
+            var stylePlan = await RasterMapRenderingPipeline.GetRasterStylePlanAsync(
+                styleSources, resolved.Resource, resolved.StorageLayerId, cancellationToken).ConfigureAwait(false);
+            layers.Add(resolved with { StyleLayers = stylePlan.StyleLayers });
         }
         return layers;
     }
@@ -343,8 +347,7 @@ internal static partial class PrintingToolsRequestHandlers
             var service = serviceResult.Resource;
             var targetLayers = opLayer.ResolvedLayerId.HasValue
                 ? ResolveSinglePublication(snapshot, service.Metadata.Id, opLayer.ResolvedLayerId.Value)
-                : snapshot.Index.PublicationsByService[service.Metadata.Id]
-                    .Where(publication => ResolveResource(snapshot, publication)?.Display?.DefaultVisibility ?? true);
+                : ServiceSublayersBottomFirst(snapshot, service.Metadata.Id, opLayer);
 
             foreach (var publication in targetLayers)
             {
@@ -371,6 +374,9 @@ internal static partial class PrintingToolsRequestHandlers
                     throw new PrintLayerLimitExceededException(maxLayers);
                 }
 
+                var sqlFilter = await TranslateDefinitionExpressionAsync(
+                    authorizationServices, (opLayer, resource!), DefinitionExpressionFor(opLayer, publication), cancellationToken).ConfigureAwait(false);
+
                 yield return new ResolvedLayer(
                     opLayer,
                     service,
@@ -380,7 +386,8 @@ internal static partial class PrintingToolsRequestHandlers
                     resource!.ReadGeometryType(),
                     [])
                 {
-                    Snapshot = snapshot
+                    Snapshot = snapshot,
+                    SqlFilter = sqlFilter
                 };
             }
         }
@@ -418,6 +425,8 @@ internal static partial class PrintingToolsRequestHandlers
         MapLibreStyleLayer[] StyleLayers)
     {
         public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
+        public SqlFragment? SqlFilter { get; init; }
 
         public MetadataV2ServiceLayerTriple Source
             => new(Service, Publication, Resource) { StorageLayerId = StorageLayerId, Snapshot = Snapshot };
@@ -661,14 +670,13 @@ internal static partial class PrintingToolsRequestHandlers
         return PrintFrameGeometry.GroundScaleDenominator(mapScale, renderExtent, srid);
     }
 
-    // The latest EPSG code is preferred over a GSR well-known id.
+    // The latest EPSG code is preferred over a GSR well-known id, and Web Mercator aliases resolve to EPSG:3857.
     internal static int ResolveExtentSrid(WebMapSpatialReference? spatialReference, WebMapSpatialReference? mapLevelSr = null)
     {
-        var srid = spatialReference?.LatestWkid ?? spatialReference?.Wkid;
-        if (srid.HasValue) return srid.Value;
-
-        var fallback = mapLevelSr?.LatestWkid ?? mapLevelSr?.Wkid;
-        return fallback ?? 4326;
+        var srid = spatialReference?.LatestWkid ?? spatialReference?.Wkid
+            ?? mapLevelSr?.LatestWkid ?? mapLevelSr?.Wkid
+            ?? 4326;
+        return SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid);
     }
 
     internal static string? ValidateOperationalLayerCount(WebMapDefinition webMap, int maxLayers)
@@ -794,6 +802,7 @@ internal static partial class PrintingToolsRequestHandlers
             });
         }
 
+        warnings.AddRange(CollectDrawingInfoOverrideWarnings(webMap));
         return [.. warnings];
     }
 
@@ -804,5 +813,11 @@ internal sealed record PrintExecution(byte[] OutputBytes, string ContentType, st
     public PrintJobMessage[] Warnings { get; init; } = [];
 }
 
+// A print the request itself makes impossible: reported to the caller, not logged as a server failure.
+internal abstract class PrintRequestRejectedException(string message) : Exception(message);
+
 internal sealed class PrintLayerLimitExceededException(int maxLayers)
-    : Exception($"Print request exceeds the maximum allowed layers ({maxLayers}).");
+    : PrintRequestRejectedException($"Print request exceeds the maximum allowed layers ({maxLayers}).");
+
+internal sealed class PrintLayerFilterRejectedException(string layerLabel, string reason)
+    : PrintRequestRejectedException($"Operational layer '{layerLabel}' has an invalid definitionExpression: {reason}");
