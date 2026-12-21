@@ -133,8 +133,8 @@ internal static partial class WmsRequestHandlers
                 return CreateWmsServiceException(context, "OperationNotSupported", "WMS protocol is not enabled for this service.");
             }
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var snapshot = serviceResult.Snapshot ?? await context.RequestServices
+                .GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
             var wmsLayers = ResolveWmsLayers(snapshot, svcDef, context);
 

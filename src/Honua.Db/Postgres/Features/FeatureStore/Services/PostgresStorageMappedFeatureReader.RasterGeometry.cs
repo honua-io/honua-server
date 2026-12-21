@@ -15,7 +15,7 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointBatchReader
 {
     private readonly record struct RasterRows(
-        int Capacity, FeatureSelectProjection Projection, Func<long, NpgsqlDataReader, bool> Add)
+        int Capacity, FeatureSelectProjection Projection, Func<NpgsqlDataReader, bool> Add)
     {
         public RasterPointReadState? Points { get; init; }
     }
@@ -28,8 +28,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         using var features = new PooledFeatureBuffer();
         var omittedGeometryCount = 0L;
         var batch = new RasterRows(batchSize, FeatureSelectProjection.RasterGeometry,
-            (id, reader) =>
+            reader =>
             {
+                var id = ReadKey(reader);
                 var geometry = ReadGeometryBytes(reader, 1);
                 if (geometry.Omitted)
                 {
@@ -63,7 +64,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // distinguishes larger geometries without allocating a buffer for each row.
         var buffer = new byte[1 + 4 + 4 + (4 * sizeof(double)) + 1];
         var state = new RasterPointReadState(batch, buffer, query.OutputSrid ?? _advertisedSrid);
-        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, (_, reader) => ReadRasterPoint(reader, state))
+        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, reader => ReadRasterPoint(reader, state))
         {
             Points = state
         };
@@ -93,8 +94,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         public RasterPointWindow? Window { get; set; }
     }
 
-    private static bool ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)
+    private bool ReadRasterPoint(NpgsqlDataReader reader, RasterPointReadState state)
     {
+        ValidateRasterPointKey(reader);
         if (!reader.IsDBNull(1))
         {
             var length = (int)reader.GetBytes(1, 0, state.Buffer, 0, state.Buffer.Length);
@@ -159,10 +161,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
             }
         }
 
-        var columns = projection == FeatureSelectProjection.RasterPoints
-            ? BuildRasterPointColumns(query, geometrySelect)
-            : $"{geometrySelect} AS geometry";
-        sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {columns}");
+        var (key, columns) = projection == FeatureSelectProjection.RasterPoints
+            ? (RasterPointKeyCheck, BuildRasterPointColumns(query, geometrySelect))
+            : ($"{_primaryKeyColumn}::bigint AS objectid", $"{geometrySelect} AS geometry");
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT {key}, {columns}");
         AppendPagedFeatureSource(sql, query, probeLimit);
         return sql;
     }
@@ -228,14 +230,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         }
     }
 
-    private async ValueTask<int> ReadRasterRowsAsync(
+    private static async ValueTask<int> ReadRasterRowsAsync(
         NpgsqlDataReader reader, RasterRows batch, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var count = 0;
         while (count < batch.Capacity && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (batch.Add(ReadKey(reader), reader))
+            if (batch.Add(reader))
             {
                 count++;
             }
@@ -298,7 +300,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // OFFSET 0 keeps the point cast below the exact recheck so PostgreSQL can reuse
         // the same coordinates for filtering and drawing. GiST boxes alone round outwards.
         sql.Append(CultureInfo.InvariantCulture, $"""
-            SELECT {_primaryKeyColumn}::bigint AS objectid,
+            SELECT {RasterPointKeyCheck},
                    CASE WHEN __honua_wgs84_point IS NULL THEN {geometrySelect} END AS geometry,
                    __honua_wgs84_point
             FROM (SELECT {_primaryKeyColumn}, {_geometryColumn},
@@ -326,7 +328,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // OFFSET 0 prevents PostgreSQL from inlining the point cast into both output columns.
         // Sort before expanding the fallback geometry so the sort carries only source data.
         sql.Append(CultureInfo.InvariantCulture, $"""
-            SELECT {_primaryKeyColumn}::bigint AS objectid,
+            SELECT {RasterPointKeyCheck},
                    CASE WHEN {inRange} THEN NULL ELSE {geometrySelect} END AS geometry,
                    CASE WHEN {inRange} THEN __honua_wgs84_point END AS __honua_wgs84_point
             FROM (SELECT {_primaryKeyColumn}, {_geometryColumn},

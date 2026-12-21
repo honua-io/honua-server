@@ -120,9 +120,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     // A key column that gained rows without a value cannot identify them, so the read stops and names the key.
     private long ReadKey(NpgsqlDataReader reader)
-        => reader.IsDBNull(0)
-            ? throw SourceSchemaDriftException.ForMissingKeys(LayerName, _mapping.PrimaryKeyColumn)
-            : reader.GetInt64(0);
+        => reader.IsDBNull(0) ? throw MissingSourceKey() : reader.GetInt64(0);
+
+    // The point renderer needs key order only. Keep the cast and report missing keys,
+    // but return SQL NULL for valid keys so they carry no value bytes on the wire.
+    private string RasterPointKeyCheck => $"CASE WHEN {_primaryKeyColumn}::bigint IS NULL THEN TRUE END AS missing_key";
+
+    private void ValidateRasterPointKey(NpgsqlDataReader reader)
+    {
+        if (!reader.IsDBNull(0))
+        {
+            throw MissingSourceKey();
+        }
+    }
+
+    private SourceSchemaDriftException MissingSourceKey()
+        => SourceSchemaDriftException.ForMissingKeys(LayerName, _mapping.PrimaryKeyColumn);
 
     private async Task<(bool SourceExists, bool GeometryExists)> ReadSourceShapeAsync(
         NpgsqlConnection connection, CancellationToken cancellationToken)

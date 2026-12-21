@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -13,6 +14,38 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(4326, null)]
+    [InlineData(3857, null)]
+    [InlineData(4326, 3)]
+    public async Task RasterPoints_OrderedRows_SendOnlyMissingKeyIndicatorAndRejectNullKeys(int srid, int? limit)
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint, name text NOT NULL, geom geometry(Point, 4326));
+            INSERT INTO {{_schema}}.shapes VALUES
+                (NULL, 'hidden', ST_GeomFromText('POINT (0 1)', 4326)),
+                (9223372036854775807, 'last', ST_GeomFromText('POINT (2 1)', 4326)),
+                (-9223372036854775808, 'first', ST_GeomFromText('POINT (1 1)', 4326));
+            """);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = srid == 3857 ? MercatorViewport() : Viewport(2, 1) with { Limit = limit, ExcludeAttributes = true };
+        var secured = query with { EnforcedSqlFilter = new SqlFragment("\"name\" <> @p0", ["hidden"]) };
+        var points = new List<double>();
+        var batch = new RasterPointBatch(1, _ => throw new InvalidOperationException(), (x, _) => points.Add(x));
+
+        (await reader.StreamRasterPointBatchesAsync(secured, batch).ToArrayAsync()).Should().Equal(1, 1);
+        points.Should().HaveCount(2).And.BeInAscendingOrder();
+        var statements = await PreparedStatementsAsync();
+        statements.Should().Contain(sql => sql.Contains("::bigint IS NULL THEN TRUE END AS missing_key", StringComparison.Ordinal),
+            "the renderer requires ordered rows but does not use their identifiers");
+
+        points.Clear();
+        Func<Task> read = async () => await reader.StreamRasterPointBatchesAsync(query, batch).ToArrayAsync();
+        await read.Should().ThrowAsync<SourceSchemaDriftException>();
+        points.Should().HaveCount(2, "the missing key must be rejected before its point reaches the renderer");
+        await AssertSessionRestoredAsync();
+    }
+
     [IntegrationTest]
     public async Task RasterPoints_SymbolMargin_PreservesOrderedInteriorPagesAndPolicy()
     {
