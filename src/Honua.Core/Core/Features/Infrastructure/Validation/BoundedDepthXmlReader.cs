@@ -16,6 +16,9 @@ public readonly record struct XmlReaderLimits(
         BoundedDepthXmlReader.DefaultMaxNamespaceDeclarations);
 }
 
+// The document is well formed so far but holds more content than the reader accepts.
+public sealed class XmlContentLimitException(string message) : XmlException(message);
+
 public sealed class BoundedDepthXmlReader : XmlReader
 {
     public const int DefaultMaxElementCount = 10_000;
@@ -154,7 +157,7 @@ public sealed class BoundedDepthXmlReader : XmlReader
 
         if (++_elementCount > _maxElementCount)
         {
-            throw new XmlException($"XML element count exceeds the maximum allowed count of {_maxElementCount}.");
+            throw new XmlContentLimitException($"XML element count exceeds the maximum allowed count of {_maxElementCount}.");
         }
 
         CountNamespaceDeclarations();
@@ -176,7 +179,7 @@ public sealed class BoundedDepthXmlReader : XmlReader
                 {
                     if (++_namespaceDeclarationCount > _maxNamespaceDeclarations)
                     {
-                        throw new XmlException(
+                        throw new XmlContentLimitException(
                             $"XML namespace declaration count exceeds the maximum allowed count of {_maxNamespaceDeclarations}.");
                     }
                 }

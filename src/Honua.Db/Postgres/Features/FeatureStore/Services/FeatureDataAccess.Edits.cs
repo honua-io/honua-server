@@ -1523,10 +1523,11 @@ internal sealed partial class FeatureDataAccess
         var geometryValueExpression = _geometryProcessor.GetGeometryWriteExpression(geometryStorageType, "$2", layerSrid);
 
         var geometrySelect = _geometryProcessor.GetGeometrySelectExpression(geometryStorageType, new FeatureQuery());
+        var (idColumn, idValue) = feature.CreateUnderOwnId ? (", objectid", ", $4") : (string.Empty, string.Empty);
         var sql = $@"
             WITH inserted AS (
-                INSERT INTO {_tableName} (layer_id, geometry, attributes)
-                VALUES ($1, {geometryValueExpression}, $3)
+                INSERT INTO {_tableName} (layer_id, geometry, attributes{idColumn})
+                VALUES ($1, {geometryValueExpression}, $3{idValue})
                 RETURNING objectid, {geometrySelect}, attributes
             )
             SELECT objectid, geometry, attributes,
@@ -1552,6 +1553,10 @@ internal sealed partial class FeatureDataAccess
         var attributesJson = SerializeToJsonString(attributesDictionary);
         var attributesParam = new NpgsqlParameter { Value = attributesJson, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Jsonb };
         command.Parameters.Add(attributesParam);
+        if (feature.CreateUnderOwnId)
+        {
+            command.Parameters.AddWithValue(feature.Id);
+        }
 
         try
         {

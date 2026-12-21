@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -37,6 +38,7 @@ internal static class ImportReportEndpoints
         _ = group.MapGet("/reports/{reportId}/rejected-rows", ImportRejectedRowsDownload.HandleAsync)
             .RequireAdminAuthorization()
             .WithName("DownloadImportRejectedRowsV1")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Download the rejected source rows with the reason for each");
         _ = group.MapPost("/reports/{reportId}/acknowledge", HandleAcknowledge)
             .RequireAdminAuthorization()

@@ -578,7 +578,8 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
         if (binDefinition.Type == BinType.Date && binDefinition.DateBin is { } dateBinDef)
         {
-            return BuildDateBinsQuery(layerId, query, dateBinDef, geometryStorageType);
+            return BuildDateBinsQuery(
+                layerId, query, dateBinDef with { OutStatistics = binDefinition.OutStatistics }, geometryStorageType);
         }
 
         if (binDefinition.Type == BinType.Classification)

@@ -55,6 +55,7 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
                 attachmentLimits: serviceProvider.GetService<IOptions<LimitsOptions>>()?.Value.Attachments
                     ?? new AttachmentLimits(),
                 migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!));
+            ObserveEditPipeline(services);
         });
         await _fixture.InitializeAsync();
         _fixture.Client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword);
@@ -618,7 +619,8 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
         string title,
         bool includeAttachment = false,
         string[]? attachmentAllowedContentTypes = null,
-        string[]? fieldAttachmentAllowedContentTypes = null)
+        string[]? fieldAttachmentAllowedContentTypes = null,
+        string allowedOperation = FormSubmissionOperations.Create)
         => new()
         {
             Title = title,
@@ -652,7 +654,7 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
                 : [CreateNameField(privateField: false)],
             SubmitPolicy = new FormSubmitPolicy
             {
-                AllowedOperations = [FormSubmissionOperations.Create],
+                AllowedOperations = [allowedOperation],
                 RequiresGeometry = true,
                 AllowAttachments = includeAttachment
             },

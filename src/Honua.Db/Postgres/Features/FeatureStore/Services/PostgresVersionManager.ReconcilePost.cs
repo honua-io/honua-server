@@ -105,7 +105,7 @@ internal sealed partial class PostgresVersionManager
         var version = await LoadVersionAsync(versionId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"Version {versionId} does not exist.");
 
-        var stateWrittenAt = await SetVersionStateAsync(versionId, VersionState.Reconciling, cancellationToken).ConfigureAwait(false);
+        await SetVersionStateAsync(versionId, VersionState.Reconciling, cancellationToken).ConfigureAwait(false);
         try
         {
             // The visible generation and the overlap scan share one REPEATABLE READ snapshot.
@@ -160,7 +160,7 @@ internal sealed partial class PostgresVersionManager
         finally
         {
             await ResetVersionStateIfOwnedAsync(
-                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Reconciling, OwnedAt = stateWrittenAt, LockLostToken = lockLostToken })
+                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Reconciling, LockLostToken = lockLostToken })
                 .ConfigureAwait(false);
         }
     }
@@ -266,7 +266,7 @@ internal sealed partial class PostgresVersionManager
             return new VersionPostResult(Posted: false, AppliedChanges: 0, ServerGeneration: 0, BlockedByConflicts: true);
         }
 
-        var stateWrittenAt = await SetVersionStateAsync(versionId, VersionState.Posting, cancellationToken).ConfigureAwait(false);
+        await SetVersionStateAsync(versionId, VersionState.Posting, cancellationToken).ConfigureAwait(false);
         try
         {
             var replay = await ReplayOverlayOntoDefaultAsync(versionId, cancellationToken).ConfigureAwait(false);
@@ -301,7 +301,7 @@ internal sealed partial class PostgresVersionManager
         finally
         {
             await ResetVersionStateIfOwnedAsync(
-                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Posting, OwnedAt = stateWrittenAt, LockLostToken = lockLostToken })
+                new VersionStateResetTarget { VersionId = versionId, ExpectedState = VersionState.Posting, LockLostToken = lockLostToken })
                 .ConfigureAwait(false);
         }
     }
@@ -318,6 +318,8 @@ internal sealed partial class PostgresVersionManager
         var connection = txConnection.RequireNpgsqlConnection();
         var transaction = (NpgsqlTransaction)dbTransaction;
         await using var __ = transaction;
+
+        await BlockBranchEditsAsync(transaction, versionId, cancellationToken).ConfigureAwait(false);
 
         // Optimistic-concurrency guard: an update/delete overlay row may only be replayed when the
         // LIVE DEFAULT row still matches the base image the branch captured on first touch. If DEFAULT was
@@ -455,6 +457,21 @@ internal sealed partial class PostgresVersionManager
         var serverGeneration = await FeatureChangePrefix.SettleAndReadHorizonAsync(
             connection, postedThrough, cancellationToken).ConfigureAwait(false);
         return new OverlayReplayResult(applied, serverGeneration, Conflicted: false, ConflictingKeys: conflictingKeys);
+    }
+
+    // Each replay statement and the final overlay clear read their own snapshot, so an edit committed
+    // between them would be cleared without being replayed. Branch edits hold FOR KEY SHARE on this row.
+    private static async Task BlockBranchEditsAsync(
+        NpgsqlTransaction transaction,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT 1 FROM honua.gdb_versions WHERE version_id = @version FOR UPDATE",
+            transaction.Connection,
+            transaction);
+        command.Parameters.AddWithValue("version", versionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // The newest generation this transaction sees, including its own uncommitted rows.

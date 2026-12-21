@@ -828,9 +828,9 @@ internal sealed partial class Wcs20Handler
             ?? routable.FirstOrDefault();
         if (preferred is not null)
         {
-            var (ownerFound, ownerService) = await TryFindOwningServiceAsync(
+            var ownerService = await FindOwningCoverageServiceAsync(
                 context, snapshot, preferred, cancellationToken).ConfigureAwait(false);
-            return ownerFound ? (true, preferred, ownerService) : (false, null, null);
+            return ownerService is null ? (false, null, null) : (true, preferred, ownerService);
         }
         if (matchingBindings.Length > 0)
         {
@@ -838,7 +838,7 @@ internal sealed partial class Wcs20Handler
         }
 
         // No storage binding. A publication LayerIndex can belong to any protocol, so
-        // this fallback must use the same coverage-protocol filter as TryFindOwningServiceAsync.
+        // this fallback must use the same coverage-protocol filter as FindOwningCoverageServiceAsync.
         // Otherwise a FeatureServer publication at the same integer authorizes the WCS
         // route for a key such as read:features/roads.
         var fallbackOwners = snapshot.Graph.Publications
@@ -871,14 +871,13 @@ internal sealed partial class Wcs20Handler
         return (false, null, null);
     }
 
-    // The owning coverage service is recovered from the publication graph, and a service that cannot serve coverages is not allowed to decide the request.
-    private static async Task<(bool Found, MetadataV2Service? OwningService)> TryFindOwningServiceAsync(
+    // Only a service that serves coverages can own the request; a resource without one has no coverage to offer.
+    private static async Task<MetadataV2Service?> FindOwningCoverageServiceAsync(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource,
         CancellationToken cancellationToken)
     {
-        var hasCoveragePublication = false;
         var visible = new List<(MetadataV2Object Resource, MetadataV2Service Service)>();
         foreach (var publication in snapshot.Graph.Publications)
         {
@@ -888,25 +887,21 @@ internal sealed partial class Wcs20Handler
             }
 
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) &&
-                IsCoverageProtocol(service))
+                IsCoverageProtocol(service) &&
+                snapshot.IsRoutable(publication) &&
+                TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
-                hasCoveragePublication = true;
-                if (!snapshot.IsRoutable(publication) || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
-                {
-                    continue;
-                }
-
                 visible.Add((resource, service));
             }
         }
 
         if (visible.Count == 0)
         {
-            return (!hasCoveragePublication, null);
+            return null;
         }
 
         var (_, owningService) = await SelectCoverageOwnerAsync(context, visible, cancellationToken).ConfigureAwait(false);
-        return (true, owningService);
+        return owningService;
     }
 
     private static async Task<(MetadataV2Object Resource, MetadataV2Service Service)> SelectCoverageOwnerAsync(

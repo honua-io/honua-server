@@ -36,7 +36,7 @@ public sealed class TileRendererSeamTests
     }
 
     [Fact]
-    public void RenderTilePng_PointJustPastTheTileEdge_DrawsItsSymbolAcrossTheSeam()
+    public void Draw_PointJustPastTheTileEdge_DrawsItsSymbolAcrossTheSeam()
     {
         var pointOnePixelPastRightEdge = new Feature
         {
@@ -45,11 +45,11 @@ public sealed class TileRendererSeamTests
             Attributes = ImmutableDictionary<string, object?>.Empty
         };
 
-        var png = TileRenderer.RenderTilePng(
-            [new TileRenderer.TileRenderLayer([pointOnePixelPastRightEdge], MetadataV2GeometryType.Point, [])],
+        using var renderer = new TileRenderer(
             new TileRenderer.TileCanvas(Tile, RenderZoom.FromExtent(new SkiaMapRenderer.RenderExtent(Tile.XMin, Tile.YMin, Tile.XMax, Tile.YMax), TileRenderer.TileSize, TileRenderer.TileSize, 3857)));
+        renderer.Draw(new TileRenderer.TileRenderLayer([pointOnePixelPastRightEdge], MetadataV2GeometryType.Point, []));
 
-        using var bitmap = SKBitmap.Decode(png);
+        using var bitmap = SKBitmap.Decode(renderer.EncodePng());
         bitmap.GetPixel(255, 128).Alpha.Should().BeGreaterThan(0);
     }
 }

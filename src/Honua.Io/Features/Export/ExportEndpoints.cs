@@ -45,6 +45,7 @@ internal static partial class ExportEndpoints
 
         _ = group.MapGet("", HandleExport)
             .WithName("ExportLayerData")
+            .WithMetadata(StreamedDownloadEndpointMetadata.Instance)
             .WithSummary("Export layer data as GeoJSON, Shapefile, GeoPackage, GeoParquet, or CSV");
     }
 

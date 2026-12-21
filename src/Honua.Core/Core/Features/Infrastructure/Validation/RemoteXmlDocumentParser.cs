@@ -6,6 +6,8 @@ using System.Xml.Linq;
 
 namespace Honua.Core.Features.Infrastructure.Validation;
 
+public sealed record XmlDocumentLimits(long MaxCharactersInDocument, XmlReaderLimits Reader);
+
 // XML from servers or documents Honua does not control. A DOCTYPE is skipped rather than
 // refused (WMS 1.1.1 capabilities carry one); nothing it declares is expanded or resolved.
 // Documents Honua parses for authentication (SAML) use SecureXmlDocumentParser in Honua.Hosting,
@@ -45,19 +47,44 @@ public static class RemoteXmlDocumentParser
         string xml,
         LoadOptions loadOptions,
         long maxCharactersInDocument)
+        => ParseProhibitingDtd(xml, loadOptions, new XmlDocumentLimits(maxCharactersInDocument, XmlReaderLimits.Default));
+
+    public static XDocument ParseProhibitingDtd(
+        string xml,
+        LoadOptions loadOptions,
+        XmlDocumentLimits limits)
     {
         ArgumentNullException.ThrowIfNull(xml);
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxCharactersInDocument, 1);
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limits.MaxCharactersInDocument, 1);
 
-        var settings = CreateProhibitingDtdSettings(maxCharactersInDocument);
+        var settings = CreateProhibitingDtdSettings(limits.MaxCharactersInDocument);
 
         using var stringReader = new StringReader(xml);
         // codeql[cs/xml/missing-validation]: DtdProcessing is Prohibit, XmlResolver is null,
         // MaxCharactersFromEntities is 0, and element depth, count, namespace declarations, and document size are bounded.
         // codeql[cs/xml/insecure-dtd-handling]: DTD processing is prohibited.
         using var innerReader = XmlReader.Create(stringReader, settings);
-        using var boundedReader = new BoundedDepthXmlReader(innerReader, DefaultMaxElementDepth);
+        using var boundedReader = new BoundedDepthXmlReader(innerReader, limits.Reader);
         return XDocument.Load(boundedReader, loadOptions);
+    }
+
+    public static string? TryReadRootElementName(string xml)
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+
+        using var stringReader = new StringReader(xml);
+        // codeql[cs/xml/missing-validation]: only the root element is read, with DtdProcessing prohibited and XmlResolver null.
+        // codeql[cs/xml/insecure-dtd-handling]: DTD processing is prohibited.
+        using var reader = XmlReader.Create(stringReader, CreateProhibitingDtdSettings(Math.Max(1, xml.Length)));
+        try
+        {
+            return reader.MoveToContent() == XmlNodeType.Element ? reader.LocalName : null;
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
     }
 
     public static bool ExceedsElementDepthLimit(string xml, int maxDepth)

@@ -289,6 +289,41 @@ public sealed class SamlAssertionValidatorTests
         Assert.Contains("viewer", result.Subject.Roles);
     }
 
+    [UnitTheory]
+    [InlineData("")]
+    [InlineData("xs")]
+    public void Validate_OpenSamlShapedResponse_Succeeds(string canonicalizationMethodPrefixList)
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var response = OpenSamlShapedResponse.Create(cert, "user@example.com", canonicalizationMethodPrefixList);
+
+        var result = validator.Validate(response);
+
+        Assert.True(result.Succeeded, result.FailureReason);
+        Assert.Equal("user@example.com", result.Subject!.NameId);
+        Assert.Contains("viewer", result.Subject.Roles);
+    }
+
+    [UnitTheory]
+    [InlineData(">viewer<", ">admin<", "digest mismatch")]
+    [InlineData("PrefixList=\"xs\"", "PrefixList=\"xs ds\"", "signature is invalid")]
+    [InlineData("</ds:CanonicalizationMethod>", "<ec:InclusiveNamespaces xmlns:ec=\"http://www.w3.org/2001/10/xml-exc-c14n#\" PrefixList=\"xs\"/></ds:CanonicalizationMethod>", "signature is invalid")]
+    public void Validate_OpenSamlShapedResponseAlteredAfterSigning_IsRejected(
+        string signedText, string alteredText, string expectedReason)
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var validator = CreateValidator(SamlTestAssertions.ToBase64Der(cert));
+        var response = OpenSamlShapedResponse.Create(cert, "user@example.com");
+        var altered = response.Replace(signedText, alteredText, StringComparison.Ordinal);
+
+        var result = validator.Validate(altered);
+
+        Assert.NotEqual(response, altered);
+        Assert.False(result.Succeeded);
+        Assert.Contains(expectedReason, result.FailureReason!, StringComparison.Ordinal);
+    }
+
     [UnitTest]
     public void OptionsValidator_EnabledWithoutAssertionConsumer_Fails()
     {
