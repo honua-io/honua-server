@@ -159,28 +159,55 @@ internal sealed class PostgresAlertStateStore : IAlertStateStore
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // A pending edge due further out than one cooldown, like a dwell entered in the future, was
-    // stamped before the clock went backwards; it is swept now so the evaluator can restart its timer.
+    // Only rows the evaluator would act on are returned, earliest due first, so features whose
+    // alert just fired move behind those still waiting. A timer stamped in the future (the clock
+    // went backwards) is due at once so the evaluator can restart it. dwellSeconds is read as the
+    // evaluator reads it: any Int32, and 0 for anything else.
     public async Task<IReadOnlyList<AlertStateSnapshot>> GetDwellCandidatesAsync(
         DateTimeOffset dueBefore,
+        AlertEvaluationScope scope,
         int maxCount,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(scope);
+
         const string sql = """
-            SELECT s.rule_id, s.layer_id, s.objectid, s.inside, s.entered_at, s.last_alert_at, s.last_generation, s.threshold_state
-            FROM honua.alert_state s
-            INNER JOIN honua.alert_rules r ON r.rule_id = s.rule_id
-            WHERE r.is_active = TRUE
-              AND (
-                    (r.trigger_type = @dwell_trigger_type
-                     AND s.inside = TRUE
-                     AND s.entered_at IS NOT NULL)
-                 OR (s.threshold_state ? 'pendingDueAt'
-                     AND NULLIF(s.threshold_state->>'pendingDueAt', '') IS NOT NULL
-                     AND (s.threshold_state->>'pendingDueAt')::timestamptz NOT BETWEEN @due_before + interval '1 microsecond'
-                         AND @due_before + make_interval(secs => r.cooldown_seconds))
-                  )
-            ORDER BY s.entered_at NULLS LAST, s.rule_id
+            WITH scheduled AS (
+                SELECT s.rule_id, s.layer_id, s.objectid, s.inside, s.entered_at, s.last_alert_at, s.last_generation, s.threshold_state,
+                       CASE
+                           WHEN r.trigger_type = @dwell_trigger_type AND s.inside = TRUE AND s.entered_at IS NOT NULL THEN
+                               CASE
+                                   WHEN s.entered_at > @due_before OR s.last_alert_at > @due_before THEN @due_before
+                                   ELSE GREATEST(
+                                       s.entered_at + make_interval(secs => CASE
+                                           WHEN dwell.seconds BETWEEN -2147483648 AND 2147483647 THEN dwell.seconds::double precision
+                                           ELSE 0
+                                       END),
+                                       s.last_alert_at + make_interval(secs => GREATEST(r.cooldown_seconds, 0)))
+                               END
+                           WHEN NULLIF(s.threshold_state->>'pendingDueAt', '') IS NOT NULL THEN
+                               CASE
+                                   WHEN (s.threshold_state->>'pendingDueAt')::timestamptz
+                                        > @due_before + make_interval(secs => r.cooldown_seconds) THEN @due_before
+                                   ELSE (s.threshold_state->>'pendingDueAt')::timestamptz
+                               END
+                       END AS due_at
+                FROM honua.alert_state s
+                INNER JOIN honua.alert_rules r ON r.rule_id = s.rule_id
+                CROSS JOIN LATERAL (
+                    SELECT CASE
+                               WHEN r.conditions->>'dwellSeconds' ~ '^\s*[-+]?0*[0-9]{1,10}\s*$'
+                                   THEN (r.conditions->>'dwellSeconds')::numeric
+                           END AS seconds
+                ) AS dwell
+                WHERE r.is_active = TRUE
+                  AND r.trigger_type = ANY(@allowed_trigger_types)
+                  AND r.edition_required <= @edition
+            )
+            SELECT rule_id, layer_id, objectid, inside, entered_at, last_alert_at, last_generation, threshold_state
+            FROM scheduled
+            WHERE due_at <= @due_before
+            ORDER BY due_at, rule_id, layer_id, objectid
             LIMIT @max_count
             """;
 
@@ -190,6 +217,11 @@ internal sealed class PostgresAlertStateStore : IAlertStateStore
         command.Parameters.AddWithValue("due_before", NpgsqlDbType.TimestampTz, dueBefore);
         command.Parameters.AddWithValue("max_count", NpgsqlDbType.Integer, maxCount);
         command.Parameters.AddWithValue("dwell_trigger_type", NpgsqlDbType.Smallint, AlertTriggerType.Dwell.ToDbValue());
+        command.Parameters.AddWithValue(
+            "allowed_trigger_types",
+            NpgsqlDbType.Array | NpgsqlDbType.Smallint,
+            scope.AllowedTriggers.Select(static trigger => trigger.ToDbValue()).ToArray());
+        command.Parameters.AddWithValue("edition", NpgsqlDbType.Smallint, (short)scope.Edition);
 
         var rows = new List<AlertStateSnapshot>(Math.Max(1, maxCount));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

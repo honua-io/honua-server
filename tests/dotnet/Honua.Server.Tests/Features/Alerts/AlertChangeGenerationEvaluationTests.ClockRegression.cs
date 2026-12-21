@@ -21,7 +21,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests
         {
             var states = new PostgresAlertStateStore(new TestConnectionProvider(database.DataSource), NullLogger<PostgresAlertStateStore>.Instance);
 
-            var candidates = await states.GetDwellCandidatesAsync(now, 1000);
+            var candidates = await states.GetDwellCandidatesAsync(now, AlertEvaluationScopes.EveryRule, 1000);
 
             candidates.Where(static state => state.LayerId == ClockLayerId).Select(static state => state.ObjectId)
                 .Should().BeEquivalentTo([1L, 2L], "future timers are re-evaluated at once; object 3 is still inside its cooldown");
