@@ -23,6 +23,13 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Zarr;
 
+internal readonly record struct ZarrTileRouteTarget(
+    int LayerId,
+    string TileMatrixSetId,
+    int Z,
+    int X,
+    int Y);
+
 internal interface IZarrTileService
 {
     Task<IResult> HandleAsync(
@@ -36,11 +43,7 @@ internal interface IZarrTileService
 
     Task<IResult> HandleTilePlanAsync(
         HttpContext context,
-        int layerId,
-        string tileMatrixSetId,
-        int z,
-        int x,
-        int y,
+        ZarrTileRouteTarget target,
         CancellationToken cancellationToken);
 
     Task<IResult> HandleWindowPlanAsync(

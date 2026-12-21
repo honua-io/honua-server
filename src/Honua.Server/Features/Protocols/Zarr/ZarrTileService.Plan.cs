@@ -13,13 +13,10 @@ internal sealed partial class ZarrTileService
 {
     public async Task<IResult> HandleTilePlanAsync(
         HttpContext context,
-        int layerId,
-        string tileMatrixSetId,
-        int z,
-        int x,
-        int y,
+        ZarrTileRouteTarget target,
         CancellationToken cancellationToken)
     {
+        var (layerId, tileMatrixSetId, z, x, y) = target;
         var denied = await AuthorizeLayerIndexAsync(context, layerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {

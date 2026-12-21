@@ -120,14 +120,57 @@ internal static class ZarrTilePlanBuilder
         return BuildFromSlice(input.Request, input.StoreResolution.Selection, slice!);
     }
 
+    private readonly record struct ChunkComputation(
+        ZarrPlanChunkRange[] Ranges,
+        long ChunkCount,
+        long ChunkElements,
+        long OutputElements);
+
     private static ZarrTilePlanResponse BuildFromSlice(
         ZarrPlanRequestDescriptor request,
         ZarrPlanStoreSelection storeSelection,
         ZarrTileSlicePlan slice)
     {
         var array = slice.Plan.Array;
-        var subset = slice.Plan.Request;
         var elementSize = ResolveElementSize(array.DataType);
+        var chunks = ComputeChunkRanges(array, slice.Plan.Request);
+        var decodedBytes = SaturatingMultiply(SaturatingMultiply(chunks.ChunkCount, chunks.ChunkElements), elementSize);
+        var compressedBytes = SaturatingAdd(decodedBytes, SaturatingMultiply(chunks.ChunkCount, CompressedOverheadPerChunk));
+        var outputBytes = SaturatingMultiply(chunks.OutputElements, elementSize);
+        var read = new ZarrPlanArrayRead
+        {
+            ArrayName = array.Name,
+            Dtype = array.DataType,
+            ChunkShape = array.Chunks,
+            ChunkRanges = chunks.Ranges,
+            ChunkCount = chunks.ChunkCount,
+            EstimatedDecodedBytes = decodedBytes,
+            EstimatedCompressedBytes = compressedBytes,
+        };
+
+        var refusals = CollectLimitRefusals(chunks.ChunkCount, decodedBytes, compressedBytes);
+        return new ZarrTilePlanResponse
+        {
+            Request = request,
+            StoreSelection = storeSelection,
+            Decision = new ZarrPlanDecision
+            {
+                Outcome = refusals.Length == 0 ? "allow" : "refuse",
+                RefusalReasons = refusals,
+            },
+            Reads = [read],
+            Totals = new ZarrPlanTotals
+            {
+                ChunkCount = chunks.ChunkCount,
+                EstimatedDecodedBytes = decodedBytes,
+                EstimatedCompressedBytes = compressedBytes,
+                EstimatedOutputBytes = outputBytes,
+            },
+        };
+    }
+
+    private static ChunkComputation ComputeChunkRanges(ZarrArrayMetadata array, ZarrSubsetRequest subset)
+    {
         var chunkRanges = new ZarrPlanChunkRange[array.Shape.Length];
         long chunkCount = 1;
         long chunkElements = 1;
@@ -149,39 +192,7 @@ internal static class ZarrTilePlanBuilder
             outputElements = SaturatingMultiply(outputElements, Math.Max(0, subset.Stop[i] - subset.Start[i]));
         }
 
-        var decodedBytes = SaturatingMultiply(SaturatingMultiply(chunkCount, chunkElements), elementSize);
-        var compressedBytes = SaturatingAdd(decodedBytes, SaturatingMultiply(chunkCount, CompressedOverheadPerChunk));
-        var outputBytes = SaturatingMultiply(outputElements, elementSize);
-        var read = new ZarrPlanArrayRead
-        {
-            ArrayName = array.Name,
-            Dtype = array.DataType,
-            ChunkShape = array.Chunks,
-            ChunkRanges = chunkRanges,
-            ChunkCount = chunkCount,
-            EstimatedDecodedBytes = decodedBytes,
-            EstimatedCompressedBytes = compressedBytes,
-        };
-
-        var refusals = CollectLimitRefusals(chunkCount, decodedBytes, compressedBytes);
-        return new ZarrTilePlanResponse
-        {
-            Request = request,
-            StoreSelection = storeSelection,
-            Decision = new ZarrPlanDecision
-            {
-                Outcome = refusals.Length == 0 ? "allow" : "refuse",
-                RefusalReasons = refusals,
-            },
-            Reads = [read],
-            Totals = new ZarrPlanTotals
-            {
-                ChunkCount = chunkCount,
-                EstimatedDecodedBytes = decodedBytes,
-                EstimatedCompressedBytes = compressedBytes,
-                EstimatedOutputBytes = outputBytes,
-            },
-        };
+        return new ChunkComputation(chunkRanges, chunkCount, chunkElements, outputElements);
     }
 
     private static ZarrPlanRefusalReason[] CollectLimitRefusals(long chunkCount, long decodedBytes, long compressedBytes)

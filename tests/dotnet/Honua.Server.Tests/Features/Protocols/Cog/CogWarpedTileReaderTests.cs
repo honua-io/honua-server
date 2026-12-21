@@ -103,9 +103,9 @@ public sealed partial class CogWarpedTileReaderTests
         block.Should().BeNull();
     }
 
-    // protects=requests spanning more than the source-tile budget return raster_budget_exceeded without leaking storage details;
-    // fails_when=a tile without overviews returns null/404 instead of BudgetExceededMessage;
-    // no_claim=does not verify full HTTP route middleware or MinIO integration.
+    // Protects source-tile budget enforcement without leaking storage details.
+    // Fails when a tile without overviews returns null instead of BudgetExceededMessage.
+    // Does not cover full HTTP route middleware or MinIO integration.
     [UnitTest]
     public async Task ReadAdmittedTileAsync_ExceedingMaxSourceTiles_ReturnsBudgetExceededWithoutStorageDetails()
     {
@@ -161,9 +161,9 @@ public sealed partial class CogWarpedTileReaderTests
         outcome.BudgetExceededMessage.Should().NotContain("private/path/no-overview.tif");
     }
 
-    // protects=multiple disjoint coalesced byte ranges are fetched concurrently up to the cap of 4;
-    // fails_when=ranges are read sequentially (maxInFlight == 1) or exceed MaxConcurrentRangeReads;
-    // no_claim=does not measure real object-store latency.
+    // Protects bounded concurrent fetching of disjoint coalesced byte ranges up to 4.
+    // Fails when ranges are fetched sequentially or exceed MaxConcurrentRangeReads.
+    // Does not measure real object-store latency.
     [UnitTest]
     public async Task ReadTileAsync_MultipleDisjointRanges_ReadsConcurrentlyBoundedToFour()
     {

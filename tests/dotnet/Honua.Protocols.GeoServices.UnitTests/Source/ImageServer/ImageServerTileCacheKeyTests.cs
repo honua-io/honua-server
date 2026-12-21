@@ -53,25 +53,45 @@ public class ImageServerTileCacheKeyTests
         int col = 1,
         RasterTileWindow? window = null,
         string? renderSpecHash = null)
-        => ImageServerTileCacheKey.Build(
-            storageOptions: null,
-            metadataEtag: "etag-1",
-            publicationId: publicationId,
-            layerId: layerId,
-            tileMatrixSetId: tileMatrixSetId,
-            styleId: styleId,
-            tenantAuthKey: tenantAuthKey,
-            selectedRasters: rasters ?? Rasters,
-            mergeStrategy: RasterMergeStrategy.Newest,
-            timestamp: timestamp,
-            timeStart: timeStart,
-            mosaicRule: string.Empty,
-            rasterFormat: format,
-            level: level,
-            row: row,
-            col: col,
-            window: window,
-            renderSpecHash: renderSpecHash);
+        => renderSpecHash is null
+            ? ImageServerTileCacheKey.Build(
+                storageOptions: null,
+                metadataEtag: "etag-1",
+                publicationId: publicationId,
+                layerId: layerId,
+                tileMatrixSetId: tileMatrixSetId,
+                styleId: styleId,
+                tenantAuthKey: tenantAuthKey,
+                selectedRasters: rasters ?? Rasters,
+                mergeStrategy: RasterMergeStrategy.Newest,
+                timestamp: timestamp,
+                timeStart: timeStart,
+                mosaicRule: string.Empty,
+                rasterFormat: format,
+                level: level,
+                row: row,
+                col: col,
+                window: window)
+            : ImageServerTileCacheKey.Build(new ImageServerTileCacheKeyRequest
+            {
+                MetadataEtag = "etag-1",
+                PublicationId = publicationId,
+                LayerId = layerId,
+                TileMatrixSetId = tileMatrixSetId,
+                StyleId = styleId,
+                TenantAuthKey = tenantAuthKey,
+                SelectedRasters = rasters ?? Rasters,
+                MergeStrategy = RasterMergeStrategy.Newest,
+                Timestamp = timestamp,
+                TimeStart = timeStart,
+                MosaicRule = string.Empty,
+                RasterFormat = format,
+                Level = level,
+                Row = row,
+                Col = col,
+                Window = window,
+                RenderSpecHash = renderSpecHash,
+            });
 
     [UnitTest]
     public void Build_IsDeterministic_ForIdenticalInputs()
@@ -173,9 +193,9 @@ public class ImageServerTileCacheKeyTests
             .Should().NotBe(Build(tileMatrixSetId: "custom", window: reconfigured));
     }
 
-    // protects=existing cached ImageServer tiles stay addressable for default render specs;
-    // fails_when=null or blank renderSpecHash alters the cache key hash;
-    // no_claim=does not verify HTTP handler renderSpec forwarding.
+    // Protects existing cached ImageServer tiles for default render specs.
+    // Fails when a null or blank renderSpecHash alters the cache key hash.
+    // Does not cover HTTP handler renderSpec forwarding.
     [UnitTest]
     public void Build_WithNullOrBlankRenderSpecHash_PreservesExistingKey()
     {
@@ -185,9 +205,9 @@ public class ImageServerTileCacheKeyTests
         Build(format: RasterFormat.TIFF, renderSpecHash: "   ").Should().Be(baseline);
     }
 
-    // protects=different RasterRenderSpec hashes cannot collide in the ImageServer tile cache;
-    // fails_when=distinct or present vs absent renderSpecHash produces the same cache key;
-    // no_claim=does not verify Zarr or OGC Tiles cache integration.
+    // Protects distinct RasterRenderSpec hashes from colliding in the ImageServer tile cache.
+    // Fails when distinct or present vs absent renderSpecHash produces the same cache key.
+    // Does not cover Zarr or OGC Tiles cache integration.
     [UnitTest]
     public void Build_WithDifferentRenderSpecHashes_ProducesDistinctKeys()
     {

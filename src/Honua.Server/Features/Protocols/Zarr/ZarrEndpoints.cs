@@ -113,14 +113,18 @@ internal static class ZarrEndpoints
 
     private static Task<IResult> HandleDatacubeTilePlan(
         HttpContext context,
-        int layerId,
-        string tileMatrixSetId,
-        int z,
-        int x,
-        int y,
         [FromServices] IZarrTileService tileService,
         CancellationToken cancellationToken)
-        => tileService.HandleTilePlanAsync(context, layerId, tileMatrixSetId, z, x, y, cancellationToken);
+    {
+        var routeValues = context.Request.RouteValues;
+        var target = new ZarrTileRouteTarget(
+            Convert.ToInt32(routeValues["layerId"], System.Globalization.CultureInfo.InvariantCulture),
+            routeValues["tileMatrixSetId"]?.ToString() ?? string.Empty,
+            Convert.ToInt32(routeValues["z"], System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToInt32(routeValues["x"], System.Globalization.CultureInfo.InvariantCulture),
+            Convert.ToInt32(routeValues["y"], System.Globalization.CultureInfo.InvariantCulture));
+        return tileService.HandleTilePlanAsync(context, target, cancellationToken);
+    }
 
     private static Task<IResult> HandleDatacubeWindowPlan(
         HttpContext context,
