@@ -135,15 +135,15 @@ internal sealed partial class ZarrCoverageService
             var array = metadata.Arrays[i];
             properties[array.Name] = new CoverageSchemaProperty
             {
-                Type = IsFloatingPoint(array.DataType) ? "number" : "integer",
+                Type = IsFloatingPoint(array.ServedDataType) ? "number" : "integer",
                 Title = array.Name,
                 Description = "Zarr variable over dimensions [" + string.Join(", ", array.DimensionNames) + "]",
                 PropertySequence = i + 1,
-                PixelType = array.DataType,
+                PixelType = array.ServedDataType,
                 // JSON has no representation for NaN or infinity. Keep those
                 // sentinels in the binary reader, but do not make the schema
                 // endpoint fail serialization for a valid Zarr fill value.
-                NoDataValue = ZarrValueDecoder.TryGetFiniteFillValue(array.FillValue, out var fill)
+                NoDataValue = ZarrValueDecoder.TryGetFiniteFillValue(array.ServedFillValue, out var fill)
                     ? fill
                     : null
             };
