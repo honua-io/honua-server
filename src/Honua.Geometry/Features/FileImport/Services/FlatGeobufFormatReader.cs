@@ -3,7 +3,6 @@
 
 using System.Runtime.CompilerServices;
 using FlatGeobuf;
-using FlatGeobuf.NTS;
 using NetTopologySuite.Features;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -47,9 +46,7 @@ internal static class FlatGeobufFormatReader
         {
             FlatGeobufStructure.Validate(readable, cancellationToken, limits);
 
-            // Deserialize is lazy — features are materialized one at a time.
-            // Passing null rect means no spatial filter: forward-only sequential scan.
-            using var features = FeatureCollectionConversions.Deserialize(readable, null).GetEnumerator();
+            using var features = FlatGeobufFeatureDecoder.ReadFeatures(readable).GetEnumerator();
             for (var featureIndex = 0; MoveNext(features, featureIndex); featureIndex++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
