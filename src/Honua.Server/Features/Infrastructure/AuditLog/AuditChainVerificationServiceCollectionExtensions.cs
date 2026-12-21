@@ -69,6 +69,7 @@ internal static class AuditChainVerificationServiceCollectionExtensions
         services.TryAddSingleton<IAuditChainAnchorStore>(sp =>
             new StorageAuditChainAnchorStore(sp.GetRequiredService<ICloudFileStorage>(), folder));
         services.AddSingleton<IObjectStorageServerFolders>(new AuditChainAnchorServerFolders(folder));
+        services.PostConfigure<CloudStorageOptions>(storage => storage.DeleteProtectedFolders.Add(folder));
     }
 
     private static CloudStorageProvider ReadStorageProvider(IConfiguration configuration)

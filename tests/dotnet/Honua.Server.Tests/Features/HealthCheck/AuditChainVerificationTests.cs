@@ -202,6 +202,8 @@ public sealed class AuditChainVerificationTests
 
         (services.GetService<IAuditChainAnchorStore>() is not null).Should().Be(expected);
         services.GetRequiredService<AuditChainAnchorPublisher>().Should().NotBeNull();
+        services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Honua.Core.Features.Infrastructure.Domain.CloudStorageOptions>>()
+            .Value.DeleteProtectedFolders.Contains("audit-chain").Should().Be(expected);
     }
 
     private static AuditChainVerificationBackgroundService CreateService(
@@ -246,10 +248,10 @@ public sealed class AuditChainVerificationTests
         public Task<AuditChainAnchor?> ReadAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(Written.LastOrDefault());
 
-        public Task WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
+        public Task<bool> WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
         {
             Written.Add(anchor);
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
     }
 

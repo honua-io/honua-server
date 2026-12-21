@@ -13,6 +13,7 @@ internal sealed class StorageAuditChainAnchorStore : IAuditChainAnchorStore
 {
     private const string HeadFileName = "head.json";
     private const int MaxAnchorBytes = 4096;
+    private const int MaxWriteAttempts = 3;
 
     private readonly ICloudFileStorage _storage;
     private readonly string _headKey;
@@ -28,25 +29,62 @@ internal sealed class StorageAuditChainAnchorStore : IAuditChainAnchorStore
     public async Task<AuditChainAnchor?> ReadAsync(CancellationToken cancellationToken = default)
     {
         var content = await _storage.DownloadBytesAsync(_headKey, cancellationToken).ConfigureAwait(false);
-        if (content is null)
-        {
-            return null;
-        }
-
-        if (content.Length > MaxAnchorBytes)
-        {
-            throw new InvalidDataException("The published audit chain head is larger than an anchor.");
-        }
-
-        return AuditChainAnchor.TryParse(content)
-            ?? throw new InvalidDataException("The published audit chain head is not an anchor.");
+        return content is null ? null : Parse(content);
     }
 
-    public async Task WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
+    // Each attempt reads the stored head and its ETag and replaces it only if the stored head is unchanged, so a
+    // server that verified an older head cannot overwrite one published meanwhile by another server.
+    public async Task<bool> WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(anchor);
+        for (var attempt = 0; attempt < MaxWriteAttempts; attempt++)
+        {
+            var (stored, etag) = await ReadWithETagAsync(cancellationToken).ConfigureAwait(false);
+            if (stored is not null && anchor.IsBehind(stored))
+            {
+                return false;
+            }
+
+            if (await TryReplaceAsync(anchor, etag, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        throw new InvalidOperationException("The audit chain head kept changing while it was being published.");
+    }
+
+    private async Task<(AuditChainAnchor? Stored, string? ETag)> ReadWithETagAsync(CancellationToken cancellationToken)
+    {
+        var metadata = await _storage.GetMetadataAsync(_headKey, cancellationToken).ConfigureAwait(false);
+        if (metadata?.ETag is not { Length: > 0 } etag)
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            await using var stream = await _storage.DownloadIfMatchAsync(_headKey, etag, cancellationToken).ConfigureAwait(false);
+            if (stream is null)
+            {
+                return (null, null);
+            }
+
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            return (Parse(buffer.ToArray()), etag);
+        }
+        catch (CloudFileRevisionChangedException)
+        {
+            // Replaced between the two reads: the conditional write below fails and the next attempt rereads.
+            return (null, etag);
+        }
+    }
+
+    private async Task<bool> TryReplaceAsync(AuditChainAnchor anchor, string? expectedETag, CancellationToken cancellationToken)
+    {
         using var content = new MemoryStream(anchor.ToJsonUtf8());
-        var result = await _storage.UploadAsync(
+        var result = await _storage.UploadIfMatchAsync(
             new FileUploadRequest
             {
                 Content = content,
@@ -58,11 +96,20 @@ internal sealed class StorageAuditChainAnchorStore : IAuditChainAnchorStore
                 ObjectKeyOverride = _headKey,
                 Metadata = ImmutableDictionary<string, string>.Empty,
             },
+            expectedETag,
             cancellationToken).ConfigureAwait(false);
-        if (!result.Success)
+        return result.Success;
+    }
+
+    private static AuditChainAnchor Parse(byte[] content)
+    {
+        if (content.Length > MaxAnchorBytes)
         {
-            throw new InvalidOperationException("The audit chain head could not be published to object storage.");
+            throw new InvalidDataException("The published audit chain head is larger than an anchor.");
         }
+
+        return AuditChainAnchor.TryParse(content)
+            ?? throw new InvalidDataException("The published audit chain head is not an anchor.");
     }
 }
 

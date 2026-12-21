@@ -39,6 +39,13 @@ public sealed record AuditChainAnchor
         return unsigned with { Mac = unsigned.ComputeMac(chainKey) };
     }
 
+    // A head may replace the stored one only when it is at least as far along the chain.
+    public bool IsBehind(AuditChainAnchor stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        return Sequence < stored.Sequence || AuditId < stored.AuditId;
+    }
+
     public bool Verifies(ReadOnlySpan<byte> chainKey)
     {
         if (chainKey.Length < AuditChainKeyMaterial.MinimumLength || Mac.Length == 0)

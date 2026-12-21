@@ -4,7 +4,9 @@
 using FluentAssertions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Db.Postgres.Features.AuditLog;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Db.Postgres.Tests.Features.AuditLog;
 
@@ -25,6 +27,60 @@ public sealed partial class PostgresAuditLogChainTests
             var report = await KeyedVerifier(schema).VerifyAsync();
             report.Verified.Should().BeTrue();
             report.Head!.Sequence.Should().Be(3);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task RecordAsync_ConcurrentWriters_NumberRowsWithoutGapsOrRepeats()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var writers = Enumerable.Range(0, 16).Select(writer => writer % 4 == 0
+                ? KeyedSink(schema).RecordBatchAsync(BatchOf(writer, 5))
+                : KeyedSink(schema).RecordAsync(Event($"writer-{writer}", "auth.success")));
+
+            await Task.WhenAll(writers);
+
+            var expected = 4 * 5 + 12;
+            (await ReadSequencesAsync(schema)).Should().Equal(Enumerable.Range(1, expected).Select(static i => (long)i));
+            var report = await KeyedVerifier(schema).VerifyAsync();
+            report.Verified.Should().BeTrue();
+            report.Head!.Sequence.Should().Be(expected);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task RecordAsync_AfterRolledBackTransaction_LeavesNoGap()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresAuditLogChainTests));
+        try
+        {
+            await EnsureAuditLogTableAsync(schema);
+            var provider = Provider(schema);
+            var sink = new PostgresAuditLog(provider, NullLogger<PostgresAuditLog>.Instance, schema, ChainKey);
+            await sink.RecordAsync(Event("kept-1", "auth.success"));
+
+            await PostgresMutationTransaction.ExecuteAsync(
+                provider,
+                async () => await sink.RecordAsync(Event("rolled-back", "auth.success")),
+                static _ => false,
+                CancellationToken.None);
+            await sink.RecordAsync(Event("kept-2", "auth.success"));
+
+            (await ReadSequencesAsync(schema)).Should().Equal(1L, 2L);
+            var report = await KeyedVerifier(schema).VerifyAsync();
+            report.Verified.Should().BeTrue();
+            report.Head!.Sequence.Should().Be(2);
         }
         finally
         {
@@ -177,10 +233,10 @@ public sealed partial class PostgresAuditLogChainTests
         public Task<AuditChainAnchor?> ReadAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(_anchor);
 
-        public Task WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
+        public Task<bool> WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
         {
             _anchor = anchor;
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
     }
 }

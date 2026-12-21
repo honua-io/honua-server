@@ -117,4 +117,10 @@ internal static partial class FileStorageLog
         Level = LogLevel.Warning,
         Message = "Failed to cleanup cancelled upload {UploadId}")]
     public static partial void CleanupCancelledUploadFailed(ILogger logger, string uploadId, Exception exception);
+
+    [LoggerMessage(
+        EventId = 5424,
+        Level = LogLevel.Warning,
+        Message = "Refused to delete {FileId}: its folder is protected from deletion.")]
+    public static partial void DeleteRefused(ILogger logger, string fileId);
 }

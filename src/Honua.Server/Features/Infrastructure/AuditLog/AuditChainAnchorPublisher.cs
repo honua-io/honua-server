@@ -58,7 +58,10 @@ internal sealed partial class AuditChainAnchorPublisher(
         try
         {
             var anchor = AuditChainAnchor.Sign(keys.Key.Span, head, DateTimeOffset.UtcNow);
-            await target.WriteAsync(anchor, cancellationToken).ConfigureAwait(false);
+            if (!await target.WriteAsync(anchor, cancellationToken).ConfigureAwait(false))
+            {
+                LogNewerHeadKept(logger, head.Sequence);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -83,6 +86,9 @@ internal sealed partial class AuditChainAnchorPublisher(
 
     [LoggerMessage(EventId = 7338, Level = LogLevel.Warning, Message = "No published audit chain head was found. Publishing the first one at chain_seq {Sequence}; expect this only when the anchor is first enabled.")]
     private static partial void LogFirstHead(ILogger logger, long sequence);
+
+    [LoggerMessage(EventId = 7340, Level = LogLevel.Information, Message = "Kept the published audit chain head: it is further along the chain than chain_seq {Sequence}, verified by this pass.")]
+    private static partial void LogNewerHeadKept(ILogger logger, long sequence);
 
     [LoggerMessage(EventId = 7339, Level = LogLevel.Information, Message = "Audit chain head verified at chain_seq {Sequence}, audit_id {AuditId}, entry_hash {EntryHash}.")]
     private static partial void LogVerifiedHead(ILogger logger, long sequence, long auditId, string entryHash);

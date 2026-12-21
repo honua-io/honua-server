@@ -18,25 +18,42 @@ public sealed class StorageAuditChainAnchorStoreTests
     [UnitTest]
     public async Task WriteThenRead_RoundTripsTheSignedHead_UnderTheConfiguredFolder()
     {
-        var storage = Substitute.For<ICloudFileStorage>();
-        byte[]? stored = null;
-        storage.UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
-        {
-            var request = call.Arg<FileUploadRequest>();
-            request.ObjectKeyOverride.Should().Be("audit-chain/head.json");
-            using var copy = new MemoryStream();
-            request.Content.CopyTo(copy);
-            stored = copy.ToArray();
-            return new UploadResult { Success = true };
-        });
-        storage.DownloadBytesAsync("audit-chain/head.json", Arg.Any<CancellationToken>()).Returns(_ => stored);
-        var store = new StorageAuditChainAnchorStore(storage, "/audit-chain/");
-        var anchor = AuditChainAnchor.Sign(Key, new AuditChainHead(3, 7, new string('e', 64)), DateTimeOffset.UtcNow);
+        var objects = new ConditionalObjects();
+        var store = new StorageAuditChainAnchorStore(objects.Storage, "/audit-chain/");
+        var anchor = Anchor(sequence: 3, auditId: 7);
 
-        await store.WriteAsync(anchor);
+        (await store.WriteAsync(anchor)).Should().BeTrue();
         var read = await store.ReadAsync();
 
         read.Should().Be(anchor);
+        objects.Keys.Should().Equal("audit-chain/head.json");
+    }
+
+    [UnitTest]
+    public async Task Write_StoredHeadFurtherAlong_KeepsTheStoredHead()
+    {
+        var objects = new ConditionalObjects();
+        var store = new StorageAuditChainAnchorStore(objects.Storage, "audit-chain");
+        var newer = Anchor(sequence: 9, auditId: 12);
+        await store.WriteAsync(newer);
+
+        (await store.WriteAsync(Anchor(sequence: 8, auditId: 11))).Should().BeFalse();
+
+        (await store.ReadAsync()).Should().Be(newer);
+    }
+
+    [UnitTest]
+    public async Task Write_HeadPublishedMeanwhileByAnotherServer_IsNotOverwritten()
+    {
+        var objects = new ConditionalObjects();
+        var store = new StorageAuditChainAnchorStore(objects.Storage, "audit-chain");
+        await store.WriteAsync(Anchor(sequence: 4, auditId: 4));
+        var newer = Anchor(sequence: 6, auditId: 6);
+        objects.BeforeNextUpload = () => objects.Put("audit-chain/head.json", newer.ToJsonUtf8());
+
+        (await store.WriteAsync(Anchor(sequence: 5, auditId: 5))).Should().BeFalse();
+
+        (await store.ReadAsync()).Should().Be(newer);
     }
 
     [UnitTest]
@@ -57,5 +74,66 @@ public sealed class StorageAuditChainAnchorStoreTests
         var read = () => new StorageAuditChainAnchorStore(storage, "audit-chain").ReadAsync();
 
         await read.Should().ThrowAsync<InvalidDataException>();
+    }
+
+    private static AuditChainAnchor Anchor(long sequence, long auditId)
+        => AuditChainAnchor.Sign(Key, new AuditChainHead(sequence, auditId, new string('e', 64)), DateTimeOffset.UtcNow);
+
+    // An object store whose conditional reads and writes compare ETags the way S3 and Azure Blob do.
+    private sealed class ConditionalObjects
+    {
+        private readonly Dictionary<string, (byte[] Content, string ETag)> _objects = new(StringComparer.Ordinal);
+        private int _revision;
+
+        public ConditionalObjects()
+        {
+            Storage = Substitute.For<ICloudFileStorage>();
+            Storage.DownloadBytesAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call => _objects.TryGetValue(call.Arg<string>(), out var stored) ? stored.Content : null);
+            Storage.GetMetadataAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call => _objects.TryGetValue(call.Arg<string>(), out var stored)
+                    ? new CloudFile { FileId = call.Arg<string>(), FileName = "head.json", StoragePath = call.Arg<string>(), ContentType = "application/json", SizeBytes = stored.Content.Length, UploadedAt = DateTimeOffset.UtcNow, ETag = stored.ETag, Provider = CloudStorageProvider.AwsS3 }
+                    : null);
+            Storage.DownloadIfMatchAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    if (!_objects.TryGetValue(call.ArgAt<string>(0), out var stored))
+                    {
+                        return (Stream?)null;
+                    }
+
+                    return stored.ETag == call.ArgAt<string>(1)
+                        ? new MemoryStream(stored.Content)
+                        : throw new CloudFileRevisionChangedException();
+                });
+            Storage.UploadIfMatchAsync(Arg.Any<FileUploadRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                .Returns(call =>
+                {
+                    var interleaved = BeforeNextUpload;
+                    BeforeNextUpload = null;
+                    interleaved?.Invoke();
+                    var request = call.Arg<FileUploadRequest>();
+                    var key = request.ObjectKeyOverride!;
+                    var current = _objects.TryGetValue(key, out var stored) ? stored.ETag : null;
+                    if (current != call.ArgAt<string?>(1))
+                    {
+                        return UploadResult.CreateFailure("precondition failed");
+                    }
+
+                    using var copy = new MemoryStream();
+                    request.Content.CopyTo(copy);
+                    Put(key, copy.ToArray());
+                    return new UploadResult { Success = true };
+                });
+        }
+
+        public ICloudFileStorage Storage { get; }
+
+        public Action? BeforeNextUpload { get; set; }
+
+        public IEnumerable<string> Keys => _objects.Keys;
+
+        public void Put(string key, byte[] content)
+            => _objects[key] = (content, "\"etag-" + (++_revision).ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"");
     }
 }

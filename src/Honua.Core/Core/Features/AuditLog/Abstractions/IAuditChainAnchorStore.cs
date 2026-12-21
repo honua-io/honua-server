@@ -9,5 +9,6 @@ public interface IAuditChainAnchorStore
 {
     Task<AuditChainAnchor?> ReadAsync(CancellationToken cancellationToken = default);
 
-    Task WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default);
+    // Returns false, and keeps the stored head, when the stored head is further along the chain than this one.
+    Task<bool> WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default);
 }
