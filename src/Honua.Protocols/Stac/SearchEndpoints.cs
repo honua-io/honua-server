@@ -1134,29 +1134,62 @@ internal static partial class SearchEndpoints
             };
         }
 
+        var ordered = TryApplySortAndFieldSelection(request, resource, query);
+        return ordered.IsSuccess
+            ? (true, ordered.Query, ordered.Projection, candidateFilter, null, false)
+            : (false, ordered.Query, ordered.Projection, null, ordered.Error, false);
+    }
+
+    internal static (bool IsSuccess, FeatureQuery Query, StacFieldProjection? Projection, string? Error) TryApplySortAndFieldSelection(
+        StacSearchRequest request,
+        MetadataV2Object resource,
+        FeatureQuery query)
+    {
         if (request.Sortby is { IsDefault: false } sortby && sortby.Length > 0)
         {
             if (!TryBuildSortOrder(resource, sortby, out var orderBy, out var sortError))
             {
-                error = sortError;
-                return (false, query, projection, null, error, false);
+                return (false, query, null, sortError);
             }
 
             query = query with { OrderBy = orderBy };
         }
 
-        if (request.Fields is not null)
+        if (request.Fields is null)
         {
-            if (!TryBuildFieldSelection(resource, request.Fields, out var outFields, out projection, out var fieldError))
-            {
-                error = fieldError;
-                return (false, query, projection, null, error, false);
-            }
-
-            query = query with { OutFields = outFields };
+            return (true, query, null, null);
         }
 
-        return (true, query, projection, candidateFilter, null, false);
+        if (!TryBuildFieldSelection(resource, request.Fields, out var outFields, out var projection, out var fieldError))
+        {
+            return (false, query, projection, fieldError);
+        }
+
+        return (true, query with { OutFields = WithSortFieldsRead(resource, outFields, query.OrderBy) }, projection, null);
+    }
+
+    // Results from several collections are merged by comparing each row's sort values, so the
+    // sort fields are read even when the fields selection leaves them out of the response.
+    private static ImmutableArray<string> WithSortFieldsRead(
+        MetadataV2Object resource,
+        ImmutableArray<string> outFields,
+        ImmutableArray<OrderByClause>? orderBy)
+    {
+        if (outFields.IsDefault || orderBy is not { IsDefaultOrEmpty: false } clauses)
+        {
+            return outFields;
+        }
+
+        var readableFields = resource.VisibleSchemaFields()
+            .Select(field => field.Name)
+            .Where(name => !IsReservedAttributeProjectionName(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unreadSortFields = clauses
+            .Select(clause => clause.Field)
+            .Where(readableFields.Contains)
+            .Where(field => !outFields.Contains(field, StringComparer.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        return outFields.AddRange(unreadSortFields);
     }
 
     private static async Task<(bool IsSuccess, SqlFragment? SqlFilter, FilterExpression? Expression, string? Error, bool IsUnknownField)> TryResolveFilterQuery(
@@ -1784,7 +1817,7 @@ internal static partial class SearchEndpoints
         };
     }
 
-    private static bool TryParseFieldsParameter(string fields, out StacFieldsExtension? result, out string? error)
+    internal static bool TryParseFieldsParameter(string fields, out StacFieldsExtension? result, out string? error)
     {
         var includeAll = false;
         var includes = ImmutableArray.CreateBuilder<string>();
@@ -1843,6 +1876,11 @@ internal static partial class SearchEndpoints
             result = null;
             error = null;
             return true;
+        }
+
+        if (includeAll && includes.Count > 0)
+        {
+            includes.Add("properties");
         }
 
         result = new StacFieldsExtension

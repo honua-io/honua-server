@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -47,6 +48,30 @@ public sealed class ODataCrudServiceWriteAcknowledgementTests
         result.IsSuccess.Should().BeFalse();
         result.StatusCode.Should().Be(500);
         result.ErrorMessage.Should().NotContain("Update failed.", "server failures keep the generic message");
+    }
+
+    [UnitTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateFeatureAsync_WhenTheCommittedRowCannotBeReadBack_AcknowledgesTheUpdate(bool readbackThrows)
+    {
+        var writer = SucceedingUpdateWriter();
+        var stored = Feature.Create(ObjectId, null, ImmutableDictionary<string, object?>.Empty.Add("name", "north"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), ObjectId, Arg.Any<CancellationToken>())
+            .Returns(_ => writer.AppliedBatch is null
+                ? Task.FromResult<Feature?>(stored)
+                : readbackThrows ? throw new OperationCanceledException() : Task.FromResult<Feature?>(null));
+        var service = CreateCommittedService(reader, writer);
+
+        var result = await service.UpdateFeatureAsync(
+            new ODataUpdateRequest(LayerId, ObjectId, Payload(new Dictionary<string, object?> { ["name"] = "south" }),
+                "https://example.test", null, null, LayerId, false, CreateNamedResource(), reader), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.StatusCode.Should().Be(200);
+        result.ETag.Should().BeNull();
+        result.Data.Should().ContainKey("ObjectId").WhoseValue.Should().Be(ObjectId);
     }
 
     [UnitTest]

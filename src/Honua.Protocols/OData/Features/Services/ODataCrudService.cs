@@ -206,35 +206,19 @@ internal sealed partial class ODataCrudService
                     : ODataCrudResult<Dictionary<string, object?>>.Error("An error occurred creating the feature");
             }
 
-            Feature? reloaded = null;
-            var readbackUnavailable = false;
-            try
-            {
-                reloaded = await reader.GetAsync(storageLayerId, createdId.Value, cancellationToken);
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or ResourceAccessDeniedException)
-            {
-                readbackUnavailable = true;
-            }
+            var reloaded = await CommittedEditReadback.ReadOrFallbackAsync(
+                () => reader.GetAsync(storageLayerId, createdId.Value, cancellationToken), null).ConfigureAwait(false);
 
-            // The insert already committed. A missing, cancelled or denied readback still
-            // acknowledges the writer result instead of turning the create into a 500.
-            // Defaults, triggers, and canonicalization can change the stored row, so
-            // that acknowledgement is the new identity only: no representation and no
-            // ETag built from the submitted create.
+            // Defaults, triggers, and canonicalization can change the stored row, so a
+            // create whose readback is unavailable acknowledges the new identity only:
+            // no representation and no ETag built from the submitted create.
             var locationHeader = $"{baseUrl}/odata/Features(LayerId={layerId},ObjectId={createdId.Value})";
-            var observedReadback = reloaded.HasValue && !readbackUnavailable;
-            if (!observedReadback)
+            if (reloaded is not { } createdFeature)
             {
-                var acknowledgement = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["ObjectId"] = createdId.Value,
-                    ["LayerId"] = layerId,
-                };
-                return ODataCrudResult<Dictionary<string, object?>>.Created(acknowledgement, locationHeader: locationHeader);
+                return ODataCrudResult<Dictionary<string, object?>>.Created(
+                    CommittedWriteAcknowledgement(layerId, createdId.Value), locationHeader: locationHeader);
             }
 
-            var createdFeature = reloaded!.Value;
             var axisOrder = await ODataCrsUtilities.ResolveAxisOrderAsync(
                 _crsRegistry,
                 srid,
@@ -428,10 +412,11 @@ internal sealed partial class ODataCrudService
                 return FromFailedRow<Dictionary<string, object?>>(failedUpdate, "An error occurred updating the feature");
             }
 
-            var result = await reader.GetAsync(storageLayerId, objectId, cancellationToken);
+            var result = await CommittedEditReadback.ReadOrFallbackAsync(
+                () => reader.GetAsync(storageLayerId, objectId, cancellationToken), null).ConfigureAwait(false);
             if (!result.HasValue)
             {
-                return ODataCrudResult<Dictionary<string, object?>>.NotFound($"Feature {objectId} not found in layer {layerId}");
+                return ODataCrudResult<Dictionary<string, object?>>.Success(CommittedWriteAcknowledgement(layerId, objectId));
             }
 
             var responseGeometry = ODataGeometryConverter.ConvertWkbToGeometry(
@@ -560,6 +545,13 @@ internal sealed partial class ODataCrudService
             return MapRequestFailure<object>(ex, "An error occurred deleting the feature");
         }
     }
+
+    private static Dictionary<string, object?> CommittedWriteAcknowledgement(int layerId, long objectId)
+        => new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ObjectId"] = objectId,
+            ["LayerId"] = layerId,
+        };
 
     private static ODataCrudResult<T> MapRequestFailure<T>(Exception exception, string fallback)
     {
