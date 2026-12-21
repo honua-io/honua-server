@@ -17,6 +17,7 @@ using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Tiles;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -1156,16 +1157,8 @@ internal sealed class ImageServerWmtsHandler(
         => value.ToString("0.###############", CultureInfo.InvariantCulture);
 
     private static IResult CreateExceptionReport(string code, string locator, string text, int statusCode)
-    {
-        var xml = new StringBuilder(512)
-            .AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-            .Append("""<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">""")
-            .Append("<ows:Exception exceptionCode=\"").Append(EscapeXml(code)).Append("\" locator=\"").Append(EscapeXml(locator)).Append("\">")
-            .Append("<ows:ExceptionText>").Append(EscapeXml(text)).Append("</ows:ExceptionText>")
-            .Append("</ows:Exception>")
-            .Append("</ows:ExceptionReport>")
-            .ToString();
-
-        return Results.Content(xml, ContentType, Encoding.UTF8, statusCode);
-    }
+        => OwsExceptionReport.CreateXmlResult(
+            OwsExceptionEnvelope.Ows11,
+            new OwsExceptionPayload(code, text) { Locator = locator },
+            statusCode);
 }

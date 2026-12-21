@@ -15,6 +15,7 @@ using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.Ogc.Classic.Wps20;
@@ -986,13 +987,14 @@ internal static partial class Wps20Endpoint
         string? locator = null,
         int statusCode = StatusCodes.Status400BadRequest,
         IReadOnlyList<string>? additionalTexts = null)
-    {
-        var locatorAttribute = locator is null ? string.Empty : $" locator=\"{X(locator)}\"";
-        var extraTexts = additionalTexts is { Count: > 0 }
-            ? string.Concat(additionalTexts.Select(text => $"<ows:ExceptionText>{X(text)}</ows:ExceptionText>"))
-            : string.Empty;
-        return Xml($"<?xml version=\"1.0\" encoding=\"UTF-8\"?><ows:ExceptionReport xmlns:ows=\"{OwsNamespace}\" version=\"{Version}\"><ows:Exception exceptionCode=\"{X(code)}\"{locatorAttribute}><ows:ExceptionText>{X(message)}</ows:ExceptionText>{extraTexts}</ows:Exception></ows:ExceptionReport>", statusCode);
-    }
+        => OwsExceptionReport.CreateXmlResult(
+            OwsExceptionEnvelope.Ows20,
+            new OwsExceptionPayload(code, message)
+            {
+                Locator = locator,
+                AdditionalTexts = additionalTexts
+            },
+            statusCode);
 
     private static List<string>? BuildCapabilityUnavailableTexts(
         GeoprocessingStoreUnavailableException exception)

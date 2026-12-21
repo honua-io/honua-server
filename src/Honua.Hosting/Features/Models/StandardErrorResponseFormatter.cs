@@ -158,31 +158,27 @@ internal static class StandardErrorResponseFormatter
         }
         else if (string.Equals(wfsVersion, "1.1.0", StringComparison.Ordinal))
         {
-            xmlContent = $$"""
-                <?xml version="1.0" encoding="UTF-8"?>
-                <ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows" version="1.1.0">
-                  <ows:Exception exceptionCode="{{EscapeForXml(exceptionCode!)}}"{{locatorAttribute}}>
-                    <ows:ExceptionText>{{EscapeForXml(BuildDetailWithExtras(errorResponse, options))}}</ows:ExceptionText>
-                  </ows:Exception>
-                </ows:ExceptionReport>
-                """;
+            xmlContent = OwsExceptionReport.Build(
+                OwsExceptionEnvelope.Ows10ForWfs11,
+                new OwsExceptionPayload(exceptionCode!, BuildDetailWithExtras(errorResponse, options))
+                {
+                    Locator = options.WfsExceptionLocator
+                });
         }
         else
         {
             // WFS 2.0.0 or no version: OWS 1.1 namespace (language attr is required by the XSD).
-            xmlContent = $$"""
-                <?xml version="1.0" encoding="UTF-8"?>
-                <ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1" version="2.0.0" language="en">
-                  <ows:Exception exceptionCode="{{EscapeForXml(exceptionCode!)}}"{{locatorAttribute}}>
-                    <ows:ExceptionText>{{EscapeForXml(BuildDetailWithExtras(errorResponse, options))}}</ows:ExceptionText>
-                  </ows:Exception>
-                </ows:ExceptionReport>
-                """;
+            xmlContent = OwsExceptionReport.Build(
+                OwsExceptionEnvelope.Ows11ForWfs20,
+                new OwsExceptionPayload(exceptionCode!, BuildDetailWithExtras(errorResponse, options))
+                {
+                    Locator = options.WfsExceptionLocator
+                });
         }
 
         return Results.Content(
             xmlContent,
-            "application/xml",
+            OwsExceptionReport.XmlContentType,
             System.Text.Encoding.UTF8,
             errorResponse.StatusCode);
     }
@@ -193,25 +189,12 @@ internal static class StandardErrorResponseFormatter
         var exceptionCode = string.IsNullOrWhiteSpace(options.WcsExceptionCode)
             ? MapWfsCode(errorResponse)
             : options.WcsExceptionCode;
-        var locatorAttribute = string.IsNullOrWhiteSpace(options.WfsExceptionLocator)
-            ? string.Empty
-            : $" locator=\"{EscapeForXml(options.WfsExceptionLocator)}\"";
-        var xmlContent = $$"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/2.0"
-                                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                                 version="2.0.0"
-                                 xsi:schemaLocation="http://www.opengis.net/ows/2.0 http://schemas.opengis.net/ows/2.0/owsExceptionReport.xsd">
-              <ows:Exception exceptionCode="{{EscapeForXml(exceptionCode!)}}"{{locatorAttribute}}>
-                <ows:ExceptionText>{{EscapeForXml(BuildDetailWithExtras(errorResponse, options))}}</ows:ExceptionText>
-              </ows:Exception>
-            </ows:ExceptionReport>
-            """;
-
-        return Results.Content(
-            xmlContent,
-            "application/xml",
-            System.Text.Encoding.UTF8,
+        return OwsExceptionReport.CreateXmlResult(
+            OwsExceptionEnvelope.Ows20WithSchema,
+            new OwsExceptionPayload(exceptionCode!, BuildDetailWithExtras(errorResponse, options))
+            {
+                Locator = options.WfsExceptionLocator
+            },
             errorResponse.StatusCode);
     }
 
@@ -225,25 +208,12 @@ internal static class StandardErrorResponseFormatter
             : IsAuthenticationFailure(errorResponse)
                 ? AccessDeniedExceptionCode
                 : MapWfsCode(errorResponse);
-        var locatorAttribute = string.IsNullOrWhiteSpace(options.WfsExceptionLocator)
-            ? string.Empty
-            : $" locator=\"{EscapeForXml(options.WfsExceptionLocator)}\"";
-        var xmlContent = $$"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1"
-                                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                                 version="1.0.0"
-                                 xsi:schemaLocation="http://www.opengis.net/ows/1.1 http://schemas.opengis.net/ows/1.1.0/owsExceptionReport.xsd">
-              <ows:Exception exceptionCode="{{EscapeForXml(exceptionCode!)}}"{{locatorAttribute}}>
-                <ows:ExceptionText>{{EscapeForXml(BuildDetailWithExtras(errorResponse, options))}}</ows:ExceptionText>
-              </ows:Exception>
-            </ows:ExceptionReport>
-            """;
-
-        return Results.Content(
-            xmlContent,
-            "application/xml",
-            System.Text.Encoding.UTF8,
+        return OwsExceptionReport.CreateXmlResult(
+            OwsExceptionEnvelope.Ows11WithSchema,
+            new OwsExceptionPayload(exceptionCode!, BuildDetailWithExtras(errorResponse, options))
+            {
+                Locator = options.WfsExceptionLocator
+            },
             errorResponse.StatusCode);
     }
 
