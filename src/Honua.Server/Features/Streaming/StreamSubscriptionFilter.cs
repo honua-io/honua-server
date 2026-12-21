@@ -114,63 +114,47 @@ internal sealed class StreamSubscriptionFilter
         return Matches(envelope, geometryEnvelope, propertiesJson, ref parsedProperties, ref propertiesParsed);
     }
 
-    // A change made directly in the database names no service; it reaches a subscription whose
-    // service publishes the layer, or an unscoped subscription when any service publishes it.
     private bool MatchesService(FeatureStreamEnvelope envelope)
     {
-        if (envelope.ServiceId.Length == 0)
+        if (_routabilityGuard is not null)
         {
-            return MatchesDatabaseChangeRoute(envelope.LayerId);
+            return IsPublishedToSubscription(_routabilityGuard, envelope);
         }
 
-        if (_routabilityGuard is not null &&
-            !_routabilityGuard.IsRoutable(envelope.ServiceId, envelope.LayerId, _resolvedServiceId))
-        {
-            return false;
-        }
-
-        if (_resolvedServiceId is not null)
-        {
-            return _routabilityGuard is not null
-                   || string.Equals(envelope.ServiceId, _resolvedServiceId, StringComparison.Ordinal);
-        }
-
-        return _serviceId is null || string.Equals(envelope.ServiceId, _serviceId, _serviceIdComparison);
+        return _resolvedServiceId is not null
+            ? string.Equals(envelope.ServiceId, _resolvedServiceId, StringComparison.Ordinal)
+            : _serviceId is null || string.Equals(envelope.ServiceId, _serviceId, _serviceIdComparison);
     }
+
+    // Services can publish the same storage layer, so an event's service says where the edit was made,
+    // not who sees it: a service-scoped subscription receives every change to a layer its service publishes.
+    // A change made directly in the database names no service.
+    private bool IsPublishedToSubscription(FeatureStreamRoutabilityGuard guard, FeatureStreamEnvelope envelope)
+    {
+        if ((_resolvedServiceId ?? _serviceId) is { } subscribedService)
+        {
+            return guard.IsRoutable(subscribedService, envelope.LayerId, _resolvedServiceId);
+        }
+
+        return envelope.ServiceId.Length == 0
+            ? guard.IsLayerRoutable(envelope.LayerId)
+            : guard.IsRoutable(envelope.ServiceId, envelope.LayerId);
+    }
+
+    // Read policy and the delivered event follow the subscribed service: the subscriber was authorized
+    // for that service and may not be allowed to know of the one the edit was made through.
+    private FeatureStreamEnvelope AttributeToSubscribedService(FeatureStreamEnvelope envelope)
+        => _resolvedServiceId is null
+            || _routabilityGuard is null
+            || _routabilityGuard.IsRoutable(envelope.ServiceId, envelope.LayerId, _resolvedServiceId)
+                ? envelope
+                : envelope with { ServiceId = _resolvedServiceId };
 
     // True when the routability snapshot, not the subscription's own criteria, turns this change
     // away. That snapshot can lag a publish by its refresh interval, so such a change must still be
     // read from the store rather than treated as offered.
     internal bool RejectedByRoutability(FeatureStreamEnvelope envelope)
-    {
-        if (_routabilityGuard is null)
-        {
-            return false;
-        }
-
-        if (envelope.ServiceId.Length > 0)
-        {
-            return !_routabilityGuard.IsRoutable(envelope.ServiceId, envelope.LayerId, _resolvedServiceId);
-        }
-
-        var subscribedService = _resolvedServiceId ?? _serviceId;
-        return subscribedService is null
-            ? !_routabilityGuard.IsLayerRoutable(envelope.LayerId)
-            : !_routabilityGuard.IsRoutable(subscribedService, envelope.LayerId, _resolvedServiceId);
-    }
-
-    private bool MatchesDatabaseChangeRoute(int layerId)
-    {
-        var subscribedService = _resolvedServiceId ?? _serviceId;
-        if (_routabilityGuard is null)
-        {
-            return subscribedService is null;
-        }
-
-        return subscribedService is null
-            ? _routabilityGuard.IsLayerRoutable(layerId)
-            : _routabilityGuard.IsRoutable(subscribedService, layerId, _resolvedServiceId);
-    }
+        => _routabilityGuard is not null && !IsPublishedToSubscription(_routabilityGuard, envelope);
 
     internal bool Matches(
         FeatureStreamEnvelope envelope,
@@ -183,6 +167,8 @@ internal sealed class StreamSubscriptionFilter
         {
             return false;
         }
+
+        envelope = AttributeToSubscribedService(envelope);
 
         // 2. Layer filter.
         if (_layerIds is not null)
@@ -352,6 +338,7 @@ internal sealed class StreamSubscriptionFilter
             }
         }
 
+        envelope = AttributeToSubscribedService(envelope);
         return _subscriberSecurity?.Project(envelope) ?? envelope;
     }
 

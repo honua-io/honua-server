@@ -796,10 +796,14 @@ public sealed class FeatureStreamSessionManagerTests : IDisposable
             serviceId: activeServiceId),
             geometryEnvelope: null,
             propertiesJson: null));
-        Assert.False(exactFilter.Matches(CreateEnvelope(
+        var retiredServiceFilter = new StreamSubscriptionFilter(
+            serviceId: shadowedIdentity,
+            serviceIdIsExact: true,
+            routabilityGuard: guard);
+        Assert.False(retiredServiceFilter.Matches(CreateEnvelope(
             cursor: 2,
             layerId: storageLayerId,
-            serviceId: shadowedIdentity),
+            serviceId: activeServiceId),
             geometryEnvelope: null,
             propertiesJson: null));
 
@@ -814,7 +818,7 @@ public sealed class FeatureStreamSessionManagerTests : IDisposable
             serviceId: activeServiceId),
             geometryEnvelope: null,
             propertiesJson: null));
-        Assert.False(aliasFilter.Matches(CreateEnvelope(
+        Assert.True(aliasFilter.Matches(CreateEnvelope(
             cursor: 4,
             layerId: storageLayerId,
             serviceId: shadowedIdentity),
@@ -830,7 +834,7 @@ public sealed class FeatureStreamSessionManagerTests : IDisposable
             serviceId: "ROADS"),
             geometryEnvelope: null,
             propertiesJson: null));
-        Assert.False(aliasFilter.Matches(CreateEnvelope(
+        Assert.True(aliasFilter.Matches(CreateEnvelope(
             cursor: 6,
             layerId: storageLayerId,
             serviceId: shadowedIdentity),
