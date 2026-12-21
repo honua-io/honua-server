@@ -38,10 +38,10 @@ internal static partial class PrintingToolsRequestHandlers
     // Validated as MapServer export validates layerDefs: a field the caller may not see is refused like a missing one.
     private static async Task<SqlFragment?> TranslateDefinitionExpressionAsync(
         IServiceProvider services,
-        (WebMapOperationalLayer OpLayer, MetadataV2Object Resource) layer,
-        string? definitionExpression,
+        (WebMapOperationalLayer OpLayer, MetadataV2Layer Publication, MetadataV2Object Resource) layer,
         CancellationToken cancellationToken)
     {
+        var definitionExpression = DefinitionExpressionFor(layer.OpLayer, layer.Publication);
         if (string.IsNullOrWhiteSpace(definitionExpression))
         {
             return null;

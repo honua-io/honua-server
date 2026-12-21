@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
@@ -32,7 +31,7 @@ public sealed class WmsCogMapRenderTests
     };
 
     private readonly ICogTileResolver _resolver = Substitute.For<ICogTileResolver>();
-    private readonly ConcurrentQueue<string> _warnings = new();
+    private readonly ILogger _logger = Substitute.For<ILogger>();
 
     [UnitTest]
     public async Task RenderFromRegisteredCogsAsync_MoreTileReadsThanTheLimit_ReturnsServiceExceptionWithoutReading()
@@ -66,9 +65,10 @@ public sealed class WmsCogMapRenderTests
         BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code)
             .Should().BeTrue("a storage outage must not be replayed from the cache");
         code.Should().Be(StatusCodes.Status503ServiceUnavailable);
-        _warnings.Should().HaveCount(2);
-        _warnings.Should().Contain(message => message.Contains("41", StringComparison.Ordinal));
-        _warnings.Should().Contain(message => message.Contains("42", StringComparison.Ordinal));
+        var warnings = LoggedWarnings();
+        warnings.Should().HaveCount(2);
+        warnings.Should().Contain(message => message.Contains("41", StringComparison.Ordinal));
+        warnings.Should().Contain(message => message.Contains("42", StringComparison.Ordinal));
     }
 
     private static async Task<string> ExecuteServiceExceptionAsync(
@@ -108,8 +108,11 @@ public sealed class WmsCogMapRenderTests
 
     private DefaultHttpContext CreateContext()
     {
+        _logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var loggerProvider = Substitute.For<ILoggerProvider>();
+        loggerProvider.CreateLogger(Arg.Any<string>()).Returns(_logger);
         var services = new ServiceCollection()
-            .AddLogging(logging => logging.AddProvider(new CapturingLoggerProvider(_warnings)))
+            .AddLogging(logging => logging.AddProvider(loggerProvider))
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Path = "/rest/services/test/MapServer/WMS";
@@ -133,33 +136,10 @@ public sealed class WmsCogMapRenderTests
 
     private static CogOverviewLevel Overview(int width) => new(0, width, width, 0, [], []);
 
-    private sealed class CapturingLoggerProvider(ConcurrentQueue<string> warnings) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(warnings);
-
-        public void Dispose()
-        {
-        }
-
-        private sealed class CapturingLogger(ConcurrentQueue<string> warnings) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (logLevel == LogLevel.Warning)
-                {
-                    warnings.Enqueue(formatter(state, exception));
-                }
-            }
-        }
-    }
+    private string[] LoggedWarnings() => _logger.ReceivedCalls()
+        .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+        .Select(call => call.GetArguments())
+        .Where(arguments => arguments[0] is LogLevel.Warning)
+        .Select(arguments => arguments[2]?.ToString() ?? string.Empty)
+        .ToArray();
 }

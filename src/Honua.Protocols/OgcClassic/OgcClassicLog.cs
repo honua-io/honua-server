@@ -61,5 +61,5 @@ internal static partial class OgcClassicLog
         EventId = 5648,
         Level = LogLevel.Warning,
         Message = "WMS COG tile read failed for registration {RegistrationId} at z{Zoom} row {Row} col {Column}")]
-    public static partial void CogMapTileReadFailed(ILogger logger, long registrationId, int zoom, int row, int column, Exception exception);
+    public static partial void CogTileReadForMapFailed(ILogger logger, long registrationId, int zoom, int row, int column, Exception exception);
 }

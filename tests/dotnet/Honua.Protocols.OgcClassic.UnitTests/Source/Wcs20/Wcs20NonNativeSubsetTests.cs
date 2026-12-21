@@ -90,31 +90,8 @@ public sealed class Wcs20NonNativeSubsetTests
 
     private async Task<(int Status, string Body)> ExecuteAsync(string queryString)
     {
-        var crs = Substitute.For<ICrsRegistry>();
-#pragma warning disable CA2012
-        crs.IsSridSupportedAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(true));
-#pragma warning restore CA2012
-        var handler = new Wcs20Handler(
-            new TestMetadataV2GraphProvider(Wcs20HardeningTests.CreateSecuredImageryGraph()),
-            new Wcs20CoverageBackend(new Wcs20CoverageBackendDependencies
-            {
-                RasterStore = _store,
-                ZarrStore = Substitute.For<IZarrStore>(),
-                ZarrRasterSliceReader = Substitute.For<IZarrRasterSliceReader>(),
-            }),
-            crs,
-            Substitute.For<ILogger<Wcs20Handler>>());
-
-        var tenant = Substitute.For<ITenantContext>();
-        tenant.TenantId.Returns("local");
-        await using var provider = new ServiceCollection()
-            .AddLogging()
-            .AddOptions()
-            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
-            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
-            .AddSingleton(tenant)
-            .AddSingleton(_transforms)
-            .BuildServiceProvider();
+        var handler = CreateHandler();
+        await using var provider = CreateRequestServices();
         var context = new DefaultHttpContext
         {
             RequestServices = provider,
@@ -129,5 +106,37 @@ public sealed class Wcs20NonNativeSubsetTests
         var result = await handler.HandleAsync(context, Wcs20RouteScope.ForService("imagery"));
         await result.ExecuteAsync(context);
         return (context.Response.StatusCode, Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray()));
+    }
+
+    private Wcs20Handler CreateHandler()
+    {
+        var crs = Substitute.For<ICrsRegistry>();
+#pragma warning disable CA2012
+        crs.IsSridSupportedAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(true));
+#pragma warning restore CA2012
+        return new Wcs20Handler(
+            new TestMetadataV2GraphProvider(Wcs20HardeningTests.CreateSecuredImageryGraph()),
+            new Wcs20CoverageBackend(new Wcs20CoverageBackendDependencies
+            {
+                RasterStore = _store,
+                ZarrStore = Substitute.For<IZarrStore>(),
+                ZarrRasterSliceReader = Substitute.For<IZarrRasterSliceReader>(),
+            }),
+            crs,
+            Substitute.For<ILogger<Wcs20Handler>>());
+    }
+
+    private ServiceProvider CreateRequestServices()
+    {
+        var tenant = Substitute.For<ITenantContext>();
+        tenant.TenantId.Returns("local");
+        return new ServiceCollection()
+            .AddLogging()
+            .AddOptions()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .AddSingleton(tenant)
+            .AddSingleton(_transforms)
+            .BuildServiceProvider();
     }
 }

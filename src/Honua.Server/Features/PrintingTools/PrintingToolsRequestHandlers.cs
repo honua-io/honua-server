@@ -375,7 +375,7 @@ internal static partial class PrintingToolsRequestHandlers
                 }
 
                 var sqlFilter = await TranslateDefinitionExpressionAsync(
-                    authorizationServices, (opLayer, resource!), DefinitionExpressionFor(opLayer, publication), cancellationToken).ConfigureAwait(false);
+                    authorizationServices, (opLayer, publication, resource!), cancellationToken).ConfigureAwait(false);
 
                 yield return new ResolvedLayer(
                     opLayer,

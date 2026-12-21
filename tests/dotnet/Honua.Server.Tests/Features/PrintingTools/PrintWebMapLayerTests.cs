@@ -146,16 +146,7 @@ public sealed class PrintWebMapLayerTests
         var graph = Substitute.For<IMetadataV2GraphProvider>();
         graph.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(snapshot);
         var reader = RecordingReader();
-
-        await using var services = new ServiceCollection()
-            .AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions()))
-            .AddSingleton<IOptions<LimitsOptions>>(Options.Create(new LimitsOptions()))
-            .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
-            .AddSingleton(reader)
-            .AddSingleton<IGeoServicesStyleConverter>(new GeoServicesStyleConverter())
-            .AddSingleton<IFilterExpressionService>(new FilterExpressionService(
-                new FilterExpressionTranslator(new PostgresSqlFilterTranslator(useJsonAttributes: true))))
-            .BuildServiceProvider();
+        await using var services = AuthorizationServices(reader);
 
         var webMap = PrintingToolsRequestHandlers.ParseWebMapJson($$"""
             {
@@ -179,6 +170,16 @@ public sealed class PrintWebMapLayerTests
             callerPrincipal: new ClaimsPrincipal(new ClaimsIdentity()),
             authorizationServices: services);
     }
+
+    private static ServiceProvider AuthorizationServices(IFeatureReader reader) => new ServiceCollection()
+        .AddSingleton<IOptions<RbacOptions>>(Options.Create(new RbacOptions()))
+        .AddSingleton<IOptions<LimitsOptions>>(Options.Create(new LimitsOptions()))
+        .AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator())
+        .AddSingleton(reader)
+        .AddSingleton<IGeoServicesStyleConverter>(new GeoServicesStyleConverter())
+        .AddSingleton<IFilterExpressionService>(new FilterExpressionService(
+            new FilterExpressionTranslator(new PostgresSqlFilterTranslator(useJsonAttributes: true))))
+        .BuildServiceProvider();
 
     private IFeatureReader RecordingReader()
     {
@@ -220,24 +221,7 @@ public sealed class PrintWebMapLayerTests
                     Status = active
                 }
             ],
-            Resources = [.. layers.Select(layer => new MetadataV2Object
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"res-{layer.LayerIndex}", Name = $"layer_{layer.LayerIndex}" },
-                AccessPolicy = new AccessPolicy { AllowAnonymous = true },
-                Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Polygon },
-                SchemaFields =
-                [
-                    new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
-                    new MetadataV2Field { Name = "status", Type = MetadataV2FieldType.String },
-                    new MetadataV2Field { Name = "salary", Type = MetadataV2FieldType.Double, Hidden = true }
-                ],
-                Extensions = layer.DrawingInfo is null
-                    ? new Dictionary<string, JsonElement>()
-                    : new Dictionary<string, JsonElement> { ["geoservices:drawingInfo"] = JsonElement.Parse(layer.DrawingInfo) },
-                StorageBindingIds = [$"binding-{layer.LayerIndex}"],
-                PrimaryStorageBindingId = $"binding-{layer.LayerIndex}",
-                Status = active
-            })],
+            Resources = [.. layers.Select(layer => Resource(layer, active))],
             StorageBindings = [.. layers.Select(layer => new MetadataV2StorageBinding
             {
                 Metadata = new MetadataV2ObjectMetadata { Id = $"binding-{layer.LayerIndex}", Name = $"binding-{layer.LayerIndex}" },
@@ -256,6 +240,25 @@ public sealed class PrintWebMapLayerTests
             })]
         }, "print-web-map-layers", DateTimeOffset.UnixEpoch);
     }
+
+    private static MetadataV2Object Resource(PrintLayer layer, MetadataV2Status status) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"res-{layer.LayerIndex}", Name = $"layer_{layer.LayerIndex}" },
+        AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+        Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Polygon },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer },
+            new MetadataV2Field { Name = "status", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "salary", Type = MetadataV2FieldType.Double, Hidden = true }
+        ],
+        Extensions = layer.DrawingInfo is null
+            ? new Dictionary<string, JsonElement>()
+            : new Dictionary<string, JsonElement> { ["geoservices:drawingInfo"] = JsonElement.Parse(layer.DrawingInfo) },
+        StorageBindingIds = [$"binding-{layer.LayerIndex}"],
+        PrimaryStorageBindingId = $"binding-{layer.LayerIndex}",
+        Status = status
+    };
 
     private sealed record PrintLayer(int LayerIndex, int StorageLayerId, string? DrawingInfo = null);
 }

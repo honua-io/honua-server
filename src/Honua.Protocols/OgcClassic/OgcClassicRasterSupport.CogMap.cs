@@ -62,7 +62,7 @@ internal static partial class OgcClassicRasterSupport
         public void RecordFailure(CogTileRead read, Exception exception)
         {
             Interlocked.Increment(ref _failedReads);
-            OgcClassicLog.CogMapTileReadFailed(logger, read.Registration!.Id, read.Tile.Z, read.Tile.Y, read.Tile.X, exception);
+            OgcClassicLog.CogTileReadForMapFailed(logger, read.Registration!.Id, read.Tile.Z, read.Tile.Y, read.Tile.X, exception);
         }
     }
 
@@ -168,11 +168,7 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, CreateCogEntitlementError(context));
         }
 
-        var resolution = ComputeMercatorResolution(plan.Extent, plan.Input);
-        var reads = plan.Registrations
-            .SelectMany((registration, order) => CoverCogRegistration(registration, plan.Extent, resolution)
-                .Select(tile => new CogTileRead(order, registration, tile)))
-            .ToArray();
+        var reads = CoverRegisteredCogs(plan.Registrations, plan.Extent, plan.Input);
         if (reads.Length == 0)
         {
             return default;
@@ -180,14 +176,10 @@ internal static partial class OgcClassicRasterSupport
 
         if (reads.Length > MaxCogMapTiles)
         {
-            return new RasterMapRenderResult(null, StandardErrorHelpers.CreatePayloadTooLarge(
-                context,
-                $"The map needs more than {MaxCogMapTiles} COG tile reads; request a smaller extent."));
+            return new RasterMapRenderResult(null, CreateTooManyCogReadsError(context));
         }
 
-        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(OgcClassicRasterSupport))
-            ?? NullLogger.Instance;
-        var target = new CogTileReadTarget(plan.Resolver, logger);
+        var target = new CogTileReadTarget(plan.Resolver, CreateCogMapLogger(context));
         await ReadRegisteredCogTilesAsync(target, reads, cancellationToken).ConfigureAwait(false);
         if (target.EveryReadFailed(reads.Length))
         {
@@ -205,6 +197,27 @@ internal static partial class OgcClassicRasterSupport
                 Tiles = target.Tiles
             }), null);
     }
+
+    private static CogTileRead[] CoverRegisteredCogs(
+        CogRegistration[] registrations,
+        CogMercatorExtent extent,
+        RasterMapRenderInput input)
+    {
+        var resolution = ComputeMercatorResolution(extent, input);
+        return registrations
+            .SelectMany((registration, order) => CoverCogRegistration(registration, extent, resolution)
+                .Select(tile => new CogTileRead(order, registration, tile)))
+            .ToArray();
+    }
+
+    private static IResult CreateTooManyCogReadsError(HttpContext context) =>
+        StandardErrorHelpers.CreatePayloadTooLarge(
+            context,
+            $"The map needs more than {MaxCogMapTiles} COG tile reads; request a smaller extent.");
+
+    private static ILogger CreateCogMapLogger(HttpContext context) =>
+        context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(OgcClassicRasterSupport))
+            ?? NullLogger.Instance;
 
     private static async Task<RasterMapRenderResult> RenderFromFallbackCogResolverAsync(
         HttpContext context,

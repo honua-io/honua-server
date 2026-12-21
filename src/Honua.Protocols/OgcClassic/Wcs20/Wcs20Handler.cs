@@ -410,16 +410,15 @@ internal sealed partial class Wcs20Handler
             return CreateGetCoverageParameterError(queryError);
         }
 
-        var nativeTrim = await ResolveNativeTrimAsync(context, coverage.Coverage.Value.Raster, trim, cancellationToken)
-            .ConfigureAwait(false);
-        if (!TryResolveCoverageGrid(context.Request.Query, coverage.Coverage.Value.Raster, nativeTrim, out var grid, out queryError))
+        var (grid, gridError) = await ResolveCoverageGridAsync(
+            context, new CoverageGridSource(coverage.Coverage.Value.Raster, trim), cancellationToken).ConfigureAwait(false);
+        if (gridError is { } invalidGrid)
         {
-            Wcs20Log.ValidationFailed(_logger, Wcs20Utilities.Operations.GetCoverage, queryError.Detail);
-            return CreateGetCoverageParameterError(queryError);
+            Wcs20Log.ValidationFailed(_logger, Wcs20Utilities.Operations.GetCoverage, invalidGrid.Detail);
+            return CreateGetCoverageParameterError(invalidGrid);
         }
 
-        query = query with { OutputWidth = grid.ScaledWidth ?? query.OutputWidth, OutputHeight = grid.ScaledHeight ?? query.OutputHeight };
-        var (sliceWidth, sliceHeight) = (grid.Width, grid.Height);
+        query = grid.ApplyScaling(query);
 
         if (!TryApplyTemporalSubset(context.Request.Query, coverage.Coverage.Value.Raster, out var temporalError))
         {
@@ -432,8 +431,8 @@ internal sealed partial class Wcs20Handler
             .WithTag("honua.coverage.id", coverageId.Raw)
             .WithTag("honua.output.format", formatContentType);
 
-        var renderWidth = Math.Max(1, sliceWidth);
-        var renderHeight = Math.Max(1, sliceHeight);
+        var renderWidth = Math.Max(1, grid.Width);
+        var renderHeight = Math.Max(1, grid.Height);
         var renderBands = Math.Max(1, query.Bands?.Length ?? coverage.Coverage.Value.Raster.BandCount);
         var bytesPerSample = RasterWorkEstimators.ResolveBytesPerSample(coverage.Coverage.Value.Raster.PixelType);
         var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
@@ -452,8 +451,8 @@ internal sealed partial class Wcs20Handler
                         coverage.Coverage.Value,
                         query,
                         sliceBounds,
-                        sliceWidth,
-                        sliceHeight,
+                        grid.Width,
+                        grid.Height,
                         sliceSelections,
                         telemetry,
                         cancellationToken)
@@ -1431,79 +1430,6 @@ internal sealed partial class Wcs20Handler
         if (resampling.HasValue)
         {
             rasterQuery = rasterQuery with { ResamplingAlgorithm = resampling.Value };
-        }
-
-        return true;
-    }
-
-    // A trim in another CRS is projected to the coverage's native CRS so the trimmed pixel
-    // count can be measured; when no projection is available the full grid stays the base.
-    private static async Task<Envelope?> ResolveNativeTrimAsync(
-        HttpContext context,
-        RasterInfo raster,
-        CoverageTrim? trim,
-        CancellationToken cancellationToken)
-    {
-        if (trim is not { } requested)
-        {
-            return null;
-        }
-
-        if (IsNativeSubsettingCrs(raster, requested.Crs))
-        {
-            return requested.Envelope;
-        }
-
-        var nativeSrid = raster.Extent?.Srid ?? raster.Srid;
-        var transforms = context.RequestServices.GetService<ICoordinateTransformService>();
-        if (nativeSrid is not > 0 || transforms is null)
-        {
-            return null;
-        }
-
-        var envelope = requested.Envelope;
-        var projected = await transforms.TransformExtentAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                requested.Crs.Srid, nativeSrid.Value, cancellationToken)
-            .ConfigureAwait(false);
-        return projected is { } bounds ? new Envelope(bounds.MinX, bounds.MaxX, bounds.MinY, bounds.MaxY) : null;
-    }
-
-    // The base grid for the Scaling extension is the source grid after any SUBSET/BBOX trim.
-    private static bool TryResolveCoverageGrid(
-        IQueryCollection query,
-        RasterInfo raster,
-        Envelope? nativeTrim,
-        out CoverageGrid grid,
-        out WcsParameterError error)
-    {
-        grid = default;
-        var (baseWidth, baseHeight) = ResolveBaseGrid(raster, nativeTrim);
-        if (!TryResolveScaling(query, baseWidth, baseHeight, out var width, out var height, out error))
-        {
-            return false;
-        }
-
-        grid = new CoverageGrid(width, height, width ?? baseWidth, height ?? baseHeight);
-
-        // Validate the effective grid for every scaling operator and native export
-        // before either the raster provider or a multidimensional reader allocates it.
-        if (grid.Width > MaxWcsOutputDimension || grid.Height > MaxWcsOutputDimension ||
-            (long)grid.Width * grid.Height > 16L * 1024L * 1024L)
-        {
-            var locator = new[]
-            {
-                Wcs20Utilities.Parameters.ScaleSize,
-                Wcs20Utilities.Parameters.ScaleFactor,
-                Wcs20Utilities.Parameters.ScaleAxes,
-                Wcs20Utilities.Parameters.ScaleExtent
-            }.FirstOrDefault(parameter => !string.IsNullOrWhiteSpace(GetQueryValue(query, parameter)))
-                ?? Wcs20Utilities.Parameters.CoverageId;
-            error = new WcsParameterError(
-                Wcs20Utilities.ExceptionCodes.InvalidParameterValue,
-                $"Coverage output exceeds the {MaxWcsOutputDimension}-pixel per-axis limit. Select a smaller subset or down-scale the output.",
-                locator);
-            return false;
         }
 
         return true;
@@ -3348,10 +3274,6 @@ internal sealed partial class Wcs20Handler
     private readonly record struct WcsCoverageIdentifier(string Raw, int? LayerId);
 
     internal readonly record struct WcsParameterError(string ExceptionCode, string Detail, string Locator);
-
-    private readonly record struct CoverageTrim(Envelope Envelope, CrsDefinition Crs);
-
-    private readonly record struct CoverageGrid(int? ScaledWidth, int? ScaledHeight, int Width, int Height);
 
     private readonly record struct WcsSupportedCrs(IReadOnlySet<int> Srids, IReadOnlyList<string> Uris);
 }
