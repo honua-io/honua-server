@@ -24,6 +24,8 @@ public sealed partial class OgcFeaturesGeometryServicesTests
             new() { Name = "public_id", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
             new() { Name = "created", Type = MetadataV2FieldType.DateTime },
             new() { Name = "updated", Type = MetadataV2FieldType.TimestampOffset },
+            new() { Name = "epoch", Type = MetadataV2FieldType.DateTime },
+            new() { Name = "json_time", Type = MetadataV2FieldType.TimestampOffset },
             new() { Name = "fractional", Type = MetadataV2FieldType.TimestampOffset },
             new() { Name = "malformed", Type = MetadataV2FieldType.DateTime },
             new() { Name = "empty", Type = MetadataV2FieldType.DateTime },
@@ -41,12 +43,15 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         var resource = CreatePropertyResource();
         var projection = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "public_id", "CREATED", "updated", "fractional", "malformed", "empty", "missing", "hidden", "day", "amount"
+            "public_id", "CREATED", "updated", "epoch", "json_time", "fractional", "malformed",
+            "empty", "missing", "hidden", "day", "amount"
         };
         var feature = Feature.Create(7, null, new Dictionary<string, object?>
         {
             ["created"] = "2024-03-01T00:00:00+00:00",
             ["UPDATED"] = "2024-03-01T00:30:00+02:00",
+            ["epoch"] = -1000L,
+            ["json_time"] = JsonSerializer.SerializeToElement("2024-02-29T23:30:00-02:00"),
             ["fractional"] = "2024-03-01T00:30:00.1234+02:00",
             ["malformed"] = "invalid timestamp",
             ["empty"] = null,
@@ -60,6 +65,8 @@ public sealed partial class OgcFeaturesGeometryServicesTests
         properties.GetProperty("public_id").GetInt64().Should().Be(7);
         properties.GetProperty("created").GetString().Should().Be("2024-03-01T00:00:00Z");
         properties.GetProperty("updated").GetString().Should().Be("2024-02-29T22:30:00Z");
+        properties.GetProperty("epoch").GetString().Should().Be("1969-12-31T23:59:59Z");
+        properties.GetProperty("json_time").GetString().Should().Be("2024-03-01T01:30:00Z");
         properties.GetProperty("fractional").GetString().Should().Be("2024-02-29T22:30:00.1234000Z");
         properties.GetProperty("malformed").GetString().Should().Be("invalid timestamp");
         properties.GetProperty("empty").ValueKind.Should().Be(JsonValueKind.Null);

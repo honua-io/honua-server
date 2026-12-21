@@ -5,8 +5,11 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
@@ -80,6 +83,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
         var root = page.RootElement;
         root.GetProperty("numberMatched").GetInt64().Should().Be(3);
         root.GetProperty("numberReturned").GetInt32().Should().Be(2);
+        AssertPageTimestamps(root.GetProperty("features"), projection == "&PROPERTYNAME=name");
         root.GetProperty("timeStamp").GetDateTimeOffset().Offset.Should().Be(TimeSpan.Zero);
         var link = root.GetProperty("links").EnumerateArray().Single();
         link.GetProperty("rel").GetString().Should().Be("next");
@@ -105,12 +109,31 @@ public sealed partial class WfsWmsStorageBoundReadTests
         length.Should().Be(bytes.Length, "a bounded exact page has a known size before sending");
     }
 
+    private static void AssertPageTimestamps(JsonElement features, bool nameOnly)
+    {
+        features[0].GetProperty("id").GetString().Should().Be($"{ServiceName}.{TypeName}.1");
+        var properties = features[0].GetProperty("properties");
+        if (nameOnly)
+        {
+            properties.TryGetProperty("observed", out _).Should().BeFalse();
+            return;
+        }
+
+        properties.GetProperty("observed").GetString().Should().Be("2024-02-29T22:30:00Z");
+        features[1].GetProperty("properties").GetProperty("observed").GetString()
+            .Should().Be("2024-02-29T22:30:00.1234000Z");
+    }
+
     private async Task SeedExactPageOverflowAsync()
     {
-        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        var schema = _fixture.CurrentSchema!;
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             ALTER TABLE {SourceTable} ALTER COLUMN geom DROP NOT NULL;
+            ALTER TABLE {SourceTable} ADD COLUMN observed timestamptz;
+            UPDATE {SourceTable} SET observed = '2024-03-01T00:30:00+02:00' WHERE objectid = 1;
+            UPDATE {SourceTable} SET observed = '2024-03-01T00:30:00.1234+02:00' WHERE objectid = 2;
             UPDATE {SourceTable} SET geom = ST_SetSRID(ST_MakePoint(10.123456789, 20.987654321), 4326)
             WHERE objectid = 1;
             UPDATE {SourceTable} SET geom = NULL WHERE objectid = 2;
@@ -118,6 +141,12 @@ public sealed partial class WfsWmsStorageBoundReadTests
             VALUES (3, repeat('x', 300000), ST_SetSRID(ST_MakePoint(10, 20), 4326));
             """;
         await command.ExecuteNonQueryAsync();
+        var graph = BuildSourceTableGraph(schema);
+        var resource = graph.Resources.Single();
+        var observed = new MetadataV2Field { Name = "observed", Type = MetadataV2FieldType.TimestampOffset };
+        var timed = resource with { SchemaFields = [.. resource.SchemaFields, observed] };
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(graph with { Resources = [timed] }, schema: schema);
     }
 
     [IntegrationTheory]
