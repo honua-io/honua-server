@@ -17,7 +17,7 @@ using SkiaSharp;
 namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 
 [Trait("Component", "MapServer")]
-public class RasterFeaturePagingTests
+public partial class RasterFeaturePagingTests
 {
     private const int LayerId = 17;
     private const string RedCircleStyle =
@@ -173,30 +173,10 @@ public class RasterFeaturePagingTests
     [UnitTest]
     public async Task DrawAllLayerFeaturesAsync_ClipsExteriorCirclesWithoutChangingPageDensity()
     {
-        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
-        ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
-            Arg.Any<FeatureQuery>(), Arg.Any<RasterPointBatch>(), Arg.Any<CancellationToken>())
-            .Returns(call => MarginPages(call.Arg<RasterPointBatch>()));
         using var actual = new SKBitmap(100, 100);
-        using var canvas = new SKCanvas(actual);
-        canvas.Clear(SKColors.Transparent);
         var extent = new SkiaMapRenderer.RenderExtent(0, 0, 100, 50);
-        var draw = CreatePointDraw(reader, canvas, RedCircleStyle) with
-        {
-            Extent = extent,
-            Transform = static (x, y) => new SKPoint((float)x, 100 - 2 * (float)y),
-            Query = new FeatureQuery
-            {
-                OrderBy = [OrderByClause.Asc("id")],
-                ExcludeAttributes = true,
-                Limit = 1024,
-                SpatialReferenceSrid = 4326,
-                OutputSrid = 4326,
-                SpatialFilter = RasterMapRenderingPipeline.CreateBboxSpatialFilter(extent, 4326)
-            }
-        };
 
-        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+        var count = await DrawMarginMapAsync(actual, (extent, 4326), (_, batch) => MarginPages(batch));
 
         count.Should().Be(1024);
         actual.GetPixel(99, 50).Should().Be(SKColors.Red);
@@ -209,35 +189,76 @@ public class RasterFeaturePagingTests
     [InlineData(19_000_000d)]
     public async Task DrawAllLayerFeaturesAsync_MercatorMap_ExpandsGeographicSearchAndDrawsInMetres(double southY)
     {
+        using var actual = new SKBitmap(100, 100);
+        var extent = new SkiaMapRenderer.RenderExtent(0, southY, 1_000_000, southY + 1_000_000);
+
+        var count = await DrawMarginMapAsync(actual, (extent, 3857), (_, batch) => MercatorMarginPage(batch, southY));
+
+        count.Should().Be(0);
+        actual.GetPixel(50, 99).Should().Be(SKColors.Red);
+        actual.GetPixel(50, 95).Alpha.Should().Be(0);
+    }
+
+    [UnitTheory]
+    [InlineData(4326, 179.9)]
+    [InlineData(4326, -179.9)]
+    [InlineData(3857, 179.9)]
+    [InlineData(3857, -179.9)]
+    public async Task DrawAllLayerFeaturesAsync_ShiftedDatelineSymbol_ClipsOnlyAtFacingEdge(int srid, double edge)
+    {
+        var east = edge > 0;
+        var geographic = new SkiaMapRenderer.RenderExtent(east ? edge - 20 : edge, -10, east ? edge : edge + 20, 10);
+        var extent = CoordinateTransformer.TransformExtent(geographic, 4326, srid);
+        // A shifted exterior centre two pixels beyond the edge must stay outside the viewport.
+        var shifted = CoordinateTransformer.TransformPoint(edge + (east ? 0.4 : -0.4), 0, 4326, srid);
+        using var actual = new SKBitmap(100, 100);
+
+        var count = await DrawMarginMapAsync(actual, (extent, srid), (_, batch) => DatelineMarginPage(batch, shifted.X));
+
+        count.Should().Be(0);
+        actual.GetPixel(east ? 99 : 0, 50).Should().Be(SKColors.Red);
+        actual.GetPixel(east ? 97 : 2, 50).Alpha.Should().Be(0);
+        actual.GetPixel(east ? 0 : 99, 50).Alpha.Should().Be(0);
+    }
+
+    private static async Task<int> DrawMarginMapAsync(
+        SKBitmap bitmap,
+        (SkiaMapRenderer.RenderExtent Extent, int Srid) map,
+        Func<FeatureQuery, RasterPointBatch, IAsyncEnumerable<int>> pages)
+    {
         var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
         ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
             Arg.Any<FeatureQuery>(), Arg.Any<RasterPointBatch>(), Arg.Any<CancellationToken>())
-            .Returns(call => MercatorMarginPage(call.Arg<RasterPointBatch>(), southY));
-        using var actual = new SKBitmap(100, 100);
-        using var canvas = new SKCanvas(actual);
+            .Returns(call => pages(call.Arg<FeatureQuery>(), call.Arg<RasterPointBatch>()));
+        var (extent, srid) = map;
+        var viewport = CoordinateTransformer.TransformExtent(extent, srid, 4326);
+        using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
-        var extent = new SkiaMapRenderer.RenderExtent(0, southY, 1_000_000, southY + 1_000_000);
-        var viewport = CoordinateTransformer.TransformExtent(extent, 3857, 4326);
         var draw = CreatePointDraw(reader, canvas, RedCircleStyle) with
         {
             Extent = extent,
-            Transform = (x, y) => new SKPoint((float)(x / 10_000), (float)((extent.MaxY - y) / 10_000)),
+            Transform = SkiaMapRenderer.BuildTransform(extent, bitmap.Width, bitmap.Height),
             Query = new FeatureQuery
             {
                 OrderBy = [OrderByClause.Asc("id")],
                 ExcludeAttributes = true,
                 Limit = 1024,
                 SpatialReferenceSrid = 4326,
-                OutputSrid = 3857,
+                OutputSrid = srid,
                 SpatialFilter = RasterMapRenderingPipeline.CreateBboxSpatialFilter(viewport, 4326)
             }
         };
 
-        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+        return await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+    }
 
-        count.Should().Be(0);
-        actual.GetPixel(50, 99).Should().Be(SKColors.Red);
-        actual.GetPixel(50, 95).Alpha.Should().Be(0);
+    private static async IAsyncEnumerable<int> DatelineMarginPage(RasterPointBatch batch, double shiftedX)
+    {
+        await Task.Yield();
+        var margin = batch.Margin.Should().BeOfType<RasterPointMargin>().Which;
+        margin.Width.Should().BeApproximately(1d, 1e-10, "five pixels of longitude must extend across the seam");
+        margin.AddPoint(shiftedX, 0);
+        yield break;
     }
 
     private static async IAsyncEnumerable<int> MercatorMarginPage(RasterPointBatch batch, double southY)

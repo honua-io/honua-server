@@ -117,6 +117,11 @@ internal static partial class RasterMapRenderingPipeline
         var (query, pageSize) = PointStream(draw.Query);
         using var points = new PointDrawBatch(pageSize, draw.Transform);
         using var symbols = PointSymbolMargin.Create(draw);
+        if (symbols?.WorldBoundaryFilter is { } filter)
+        {
+            query = query with { SpatialFilter = filter };
+        }
+
         var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint) { Margin = symbols?.Margin };
         var featureCount = 0;
         var started = draw.Trace.Start();
@@ -158,6 +163,8 @@ internal static partial class RasterMapRenderingPipeline
 
         internal RasterPointMargin Margin { get; }
 
+        internal SpatialFilter? WorldBoundaryFilter { get; private init; }
+
         internal static PointSymbolMargin? Create(RasterLayerDraw draw)
         {
             var extent = draw.Extent;
@@ -183,31 +190,55 @@ internal static partial class RasterMapRenderingPipeline
                 : new PointSymbolMargin(draw, style, (width, height));
         }
 
+        private static bool CanProjectViewport(RasterLayerDraw draw)
+        {
+            var extent = draw.Extent;
+            // A world edge rounded to millimetres can lie just outside the projected domain.
+            // Leave wider overflows and non-viewport filters on their existing query paths.
+            const double roundedLimit = SpatialConstants.WebMercatorExtent + 0.0005;
+            return extent.MinX >= -roundedLimit && extent.MaxX <= roundedLimit &&
+                   extent.MinY >= -roundedLimit && extent.MaxY <= roundedLimit &&
+                   draw.Query.OutputDatumTransformation is null && draw.Query.SpatialFilterDatumTransformation is null;
+        }
+
         private static PointSymbolMargin? CreateProjected(
             RasterLayerDraw draw, ResolvedCircleStyle style, (double Width, double Height) padding)
         {
-            var extent = draw.Extent;
-            var (width, height) = padding;
-            const double limit = SpatialConstants.WebMercatorExtent;
-            if (extent.MinX < -limit || extent.MaxX > limit || extent.MinY < -limit || extent.MaxY > limit)
+            if (!CanProjectViewport(draw))
             {
                 return null;
             }
 
-            var viewport = CoordinateTransformer.TransformExtent(extent, 3857, 4326);
-            if (!MatchesViewport(draw.Query.SpatialFilter!.Value, viewport))
+            var extent = draw.Extent;
+            var original = CoordinateTransformer.TransformExtent(extent, 3857, 4326);
+            if (!MatchesViewport(draw.Query.SpatialFilter!.Value, original))
+            {
+                return null;
+            }
+
+            const double latitude = SpatialConstants.WebMercatorMaxLatitude;
+            var viewport = new SkiaMapRenderer.RenderExtent(
+                Math.Max(-180, original.MinX), Math.Max(-latitude, original.MinY),
+                Math.Min(180, original.MaxX), Math.Min(latitude, original.MaxY));
+            if (viewport.MinX >= viewport.MaxX || viewport.MinY >= viewport.MaxY)
             {
                 return null;
             }
 
             // Equal pixel margins span different latitude ranges at the north and south edges.
+            const double limit = SpatialConstants.WebMercatorExtent;
+            var (width, height) = padding;
             var sw = CoordinateTransformer.WebMercatorToLonLat(
                 Math.Max(-limit, extent.MinX - width), Math.Max(-limit, extent.MinY - height));
             var ne = CoordinateTransformer.WebMercatorToLonLat(
                 Math.Min(limit, extent.MaxX + width), Math.Min(limit, extent.MaxY + height));
             return new PointSymbolMargin(draw, style, (
                 Math.Max(viewport.MinX - sw.Lon, ne.Lon - viewport.MaxX),
-                Math.Max(viewport.MinY - sw.Lat, ne.Lat - viewport.MaxY)));
+                Math.Max(viewport.MinY - sw.Lat, ne.Lat - viewport.MaxY)))
+            {
+                // Rebuild the WKB together with its envelope. The pixel transform keeps the requested extent.
+                WorldBoundaryFilter = viewport == original ? null : CreateBboxSpatialFilter(viewport, 4326)
+            };
         }
 
         private static bool MatchesViewport(SpatialFilter filter, SkiaMapRenderer.RenderExtent extent) =>

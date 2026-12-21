@@ -109,9 +109,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         }
         else if (!reader.IsDBNull(2))
         {
-            var point = reader.GetFieldValue<NpgsqlPoint>(2);
+            var source = reader.GetFieldValue<NpgsqlPoint>(2);
             // Classify in the viewport CRS before projecting either callback's coordinates.
-            var exterior = state.Window?.ExteriorCallback(point);
+            var (point, exterior) = state.Window?.ResolvePoint(source) ?? (source, null);
             var addPoint = exterior ?? state.Batch.AddPoint;
             if (state.ProjectToWebMercator)
             {
@@ -288,17 +288,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         var column = $"{_geometryColumn}::geometry";
         var source = BuildFeatureSource(query, sql);
         var conditions = BuildFilterConditions(sql, query with { SpatialFilter = null });
-        var bounds = BindEnvelope(window?.Search ?? filter, sql);
-        var envelope = bounds.MakeEnvelope(_storageSrid);
-        // A different CRS in the added strip must never reach ST_Intersects.
-        var exactEnvelope = window is null ? envelope : BindEnvelope(filter, sql).MakeEnvelope(_storageSrid);
-        var mixed = $"ST_Intersects({column}, {exactEnvelope})";
-        if (window is not null)
-        {
-            mixed = $"CASE WHEN {column} && {exactEnvelope} THEN {mixed} ELSE FALSE END";
-        }
-
-        conditions.Add($"{column} && {envelope}");
+        var (candidate, point, mixed) = BindRasterWindow(sql, column, filter, window);
+        conditions.Add(candidate);
 
         // OFFSET 0 keeps the point cast below the exact recheck so PostgreSQL can reuse
         // the same coordinates for filtering and drawing. GiST boxes alone round outwards.
@@ -314,9 +305,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         sql.Append(CultureInfo.InvariantCulture, $"""
 
                   OFFSET 0) AS candidates
-            WHERE CASE WHEN __honua_wgs84_point IS NULL THEN {mixed}
-                       ELSE (__honua_wgs84_point)[0] BETWEEN {bounds.Min.X} AND {bounds.Max.X}
-                        AND (__honua_wgs84_point)[1] BETWEEN {bounds.Min.Y} AND {bounds.Max.Y} END
+            WHERE CASE WHEN __honua_wgs84_point IS NULL THEN {mixed} ELSE {point} END
             ORDER BY candidates.{_primaryKeyColumn}
             """);
     }

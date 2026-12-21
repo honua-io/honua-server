@@ -3,8 +3,10 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Attributes;
+using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
@@ -118,6 +120,111 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         counts.Should().Equal(1);
         exterior.Should().ContainSingle().Which.Should().BeNegative();
+    }
+
+    [IntegrationTheory]
+    [InlineData(4326, -1)]
+    [InlineData(4326, 1)]
+    [InlineData(3857, -1)]
+    [InlineData(3857, 1)]
+    public async Task RasterPoints_AntimeridianMargin_WrapsOnlyPermittedFarSideSymbols(int outputSrid, int edgeSign)
+    {
+        var viewport = new Envelope(edgeSign * 179, edgeSign * 179.96875, -0.5, 0.5);
+        var (counts, interior, exterior) = await ReadAntimeridianPointsAsync(viewport, outputSrid);
+
+        var scale = edgeSign * (outputSrid == 4326 ? 1d : SpatialConstants.WebMercatorExtent / 180d);
+        counts.Should().Equal(2, 1);
+        interior.Should().HaveCount(3);
+        interior[0].Should().BeApproximately(179.875 * scale, 0.000001);
+        interior[1].Should().BeApproximately(179.5 * scale, 0.000001);
+        interior[2].Should().BeApproximately(179.25 * scale, 0.000001);
+        exterior.Should().HaveCount(2);
+        exterior[0].Should().BeApproximately((360 - 179.875) * scale, 0.000001);
+        exterior[1].Should().BeApproximately(178.875 * scale, 0.000001);
+    }
+
+    [IntegrationTheory]
+    [InlineData(4326, -1, 179.5625)]
+    [InlineData(4326, 1, 179.5625)]
+    [InlineData(3857, -1, 179.6875)]
+    [InlineData(3857, 1, 179.6875)]
+    public async Task RasterPoints_AsymmetricWorldMargins_UseNearestEdgeOnce(
+        int outputSrid, int edgeSign, double opposite)
+    {
+        var viewport = new Envelope(edgeSign * 179.96875, -edgeSign * opposite, -0.5, 0.5);
+        var (counts, interior, exterior) = await ReadAntimeridianPointsAsync(viewport, outputSrid);
+
+        counts.Should().Equal(2, 2, 2, 1);
+        interior.Should().HaveCount(7).And.OnlyHaveUniqueItems();
+        var scale = edgeSign * (outputSrid == 4326 ? 1d : SpatialConstants.WebMercatorExtent / 180d);
+        exterior.Should().ContainSingle().Which.Should().BeApproximately(180.125 * scale, 0.000001);
+    }
+
+    [IntegrationTheory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public async Task RasterPoints_FullMercatorHeight_KeepsHorizontalMargin(int edgeSign)
+    {
+        const double latitude = SpatialConstants.WebMercatorMaxLatitude;
+        var viewport = new Envelope(edgeSign * 179, edgeSign * 180, -latitude, latitude);
+        var (counts, interior, exterior) = await ReadAntimeridianPointsAsync(viewport, 3857, height: 0);
+
+        counts.Should().Equal(2, 1);
+        interior.Should().HaveCount(3);
+        exterior.Should().HaveCount(2);
+        (edgeSign * exterior[0]).Should().BeGreaterThan(SpatialConstants.WebMercatorExtent);
+    }
+
+    [IntegrationTheory]
+    [InlineData(4326, 180d)]
+    [InlineData(3857, 179.96875)]
+    public async Task RasterPoints_OverlappingAntimeridianMargins_DrawsInteriorPointsOnlyOnce(int outputSrid, double edge)
+    {
+        var viewport = new Envelope(-edge, edge, -0.5, 0.5);
+        var (counts, interior, exterior) = await ReadAntimeridianPointsAsync(viewport, outputSrid);
+
+        counts.Should().Equal(2, 2, 2, 2);
+        interior.Should().HaveCount(8).And.OnlyHaveUniqueItems();
+        exterior.Should().BeEmpty();
+    }
+
+    private async Task<(int[] Counts, List<double> Interior, List<double> Exterior)> ReadAntimeridianPointsAsync(
+        Envelope box, int outputSrid, double height = 0.125)
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry(Point, 4326));
+            INSERT INTO {{_schema}}.shapes
+            SELECT id, name, ST_SetSRID(ST_MakePoint(lon, 0), 4326) FROM (VALUES
+                (1, 'near seam', 179.875), (2, 'near seam', -179.875),
+                (3, 'ordinary margin', 178.875), (4, 'ordinary margin', -178.875),
+                (5, 'past opposite padding', 179.5), (6, 'past opposite padding', -179.5),
+                (7, 'interior', 179.25), (8, 'interior', -179.25),
+                (9, 'outside world', 180.0625), (10, 'outside world', -180.0625),
+                (11, 'denied', 179.9375), (12, 'denied', -179.9375)
+            ) AS points(id, name, lon);
+            """);
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create(
+                new GeometryFactory(new PrecisionModel(), 4326).ToGeometry(box).AsBinary(),
+                SpatialRelationship.Intersects, 4326, isSimpleEnvelope: true, allowEnvelopeOnly: true,
+                envelopeMinX: box.MinX, envelopeMinY: box.MinY, envelopeMaxX: box.MaxX, envelopeMaxY: box.MaxY),
+            SpatialReferenceSrid = 4326,
+            OutputSrid = outputSrid,
+            OrderBy = [OrderByClause.Asc("id")],
+            EnforcedSqlFilter = new SqlFragment("\"name\" <> @p0", ["denied"]),
+            ExcludeAttributes = true
+        };
+        var interior = new List<double>();
+        var exterior = new List<double>();
+        var batch = new RasterPointBatch(2, _ => throw new InvalidOperationException(), (x, _) => interior.Add(x))
+        {
+            Margin = new RasterPointMargin(0.25, height, (x, _) => exterior.Add(x))
+        };
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var counts = await reader.StreamRasterPointBatchesAsync(query, batch).ToArrayAsync();
+        await AssertSessionRestoredAsync();
+        return (counts, interior, exterior);
     }
 
     [IntegrationTest]
