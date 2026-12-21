@@ -99,6 +99,25 @@ public sealed class GeoVolumesEndpointTests(GeoVolumesSceneHosts hosts)
 
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /ogc/geovolumes/collections/{collectionId}")]
+    public async Task Collection_Html_SelfIsHtmlAndTilesetLinkKeepsItsEncoding()
+    {
+        var url = $"{Collections}/{Tower}?f=html";
+        using var response = await hosts.Community.GetAsync(url);
+        var body = await response.Content.ReadAsStringAsync();
+        using var document = await GetHtmlEmbeddedJsonAsync(hosts.Community, url);
+
+        var links = Links(document.RootElement);
+        var self = links.Single(link => link.Rel == "self");
+        self.Type.Should().Be("text/html");
+        self.Href.Should().Contain("f=html");
+        links.Should().ContainSingle(link => link.Rel == "alternate" && link.Type == "application/json");
+        var tilesetHref = links.Single(link => link.Rel == AccessRelation).Href;
+        body.Should().Contain($"href=\"{WebUtility.HtmlEncode(tilesetHref)}\"", "a tileset has no HTML rendition");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
     [Endpoint("GET /ogc/geovolumes/collections")]
     public async Task ListCollections_Anonymous_ContainsOnlyReadableRepresentableScenes()
     {

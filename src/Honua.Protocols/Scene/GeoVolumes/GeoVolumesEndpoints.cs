@@ -13,6 +13,7 @@ internal static class GeoVolumesEndpoints
 {
     internal const string RootPath = "/ogc/geovolumes";
     internal const string CollectionsPath = RootPath + "/collections";
+    internal const string CollectionPath = CollectionsPath + "/{collectionId}";
 
     private const string Tag = "OGC API 3D GeoVolumes (experimental)";
     private const string OpenApiPath = RootPath + "/openapi.json";
@@ -25,7 +26,7 @@ internal static class GeoVolumesEndpoints
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
-        endpoints.MapGet("/ogc/geovolumes", HandleGetLandingPage)
+        endpoints.MapGet(RootPath, HandleGetLandingPage)
             .WithName("GeoVolumesLandingPage")
             .WithDisplayName("OGC API 3D GeoVolumes Landing Page")
             .WithSummary("Get the experimental OGC API 3D GeoVolumes landing page")
@@ -35,7 +36,7 @@ internal static class GeoVolumesEndpoints
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status406NotAcceptable);
 
-        endpoints.MapGet("/ogc/geovolumes/openapi.json", HandleGetApiDefinition)
+        endpoints.MapGet(OpenApiPath, HandleGetApiDefinition)
             .WithName("GeoVolumesOpenApiSpec")
             .WithDisplayName("OGC API 3D GeoVolumes OpenAPI Specification")
             .WithSummary("Get the OpenAPI 3.0 definition of the experimental 3D GeoVolumes API")
@@ -45,7 +46,7 @@ internal static class GeoVolumesEndpoints
             .Produces<object>(StatusCodes.Status200OK, MediaTypes.OpenApi)
             .Produces(StatusCodes.Status400BadRequest);
 
-        endpoints.MapGet("/ogc/geovolumes/conformance", HandleGetConformance)
+        endpoints.MapGet(ConformancePath, HandleGetConformance)
             .WithName("GeoVolumesConformance")
             .WithDisplayName("OGC API 3D GeoVolumes Conformance")
             .WithSummary("Get the conformance classes the 3D GeoVolumes API implements")
@@ -61,7 +62,7 @@ internal static class GeoVolumesEndpoints
 
     private static void MapCollectionEndpoints(IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/ogc/geovolumes/collections", GeoVolumesHandler.ListCollectionsAsync)
+        endpoints.MapGet(CollectionsPath, GeoVolumesHandler.ListCollectionsAsync)
             .WithName("GeoVolumesCollections")
             .WithDisplayName("OGC API 3D GeoVolumes Collections")
             .WithSummary("List the 3D containers the caller can read")
@@ -72,7 +73,7 @@ internal static class GeoVolumesEndpoints
             .Produces(StatusCodes.Status406NotAcceptable)
             .Produces(StatusCodes.Status500InternalServerError);
 
-        endpoints.MapGet("/ogc/geovolumes/collections/{collectionId}", GeoVolumesHandler.GetCollectionAsync)
+        endpoints.MapGet(CollectionPath, GeoVolumesHandler.GetCollectionAsync)
             .WithName("GeoVolumesCollection")
             .WithDisplayName("OGC API 3D GeoVolumes Collection")
             .WithSummary("Get one 3D container with its extent and content links")

@@ -14,7 +14,6 @@ namespace Honua.Protocols.Scene.GeoVolumes;
 
 internal sealed class GeoVolumeCollectionProjection
 {
-    internal const string AccessRelation = "https://www.opengis.net/def/rel/ogc/1.0/3d-geovolumes";
     internal const string I3sMediaType = "application/vnd.esri.i3s.json";
 
     private const string Crs84h = "http://www.opengis.net/def/crs/OGC/0/CRS84h";
@@ -83,14 +82,14 @@ internal sealed class GeoVolumeCollectionProjection
         if (PermitsThreeDTiles(scene, entry)
             && SceneCatalog.ResolveEndpoints(entry, _baseUrl).TilesetUrl is { } tilesetUrl)
         {
-            links.Add(Link.Create(tilesetUrl, AccessRelation, MediaTypes.Json, $"{scene.Name}: 3D Tiles"));
+            links.Add(Link.Create(tilesetUrl, RelationTypes.GeoVolumesAccess, MediaTypes.Json, $"{scene.Name}: 3D Tiles"));
         }
 
         if (PermitsI3s(scene))
         {
             links.Add(Link.Create(
                 SceneUrls.AbsoluteSceneUrl(_baseUrl, scene.Id, I3sLayerSuffix),
-                AccessRelation,
+                RelationTypes.GeoVolumesAccess,
                 I3sMediaType,
                 $"{scene.Name}: I3S"));
         }

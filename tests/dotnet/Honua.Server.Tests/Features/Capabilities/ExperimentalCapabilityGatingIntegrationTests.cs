@@ -323,6 +323,33 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
         }
     }
 
+    // 3D Tiles serving stays on, so the scene module is composed and only the GeoVolumes switch is off.
+    [IntegrationTheory]
+    [InlineData("/ogc/geovolumes")]
+    [InlineData("/ogc/geovolumes/conformance")]
+    [InlineData("/ogc/geovolumes/collections")]
+    [Endpoint("GET /ogc/geovolumes")]
+    [Endpoint("GET /ogc/geovolumes/conformance")]
+    [Endpoint("GET /ogc/geovolumes/collections")]
+    public async Task GeoVolumesEndpoint_WhenSwitchIsOff_IsNotMapped(string path)
+    {
+        var fixture = CreateFixture(experimentalGlobalEnabled: false, perCapabilityEnabled: "serve.3d-tiles-scene")
+            .ShareSchemaWith(disabledPosture.SchemaOwner);
+        await fixture.InitializeAsync();
+
+        try
+        {
+            using var client = fixture.CreateClient();
+            using var response = await client.GetAsync(path);
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/operations/streaming/subscribers")]
     public async Task SharedStreamingOperations_WhenAlertsPreviewDisabled_RemainAvailable()

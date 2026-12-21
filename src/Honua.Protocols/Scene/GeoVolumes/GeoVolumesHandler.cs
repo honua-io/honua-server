@@ -107,8 +107,12 @@ internal static partial class GeoVolumesHandler
         var selfUrl = collection.Links.First(link => link.Rel == RelationTypes.Self).Href;
         var described = collection with
         {
-            Links = OgcCommonUtilities.AddAlternateLinks(
-                collection.Links, context.Request, selfUrl, outputFormat, OgcCommonUtilities.MetadataFormats),
+            Links =
+            [
+                .. OgcCommonUtilities.BuildFormatLinks(
+                    context.Request, selfUrl, outputFormat, OgcCommonUtilities.MetadataFormats, collection.Title),
+                .. collection.Links.Where(link => link.Rel != RelationTypes.Self),
+            ],
         };
         return OgcCommonUtilities.FormatMetadataResponse(
             described, GeoVolumesJsonContext.Default.GeoVolumeCollection, outputFormat, collection.Title);
