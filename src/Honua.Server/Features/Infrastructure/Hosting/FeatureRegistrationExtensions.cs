@@ -45,7 +45,6 @@ using Honua.Server.Features.Tasks;
 using Honua.Server.Features.FieldWorkflows;
 using Honua.Server.Features.FieldWorkflows.Export;
 using Honua.Server.Features.FieldWorkflows.Review;
-using Honua.Ai.Grounding.Spec;
 using Honua.Geoprocessing;
 using Honua.Server.Features.Protocols.Grpc;
 using Honua.Infrastructure.Monitoring;
@@ -238,7 +237,6 @@ internal static class FeatureRegistrationExtensions
 #if !HONUA_EXCLUDE_MCP
         services.AddMcpDataAccessSurface(configuration);
 #endif
-        services.AddSpecGrounding();
         services.AddSpatialAnalytics();
         services.AddDataEnrichment(configuration);
         services.AddSpec(configuration);
@@ -339,7 +337,6 @@ internal static class FeatureRegistrationExtensions
 #endif
         if (plane.IncludesAdmin)
         {
-            endpoints.MapSpecGroundingEndpoints();
             endpoints.MapSpecEndpoints();
         }
         if (plane.IncludesPublic)

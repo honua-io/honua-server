@@ -451,10 +451,6 @@
       "capability": "fieldops.forms"
     },
     {
-      "family": "Grounding",
-      "capability": "ai.grounding"
-    },
-    {
       "family": "HTTP",
       "routePrefix": "/metrics",
       "capability": "ops.observability"

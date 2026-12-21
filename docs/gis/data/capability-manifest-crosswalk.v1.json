@@ -9,11 +9,11 @@
     "adjudication": "docs/gis/data/capability-manifest-adjudication.v1.json"
   },
   "summary": {
-    "manifestIdCount": 50,
-    "resolvedCount": 41,
+    "manifestIdCount": 48,
+    "resolvedCount": 39,
     "byResolution": {
       "declared-gap": 1,
-      "direct": 22,
+      "direct": 20,
       "entitlement": 8,
       "mapped": 7,
       "not-licensable": 8,
@@ -26,13 +26,6 @@
       "category": "control-plane",
       "kind": "Feature",
       "capability": "admin.multi-tenancy",
-      "resolution": "direct"
-    },
-    {
-      "manifestId": "ai.grounding",
-      "category": "ai",
-      "kind": "Feature",
-      "capability": "ai.grounding",
       "resolution": "direct"
     },
     {
@@ -238,13 +231,6 @@
       "kind": "Feature",
       "capability": "identity.mtls-client-certificate",
       "resolution": "entitlement"
-    },
-    {
-      "manifestId": "serve.3d-geovolumes",
-      "category": "scene",
-      "kind": "ProtocolOperation",
-      "capability": "serve.3d-geovolumes",
-      "resolution": "direct"
     },
     {
       "manifestId": "serve.3d-tiles-scene",

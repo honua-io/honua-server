@@ -40,7 +40,6 @@ public static class ManifestCapabilityRoster
         "alerts.geofence",
         "jobs.runner",
         "ai.spec-apply",
-        "ai.grounding",
         "gitops.release-manifest",
         "transport.grpc",
         "transport.grpc-web",

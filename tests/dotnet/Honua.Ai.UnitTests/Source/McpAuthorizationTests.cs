@@ -101,22 +101,6 @@ public sealed class McpAuthorizationTests
     }
 
     [UnitTest]
-    [Endpoint("POST /mcp tools/call honua_plan_analysis")]
-    public async Task PlanAnalysis_WithoutAuthenticatedPrincipal_ThrowsAuthenticationRequired()
-    {
-        var tool = new PlanAnalysisTool(
-            Substitute.For<Honua.Ai.AiBuilder.Planning.IPlanAnalysisService>(),
-            _jobService,
-            NullLogger<PlanAnalysisTool>.Instance);
-
-        JsonElement? arguments = McpTestFactory.ParseJson("""{"intent":"build a dashboard"}""");
-        var act = async () => await tool.InvokeAsync(
-            McpTestFactory.AnonymousHttpContext(), arguments, CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingAuthorizationException>();
-    }
-
-    [UnitTest]
     [Endpoint("POST /mcp tools/call honua_ground_candidates")]
     public async Task GroundCandidates_WithoutAuthenticatedPrincipal_ThrowsAuthenticationRequired()
     {

@@ -275,5 +275,56 @@ class CoverageJsonLiveSuiteAndEvidenceTests(unittest.TestCase):
             self.assertEqual(json.loads((out / "coveragejson-raw-results.json").read_text(encoding="utf-8"))["validator_commit_sha"], None)
 
 
+    def _cli_run(self, base_url: str, out: Path, *extra: str) -> int:
+        return mod.main([
+            "run", "--base-url", base_url, "--collection-id", "1",
+            "--point-coords", "POINT(-122.4 37.8)", "--multipoint-coords", "MULTIPOINT((-122.4 37.8),(-122.3 37.7))",
+            "--cube-bbox=-122.5,37.7,-122.3,37.9", "--candidate-source-sha", SOURCE_SHA,
+            "--producer-source-sha", PRODUCER_SHA, "--image-digest", IMAGE_DIGEST,
+            "--candidate-cut-at", CUT_AT, "--output-dir", str(out), *extra,
+        ])
+
+    def test_nightly_dispatch_binds_the_exact_producer_run_into_the_receipt(self) -> None:
+        _, ok_url = self._serve(self._valid_routes())
+        dispatch = "nightly-certification-40367649673-1"
+        env = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": "honua-io/honua-server",
+            "GITHUB_WORKFLOW_REF": "honua-io/honua-server/.github/workflows/"
+                                   "coveragejson-conformance-nightly.yml@refs/heads/trunk",
+            "GITHUB_RUN_ID": "987654321", "GITHUB_RUN_ATTEMPT": "2",
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=False):
+            out = Path(tmp) / "dispatched"
+            self.assertEqual(self._cli_run(ok_url, out, "--nightly-dispatch-id", dispatch), 0)
+            evidence = json.loads((out / "coveragejson-evidence.json").read_text(encoding="utf-8"))
+        self.assertEqual(evidence["receipt"]["identity"]["producer_run"], {
+            "repository": "honua-io/honua-server", "workflow": "coveragejson-conformance-nightly.yml",
+            "run_id": 987654321, "run_attempt": 2, "dispatch_id": dispatch,
+        })
+
+    def test_nightly_dispatch_from_another_workflow_fails_before_any_request(self) -> None:
+        server, ok_url = self._serve(self._valid_routes())
+        env = {
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": "honua-io/honua-server",
+            "GITHUB_WORKFLOW_REF": "honua-io/honua-server/.github/workflows/cng-conformance.yml@refs/heads/trunk",
+            "GITHUB_RUN_ID": "987654321", "GITHUB_RUN_ATTEMPT": "2",
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=False):
+            out = Path(tmp) / "refused"
+            self.assertEqual(self._cli_run(ok_url, out, "--nightly-dispatch-id", "nightly-certification-1-1"), 1)
+            self.assertFalse((out / "coveragejson-evidence.json").exists())
+        self.assertEqual(server.RequestHandlerClass.seen_auth_headers, [])  # type: ignore[attr-defined]
+
+    def test_workflow_declares_and_plumbs_the_nightly_dispatch_id(self) -> None:
+        workflow = (Path(__file__).resolve().parents[3] / ".github" / "workflows"
+                    / "coveragejson-conformance-nightly.yml").read_text(encoding="utf-8")
+        dispatch = workflow.split("workflow_dispatch:", 1)[1].split("workflow_call:", 1)[0]
+        call = workflow.split("workflow_call:", 1)[1].split("permissions:", 1)[0]
+        self.assertIn("      nightly_dispatch_id:\n", dispatch)
+        self.assertIn("      nightly_dispatch_id:\n", call)
+        self.assertIn("run-name: ${{ inputs.nightly_dispatch_id && format('CoverageJSON 1.0 Conformance (Nightly) [{0}]'",
+                      workflow)
+        self.assertIn('ARGS+=(--nightly-dispatch-id "$NIGHTLY_DISPATCH_ID")', workflow)
+
 if __name__ == "__main__":
     unittest.main()

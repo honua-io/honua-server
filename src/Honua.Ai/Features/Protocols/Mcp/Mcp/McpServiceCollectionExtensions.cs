@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Ai.AiBuilder;
-using Honua.Ai.AiBuilder.Planning;
 using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Resources;
@@ -86,6 +84,14 @@ internal static class McpServiceCollectionExtensions
         return services;
     }
 
+    internal static IServiceCollection AddMcpAgentUsage(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<McpAgentUsageOptions>()
+            .Bind(configuration.GetSection(McpAgentUsageOptions.SectionName));
+        services.TryAddSingleton<McpAgentUsageTracker>();
+        return services;
+    }
+
     public static IServiceCollection AddMcpDataAccessSurface(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -94,15 +100,6 @@ internal static class McpServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddGroundingServices(configuration);
-
-        // PlanAnalysisTool resolves its IPlanAnalysisService from the
-        // deterministic fixture replay. ADR-0076 retired the live,
-        // provider-backed planner with the rest of the server-side inference
-        // surface, so there is no config-driven lane selection left and CI stays
-        // AI-credit-free by construction. Hosts can still call
-        // services.Replace(...) after AddMcpDataAccessSurface to force a specific
-        // implementation.
-        services.AddAiBuilderPlanAnalysis();
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ValidatePlanTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, DryRunPlanTool>());
@@ -167,7 +164,6 @@ internal static class McpServiceCollectionExtensions
         // and returns a structured "unavailable" handle when none is composed.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PublishResultTool>());
 
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PlanAnalysisTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GroundCandidatesTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ClarifyIntentTool>());
 
@@ -350,7 +346,7 @@ internal static class McpServiceCollectionExtensions
         // Access audit records are written by one background writer in batches, so MCP
         // calls never queue on the audit chain lock.
         services.TryAddSingleton<McpAccessAuditQueue>();
-        services.TryAddSingleton<McpAgentUsageTracker>();
+        services.AddMcpAgentUsage(configuration);
         services.AddHostedService(static sp => sp.GetRequiredService<McpAccessAuditQueue>());
 
         // MCP transport + session-lifecycle options (A3 hardening):

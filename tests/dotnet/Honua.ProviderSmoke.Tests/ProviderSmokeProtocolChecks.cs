@@ -66,6 +66,45 @@ internal static class ProviderSmokeProtocolChecks
         document.RootElement.GetProperty("value").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
     }
 
+    internal static async Task AssertOgcFeaturesCql2FilterAsync(HttpClient client)
+    {
+        var filter = "type = 'commercial'";
+        var response = await client.GetAsync(
+            $"/ogc/features/collections/{ProviderSmokeGraph.LayerId}/items?filter={Uri.EscapeDataString(filter)}");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var features = document.RootElement.GetProperty("features").EnumerateArray().ToArray();
+
+        features.Should().HaveCount(ProviderSmokeData.CommercialCount);
+        foreach (var feature in features)
+        {
+            feature.GetProperty("properties").GetProperty("type").GetString().Should().Be("commercial");
+        }
+    }
+
+    internal static async Task AssertODataFilterAsync(HttpClient client)
+    {
+        var filter = "type eq 'commercial'";
+        var response = await client.GetAsync(
+            $"/odata/Features({ProviderSmokeGraph.LayerId})?$filter={Uri.EscapeDataString(filter)}");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var features = document.RootElement.GetProperty("value").EnumerateArray().ToArray();
+
+        features.Should().HaveCount(ProviderSmokeData.CommercialCount);
+        foreach (var feature in features)
+        {
+            var attrs = Honua.TestKit.Helpers.ODataTestHelpers.ParseAttributes(feature);
+            attrs.GetProperty("type").GetString().Should().Be("commercial");
+        }
+    }
+
     internal static async Task AssertTileJsonAsync(HttpClient client)
     {
         var response = await client.GetAsync($"/tiles/{ProviderSmokeGraph.LayerId}/tile.json");

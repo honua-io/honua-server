@@ -14,6 +14,7 @@ internal static class SpecServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        services.AddSpecGrammar();
         services.AddSpecCore(configuration);
 
         services.TryAddSingleton<ISpecComputeExecutor>(_ => new SpecComputeExecutor());

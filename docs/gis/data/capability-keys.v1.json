@@ -24,7 +24,7 @@
       "displayName": "Agent Operations (Validation Layer)",
       "category": "AI",
       "edition": "Pro",
-      "description": "Agent-initiated changes run through a validation layer — planned, dry-run, validated, with a pre-change snapshot/backup gate before apply (spec apply, NL grounding mutations, workflow generation, and MCP execute tools)."
+      "description": "Agent-initiated changes run through a validation layer — planned, dry-run, validated, with a pre-change snapshot/backup gate before apply (spec apply, workflow generation, and MCP execute tools)."
     },
     {
       "key": "ai.approval-workflows",
@@ -32,13 +32,6 @@
       "category": "AI",
       "edition": "Enterprise",
       "description": "Enterprise organisational approval workflows and policy-scoped agent permissions. Essential authorization, isolation, and audit integrity remain baseline product obligations."
-    },
-    {
-      "key": "ai.grounding",
-      "displayName": "Spec Grounding Mutations",
-      "category": "AI",
-      "edition": "Pro",
-      "description": "Ground natural-language turns into validated spec mutation plans."
     },
     {
       "key": "ai.mcp-discovery",

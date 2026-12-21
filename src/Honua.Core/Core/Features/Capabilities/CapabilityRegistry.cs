@@ -64,7 +64,6 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
     {
         (string Advertised, string Standard, string Family)[] tools =
         [
-            ("honua_plan_analysis", "plan_analysis", "planning"),
             ("honua_ground_candidates", "ground_candidates", "planning"),
             ("honua_clarify_intent", "clarify_intent", "planning"),
             ("honua_validate_plan", "validate_plan", "planning"),
@@ -267,7 +266,6 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("alerts.geofence", "alerts", "alerts.enter-exit", CapabilityKind.Feature, null, CapabilityMaturity.Preview),
             ("jobs.runner", "jobs", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
             ("ai.spec-apply", "ai", FeatureCatalog.AiSpecApplyKey, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
-            ("ai.grounding", "ai", FeatureCatalog.AiGroundingKey, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
             ("gitops.release-manifest", "gitops", null, CapabilityKind.Feature, null, CapabilityMaturity.Implemented),
 
             ("transport.grpc", "transports", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Implemented),

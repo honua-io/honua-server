@@ -278,6 +278,62 @@ public sealed class RelationalTransformExecutorTests
             .Should().BeEquivalentTo(ExpectedMeltedColumns);
     }
 
+    [UnitTest]
+    public async Task Pivot_GroupValuesThatEmbedTheOldSeparator_StayInSeparateGroups()
+    {
+        var executor = new PivotTransformExecutor(Options());
+        var input = BuildInputUri(
+            Feature(Point(0, 0), ("a", "x\u001fy"), ("b", "z"), ("metric", "pop"), ("v", 1)),
+            Feature(Point(1, 1), ("a", "x"), ("b", "y\u001fz"), ("metric", "pop"), ("v", 2)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            PivotTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("groupBy", "a,b"),
+            ("pivotField", "metric"),
+            ("valueField", "v"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().HaveCount(2);
+    }
+
+    [UnitTest]
+    public async Task Pivot_RepeatedGroupByColumn_Succeeds()
+    {
+        var executor = new PivotTransformExecutor(Options());
+        var input = BuildInputUri(Feature(Point(0, 0), ("city", "ny"), ("metric", "pop"), ("v", 8)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            PivotTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("groupBy", "city,city"),
+            ("pivotField", "metric"),
+            ("valueField", "v"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle()
+            .Which.Attributes.GetOptionalValue("city").Should().Be("ny");
+    }
+
+    [UnitTest]
+    public async Task Unpivot_RepeatedKeepColumn_Succeeds()
+    {
+        var executor = new UnpivotTransformExecutor(Options());
+        var input = BuildInputUri(Feature(Point(0, 0), ("city", "ny"), ("pop", 8)));
+
+        var (status, uri) = await RunAsync(
+            executor,
+            UnpivotTransformExecutor.HandledProcessId,
+            ("input", input),
+            ("fields", "pop"),
+            ("keep", "city,city"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle();
+    }
+
     // -------------------------------------------------------------------------
     // Helpers (mirror AttributeTransformExecutorTests)
     // -------------------------------------------------------------------------

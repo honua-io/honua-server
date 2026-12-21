@@ -516,7 +516,6 @@ internal sealed class CapabilityManifestService(
             // the durable job store in the system database nothing can be submitted.
             Capability("jobs.runner", "jobs", context, supported: workloadCount > 0 || runtimeInventory.BatchBackends.Count > 0, requiresAuthentication: true, requiresDurableJobStore: true),
             Capability("ai.spec-apply", "ai", context, entitlementKey: FeatureCatalog.AiSpecApplyKey),
-            Capability("ai.grounding", "ai", context, entitlementKey: FeatureCatalog.AiGroundingKey),
             Capability("gitops.release-manifest", "gitops", context, configured: deployTargetCount > 0, policyCapability: "catalog.publish", requiresEnvironment: true),
 
             Capability("transport.grpc", "transports", context),
@@ -724,7 +723,6 @@ internal sealed class CapabilityManifestService(
             ["alerts.geofence"] = new() { EntitlementKey = "alerts.enter-exit", Configured = alertsConfigured },
             ["jobs.runner"] = new() { Supported = jobsSupported, RequiresAuthentication = true, RequiresDurableJobStore = true },
             ["ai.spec-apply"] = new() { EntitlementKey = FeatureCatalog.AiSpecApplyKey },
-            ["ai.grounding"] = new() { EntitlementKey = FeatureCatalog.AiGroundingKey },
             ["gitops.release-manifest"] = new()
             {
                 Configured = gitopsConfigured,

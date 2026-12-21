@@ -620,13 +620,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
         // Start with base score that decreases with position
         var baseScore = Math.Max(100 - (resultIndex * 2), 20);
 
-        // Adjust based on Azure Maps score if available
-        if (result.Score.HasValue)
-        {
-            baseScore = (int)(baseScore * result.Score.Value);
-        }
-
-        return Math.Clamp(baseScore, 0, 100);
+        return GeocodeSearchScore.Scale(baseScore, result.Score ?? 1.0);
     }
 
     private static string? GetMatchLevel(string? matchCode)
