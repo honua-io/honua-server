@@ -27,7 +27,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_AutomatedTileSet_DeterministicallyFetchesAndPersistsTiles()
     {
-        var inventory = BuildWmtsInventory(trivial: true);
+        var inventory = BuildWebMercatorQuadWmtsInventory();
         var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -102,7 +102,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_DryRun_DoesNotFetchTilesOrWriteSink()
     {
-        var inventory = BuildWmtsInventory(trivial: true);
+        var inventory = BuildWebMercatorQuadWmtsInventory();
         var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -134,7 +134,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_RerunWithSameSink_IsIdempotent()
     {
-        var inventory = BuildWmtsInventory(trivial: true);
+        var inventory = BuildWebMercatorQuadWmtsInventory();
         var sink = new InMemoryTileCacheSink();
 
         var firstHandler = new CountingTileHandler();
@@ -185,7 +185,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_RequestedZoomBeyondSafetyThreshold_ReclassifiesAsManualReview()
     {
-        var inventory = BuildWmtsInventory(trivial: true);
+        var inventory = BuildWebMercatorQuadWmtsInventory();
         var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -220,7 +220,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_NonTrivialTileMatrixSet_IsSkippedAsManualReview()
     {
-        var inventory = BuildWmtsInventory(trivial: false);
+        var inventory = BuildCustomGridWmtsInventory();
         var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -252,7 +252,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_TileFetchFailure_PropagatesAsTileSetWarning()
     {
-        var inventory = BuildWmtsInventory(trivial: true);
+        var inventory = BuildWebMercatorQuadWmtsInventory();
         var handler = new FailingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -311,7 +311,7 @@ public sealed class OgcTileCacheExportServiceTests
     [Fact]
     public async Task ExportAsync_NonWmtsInventory_ReturnsFailureResult()
     {
-        var inventory = BuildWmtsInventory(trivial: true) with { SourceKind = "ogc-wfs" };
+        var inventory = BuildWebMercatorQuadWmtsInventory() with { SourceKind = "ogc-wfs" };
         var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -335,7 +335,7 @@ public sealed class OgcTileCacheExportServiceTests
     [UnitTest]
     public async Task ExportAsync_MatrixHostOutsideAllowlist_DoesNotFetchThatLevel()
     {
-        var inventory = WithResourceUrl(BuildWmtsInventory(trivial: true), "https://{TileMatrix}.example/tiles/{TileCol}/{TileRow}.png");
+        var inventory = WithResourceUrl(BuildWebMercatorQuadWmtsInventory(), "https://{TileMatrix}.example/tiles/{TileCol}/{TileRow}.png");
         var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler);
         var sink = new InMemoryTileCacheSink();
@@ -364,7 +364,7 @@ public sealed class OgcTileCacheExportServiceTests
     [UnitTest]
     public async Task ExportAsync_RootRelativeResourceUrl_FallsBackToServiceGetTile()
     {
-        var inventory = WithResourceUrl(BuildWmtsInventory(trivial: true), "/wmts/{TileMatrix}/{TileCol}/{TileRow}.png");
+        var inventory = WithResourceUrl(BuildWebMercatorQuadWmtsInventory(), "/wmts/{TileMatrix}/{TileCol}/{TileRow}.png");
         using var handler = new CountingTileHandler();
         using var httpClient = new HttpClient(handler, disposeHandler: false);
         var service = new OgcTileCacheExportService(
@@ -413,10 +413,11 @@ public sealed class OgcTileCacheExportServiceTests
             ]
         };
 
-    private static MigrationSourceInventoryArtifact BuildWmtsInventory(bool trivial) =>
-        trivial
-            ? BuildWmtsInventory(TileMatrixSetId, "tile-matrix-set:webmercatorquad")
-            : BuildWmtsInventory("CustomGrid", "tile-matrix-set:custom-grid");
+    private static MigrationSourceInventoryArtifact BuildWebMercatorQuadWmtsInventory() =>
+        BuildWmtsInventory(TileMatrixSetId, "tile-matrix-set:webmercatorquad");
+
+    private static MigrationSourceInventoryArtifact BuildCustomGridWmtsInventory() =>
+        BuildWmtsInventory("CustomGrid", "tile-matrix-set:custom-grid");
 
     private static MigrationSourceInventoryArtifact BuildWmtsInventory(string tileMatrixName, string tileMatrixIdValue)
     {
