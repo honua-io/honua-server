@@ -362,7 +362,7 @@ internal sealed partial class SpecGroundingService
                 }
             }
 
-            return ClausePlanResult.FromMutation(new AddComputeMutation(
+            return PlanCompute(document, summaryCompute.ComputeId, new AddComputeMutation(
                 summaryCompute.ComputeId,
                 summaryCompute.OperatorName,
                 summaryCompute.Inputs,
@@ -400,9 +400,8 @@ internal sealed partial class SpecGroundingService
                 }
             }
 
-            var computeId = buffer.ComputeId ?? NormalizeIdentifier($"{targetId}_buffer");
-            return ClausePlanResult.FromMutation(new AddComputeMutation(
-                computeId,
+            return PlanCompute(document, buffer.ComputeId, new AddComputeMutation(
+                NormalizeIdentifier($"{targetId}_buffer"),
                 "buffer",
                 new Dictionary<string, string>(StringComparer.Ordinal) { ["input"] = $"@{targetId}" },
                 new Dictionary<string, string>(StringComparer.Ordinal)
@@ -476,9 +475,8 @@ internal sealed partial class SpecGroundingService
                 mutations.Add(rightResolution.AddSourceMutation);
             }
 
-            var bufferId = NormalizeIdentifier($"{rightResolution.SourceId}_buffer");
-            mutations.Add(new AddComputeMutation(
-                bufferId,
+            var bufferStep = WithFreeComputeId(document, new AddComputeMutation(
+                NormalizeIdentifier($"{rightResolution.SourceId}_buffer"),
                 "buffer",
                 new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -489,20 +487,20 @@ internal sealed partial class SpecGroundingService
                     ["distance"] = $"{within.Distance}.{unit}",
                     ["crs"] = crs
                 }));
+            mutations.Add(bufferStep);
 
-            var joinId = NormalizeIdentifier($"{leftResolution.SourceId}_within_{rightResolution.SourceId}");
-            mutations.Add(new AddComputeMutation(
-                joinId,
+            mutations.Add(WithFreeComputeId(document, new AddComputeMutation(
+                NormalizeIdentifier($"{leftResolution.SourceId}_within_{rightResolution.SourceId}"),
                 "spatial_join",
                 new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     ["left"] = $"@{leftResolution.SourceId}",
-                    ["right"] = $"@{bufferId}"
+                    ["right"] = $"@{bufferStep.ComputeId}"
                 },
                 new Dictionary<string, string>(StringComparer.Ordinal)
                 {
                     ["crs"] = crs
-                }));
+                })));
 
             return ClausePlanResult.FromMutations(mutations);
         }
@@ -592,15 +590,62 @@ internal sealed partial class SpecGroundingService
                 }
             }
 
-            var computeId = reproject.ComputeId ?? NormalizeIdentifier($"{targetId}_reproject");
-            return ClausePlanResult.FromMutation(new AddComputeMutation(
-                computeId,
+            return PlanCompute(document, reproject.ComputeId, new AddComputeMutation(
+                NormalizeIdentifier($"{targetId}_reproject"),
                 "reproject",
                 new Dictionary<string, string>(StringComparer.Ordinal) { ["input"] = $"@{targetId}" },
                 new Dictionary<string, string>(StringComparer.Ordinal) { ["crs"] = crs }));
         }
 
         return ClausePlanResult.None();
+    }
+
+    private ClausePlanResult PlanCompute(SpecDocument document, string? explicitComputeId, AddComputeMutation step)
+    {
+        if (explicitComputeId is null)
+        {
+            return ClausePlanResult.FromMutation(WithFreeComputeId(document, step));
+        }
+
+        var namedStep = step with { ComputeId = explicitComputeId };
+        var existing = document.Compute.FirstOrDefault(candidate =>
+            string.Equals(candidate.Id, explicitComputeId, StringComparison.Ordinal));
+        if (existing is not null && !IsSameComputeStep(document, existing, namedStep))
+        {
+            return ClausePlanResult.Error(
+                SpecGroundingErrorKind.InvalidMutation,
+                $"Compute '{explicitComputeId}' already exists with different settings.");
+        }
+
+        return ClausePlanResult.FromMutation(namedStep);
+    }
+
+    // Reuses the generated id when an identical step already has it; otherwise takes the next free suffix.
+    private AddComputeMutation WithFreeComputeId(SpecDocument document, AddComputeMutation step)
+    {
+        var candidate = step;
+        for (var suffix = 2; HasLocal(document, candidate.ComputeId); suffix++)
+        {
+            var existing = document.Compute.FirstOrDefault(other =>
+                string.Equals(other.Id, candidate.ComputeId, StringComparison.Ordinal));
+            if (existing is not null && IsSameComputeStep(document, existing, candidate))
+            {
+                return candidate;
+            }
+
+            candidate = step with { ComputeId = $"{step.ComputeId}_{suffix}" };
+        }
+
+        return candidate;
+    }
+
+    private bool IsSameComputeStep(SpecDocument document, ComputeStep existing, AddComputeMutation step)
+    {
+        var withoutCompute = document with { Compute = [] };
+        return string.Equals(
+            _canonicalizer.ToJson(withoutCompute with { Compute = [existing] }),
+            _canonicalizer.ToJson(_applier.Apply(withoutCompute, [step])),
+            StringComparison.Ordinal);
     }
 
 #pragma warning disable CA1822 // Mark members as static — kept as instance method so later refactors can log/observe without changing callers.

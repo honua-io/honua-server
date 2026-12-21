@@ -110,7 +110,7 @@ The S1 scope enumerates exactly nine mutation kinds. Explicit roadmap keywords (
 | `add-source` | `source_id`, `source_type`, `source_ref` (`catalog:layer:<id>`) | Adds a `source` binding. Ignored (idempotent) when `source_id` is already present. |
 | `remove-source` | `source_id` | Removes the binding. Errors with `invalid_mutation` when the id does not exist. |
 | `add-scope-clause` | `target_id`, `predicate` (CQL2 string) | Adds a scope clause over `@target_id`. Duplicate predicate+target pairs are deduplicated. |
-| `add-compute` | `compute_id`, `operator`, `inputs{}`, optional `parameters{}` | Appends a `ComputeStep`. Idempotent on `compute_id`. Supported unit-suffixed parameter values materialize as typed canonical literals in `next_spec`. |
+| `add-compute` | `compute_id`, `operator`, `inputs{}`, optional `parameters{}` | Appends a `ComputeStep`. Idempotent on `compute_id`. The planner never reuses an id for a different step: a generated id (`<target>_buffer`, `<left>_within_<right>`, `<target>_reproject`) is reused only for an identical step and otherwise takes a `_2`, `_3`, ... suffix, and an explicit `as <id>` naming a different existing step returns `invalid_mutation`. Supported unit-suffixed parameter values materialize as typed canonical literals in `next_spec`. |
 | `remove-compute` | `compute_id` | Removes the step. Errors with `invalid_mutation` when missing. |
 | `set-map-layer` | `layer_ids[]` | Overwrites `map.layers` with the given id list. |
 | `set-viewport` | `viewport{}` (e.g. `center`, `zoom`) | Overwrites `map.viewport` fields. |
