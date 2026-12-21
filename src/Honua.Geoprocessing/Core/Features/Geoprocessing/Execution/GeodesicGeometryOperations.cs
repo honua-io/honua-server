@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Shared.Models;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Operation.Union;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -17,7 +18,7 @@ internal static class GeodesicGeometryOperations
     private const double Wgs84EccentricitySquared = (2.0 * Wgs84Flattening) - (Wgs84Flattening * Wgs84Flattening);
     private static readonly double Wgs84Eccentricity = Math.Sqrt(Wgs84EccentricitySquared);
     private const double Wgs84MeanRadiusMeters = 6_371_008.7714;
-    private const double DegreesToRadians = Math.PI / 180.0;
+    internal const double DegreesToRadians = Math.PI / 180.0;
     private const double RadiansToDegrees = 180.0 / Math.PI;
     private const int MaxVincentyIterations = 200;
     private const double VincentyTolerance = 1e-12;
@@ -190,8 +191,28 @@ internal static class GeodesicGeometryOperations
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        var originLon = ComputeOriginLongitude(geometry, geometry.Centroid);
+        var continuous = geometry.Copy();
+        continuous.Apply(new CoordinateTransformFilter((lon, lat) =>
+            (originLon + WrapLongitudeDeltaDegrees(lon - originLon), lat)));
+
+        var bufferedGeo = UnionParts(LatitudeBands.Split(continuous).ConvertAll(band =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return BufferInLocalPlane(band, distanceMeters, cancellationToken);
+        }));
+        var wrapped = SplitAtAntimeridian(bufferedGeo);
+        wrapped.SRID = geometry.SRID;
+        return wrapped;
+    }
+
+    private static Geometry UnionParts(List<Geometry> parts)
+        => parts.Count == 1 ? parts[0] : UnaryUnionOp.Union(parts);
+
+    private static Geometry BufferInLocalPlane(Geometry geometry, double distanceMeters, CancellationToken cancellationToken)
+    {
         var centroid = geometry.Centroid;
-        var originLon = ComputeOriginLongitude(geometry, centroid);
+        var originLon = centroid.IsEmpty ? 0.0 : centroid.X;
         var originLat = centroid.IsEmpty ? 0.0 : Math.Clamp(centroid.Y, -89.9, 89.9);
         var cosOriginLat = Math.Max(1e-6, Math.Cos(originLat * DegreesToRadians));
         var metersPerDegLat = 111_132.92 - 559.82 * Math.Cos(2.0 * originLat * DegreesToRadians)
@@ -200,22 +221,12 @@ internal static class GeodesicGeometryOperations
 
         var local = geometry.Copy();
         local.Apply(new CoordinateTransformFilter((lon, lat) =>
-        {
-            var dLon = WrapLongitudeDeltaDegrees(lon - originLon);
-            var dLat = lat - originLat;
-            return (dLon * metersPerDegLon, dLat * metersPerDegLat);
-        }));
+            ((lon - originLon) * metersPerDegLon, (lat - originLat) * metersPerDegLat)));
 
-        var bufferedLocal = GeometryBufferJobExecutor.BufferCooperatively(local, distanceMeters, cancellationToken);
-        var bufferedGeo = bufferedLocal.Copy();
-        bufferedGeo.Apply(new CoordinateTransformFilter((x, y) =>
-        {
-            var lat = Math.Clamp(originLat + y / metersPerDegLat, -90.0, 90.0);
-            return (originLon + x / metersPerDegLon, lat);
-        }));
-        var wrapped = SplitAtAntimeridian(bufferedGeo);
-        wrapped.SRID = geometry.SRID;
-        return wrapped;
+        var buffered = GeometryBufferJobExecutor.BufferCooperatively(local, distanceMeters, cancellationToken).Copy();
+        buffered.Apply(new CoordinateTransformFilter((x, y) =>
+            (originLon + x / metersPerDegLon, Math.Clamp(originLat + y / metersPerDegLat, -90.0, 90.0))));
+        return buffered;
     }
 
     // Circular mean longitude keeps geometries whose segments cross the antimeridian centred near
