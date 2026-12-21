@@ -48,7 +48,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             var options = new CountExecutionOptions(CountScope.Standalone, cancellationToken);
             var total = await ExecuteCountOnConnectionAsync(connection, query, options).ConfigureAwait(false);
-            return new CountedPage(this, query with { Limit = query.Limit + 1 }, (connection, total));
+            // StreamCoreAsync adds the probe in SQL so projections still see the requested page size.
+            return new CountedPage(this, query, (connection, total));
         }
         catch
         {

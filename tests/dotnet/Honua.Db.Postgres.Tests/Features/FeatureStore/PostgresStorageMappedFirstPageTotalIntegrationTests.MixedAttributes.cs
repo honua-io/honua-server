@@ -89,9 +89,23 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
             var rows = await page.StreamWithProbeAsync().ToArrayAsync();
             rows.Select(row => row.Id).Should().Equal(Enumerable.Range(1, 1001).Select(id => (long)id));
             rows.Should().OnlyContain(row => (string?)row.Attributes["name"] == "force_custom_plan 2 on");
+            rows.Should().OnlyContain(row => row.Geometry != null);
         }
 
-        (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains("OPERATOR(pg_catalog.<@)", StringComparison.Ordinal));
+        var sql = await PreparedGeometrySelectAsync();
+        sql.Should().Contain("OPERATOR(pg_catalog.<@)");
+        sql.Should().Contain("::box3d", "the probe is outside the requested 1,000 features");
+    }
+
+    [IntegrationTest]
+    public async Task StreamFeaturesAsync_MixedLinePage_ExactLimitDoesNotReserveAProbe()
+    {
+        var reader = await CreateMixedRoadReaderAsync();
+        var query = OrderedViewport(49, 4) with { Limit = 1001 };
+        var rows = await reader.StreamFeaturesAsync(1, query).ToArrayAsync();
+
+        rows.Select(row => row.Id).Should().Equal(Enumerable.Range(1, 1001).Select(id => (long)id));
+        (await PreparedGeometrySelectAsync()).Should().NotContain("::box3d");
     }
 
     [IntegrationTheory]

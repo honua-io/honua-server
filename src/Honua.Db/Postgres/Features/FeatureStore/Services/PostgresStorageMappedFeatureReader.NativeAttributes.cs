@@ -62,7 +62,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             MetadataV2GeometryType.Point => query.SpatialFilter is null,
             // The first-page total rejoin also projects the physical columns unchanged.
-            // Streaming adds the probe to Limit. Buffered pages can add it in SQL instead.
+            // Ordinary streams can include a probe in Limit. Counted streams and buffered pages add it in SQL.
             MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString or
                 MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon =>
                 _layerDiscriminatorColumn is null && !query.IncludeReadStateToken &&

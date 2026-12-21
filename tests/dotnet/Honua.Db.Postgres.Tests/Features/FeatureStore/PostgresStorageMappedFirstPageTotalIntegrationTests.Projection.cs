@@ -59,10 +59,13 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         page.TotalCount.Should().Be(153);
         page.Items.Should().HaveCount(Math.Min(limit, 153));
         page.Items.Should().OnlyContain(item => item.Id > 10 && item.Geometry != null);
-        var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_AsBinary(", StringComparison.Ordinal));
+        var sql = await PreparedGeometrySelectAsync();
         sql.Contains(OnePass, StringComparison.Ordinal).Should().Be(limit == 100);
         sql.Contains("::box3d", StringComparison.Ordinal).Should().Be(limit <= 1000);
     }
+
+    private async Task<string> PreparedGeometrySelectAsync() =>
+        (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_AsBinary(", StringComparison.Ordinal));
 
     [IntegrationTest]
     public async Task QueryAsync_WebMercator_ChecksFiniteCoordinatesOnceBeforeClamping()

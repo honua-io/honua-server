@@ -37,6 +37,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         (await ReadBackendSettingsAsync()).Should().Be(backend);
+        (await PreparedGeometrySelectAsync()).Should().Contain("::box3d");
     }
 
     [IntegrationTest]

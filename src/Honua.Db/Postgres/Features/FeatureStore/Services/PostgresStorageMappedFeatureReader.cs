@@ -588,10 +588,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         }
 
+        var paging = countedConnection is null ? FeatureReadPagingMode.Exact : FeatureReadPagingMode.ProbeNextPage;
         await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
         await using var session = await OpenFeatureReadSessionAsync(
             query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, countedConnection ?? budget?.Lease),
+            new FeatureReadOpenOptions(paging, FeatureReadPlanMode.Default, countedConnection ?? budget?.Lease),
             cancellationToken).ConfigureAwait(false);
         var reader = session.Reader!;
         var rowContext = CreateRowContext(session);
@@ -600,8 +601,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                // The counted page includes its unserved probe in the SQL limit.
-                var isProbe = countedConnection is not null && ++countedRowsRead == query.Limit;
+                var isProbe = countedConnection is not null && countedRowsRead++ == query.Limit;
                 yield return isProbe
                     ? ReadFeature(reader, rowContext)
                     : ReadStreamedFeature(session, rowContext);
