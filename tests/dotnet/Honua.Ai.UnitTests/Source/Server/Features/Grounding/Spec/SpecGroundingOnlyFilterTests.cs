@@ -18,6 +18,8 @@ public sealed class SpecGroundingOnlyFilterTests
     [InlineData("status", "only status = active", "status = 'active'")]
     [InlineData("status", "only status = 'on hold'", "status = 'on hold'")]
     [InlineData("zone", "only AE", "zone = 'AE'")]
+    [InlineData("zone", "only 'AE zones'", "zone = 'AE zones'")]
+    [InlineData("zone", "only 'Zone'", "zone = 'Zone'")]
     public async Task Mutate_OnlyClause_UsesOnlyTheValueWords(string fieldName, string turn, string expectedCql2)
     {
         using var harness = new SpecGroundingHarness(SpecGroundingTestSupport.CreateLayer(

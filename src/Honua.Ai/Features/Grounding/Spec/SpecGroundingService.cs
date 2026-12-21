@@ -688,8 +688,8 @@ internal sealed partial class SpecGroundingService
         var parts = tail.Split(" or ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var valueCandidates = parts
             .Select(part => ExtractFilterValue(part, targetWords))
-            .Where(static part => part.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(static value => value.Text.Length > 0)
+            .DistinctBy(static value => value.Text, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         if (valueCandidates.Length == 0)
         {
@@ -698,18 +698,19 @@ internal sealed partial class SpecGroundingService
                 NoFilterValueMessage);
         }
 
-        string? resolvedValue;
+        FilterValue resolvedValue;
         if (valueCandidates.Length > 1)
         {
-            var clarification = CreateValueClarification(valueCandidates);
-            if (!answers.TryTake(clarification, value => valueCandidates.Contains(value, StringComparer.OrdinalIgnoreCase), out var selection))
+            var clarification = CreateValueClarification(valueCandidates.Select(static value => value.Text));
+            if (!answers.TryTake(
+                    clarification,
+                    answer => valueCandidates.Any(value => string.Equals(value.Text, answer, StringComparison.OrdinalIgnoreCase)),
+                    out var selection))
             {
                 return ClausePlanResult.FromClarification(answers.Issue(clarification));
             }
 
-            var selectedValue = valueCandidates.First(value => string.Equals(value, selection, StringComparison.OrdinalIgnoreCase));
-
-            resolvedValue = selectedValue;
+            resolvedValue = valueCandidates.First(value => string.Equals(value.Text, selection, StringComparison.OrdinalIgnoreCase));
         }
         else
         {
@@ -746,7 +747,10 @@ internal sealed partial class SpecGroundingService
             field = selectedFallbackField;
         }
 
-        return PlanEqualsFilter(targetId, field, ExtractFilterValue(resolvedValue, [field.Name]));
+        var filterText = resolvedValue.IsQuoted
+            ? resolvedValue.Text
+            : ExtractFilterValue(resolvedValue.Text, [field.Name]).Text;
+        return PlanEqualsFilter(targetId, field, filterText);
     }
 
     private static ClausePlanResult PlanExplicitFilter(
@@ -781,19 +785,20 @@ internal sealed partial class SpecGroundingService
     }
 
     // Drops words that name the filtered source, its layer or the column (singular or plural), keeping the value words.
-    private static string ExtractFilterValue(string candidate, IReadOnlyCollection<string> nonValueWords)
+    // A quoted value is kept verbatim.
+    private static FilterValue ExtractFilterValue(string candidate, IReadOnlyCollection<string> nonValueWords)
     {
         var trimmed = candidate.Trim();
         if (IsQuoted(trimmed))
         {
-            return Unquote(trimmed);
+            return new FilterValue(Unquote(trimmed), IsQuoted: true);
         }
 
         var valueWords = trimmed
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Where(word => !nonValueWords.Any(nonValueWord =>
                 string.Equals(Singularize(word), Singularize(nonValueWord), StringComparison.OrdinalIgnoreCase)));
-        return Unquote(string.Join(' ', valueWords));
+        return new FilterValue(Unquote(string.Join(' ', valueWords)), IsQuoted: false);
     }
 
     private static bool IsQuoted(string text)
@@ -828,7 +833,7 @@ internal sealed partial class SpecGroundingService
         SpecClarificationAnswers answers)
 #pragma warning restore CA1822
     {
-        var existing = TryMatchExistingSource(document, sourcePhrase);
+        var existing = TryMatchExistingSource(document, sourcePhrase, layers);
         if (existing is not null)
         {
             return SourceResolution.Success(existing.Id, addSourceMutation: null);
@@ -875,10 +880,16 @@ internal sealed partial class SpecGroundingService
                 $"Id '{explicitSourceId}' is already used in the spec.");
         }
 
+        var layerRef = $"catalog:layer:{layer.LayerId}";
+        if (explicitSourceId is null && FindSourceByRef(document, layerRef) is { } existing)
+        {
+            return SourceResolution.Success(existing.Id, addSourceMutation: null);
+        }
+
         var sourceId = explicitSourceId ?? FirstFreeId(document, NormalizeIdentifier(layer.Name));
         return SourceResolution.Success(
             sourceId,
-            new AddSourceMutation(sourceId, "layer", $"catalog:layer:{layer.LayerId}", layer.Name));
+            new AddSourceMutation(sourceId, "layer", layerRef, layer.Name));
     }
 
     private async Task<IReadOnlyList<GroundingCatalogLayer>> LoadLayersAsync(
@@ -913,9 +924,8 @@ internal sealed partial class SpecGroundingService
 
     private static IEnumerable<string> SplitClauses(string turn)
         => SentenceBreakPattern().Split(turn)
-            .Select(sentence => CollapseWhitespaceOutsideQuotes(sentence).Trim())
-            .Where(trimmed => trimmed.Length > 0)
-            .Select(trimmed => trimmed.TrimEnd('.'));
+            .Select(sentence => CollapseWhitespaceOutsideQuotes(sentence).Trim().TrimEnd('.').TrimEnd())
+            .Where(clause => clause.Length > 0);
 
     // Every clause pattern separates words with \s+, so one space is equivalent. Collapsing runs first
     // keeps the lazy word-or-space captures from backtracking cubically over long whitespace runs.
@@ -1081,26 +1091,46 @@ internal sealed partial class SpecGroundingService
         return layers.FirstOrDefault(layer => string.Equals(layer.Name, sourceRef, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static Honua.Core.Features.Spec.Domain.SourceBinding? TryMatchExistingSource(SpecDocument document, string sourcePhrase)
+    // A phrase naming a source in full binds to it. A phrase that only contains a source's words
+    // ("main roads" against roads) binds to it unless a catalog layer carries exactly that name.
+    private static Honua.Core.Features.Spec.Domain.SourceBinding? TryMatchExistingSource(
+        SpecDocument document,
+        string sourcePhrase,
+        IReadOnlyList<GroundingCatalogLayer> layers)
     {
-        var normalizedPhrase = NormalizeIdentifier(sourcePhrase);
-        foreach (var source in document.Sources)
+        var phraseWords = FoldWords(sourcePhrase);
+        if (phraseWords.Length == 0)
         {
-            if (string.Equals(source.Id, normalizedPhrase, StringComparison.OrdinalIgnoreCase) ||
-                ContainsWords(sourcePhrase, source.Id) ||
-                ContainsWords(TryGetStringField(source.Properties, "title"), sourcePhrase))
-            {
-                return source;
-            }
+            return null;
         }
 
-        return null;
+        var fullMatch = document.Sources.FirstOrDefault(source =>
+            phraseWords.SequenceEqual(FoldWords(source.Id)) ||
+            phraseWords.SequenceEqual(FoldWords(TryGetStringField(source.Properties, "title"))));
+        if (fullMatch is not null)
+        {
+            return fullMatch;
+        }
+
+        if (layers.Any(layer => phraseWords.SequenceEqual(FoldWords(layer.Name))))
+        {
+            return null;
+        }
+
+        return document.Sources.FirstOrDefault(source =>
+            ContainsWordRun(phraseWords, FoldWords(source.Id)) ||
+            ContainsWordRun(FoldWords(TryGetStringField(source.Properties, "title")), phraseWords));
     }
 
+    private static Honua.Core.Features.Spec.Domain.SourceBinding? FindSourceByRef(SpecDocument document, string sourceRef)
+        => document.Sources.FirstOrDefault(source =>
+            string.Equals(TryGetStringField(source.Properties, "ref"), sourceRef, StringComparison.OrdinalIgnoreCase));
+
     private static bool ContainsWords(string text, string words)
+        => ContainsWordRun(FoldWords(text), FoldWords(words));
+
+    private static bool ContainsWordRun(string[] textWords, string[] wanted)
     {
-        var textWords = WordPattern().Matches(text).Select(static match => match.Value).ToArray();
-        var wanted = WordPattern().Matches(words).Select(static match => match.Value).ToArray();
         if (wanted.Length == 0)
         {
             return false;
@@ -1108,13 +1138,24 @@ internal sealed partial class SpecGroundingService
 
         for (var start = 0; start + wanted.Length <= textWords.Length; start++)
         {
-            if (textWords.AsSpan(start, wanted.Length).SequenceEqual(wanted, StringComparer.OrdinalIgnoreCase))
+            if (textWords.AsSpan(start, wanted.Length).SequenceEqual(wanted))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    // Lower-cased, singular words with identifier underscores split and leading articles dropped,
+    // so "the flood zones", "Flood Zone" and flood_zones compare equal.
+    private static string[] FoldWords(string text)
+    {
+        var words = IdentifierWordPattern().Matches(text)
+            .Select(static match => Singularize(match.Value.ToLowerInvariant()))
+            .ToArray();
+        var leadingArticleCount = words.TakeWhile(static word => word is "the" or "a" or "an").Count();
+        return words[leadingArticleCount..];
     }
 
     private static string TryGetStringField(ObjectExpression properties, string key)
@@ -1663,9 +1704,13 @@ internal sealed partial class SpecGroundingService
     }
 
     private static string Singularize(string value)
-        => value is [.., 's' or 'S']
-            ? value[..^1]
-            : value;
+        => value switch
+        {
+            { Length: > 4 } when value.EndsWith("ies", StringComparison.OrdinalIgnoreCase) => value[..^3] + "y",
+            [.., 's' or 'S', 's' or 'S'] => value,
+            [_, _, .., 's' or 'S'] => value[..^1],
+            _ => value,
+        };
 
     private static bool TryParseSummarySource(string clause, out (string SourceId, string SourcePhrase) result)
     {
@@ -1927,6 +1972,9 @@ internal sealed partial class SpecGroundingService
     [GeneratedRegex(@"[A-Za-z0-9_]+", RegexOptions.CultureInvariant)]
     private static partial Regex WordPattern();
 
+    [GeneratedRegex(@"[A-Za-z0-9]+", RegexOptions.CultureInvariant)]
+    private static partial Regex IdentifierWordPattern();
+
     [GeneratedRegex(@"^(?<field>[a-z_][a-z0-9_]*)\s*=\s*(?<value>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ExplicitFilterPattern();
 
@@ -1976,6 +2024,8 @@ internal sealed partial class SpecGroundingService
     private static partial Regex ReprojectPattern();
 
     private sealed record LayerMatch(GroundingCatalogLayer Layer, double Score);
+
+    private readonly record struct FilterValue(string Text, bool IsQuoted);
 
     private sealed record SourceResolution
     {

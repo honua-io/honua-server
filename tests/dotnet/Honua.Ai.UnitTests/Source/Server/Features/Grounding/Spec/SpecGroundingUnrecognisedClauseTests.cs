@@ -31,4 +31,23 @@ public sealed class SpecGroundingUnrecognisedClauseTests
         result.ErrorMessage.Should().Contain("Exclude vacant lots");
         result.Mutation.Should().BeNull();
     }
+
+    [Theory]
+    [InlineData("use parks. .")]
+    [InlineData("use parks\n.")]
+    public async Task Mutate_PunctuationOnlySentence_IsIgnored(string turn)
+    {
+        using var harness = new SpecGroundingHarness(SpecGroundingTestSupport.CreateLayer(1, "Parks"));
+
+        var result = await harness.Service.MutateAsync(
+            harness.Parse("grammar \"v1.0\""),
+            turn,
+            context: null,
+            clarificationAnswer: null,
+            principal: null,
+            CancellationToken.None);
+
+        result.ErrorKind.Should().BeNull(result.ErrorMessage);
+        result.Mutation!.NextSpec.Sources.Should().ContainSingle();
+    }
 }
