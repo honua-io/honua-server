@@ -34,45 +34,38 @@ internal sealed partial class GeometryServiceHandler
         int? Srid,
         IResult? Error);
 
+    private sealed record GeometryOperationSpec(
+        HttpContext Context,
+        string OperationName,
+        Func<GeometryOperationRequest, CancellationToken, Task<IResult>> Action)
+    {
+        public Func<Exception, bool>? MatchesClientInputException { get; init; }
+        public string? ClientInputErrorMessage { get; init; }
+    }
+
     private async Task<IResult> ExecuteOperationAsync(
-        HttpContext context,
-        string operationName,
-        Func<GeometryOperationRequest, CancellationToken, Task<IResult>> action,
+        GeometryOperationSpec spec,
         CancellationToken ct)
     {
+        var context = spec.Context;
+        var operationName = spec.OperationName;
         using var scope = HonuaTelemetryScope.StartFeature(
             operationName, HonuaTelemetry.Protocols.GeometryService, "geometry");
 
         try
         {
-            var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
-            var requestLimits = ResolveRequestLimits(context);
-            if (values is null)
-            {
-                GeometryServiceLog.InvalidGeometryInput(_logger, operationName, parseError ?? "No parameters");
-                return CreateRequestParameterError(context, parseError);
-            }
-
-            var formatError = GeometryServiceRequestParser.ValidateFormat(
-                GeometryServiceRequestParser.GetValue(values, "f"));
-            if (formatError is not null)
-            {
-                return CreateError(context, 400, formatError);
-            }
-
-            var request = new GeometryOperationRequest(
-                context,
-                operationName,
-                values,
-                requestLimits.MaxGeometriesPerRequest,
-                requestLimits.MaxGeometryJsonLength,
-                scope);
-
-            return await action(request, ct).ConfigureAwait(false);
+            var (request, error) = await TryReadOperationRequestAsync(spec, scope, ct).ConfigureAwait(false);
+            return error ?? await spec.Action(request!, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (Exception ex) when (spec.MatchesClientInputException?.Invoke(ex) == true)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, operationName, ex.Message);
+            scope.RecordException(ex);
+            return CreateError(context, 400, spec.ClientInputErrorMessage!);
         }
         catch (ArgumentException ex)
         {
@@ -89,6 +82,37 @@ internal sealed partial class GeometryServiceHandler
             scope.RecordException(ex);
             return CreateError(context, 500, $"An internal error occurred during the {operationName} operation.");
         }
+    }
+
+    private async Task<(GeometryOperationRequest? Request, IResult? Error)> TryReadOperationRequestAsync(
+        GeometryOperationSpec spec,
+        HonuaTelemetryScope scope,
+        CancellationToken ct)
+    {
+        var context = spec.Context;
+        var (values, parseError) = await GeometryServiceRequestParser.TryReadRequestValuesAsync(context.Request, ct);
+        var requestLimits = ResolveRequestLimits(context);
+        if (values is null)
+        {
+            GeometryServiceLog.InvalidGeometryInput(_logger, spec.OperationName, parseError ?? "No parameters");
+            return (null, CreateRequestParameterError(context, parseError));
+        }
+
+        var formatError = GeometryServiceRequestParser.ValidateFormat(
+            GeometryServiceRequestParser.GetValue(values, "f"));
+        if (formatError is not null)
+        {
+            return (null, CreateError(context, 400, formatError));
+        }
+
+        var request = new GeometryOperationRequest(
+            context,
+            spec.OperationName,
+            values,
+            requestLimits.MaxGeometriesPerRequest,
+            requestLimits.MaxGeometryJsonLength,
+            scope);
+        return (request, null);
     }
 
     private ParsedGeometriesInput ParseGeometriesArray(

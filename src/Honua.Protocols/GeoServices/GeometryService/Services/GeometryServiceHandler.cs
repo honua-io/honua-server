@@ -65,18 +65,33 @@ internal sealed partial class GeometryServiceHandler(
         ["esriAcres"] = 4_046.8564224
     };
 
+    private sealed record BufferSpatialInputs(
+        ParsedGeometriesInput Geometries,
+        int InSrid,
+        int? OutSrid,
+        int? BufferSrid,
+        double[] Distances);
+
+    private sealed record ProjectSpatialInputs(
+        string[] Geometries,
+        int InputSrid,
+        int OutputSrid);
+
     public Task<IResult> HandleBufferAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "buffer", ExecuteBufferRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "buffer", ExecuteBufferRequestAsync), ct);
 
     private async Task<IResult> ExecuteBufferRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        var context = request.Context;
-        var values = request.Values;
-
-        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(values, "geometries"));
+        var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
         if (geomInput.Error is not null)
         {
             return geomInput.Error;
+        }
+
+        var (spatialInputs, srError) = await ResolveBufferSpatialInputsAsync(request, geomInput, ct).ConfigureAwait(false);
+        if (srError is not null)
+        {
+            return srError;
         }
 
         var (distances, distError) = ParseBufferDistances(request, geomInput.Geometries.Length);
@@ -85,7 +100,8 @@ internal sealed partial class GeometryServiceHandler(
             return distError;
         }
 
-        var (parameters, paramError) = await BuildBufferParametersAsync(request, geomInput, distances, ct).ConfigureAwait(false);
+        var (parameters, paramError) = await BuildBufferParametersAsync(
+            request, spatialInputs! with { Distances = distances }, ct).ConfigureAwait(false);
         if (paramError is not null)
         {
             return paramError;
@@ -93,6 +109,32 @@ internal sealed partial class GeometryServiceHandler(
 
         GeometryServiceLog.RequestParsed(_logger, "buffer", parameters!.GeometryJsonStrings.Length, parameters.GeometryType);
         return await ExecuteBufferAsync(parameters, request.Scope, ct);
+    }
+
+    private async Task<(BufferSpatialInputs? Inputs, IResult? Error)> ResolveBufferSpatialInputsAsync(
+        GeometryOperationRequest request,
+        ParsedGeometriesInput geomInput,
+        CancellationToken ct)
+    {
+        var inSrInput = await ResolveRequiredSrAsync(request, "inSR", ct);
+        if (inSrInput.Error is not null)
+        {
+            return (null, inSrInput.Error);
+        }
+
+        var outSrInput = await ResolveOptionalSrAsync(request, "outSR", ct);
+        if (outSrInput.Error is not null)
+        {
+            return (null, outSrInput.Error);
+        }
+
+        var bufferSrInput = await ResolveOptionalSrAsync(request, "bufferSR", ct);
+        if (bufferSrInput.Error is not null)
+        {
+            return (null, bufferSrInput.Error);
+        }
+
+        return (new BufferSpatialInputs(geomInput, inSrInput.Srid, outSrInput.Srid, bufferSrInput.Srid, []), null);
     }
 
     private (double[] Distances, IResult? Error) ParseBufferDistances(
@@ -130,48 +172,29 @@ internal sealed partial class GeometryServiceHandler(
 
     private async Task<(BufferParameters? Parameters, IResult? Error)> BuildBufferParametersAsync(
         GeometryOperationRequest request,
-        ParsedGeometriesInput geomInput,
-        double[] distances,
+        BufferSpatialInputs inputs,
         CancellationToken ct)
     {
-        var inSrInput = await ResolveRequiredSrAsync(request, "inSR", ct);
-        if (inSrInput.Error is not null)
-        {
-            return (null, inSrInput.Error);
-        }
-
-        var outSrInput = await ResolveOptionalSrAsync(request, "outSR", ct);
-        if (outSrInput.Error is not null)
-        {
-            return (null, outSrInput.Error);
-        }
-
-        var bufferSrInput = await ResolveOptionalSrAsync(request, "bufferSR", ct);
-        if (bufferSrInput.Error is not null)
-        {
-            return (null, bufferSrInput.Error);
-        }
-
         var values = request.Values;
         var unit = GeometryServiceRequestParser.GetValue(values, "unit");
         // GSR buffer spec: when 'unit' is omitted the distance units derive from
         // bufferSR, else inSR — outSR never participates in unit derivation (it
         // only selects the buffering/output SR below).
         var distanceUnitToMetersFactor = await ResolveDistanceUnitToMetersFactorAsync(
-            request.Context.RequestServices, bufferSrInput.Srid ?? inSrInput.Srid, unit, ct).ConfigureAwait(false);
+            request.Context.RequestServices, inputs.BufferSrid ?? inputs.InSrid, unit, ct).ConfigureAwait(false);
         var parameters = new BufferParameters
         {
-            GeometryJsonStrings = geomInput.Geometries,
-            GeometryType = geomInput.GeometryType,
-            InSR = inSrInput.Srid,
-            OutSR = outSrInput.Srid is > 0 ? outSrInput.Srid.Value : null,
-            BufferSR = bufferSrInput.Srid is > 0 ? bufferSrInput.Srid.Value : null,
-            Distances = distances,
+            GeometryJsonStrings = inputs.Geometries.Geometries,
+            GeometryType = inputs.Geometries.GeometryType,
+            InSR = inputs.InSrid,
+            OutSR = inputs.OutSrid is > 0 ? inputs.OutSrid.Value : null,
+            BufferSR = inputs.BufferSrid is > 0 ? inputs.BufferSrid.Value : null,
+            Distances = inputs.Distances,
             Unit = unit,
             DistanceUnitToMetersFactor = distanceUnitToMetersFactor,
             UnionResults = GeometryServiceRequestParser.ParseBool(GeometryServiceRequestParser.GetValue(values, "unionResults")),
             Geodesic = GeometryServiceRequestParser.ParseBool(GeometryServiceRequestParser.GetValue(values, "geodesic")),
-            ResultBudget = GeometryServiceResultBudget.Create(request.Context, geomInput.Geometries),
+            ResultBudget = GeometryServiceResultBudget.Create(request.Context, inputs.Geometries.Geometries),
             OverlayBudget = GeometryServiceOverlayBudget.Create(request.Context)
         };
 
@@ -201,7 +224,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleSimplifyAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "simplify", ExecuteSimplifyRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "simplify", ExecuteSimplifyRequestAsync), ct);
 
     private async Task<IResult> ExecuteSimplifyRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -261,7 +284,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleProjectAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "project", ExecuteProjectRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "project", ExecuteProjectRequestAsync), ct);
 
     private async Task<IResult> ExecuteProjectRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -285,9 +308,7 @@ internal sealed partial class GeometryServiceHandler(
 
         var (datumTransformation, datumError) = await ResolveProjectDatumTransformationAsync(
             request,
-            geomInput.Geometries,
-            inSrInput.Srid,
-            outSrInput.Srid,
+            new ProjectSpatialInputs(geomInput.Geometries, inSrInput.Srid, outSrInput.Srid),
             ct).ConfigureAwait(false);
         if (datumError is not null)
         {
@@ -310,9 +331,7 @@ internal sealed partial class GeometryServiceHandler(
 
     private async Task<(DatumTransformationSelection? Selection, IResult? Error)> ResolveProjectDatumTransformationAsync(
         GeometryOperationRequest request,
-        string[] geometries,
-        int inputSrid,
-        int outputSrid,
+        ProjectSpatialInputs inputs,
         CancellationToken ct)
     {
         var (transformationValue, transformForward, forwardError) = ParseProjectTransformationInputs(request);
@@ -323,9 +342,9 @@ internal sealed partial class GeometryServiceHandler(
 
         var datumCatalog = request.Context.RequestServices
             .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
-        var transformationInSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(inputSrid, ct).ConfigureAwait(false);
-        var transformationOutSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(outputSrid, ct).ConfigureAwait(false);
-        DatumAreaEnvelope? projectEnvelope = TryGeographicGeometryEnvelope(geometries, inputSrid, out var west, out var south, out var east, out var north)
+        var transformationInSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(inputs.InputSrid, ct).ConfigureAwait(false);
+        var transformationOutSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(inputs.OutputSrid, ct).ConfigureAwait(false);
+        DatumAreaEnvelope? projectEnvelope = TryGeographicGeometryEnvelope(inputs.Geometries, inputs.InputSrid, out var west, out var south, out var east, out var north)
             ? new DatumAreaEnvelope(west, south, east, north)
             : null;
 
@@ -350,7 +369,7 @@ internal sealed partial class GeometryServiceHandler(
         // in DatumTransformSql. With no requested operation, retain PROJ's
         // SRID-only choice except a geographic noop.
         return (SelectProjectDatumTransformation(
-            transformationValue, datumResolution.Selection, inputSrid, outputSrid, transformationInSr, transformationOutSr), null);
+            transformationValue, datumResolution.Selection, inputs.InputSrid, inputs.OutputSrid, transformationInSr, transformationOutSr), null);
     }
 
     private static (string? TransformationValue, bool? TransformForward, IResult? Error) ParseProjectTransformationInputs(
@@ -379,7 +398,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleUnionAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "union", ExecuteUnionRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "union", ExecuteUnionRequestAsync), ct);
 
     private async Task<IResult> ExecuteUnionRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -444,7 +463,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleAreaAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "area", ExecuteAreaRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "area", ExecuteAreaRequestAsync), ct);
 
     private async Task<IResult> ExecuteAreaRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -496,7 +515,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleLengthAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "length", ExecuteLengthRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "length", ExecuteLengthRequestAsync), ct);
 
     private async Task<IResult> ExecuteLengthRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -547,7 +566,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleDistanceAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "distance", ExecuteDistanceRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "distance", ExecuteDistanceRequestAsync), ct);
 
     private async Task<IResult> ExecuteDistanceRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -588,7 +607,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleRelationAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "relation", ExecuteRelationRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "relation", ExecuteRelationRequestAsync), ct);
 
     private async Task<IResult> ExecuteRelationRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -691,7 +710,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleDensifyAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "densify", ExecuteDensifyRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "densify", ExecuteDensifyRequestAsync), ct);
 
     private async Task<IResult> ExecuteDensifyRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -770,7 +789,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleConvexHullAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "convexHull", ExecuteConvexHullRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "convexHull", ExecuteConvexHullRequestAsync), ct);
 
     private async Task<IResult> ExecuteConvexHullRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -799,7 +818,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleGeneralizeAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "generalize", ExecuteGeneralizeRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "generalize", ExecuteGeneralizeRequestAsync), ct);
 
     private async Task<IResult> ExecuteGeneralizeRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -858,7 +877,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleLabelPointsAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "labelPoints", ExecuteLabelPointsRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "labelPoints", ExecuteLabelPointsRequestAsync), ct);
 
     private async Task<IResult> ExecuteLabelPointsRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -893,7 +912,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleCutAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "cut", ExecuteCutRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "cut", ExecuteCutRequestAsync), ct);
 
     private async Task<IResult> ExecuteCutRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -936,7 +955,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleTrimExtendAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "trimExtend", ExecuteTrimExtendRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "trimExtend", ExecuteTrimExtendRequestAsync), ct);
 
     private async Task<IResult> ExecuteTrimExtendRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -979,7 +998,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleOffsetAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "offset", ExecuteOffsetRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "offset", ExecuteOffsetRequestAsync), ct);
 
     private async Task<IResult> ExecuteOffsetRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -1071,7 +1090,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleAutoCompleteAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "autoComplete", ExecuteAutoCompleteRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "autoComplete", ExecuteAutoCompleteRequestAsync), ct);
 
     private async Task<IResult> ExecuteAutoCompleteRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -1120,7 +1139,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleReshapeAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "reshape", ExecuteReshapeRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "reshape", ExecuteReshapeRequestAsync), ct);
 
     private async Task<IResult> ExecuteReshapeRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -1156,7 +1175,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleFindTransformationsAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "findTransformations", ExecuteFindTransformationsRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "findTransformations", ExecuteFindTransformationsRequestAsync), ct);
 
     private async Task<IResult> ExecuteFindTransformationsRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -1202,7 +1221,7 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleToGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "toGeoCoordinateString", ExecuteToGeoCoordinateStringRequestAsync, ct);
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, "toGeoCoordinateString", ExecuteToGeoCoordinateStringRequestAsync), ct);
 
     private async Task<IResult> ExecuteToGeoCoordinateStringRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
@@ -1280,35 +1299,32 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     public Task<IResult> HandleFromGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
-        => ExecuteOperationAsync(context, "fromGeoCoordinateString", ExecuteFromGeoCoordinateStringRequestAsync, ct);
+        => ExecuteOperationAsync(
+            new GeometryOperationSpec(context, "fromGeoCoordinateString", ExecuteFromGeoCoordinateStringRequestAsync)
+            {
+                // MgrsConverter.FromMgrs reports malformed grid strings via FormatException
+                // (and pathological numeric tails could overflow); these are client input
+                // errors, not server faults.
+                MatchesClientInputException = ex => ex is ArgumentException or FormatException or OverflowException,
+                ClientInputErrorMessage = "Invalid grid reference string input."
+            },
+            ct);
 
     private async Task<IResult> ExecuteFromGeoCoordinateStringRequestAsync(GeometryOperationRequest request, CancellationToken ct)
     {
-        try
+        var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
+        if (srInput.Error is not null)
         {
-            var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
-            if (srInput.Error is not null)
-            {
-                return srInput.Error;
-            }
-
-            var (parameters, paramError) = BuildFromGeoCoordinateStringParameters(request, srInput.Srid);
-            if (paramError is not null)
-            {
-                return paramError;
-            }
-
-            return await ExecuteFromGeoCoordinateStringAsync(parameters!, request.Scope, ct).ConfigureAwait(false);
+            return srInput.Error;
         }
-        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
+
+        var (parameters, paramError) = BuildFromGeoCoordinateStringParameters(request, srInput.Srid);
+        if (paramError is not null)
         {
-            // MgrsConverter.FromMgrs reports malformed grid strings via FormatException
-            // (and pathological numeric tails could overflow); these are client input
-            // errors, not server faults.
-            GeometryServiceLog.InvalidGeometryInput(_logger, "fromGeoCoordinateString", ex.Message);
-            request.Scope.RecordException(ex);
-            return CreateError(request.Context, 400, "Invalid grid reference string input.");
+            return paramError;
         }
+
+        return await ExecuteFromGeoCoordinateStringAsync(parameters!, request.Scope, ct).ConfigureAwait(false);
     }
 
     private (FromGeoCoordinateStringParameters? Parameters, IResult? Error) BuildFromGeoCoordinateStringParameters(
@@ -3074,7 +3090,7 @@ internal sealed partial class GeometryServiceHandler(
         Func<byte[], byte[], int, CancellationToken, Task<byte[]>> operation,
         CancellationToken ct,
         string operatorParameterName = "geometry")
-        => ExecuteOperationAsync(context, operationName, async (request, token) =>
+        => ExecuteOperationAsync(new GeometryOperationSpec(context, operationName, async (request, token) =>
         {
             var geomInput = ParseRequiredGeometries(request, "geometries", GeometryServiceRequestParser.GetValue(request.Values, "geometries"));
             if (geomInput.Error is not null)
