@@ -355,20 +355,26 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         _rollbackRunner.SubmittedReason.Should().Be("bad import");
     }
 
-    [IntegrationTheory]
-    [InlineData(TemporalLayerId, 0, 1, "snapshot-unavailable")]
-    [InlineData(AttachmentLayerId, 1, 0, "attachments-unavailable")]
+    [IntegrationTest]
     [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
-    public async Task Rollback_WhenHistoryCannotRestoreTheCheckpoint_IsBlockedAndNotSubmitted(
-        int layerId, int deletedFeatures, int featuresWithoutImage, string expectedFinding)
+    public Task Rollback_WhenAFeatureHasNoStoredImage_IsBlockedAndNotSubmitted()
+        => AssertRollbackIsBlockedAsync(
+            TemporalLayerId,
+            new TemporalRollbackScope { DifferingFeatures = 1, FeaturesWithoutImage = 1 },
+            "snapshot-unavailable");
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/temporal/services/{serviceId}/layers/{layerId}/rollback")]
+    public Task Rollback_WhenADeletedFeatureHadAttachments_IsBlockedAndNotSubmitted()
+        => AssertRollbackIsBlockedAsync(
+            AttachmentLayerId,
+            new TemporalRollbackScope { DifferingFeatures = 1, DeletedFeatures = 1 },
+            "attachments-unavailable");
+
+    private async Task AssertRollbackIsBlockedAsync(int layerId, TemporalRollbackScope scope, string expectedFinding)
     {
         _changeTracker.CurrentGeneration = 20;
-        _store.RollbackScope = new TemporalRollbackScope
-        {
-            DifferingFeatures = 1,
-            DeletedFeatures = deletedFeatures,
-            FeaturesWithoutImage = featuresWithoutImage
-        };
+        _store.RollbackScope = scope;
         var route = $"/api/v1/temporal/services/{ServiceId}/layers/{layerId}/rollback";
         var body = new { checkpoint = new { kind = "generation", generation = 5 }, approved = true };
 
@@ -453,9 +459,9 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         var builder = new TestMetadataV2GraphBuilder()
             .AddService(ServiceId, ServiceId, accessPolicy: new Honua.Core.Features.Security.Domain.AccessPolicy { AllowAnonymous = true });
 
-        AddTemporalLayer(builder, TemporalLayerId);
-        AddTemporalLayer(builder, AttachmentLayerId, annotations: new Dictionary<string, string> { ["honua.io/attachments"] = "true" });
-        AddTemporalLayer(builder, SourceBackedLayerId, sourceBacked: true);
+        AddTemporalLayer(builder, new TemporalLayer(TemporalLayerId));
+        AddTemporalLayer(builder, new TemporalLayer(AttachmentLayerId) { Annotations = new Dictionary<string, string> { ["honua.io/attachments"] = "true" } });
+        AddTemporalLayer(builder, new TemporalLayer(SourceBackedLayerId) { SourceBacked = true });
 
         builder
             .AddResource("res-plain", "plain-layer")
@@ -474,12 +480,9 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         return builder.Build();
     }
 
-    private static void AddTemporalLayer(
-        TestMetadataV2GraphBuilder builder,
-        int layerId,
-        IReadOnlyDictionary<string, string>? annotations = null,
-        bool sourceBacked = false)
+    private static void AddTemporalLayer(TestMetadataV2GraphBuilder builder, TemporalLayer layer)
     {
+        var (layerId, annotations, sourceBacked) = (layer.LayerId, layer.Annotations, layer.SourceBacked);
         var options = new Dictionary<string, JsonElement>
         {
             ["temporalColumn"] = JsonSerializer.SerializeToElement("valid_from"),
@@ -494,6 +497,13 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
                 resourceId: $"res-{layerId}",
                 layerIndex: layerId,
                 serviceLocalId: layerId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private sealed record TemporalLayer(int LayerId)
+    {
+        public IReadOnlyDictionary<string, string>? Annotations { get; init; }
+
+        public bool SourceBacked { get; init; }
     }
 
     private sealed class FakeChangeTracker : IChangeTracker

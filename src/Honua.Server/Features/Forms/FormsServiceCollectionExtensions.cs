@@ -19,6 +19,7 @@ internal static class FormsServiceCollectionExtensions
         services.AddScoped<FormXlsFormEvents>();
         services.AddScoped<FormXlsFormService>();
         services.AddScoped<FormOfflinePolicyService>();
+        services.AddScoped<FormTargetStore>();
         services.AddScoped<FormSubmissionEdits>();
         services.AddScoped<FormSubmissionService>();
 

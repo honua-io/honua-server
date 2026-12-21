@@ -164,12 +164,17 @@ public sealed class OgcTilesRasterTests : IAsyncLifetime
         queries.Should().OnlyContain(
             query => query.ExcludeAttributes || query.OutFields != null,
             "a tile reads only the attributes its style uses");
+        await AssertEveryFeatureIsDrawnAsync(response, returned.Keys, FeaturesPerLayer);
+    }
+
+    private static async Task AssertEveryFeatureIsDrawnAsync(HttpResponseMessage response, IEnumerable<int> layerIds, int featuresPerLayer)
+    {
         using var image = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
-        for (var layer = 0; layer < collections.Length; layer++)
+        foreach (var layerId in layerIds)
         {
-            for (var index = 0; index < FeaturesPerLayer; index++)
+            for (var index = 0; index < featuresPerLayer; index++)
             {
-                image.GetPixel(PixelX(index), PixelY(returned.Keys.Order().ElementAt(layer))).Alpha.Should().BePositive();
+                image.GetPixel(PixelX(index), PixelY(layerId)).Alpha.Should().BePositive();
             }
         }
     }

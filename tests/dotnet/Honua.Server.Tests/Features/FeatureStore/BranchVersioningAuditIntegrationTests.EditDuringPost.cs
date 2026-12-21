@@ -49,6 +49,24 @@ public sealed partial class BranchVersioningAuditIntegrationTests
         (await ReadVersionNamesAsync(store, version)).Should().BeEquivalentTo("Updated during post");
     }
 
+    [IntegrationTest]
+    public async Task Post_WhenSeveralBranchCreatedRowsAreUpdatedDuringReplay_KeepsEveryUpdate()
+    {
+        var store = CreateFeatureStore();
+        var version = await CreatePublicVersionAsync(CreateVersionManager());
+        var first = await CreateBranchFeatureAsync(version, "Posted first");
+        var second = await CreateBranchFeatureAsync(version, "Posted second");
+
+        var edit = await ApplyEditDuringReplayAsync(
+            version,
+            FeatureEditBatch.Create(
+                updates: [BuildFeature("First updated during post", (2, 2), first), BuildFeature("Second updated during post", (3, 3), second)],
+                versionContext: VersionContext.ForVersion(version)));
+
+        edit.UpdatedCount.Should().Be(2);
+        (await ReadVersionNamesAsync(store, version)).Should().BeEquivalentTo("First updated during post", "Second updated during post");
+    }
+
     private async Task<long> CreateBranchFeatureAsync(GdbVersion version, string name)
     {
         var created = await CreateFeatureStore().ApplyEditsAsync(

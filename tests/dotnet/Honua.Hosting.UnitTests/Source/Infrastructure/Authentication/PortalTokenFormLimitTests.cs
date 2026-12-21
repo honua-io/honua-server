@@ -60,17 +60,22 @@ public sealed class PortalTokenFormLimitTests
         nonSeekable.BytesRead.Should().BeLessThanOrEqualTo(1_048_576 + 131_072);
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AuthenticateAsync_EditFormOverOneMib_ReadsTheTokenAndLeavesTheBodyReadable(bool declaresLength)
+    [UnitTest]
+    public Task AuthenticateAsync_EditFormOverOneMibWithContentLength_ReadsTheTokenAndLeavesTheBodyReadable()
+        => AssertEditFormTokenIsReadAsync(payload => payload.Length);
+
+    [UnitTest]
+    public Task AuthenticateAsync_ChunkedEditFormOverOneMib_ReadsTheTokenAndLeavesTheBodyReadable()
+        => AssertEditFormTokenIsReadAsync(_ => null);
+
+    private static async Task AssertEditFormTokenIsReadAsync(Func<byte[], long?> declaredContentLength)
     {
         await using var services = CreateServices();
         var issued = await IssueAsync(services);
         var payload = EditForm("token=" + Uri.EscapeDataString(issued.Token));
         using var body = new CountingNonSeekableStream(payload);
         var context = CreateEditContext(services, body);
-        context.Request.ContentLength = declaresLength ? payload.Length : null;
+        context.Request.ContentLength = declaredContentLength(payload);
 
         var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
 

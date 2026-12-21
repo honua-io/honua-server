@@ -46,7 +46,7 @@ public sealed partial class FormSubmissionServiceTests
         FakeFeatureWriter writer,
         IFeatureReader featureReader)
     {
-        var resolver = new SourceTableTargetResolver(new FormTargetMetadataResolver(CreateMetadataProvider(EnabledOwnerPolicy)));
+        var resolver = new SourceTableTargetResolver(new FormTargetMetadataResolver(CreateMetadataProvider(new ServiceDependencies { OwnerPolicy = EnabledOwnerPolicy })));
         return new FormSubmissionService(
             store,
             new FormPackageValidator(resolver, Options.Create(CreateLimitsOptions())),

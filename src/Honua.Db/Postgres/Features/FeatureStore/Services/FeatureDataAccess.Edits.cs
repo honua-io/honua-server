@@ -306,9 +306,9 @@ internal sealed partial class FeatureDataAccess
 
         // Branch-versioned edits route to the overlay write path (ADR-0051). DEFAULT
         // (null/IsDefault) falls through to the byte-identical base write path below, untouched.
-        if (editBatch.VersionContext is { IsDefault: false } version)
+        if (editBatch.VersionContext is { IsDefault: false })
         {
-            return await ApplyVersionedEditsAsync(layerId, editBatch, version, cancellationToken).ConfigureAwait(false);
+            return await ApplyVersionedEditsWithFreshSnapshotAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
         }
 
         DbConnection dbConnection;

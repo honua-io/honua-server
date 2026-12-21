@@ -461,13 +461,18 @@ internal sealed partial class PostgresVersionManager
 
     // Each replay statement and the final overlay clear read their own snapshot, so an edit committed
     // between them would be cleared without being replayed. Branch edits hold FOR KEY SHARE on this row.
+    // The row is also rewritten, so a repeatable-read edit that waited here cannot keep a snapshot from
+    // before the replay: its lock on the row fails and it starts again.
     private static async Task BlockBranchEditsAsync(
         NpgsqlTransaction transaction,
         Guid versionId,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            "SELECT 1 FROM honua.gdb_versions WHERE version_id = @version FOR UPDATE",
+            """
+            SELECT 1 FROM honua.gdb_versions WHERE version_id = @version FOR UPDATE;
+            UPDATE honua.gdb_versions SET state = state WHERE version_id = @version
+            """,
             transaction.Connection,
             transaction);
         command.Parameters.AddWithValue("version", versionId);
