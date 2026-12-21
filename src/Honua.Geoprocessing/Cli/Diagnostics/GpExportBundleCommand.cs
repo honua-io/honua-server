@@ -78,7 +78,12 @@ internal static class GpExportBundleCommand
             return 1;
         }
 
-        await File.WriteAllTextAsync(options.OutputPath, body, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+        if (!await TryWriteNewFileAsync(options.OutputPath, body, cancellationToken).ConfigureAwait(false))
+        {
+            context.Error.WriteLine($"error   : {options.OutputPath} appeared during the export; nothing was overwritten.");
+            return 1;
+        }
+
         var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? string.Join(",", values) : null;
         WriteSummary(context.Output, new ExportedBundle(options, document, correlationId));
         return 0;
@@ -165,6 +170,26 @@ internal static class GpExportBundleCommand
             error.WriteLine("error   : the server did not return a diagnostic bundle: " + ex.Message);
             return null;
         }
+    }
+
+    private static async Task<bool> TryWriteNewFileAsync(string path, string body, CancellationToken cancellationToken)
+    {
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            return false;
+        }
+
+        await using (stream.ConfigureAwait(false))
+        {
+            await stream.WriteAsync(new UTF8Encoding(false).GetBytes(body), cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
     }
 
     private static void WriteSummary(TextWriter output, ExportedBundle exported)

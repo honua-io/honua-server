@@ -1314,8 +1314,13 @@ public static class GpCli
         return new WorkflowPackagePublishClient(http, options.ApiKey, options.BearerToken);
     }
 
+    // A redirect would replay the admin key to wherever it points, so the export never follows one.
     private static HttpClient CreateExportClient(GpExportBundleOptions options)
-        => new() { BaseAddress = ParseServer(options.Server), Timeout = TimeSpan.FromMinutes(5) };
+        => new(new HttpClientHandler { AllowAutoRedirect = false }, disposeHandler: true)
+        {
+            BaseAddress = ParseServer(options.Server),
+            Timeout = TimeSpan.FromMinutes(5),
+        };
 
     private static Uri ParseServer(string server)
         => Uri.TryCreate(server, UriKind.Absolute, out var baseAddress)
