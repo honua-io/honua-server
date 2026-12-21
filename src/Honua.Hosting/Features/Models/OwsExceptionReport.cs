@@ -6,6 +6,13 @@ using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Infrastructure.Models;
 
+internal enum OwsLocatorMode
+{
+    OmitWhenWhitespace,
+    OmitWhenNull,
+    AlwaysEmit
+}
+
 internal sealed record OwsExceptionEnvelope(
     string Namespace,
     string Version)
@@ -14,7 +21,10 @@ internal sealed record OwsExceptionEnvelope(
         new("http://www.opengis.net/ows", "1.1.0");
 
     internal static readonly OwsExceptionEnvelope Ows11 =
-        new("http://www.opengis.net/ows/1.1", "1.0.0");
+        new("http://www.opengis.net/ows/1.1", "1.0.0")
+        {
+            LocatorMode = OwsLocatorMode.AlwaysEmit
+        };
 
     internal static readonly OwsExceptionEnvelope Ows11WithSchema =
         new("http://www.opengis.net/ows/1.1", "1.0.0")
@@ -29,7 +39,10 @@ internal sealed record OwsExceptionEnvelope(
         };
 
     internal static readonly OwsExceptionEnvelope Ows20 =
-        new("http://www.opengis.net/ows/2.0", "2.0.0");
+        new("http://www.opengis.net/ows/2.0", "2.0.0")
+        {
+            LocatorMode = OwsLocatorMode.OmitWhenNull
+        };
 
     internal static readonly OwsExceptionEnvelope Ows20WithSchema =
         new("http://www.opengis.net/ows/2.0", "2.0.0")
@@ -40,6 +53,8 @@ internal sealed record OwsExceptionEnvelope(
     public string? SchemaLocation { get; init; }
 
     public string? Language { get; init; }
+
+    public OwsLocatorMode LocatorMode { get; init; } = OwsLocatorMode.OmitWhenWhitespace;
 }
 
 internal sealed record OwsExceptionPayload(
@@ -63,7 +78,7 @@ internal static class OwsExceptionReport
         var xml = new StringBuilder(512);
         xml.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         AppendReportOpenTag(xml, envelope);
-        AppendExceptionElement(xml, payload);
+        AppendExceptionElement(xml, payload, envelope.LocatorMode);
         xml.Append("</ows:ExceptionReport>");
         return xml.ToString();
     }
@@ -96,12 +111,15 @@ internal static class OwsExceptionReport
         xml.Append(">\n");
     }
 
-    private static void AppendExceptionElement(StringBuilder xml, OwsExceptionPayload payload)
+    private static void AppendExceptionElement(
+        StringBuilder xml,
+        OwsExceptionPayload payload,
+        OwsLocatorMode locatorMode)
     {
-        xml.Append("  <ows:Exception exceptionCode=\"").Append(Escape(payload.ExceptionCode)).Append('"');
-        if (!string.IsNullOrWhiteSpace(payload.Locator))
+        xml.Append("  <ows:Exception exceptionCode=\"").Append(EscapeAttribute(payload.ExceptionCode)).Append('"');
+        if (ShouldEmitLocator(payload.Locator, locatorMode))
         {
-            xml.Append(" locator=\"").Append(Escape(payload.Locator)).Append('"');
+            xml.Append(" locator=\"").Append(EscapeAttribute(payload.Locator ?? string.Empty)).Append('"');
         }
 
         xml.Append(">\n");
@@ -117,5 +135,19 @@ internal static class OwsExceptionReport
         xml.Append("  </ows:Exception>\n");
     }
 
+    private static bool ShouldEmitLocator(string? locator, OwsLocatorMode locatorMode) => locatorMode switch
+    {
+        OwsLocatorMode.AlwaysEmit => true,
+        OwsLocatorMode.OmitWhenNull => locator is not null,
+        _ => !string.IsNullOrWhiteSpace(locator)
+    };
+
     private static string Escape(string value) => OutputText.EscapeXml(value) ?? string.Empty;
+
+    // Escape tab/CR/LF so XML attribute whitespace normalization does not alter parsed locator values.
+    private static string EscapeAttribute(string value) =>
+        Escape(value)
+            .Replace("\t", "&#x9;", StringComparison.Ordinal)
+            .Replace("\r", "&#xD;", StringComparison.Ordinal)
+            .Replace("\n", "&#xA;", StringComparison.Ordinal);
 }

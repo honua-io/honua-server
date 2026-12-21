@@ -96,4 +96,47 @@ public sealed class OwsExceptionReportTests
         doc.Root!.Name.Should().Be(ows + "ExceptionReport");
         doc.Root.Attribute("version")!.Value.Should().Be("1.1.0");
     }
+
+    [UnitTest]
+    public void Build_Wcs20LocatorWithControlWhitespace_PreservesParsedAttributeValue()
+    {
+        var xml = OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows20WithSchema,
+            new OwsExceptionPayload("InvalidParameterValue", "Bad param")
+            {
+                Locator = "param\tline1\nline2\rline3"
+            });
+
+        var doc = XDocument.Parse(xml);
+        XNamespace ows = "http://www.opengis.net/ows/2.0";
+        doc.Root!.Element(ows + "Exception")!.Attribute("locator")!.Value
+            .Should().Be("param\tline1\nline2\rline3");
+    }
+
+    [UnitTest]
+    public void Build_LocatorModes_MatchCallerContracts()
+    {
+        XNamespace ows20 = "http://www.opengis.net/ows/2.0";
+        XNamespace ows11 = "http://www.opengis.net/ows/1.1";
+
+        var wpsEmpty = XDocument.Parse(OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows20,
+            new OwsExceptionPayload("InvalidParameterValue", "Empty locator") { Locator = "" }));
+        wpsEmpty.Root!.Element(ows20 + "Exception")!.Attribute("locator")!.Value.Should().Be("");
+
+        var wpsNull = XDocument.Parse(OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows20,
+            new OwsExceptionPayload("InvalidParameterValue", "Null locator")));
+        wpsNull.Root!.Element(ows20 + "Exception")!.Attribute("locator").Should().BeNull();
+
+        var wmtsNull = XDocument.Parse(OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows11,
+            new OwsExceptionPayload("InvalidParameterValue", "Null locator")));
+        wmtsNull.Root!.Element(ows11 + "Exception")!.Attribute("locator")!.Value.Should().Be("");
+
+        var wcsWhitespace = XDocument.Parse(OwsExceptionReport.Build(
+            OwsExceptionEnvelope.Ows20WithSchema,
+            new OwsExceptionPayload("InvalidParameterValue", "Whitespace locator") { Locator = "   " }));
+        wcsWhitespace.Root!.Element(ows20 + "Exception")!.Attribute("locator").Should().BeNull();
+    }
 }
