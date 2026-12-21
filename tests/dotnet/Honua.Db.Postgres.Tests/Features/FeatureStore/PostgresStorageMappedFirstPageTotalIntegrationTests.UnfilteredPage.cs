@@ -1,14 +1,113 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public async Task QueryAsync_QueuedFirstPointPage_ReadsItemsAndTotalTogether(int? offset)
+    {
+        SetAdmissionPressure(1);
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery
+        {
+            Limit = 100,
+            Offset = offset,
+            OrderBy = [new OrderByClause { Field = "id", Ascending = true }]
+        };
+
+        var page = await reader.QueryAsync(1, query);
+        page.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(1, 100).Select(id => (long)id));
+        page.Items[^1].Attributes["name"].Should().Be("point 100");
+        page.TotalCount.Should().Be(252);
+        page.HasMoreResults.Should().BeTrue();
+        var statements = await PreparedStatementsAsync();
+        statements.Should().Contain(sql => sql.Contains("__honua_matched_total", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(99)]
+    [InlineData(100)]
+    public async Task QueryAsync_QueuedFirstPointPage_HandlesShortAndExactBoundaries(int count)
+    {
+        SetAdmissionPressure(1);
+        await fixture.ExecuteAsync($"DELETE FROM {_schema}.points WHERE id > {count};");
+        var reader = CreateReader("points", Reads.OnePass);
+        // Only the row-number check and page size need parameters in the plan replay.
+        var page = await reader.QueryAsync(1, new FeatureQuery { Limit = 100, ExcludeAttributes = true });
+
+        page.Items.Select(row => row.Id).Should().Equal(Enumerable.Range(1, count).Select(id => (long)id));
+        page.TotalCount.Should().Be(count);
+        page.HasMoreResults.Should().BeFalse();
+        var statements = await PreparedStatementsAsync();
+        var sql = statements.Single(statement => statement.Contains("__honua_matched_total", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        (await CountExecutionsAsync(sql, 100)).Should().Be(count == 100 ? 1 : 0);
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_QueuedFirstPointPage_CountsBeyondTheFilteredKeyBudget()
+    {
+        SetAdmissionPressure(1);
+        var extra = PostgresStorageMappedFeatureReader.MaxFirstPageTotalMatches;
+        await fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.points (id, name)
+                SELECT 1000 + n, 'more' FROM generate_series(1, {extra}) AS n;
+            """);
+        var reader = CreateReader("points", Reads.OnePass);
+        var page = await reader.QueryAsync(1, new FeatureQuery { Limit = 1 });
+
+        page.Items.Should().ContainSingle().Which.Id.Should().Be(1);
+        page.TotalCount.Should().Be(extra + 252);
+        page.HasMoreResults.Should().BeTrue();
+        var statements = await PreparedStatementsAsync();
+        statements.Should().Contain(sql => sql.Contains("__honua_matched_total", StringComparison.Ordinal));
+        statements.Should().NotContain(sql => sql.StartsWith("SELECT COUNT(*)", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
+    private async Task<int> CountExecutionsAsync(string sql, int limit)
+    {
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, connection);
+        command.Parameters.AddWithValue(limit);
+        command.Parameters.AddWithValue(limit);
+        using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
+        var count = FindAggregates(plan.RootElement[0].GetProperty("Plan")).Single();
+        return count.GetProperty("Actual Loops").GetInt32();
+    }
+
+    private static IEnumerable<JsonElement> FindAggregates(JsonElement node)
+    {
+        if (node.GetProperty("Node Type").GetString() == "Aggregate")
+        {
+            yield return node;
+        }
+
+        if (node.TryGetProperty("Plans", out var children))
+        {
+            foreach (var aggregate in children.EnumerateArray().SelectMany(FindAggregates))
+            {
+                yield return aggregate;
+            }
+        }
+    }
+
     [IntegrationTest]
     public async Task QueryAsync_BoundedLaterPointPages_ReadItemsAndExactTotalInOneStatement()
     {
@@ -140,9 +239,12 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertSessionRestoredAsync();
     }
 
-    [IntegrationTest]
-    public async Task QueryAsync_UnfilteredPageWithEnforcedFilter_ExcludesHiddenRowsFromPageAndCount()
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueryAsync_UnfilteredPageWithEnforcedFilter_ExcludesHiddenRowsFromPageAndCount(int queuedWaiters)
     {
+        SetAdmissionPressure(queuedWaiters);
         var reader = CreateReader("points", Reads.OnePass);
         var query = new FeatureQuery
         {

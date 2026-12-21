@@ -16,7 +16,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private void AppendPagedFeatureSource(SqlBuilder sql, FeatureQuery query, bool probeLimit)
     {
         var (page, innerOrder, ordersByKey) = BuildPageProjection(sql, query);
-        if (sql.ProjectsMatchedTotal && query.Offset.GetValueOrDefault() == 0)
+        if (sql.ProjectsMatchedTotal && UsesMatchedKeys(query))
         {
             AppendFirstPageWithTotalSource(sql, query, page);
             return;

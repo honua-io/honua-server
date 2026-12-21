@@ -128,11 +128,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanReadUnfilteredPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
         connection.Transaction is null && System.Transactions.Transaction.Current is null &&
         query.SpatialFilter is null && HasOnlySpatialPredicate(query) && _layerDiscriminatorColumn is null &&
-        query.Limit is > 0 and <= MaxKeySeekPageSize && query.Offset is > 0 &&
+        query.Limit is > 0 and <= MaxKeySeekPageSize &&
+        (query.Offset is > 0 || (query.Offset.GetValueOrDefault() == 0 && IsAdmissionSaturated())) &&
         !query.Distinct && query.StatementBudget is null && !query.IncludeReadStateToken &&
         query.VersionContext is not { IsDefault: false } && HasDefaultPlannerOrder(query) &&
         _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
         CanUsePrimaryKeyPaging() && !MapsMatchedTotalColumn();
+
+    // Only filtered first pages materialize and rejoin matching keys. Plain pages
+    // project a scalar count, independent of the matched-key budget.
+    private static bool UsesMatchedKeys(FeatureQuery query) =>
+        query.SpatialFilter is not null || query.SqlFilter is not null;
 
     // The count and the physical page columns share the same projection.
     private bool MapsMatchedTotalColumn() =>
@@ -180,12 +186,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         try
         {
-            var plan = query.Offset is > 0 ? FeatureReadPlanMode.Default : FeatureReadPlanMode.AllowSerial;
+            var plan = UsesMatchedKeys(query) ? FeatureReadPlanMode.AllowSerial : FeatureReadPlanMode.Default;
             var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection);
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
             using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
-            var total = session.MatchedTotal.GetValueOrDefault();
             var offset = query.Offset.GetValueOrDefault();
+            var total = offset == 0 && !UsesMatchedKeys(query) && rows.Count < query.Limit.GetValueOrDefault()
+                ? rows.Count
+                : session.MatchedTotal.GetValueOrDefault();
             if (!IsExactPage(query, rows.Count, total))
             {
                 return null;
@@ -207,11 +215,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private bool IsExactPage(FeatureQuery query, int rowCount, long total)
     {
-        if (query.Offset is > 0)
+        if (!UsesMatchedKeys(query))
         {
             // An empty later page carries no count. Let the ordinary path resolve that case.
             var offset = query.Offset.GetValueOrDefault();
-            return rowCount > 0 && rowCount == Math.Min(total - offset, query.Limit.GetValueOrDefault());
+            return (offset == 0 || rowCount > 0) && rowCount == Math.Min(total - offset, query.Limit.GetValueOrDefault());
         }
 
         if (total > MaxFirstPageTotalMatches)
@@ -280,16 +288,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private void AppendMatchedTotal(SqlBuilder sql, FeatureQuery query)
     {
-        if (query.Offset.GetValueOrDefault() == 0)
+        if (UsesMatchedKeys(query))
         {
             sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
             return;
         }
 
-        // This is a later page. Even a short page needs the exact total in its snapshot.
-        sql.Append(CultureInfo.InvariantCulture, ", (");
+        // A short first page proves its own total. PostgreSQL only runs the scalar
+        // subquery if the last requested row exists. Later pages always need it.
+        var first = query.Offset.GetValueOrDefault() == 0;
+        if (first)
+        {
+            var limit = sql.AddParameter(query.Limit.GetValueOrDefault());
+            sql.Append(CultureInfo.InvariantCulture, $", CASE WHEN ROW_NUMBER() OVER () = {limit} THEN (");
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, ", (");
+        }
+
         AppendFilteredCount(sql, query);
-        sql.Append(CultureInfo.InvariantCulture, ") AS ").Append(MatchedTotalColumn);
+        sql.Append(CultureInfo.InvariantCulture, first ? ") ELSE 0 END AS " : ") AS ").Append(MatchedTotalColumn);
     }
 
     private static void ReadMatchedTotal(FeatureReadSession session, NpgsqlDataReader reader)
