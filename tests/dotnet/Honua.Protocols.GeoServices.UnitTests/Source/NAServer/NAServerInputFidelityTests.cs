@@ -100,6 +100,41 @@ public sealed class NAServerInputFidelityTests
         areas.Area.Should().BeApproximately(16 - 4 + 4, 1e-9);
     }
 
+    [UnitTheory]
+    [Operation(Operations.Directions)]
+    [InlineData("barriers", """{"x":-157.855,"y":21.305}""", """{"BarrierType":2,"Attr_TravelTime":5}""", "BarrierType")]
+    [InlineData("polygonBarriers", """{"rings":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}""", """{"BarrierType":1,"Attr_TravelTime":2}""", "BarrierType")]
+    [InlineData("polylineBarriers", """{"paths":[[[0,0],[1,1]]]}""", """{"BarrierType":0,"Attr_TravelTime":2}""", "Attr_TravelTime")]
+    [InlineData("polylineBarriers", """{"paths":[[[0,0],[1,1]]]}""", """{"BarrierType":"scaled"}""", "BarrierType")]
+    public void BuildRouteSolveRequest_BarrierThatAdjustsCostInsteadOfClosing_Rejects(
+        string parameterName, string geometry, string attributes, string namedInError)
+    {
+        var parameters = Parameters(
+            ("stops", TwoStops),
+            (parameterName, $$"""{"features":[{"geometry":{{geometry}},"attributes":{{attributes}}}]}"""));
+
+        var act = () => NAServerParameterTranslation.BuildRouteSolveRequest(parameters);
+
+        act.Should().Throw<NAServerParameterTranslation.NAServerParameterException>()
+            .WithMessage($"*{namedInError}*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Directions)]
+    public void BuildRouteSolveRequest_RestrictionBarrierWithAdvertisedDefaults_IsAccepted()
+    {
+        var parameters = Parameters(
+            ("stops", TwoStops),
+            ("polygonBarriers", """
+                {"features":[{"geometry":{"rings":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]},
+                  "attributes":{"Name":"flood","BarrierType":0,"Attr_TravelTime":1,"Attr_Kilometers":0}}]}
+                """));
+
+        var request = NAServerParameterTranslation.BuildRouteSolveRequest(parameters);
+
+        request.Barriers.Should().ContainSingle();
+    }
+
     private static Dictionary<string, string> Parameters(params (string Key, string Value)[] entries)
         => entries.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
 }

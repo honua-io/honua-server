@@ -706,6 +706,7 @@ internal static class NAServerParameterTranslation
                             $"'{parameterName}' feature {featureIndex} has no geometry; every barrier feature must be located.");
                     }
 
+                    RejectBarrierCostAttributes(feature, parameterName);
                     featureIndex++;
                     if (sink.Count >= caps.MaxBarriers)
                     {
@@ -728,6 +729,47 @@ internal static class NAServerParameterTranslation
             // A bare geometry object (no FeatureSet wrapper).
             sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName, caps, ref totalVertices)));
         }
+    }
+
+    private static void RejectBarrierCostAttributes(JsonElement feature, string parameterName)
+    {
+        if (!feature.TryGetProperty("attributes", out var attributes) || attributes.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (var attribute in attributes.EnumerateObject())
+        {
+            if (attribute.Value.ValueKind == JsonValueKind.Null ||
+                !RoutingBarrierCostAttributes.IsCostAttribute(attribute.Name))
+            {
+                continue;
+            }
+
+            if (!TryReadAttributeNumber(attribute.Value, out var value))
+            {
+                throw new NAServerParameterException(
+                    $"'{parameterName}' attribute '{attribute.Name}' must be a finite number.");
+            }
+
+            if (RoutingBarrierCostAttributes.Validate(attribute.Name, value) is { } error)
+            {
+                throw new NAServerParameterException($"'{parameterName}': {error}");
+            }
+        }
+    }
+
+    private static bool TryReadAttributeNumber(JsonElement value, out double number)
+    {
+        number = 0;
+        var parsed = value.ValueKind switch
+        {
+            JsonValueKind.Number => value.TryGetDouble(out number),
+            JsonValueKind.String => double.TryParse(
+                value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out number),
+            _ => false,
+        };
+        return parsed && double.IsFinite(number);
     }
 
     private static string GeoServicesGeometryToGeoJson(
