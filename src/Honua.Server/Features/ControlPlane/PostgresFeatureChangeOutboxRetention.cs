@@ -9,15 +9,17 @@ using NpgsqlTypes;
 namespace Honua.Server.Features.ControlPlane;
 
 // Deletes delivered feature-change outbox rows once they are older than the change history
-// window and the change log no longer reads them for their request lineage.
+// window and the change log no longer reads them for their request lineage. Both tables stay in
+// the honua schema whatever Database:Schema names.
 internal sealed class PostgresFeatureChangeOutboxRetention(
     JobStoreDatabase database,
     IOptions<ControlPlaneRetentionOptions> retention,
     TimeProvider? clock = null) : IExpiredRowSweep
 {
+    private const string OutboxTable = "honua.feature_change_outbox";
+    private const string ChangesTable = "honua.feature_changes";
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly string _outboxTable = database.Table("feature_change_outbox");
-    private readonly string _changesTable = database.Table("feature_changes");
 
     public Task<int> DeleteExpiredAsync(int batchSize, CancellationToken cancellationToken)
     {
@@ -33,14 +35,14 @@ internal sealed class PostgresFeatureChangeOutboxRetention(
                 await using var command = new NpgsqlCommand($"""
                     WITH expired AS (
                         SELECT entry.outbox_id
-                        FROM {_outboxTable} AS entry
+                        FROM {OutboxTable} AS entry
                         WHERE entry.status = 'dispatched'
                           AND entry.dispatched_at < @dispatched_before
                           AND NOT EXISTS (
-                              SELECT 1 FROM {_changesTable} AS changes WHERE changes.event_id = entry.event_id)
+                              SELECT 1 FROM {ChangesTable} AS changes WHERE changes.event_id = entry.event_id)
                         LIMIT @batch_size
                         FOR UPDATE SKIP LOCKED)
-                    DELETE FROM {_outboxTable} AS target
+                    DELETE FROM {OutboxTable} AS target
                     USING expired
                     WHERE target.outbox_id = expired.outbox_id
                     """, connection);

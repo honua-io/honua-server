@@ -20,14 +20,17 @@ public sealed class FeatureChangeOutboxRetentionTests(FeatureChangeDatabaseFixtu
     private const int LayerId = 734390;
     private static readonly DateTimeOffset Now = new(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
 
-    [IntegrationTest(Timeout = 120000)]
-    public async Task DeleteExpiredAsync_DispatchedRowsPastHistory_DeletesOnlyRowsTheChangeLogNoLongerReads()
+    [IntegrationTheory(Timeout = 120000)]
+    [InlineData(null)]
+    [InlineData("configured_system_schema")]
+    public async Task DeleteExpiredAsync_DispatchedRowsPastHistory_DeletesOnlyRowsTheChangeLogNoLongerReads(
+        string? systemSchema)
     {
         await SeedOutboxAsync();
         try
         {
             var retention = new PostgresFeatureChangeOutboxRetention(
-                new JobStoreDatabase(database.DataSource),
+                new JobStoreDatabase(database.DataSource, systemSchema),
                 Options.Create(new ControlPlaneRetentionOptions { FeatureChangeHistory = TimeSpan.FromDays(1) }),
                 new SettableClock(Now));
 
