@@ -39,6 +39,8 @@ In the authorized [API explorer](../../reference/openapi-and-explorer.md), run `
 
 Returns `201 Created` with `tilesetUrl`, `featureCount`, and any `warnings`. The run is synchronous, supports polygon/point/linestring layers in any PostGIS-transformable CRS, auto-registers the output with the scene registry, and gives the scene the access policies of the source layer and its services. A scene is readable without signing in only when those policies allow anonymous reads; when none is set, the scene requires authentication, as the layer does. The scene is a copy of the layer's current features taken at generation: after you tighten the layer's access, hide a field, or add a row filter or field mask policy, deactivate the scene and generate a new one. Number fields keep their full precision, and an empty value is marked as having no data instead of being written as zero. Optional fields: `description`, `includeAttributes` (attribute allowlist for the tileset metadata; fields that extrusion and symbology use are still read, but not published), `maxFeatureCount`, `cacheMaxAgeSeconds` (0–86400), `verticalUnit`.
 
+Generation projects the size of the tiles from the features as it reads them, and refuses the job with `413` `SCENE_OUTPUT_LIMIT_EXCEEDED` as soon as the projection passes `MaxOutputBytes` ([scene limits](../../reference/protocols/3d-tiles-and-scenes.md#scene-limits-and-usage)), before any tile is built.
+
 Geometry Z values are read as ellipsoidal heights (WGS 84) in metres. If the layer stores Z in another unit, set `verticalUnit` to `feet` or `usSurveyFeet` and generation converts every vertex Z to metres; any other value returns `SCENE_OPTIONS_INVALID`. Generation does not convert between vertical datums, so Z measured against a geoid or local datum (for example NAVD88) sits off by the geoid separation at that location.
 
 ### 2. Extrude flat footprints (optional)
@@ -56,7 +58,7 @@ Geometry Z values are read as ellipsoidal heights (WGS 84) in metres. If the lay
 }
 ```
 
-`heightField` must be a numeric field; `unit` is `meters` (default), `feet`, or `usSurveyFeet` and applies to the height and base fields only. Without `baseHeightField`, a footprint with Z values is extruded upward from its lowest vertex Z; a footprint without Z starts at 0. The configuration also surfaces to clients as an `extrusionInfo` block on the FeatureServer layer metadata (`GET /rest/services/{serviceId}/FeatureServer/{layerId}`), and the generation pipeline consumes it to produce extruded GLB tiles. Misconfiguration returns `422` with stable codes such as `EXTRUSION_HEIGHT_FIELD_NOT_FOUND`. A later PUT without `extrusion` keeps the stored block; send a new block to change it, or `"clearExtrusion": true` to remove it. FeatureServer omits `extrusionInfo` when the height or base field is hidden.
+`heightField` must be a numeric field; `unit` is `meters` (default), `feet`, or `usSurveyFeet` and applies to the height and base fields only. A hidden height or base field is refused when you save the block, with `422` `EXTRUSION_HEIGHT_FIELD_HIDDEN` or `EXTRUSION_BASE_FIELD_HIDDEN`, because the extruded heights would show its values. During generation, a height that is not a finite number, or that is more than 100 km from zero after unit conversion, is replaced by `defaultHeight` (a base height by 0), and `warnings` reports how many features were affected. Without `baseHeightField`, a footprint with Z values is extruded upward from its lowest vertex Z; a footprint without Z starts at 0. The configuration also surfaces to clients as an `extrusionInfo` block on the FeatureServer layer metadata (`GET /rest/services/{serviceId}/FeatureServer/{layerId}`), and the generation pipeline consumes it to produce extruded GLB tiles. Misconfiguration returns `422` with stable codes such as `EXTRUSION_HEIGHT_FIELD_NOT_FOUND`. A later PUT without `extrusion` keeps the stored block; send a new block to change it, or `"clearExtrusion": true` to remove it. FeatureServer omits `extrusionInfo` when the height or base field is hidden.
 
 The same route stores the layer's 3D symbology. Generated tiles use the color, opacity and visibility of the first rule that matches a feature, and the defaults when none does:
 
@@ -77,7 +79,7 @@ The same route stores the layer's 3D symbology. Generated tiles use the color, o
 }
 ```
 
-`comparison` is `equals` (default), `notEquals`, `greaterThan`, `greaterThanOrEqual`, `lessThan` or `lessThanOrEqual`. Values are returned as text. A rule's `attribute` must be a visible integer, bigInteger, double, float or string field, because generated scenes carry no others. A layer takes at most 256 rules, and each attribute and value at most 256 characters. Generation skips a rule whose field was hidden later or is left out of `includeAttributes`, and reports it in `warnings`. `"clearSymbology3D": true` removes the stored symbology, and an invalid block returns `422` with code `SYMBOLOGY3D_INVALID`. Scenes that are already generated keep their look until you generate them again.
+`comparison` is `equals` (default), `notEquals`, `greaterThan`, `greaterThanOrEqual`, `lessThan` or `lessThanOrEqual`. Values are returned as text. A rule compares by its field's type: a number field compares numerically, and a string field compares the exact text, case included. The ordered comparisons (`greaterThan`, `greaterThanOrEqual`, `lessThan`, `lessThanOrEqual`) need a number field and a `value` that is a finite number; saving any other ordered rule returns `422` `SYMBOLOGY3D_INVALID`. If such a rule is stored anyway, for example because the field's type changed later, generation skips it and reports how many rules it skipped in `warnings`. A rule's `attribute` must be a visible integer, bigInteger, double, float or string field, because generated scenes carry no others. A layer takes at most 256 rules, and each attribute and value at most 256 characters. Generation skips a rule whose field was hidden later or is left out of `includeAttributes`, and reports it in `warnings`. `"clearSymbology3D": true` removes the stored symbology, and an invalid block returns `422` with code `SYMBOLOGY3D_INVALID`. Scenes that are already generated keep their look until you generate them again.
 
 ### 3. Host an existing tileset (alternative to generation)
 
@@ -150,6 +152,14 @@ for lack of permission. Check that the server's storage credentials (on AWS, the
 write under the configured `FileStorage` bucket and key prefix. Retrying does not help until
 access is fixed. On `/api/v1/admin/scenes/generate`, other object-store upload failures are
 reported as `503` and can be retried.
+
+When scenes are stored in an object store, a job that fails after uploading deletes the objects
+it uploaded, unless an active scene already serves them. Every 15 minutes a background sweep
+deletes stored output that no scene serves: objects a failed job could not delete, the output of
+scenes that were deleted or moved to other assets, and the output of jobs whose server stopped
+before they finished. Output is deleted one hour after the sweep first finds it unserved, so
+readers that opened a scene just before it changed can finish. A deactivated scene keeps its
+output, so it can be activated again.
 
 ## Troubleshoot
 

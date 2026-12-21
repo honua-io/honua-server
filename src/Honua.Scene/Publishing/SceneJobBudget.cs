@@ -63,11 +63,7 @@ internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            if (admitted is not null)
-            {
-                await lease.RenewAsync(source, cancellationToken).ConfigureAwait(false);
-            }
-
+            await (admitted?.RenewAsync(source, cancellationToken) ?? Task.CompletedTask).ConfigureAwait(false);
             lease.Start();
             deadline.CancelAfter(lease.MaxDuration);
             var result = await work(lease, deadline.Token).ConfigureAwait(false);

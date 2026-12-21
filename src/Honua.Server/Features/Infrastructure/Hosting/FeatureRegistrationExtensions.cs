@@ -540,17 +540,25 @@ internal static class FeatureRegistrationExtensions
                 endpoints.MapSceneIngestEndpoints();
             }
         }
-        if (plane.IncludesPublic && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.i3s-scene"))
+        if (plane.IncludesPublic)
         {
-            endpoints.MapI3sSceneServerEndpoints();
-        }
-        if (plane.IncludesPublic && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.3d-geovolumes"))
-        {
-            endpoints.MapGeoVolumesEndpoints();
+            MapSceneIndexEndpoints(endpoints, configuration);
         }
         if (plane.IncludesAdmin)
         {
             endpoints.MapSceneWorkflowEndpoints();
+        }
+    }
+
+    private static void MapSceneIndexEndpoints(IEndpointRouteBuilder endpoints, IConfiguration configuration)
+    {
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.i3s-scene"))
+        {
+            endpoints.MapI3sSceneServerEndpoints();
+        }
+        if (CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.3d-geovolumes"))
+        {
+            endpoints.MapGeoVolumesEndpoints();
         }
     }
 

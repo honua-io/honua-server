@@ -263,9 +263,10 @@ groups, and a retried, cancelled or crashed job is never counted twice:
 | `reclaimed` | Output that is no longer in storage, or was never written | No |
 
 `unmeteredScenes` counts registered scenes whose size the server does not know, such
-as scenes registered from an existing asset root. Honua does not delete superseded or
-abandoned output automatically, so a deployment that reaches `MaxStoredBytes` needs a
-higher limit before it can publish again.
+as scenes registered from an existing asset root. In an object store, a background sweep
+deletes output that no scene serves (see [scene output storage](../../guides/publish/publish-3d-scenes.md#scene-output-storage));
+a deactivated scene keeps its output. A deployment that reaches `MaxStoredBytes` with only
+served output needs a higher limit before it can publish again.
 
 Scene metrics use only the fixed labels `source_kind`, `outcome`, `limit` and `state`:
 `honua_scene_limit_rejections_total`, `honua_scene_jobs_finished_total`,
@@ -334,7 +335,7 @@ missing or damaged can therefore be listed while its tileset link fails.
 | --- | --- |
 | `core` | While 3D Tiles or I3S can be served |
 | `3d-tiles` | While `serve.3d-tiles-scene` is on |
-| `i3s` | No. The draft requires the `application/vnd.esri.i3s.json` media type on the content, and SceneServer answers `application/json`. The link is still provided and carries the draft's type. |
+| `i3s` | No. The draft requires a vendor-specific I3S media type on the content, and SceneServer answers `application/json`. The link is still provided and carries the draft's type. |
 | `2dtms-tiles`, `batched-3d-models-tiles`, `point-tiles`, OpenAPI 3.0 | No |
 
 These claims are covered by Honua's own tests. No OGC compliance test suite has been run

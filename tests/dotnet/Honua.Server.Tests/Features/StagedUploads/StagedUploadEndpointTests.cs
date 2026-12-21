@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
@@ -210,6 +212,38 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
             .ToList();
 
         streamed.Should().Contain("PutUploadSessionPart").And.NotContain("CompleteUploadSession");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/upload-sessions")]
+    [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    [Endpoint("GET /api/v1/admin/upload-sessions/{sessionId}")]
+    [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
+    public async Task DocumentedRoutes_CompleteOneSessionAndAbortAnother()
+    {
+        using var http = host.CreateAdminClient();
+        using var create = new HttpRequestMessage(HttpMethod.Post, "/api/v1/admin/upload-sessions")
+        {
+            Content = JsonContent.Create(UploadSessionClient.Describe(_content), StagedUploadJsonContext.Default.CreateUploadSessionRequest),
+        };
+        create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
+        var completed = (await UploadSessionClient.ReadSessionAsync(await http.SendAsync(create))).SessionId;
+        using var client = NewClient();
+        var aborted = (await client.CreateSessionAsync(_content)).SessionId;
+
+        foreach (var (part, index) in _content.Chunk(4).Select((part, index) => (part, index)))
+        {
+            using var body = new ByteArrayContent(part);
+            body.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            body.Headers.TryAddWithoutValidation("Content-Digest", $"sha-256=:{Convert.ToBase64String(SHA256.HashData(part))}:");
+            await UploadSessionClient.ShouldSucceedAsync(await http.PutAsync($"/api/v1/admin/upload-sessions/{completed}/parts/{index + 1}", body));
+        }
+
+        await UploadSessionClient.ShouldSucceedAsync(await http.PostAsync($"/api/v1/admin/upload-sessions/{completed}/complete", null));
+        (await http.DeleteAsync($"/api/v1/admin/upload-sessions/{aborted}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await UploadSessionClient.ReadSessionAsync(await http.GetAsync($"/api/v1/admin/upload-sessions/{completed}"))).State.Should().Be("completed");
+        (await UploadSessionClient.ReadSessionAsync(await http.GetAsync($"/api/v1/admin/upload-sessions/{aborted}"))).State.Should().Be("aborted");
     }
 
     private UploadSessionClient NewClient() => new(host.CreateAdminClient());

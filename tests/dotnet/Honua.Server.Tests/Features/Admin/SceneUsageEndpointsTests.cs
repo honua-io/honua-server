@@ -98,7 +98,7 @@ public sealed class SceneUsageEndpointsTests : IAsyncLifetime
     public async Task GetUsage_WithoutCredentials_IsUnauthorized()
     {
         using var anonymous = _fixture.CreateClient();
-        using var response = await anonymous.GetAsync(UsagePath);
+        using var response = await anonymous.GetAsync("/api/v1/admin/scenes/usage");
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 

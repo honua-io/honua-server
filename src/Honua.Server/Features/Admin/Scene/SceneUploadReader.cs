@@ -38,14 +38,34 @@ internal static class SceneUploadReader
             MultipartBodyLengthLimit = maxFileBytes + ImportPayloadSize.MultipartOverheadBytes,
         }));
 
-        IFormCollection form;
+        var (form, error) = await ReadFormWithinAsync(
+            context, new SceneUploadLimit(sourceKind, maxFileBytes), cancellationToken).ConfigureAwait(false);
+        if (form is null)
+        {
+            return (null, error);
+        }
+
+        var fileBytes = SceneIngestRequestHelpers.FindUpload(form)?.Length ?? 0;
+        return fileBytes > maxFileBytes
+            ? throw budget.RefuseSource(sourceKind, maxFileBytes, fileBytes)
+            : (form, null);
+    }
+
+    // Reads the form under the effective limit; an over-long body is refused, malformed framing is a 400.
+    private static async Task<(IFormCollection? Form, IResult? Error)> ReadFormWithinAsync(
+        HttpContext context,
+        SceneUploadLimit effective,
+        CancellationToken cancellationToken)
+    {
+        var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
         try
         {
-            form = await budget.PrepareAsync(token => context.Request.ReadFormAsync(token), cancellationToken).ConfigureAwait(false);
+            var form = await budget.PrepareAsync(token => context.Request.ReadFormAsync(token), cancellationToken).ConfigureAwait(false);
+            return (form, null);
         }
         catch (Exception ex) when (IsBodyTooLarge(ex))
         {
-            throw budget.RefuseSource(sourceKind, maxFileBytes, requested: null);
+            throw budget.RefuseSource(effective.SourceKind, effective.MaxFileBytes, requested: null);
         }
         catch (Exception ex) when (ex is BadHttpRequestException or InvalidDataException or IOException)
         {
@@ -55,11 +75,6 @@ internal static class SceneUploadReader
             return (null, ProblemDetailsHelpers.CreateAdminProblem(context, status,
                 "The multipart form data could not be parsed. Check the boundary and upload size."));
         }
-
-        var fileBytes = SceneIngestRequestHelpers.FindUpload(form)?.Length ?? 0;
-        return fileBytes > maxFileBytes
-            ? throw budget.RefuseSource(sourceKind, maxFileBytes, fileBytes)
-            : (form, null);
     }
 
     // The form readers report every limit as the same exception type, so only the message tells an

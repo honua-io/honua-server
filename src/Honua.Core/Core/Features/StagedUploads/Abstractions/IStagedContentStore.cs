@@ -17,10 +17,10 @@ public interface IStagedContentStore
     Task<StagedContentWrite> WritePartAsync(Guid sessionId, StagedPartContent part, CancellationToken cancellationToken = default);
 
     // Joins the parts in order without buffering the file and returns the digest of the joined content.
-    // A part that is no longer stored fails as ContentLost, because a retry cannot bring it back.
+    // A part missing from storage fails as ContentLost, because a retry cannot bring it back.
     Task<StagedContentWrite> AssembleAsync(Guid sessionId, IReadOnlyList<StagedUploadPart> parts, CancellationToken cancellationToken = default);
 
-    // Content that is missing or no longer the content written fails as ContentLost.
+    // Content that is missing or differs from the content written fails as ContentLost.
     Task<Stream> OpenReadAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default);
 
     Task DeleteAsync(Guid sessionId, string storageKey, CancellationToken cancellationToken = default);

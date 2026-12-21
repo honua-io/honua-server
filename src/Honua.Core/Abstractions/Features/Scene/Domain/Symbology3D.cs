@@ -157,40 +157,23 @@ public static class Symbology3DResolver
     {
         ArgumentNullException.ThrowIfNull(attributes);
 
-        var color = symbology?.DefaultColor ?? Symbology3DColor.White;
-        var opacity = ClampOpacity(symbology?.DefaultOpacity ?? 1.0);
-        var visible = true;
+        var defaults = new ResolvedSymbology(
+            symbology?.DefaultColor ?? Symbology3DColor.White,
+            ClampOpacity(symbology?.DefaultOpacity ?? 1.0),
+            Visible: true);
 
-        if (symbology?.Rules is { Count: > 0 } rules)
-        {
-            foreach (var rule in rules)
-            {
-                if (!Matches(rule, attributes, OperandKindOf(operandKinds, rule.Attribute)))
-                {
-                    continue;
-                }
-
-                if (rule.Color is { } ruleColor)
-                {
-                    color = ruleColor;
-                }
-                if (rule.Opacity is { } ruleOpacity)
-                {
-                    opacity = ClampOpacity(ruleOpacity);
-                }
-                if (rule.Visible is { } ruleVisible)
-                {
-                    visible = ruleVisible;
-                }
-
-                // First match wins so the resolved state aligns with the
-                // ordered conditions array emitted into the style spec.
-                break;
-            }
-        }
-
-        return new ResolvedSymbology(color, opacity, visible);
+        // First match wins so the resolved state aligns with the
+        // ordered conditions array emitted into the style spec.
+        var firstMatch = symbology?.Rules?.FirstOrDefault(
+            rule => Matches(rule, attributes, OperandKindOf(operandKinds, rule.Attribute)));
+        return firstMatch is null ? defaults : ApplyRule(defaults, firstMatch);
     }
+
+    private static ResolvedSymbology ApplyRule(ResolvedSymbology defaults, Symbology3DRule rule)
+        => new(
+            rule.Color ?? defaults.Color,
+            rule.Opacity is { } ruleOpacity ? ClampOpacity(ruleOpacity) : defaults.Opacity,
+            rule.Visible ?? defaults.Visible);
 
     public static bool Matches(
         Symbology3DRule rule,
