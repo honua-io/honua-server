@@ -74,6 +74,22 @@ public sealed class GeometryEditOperationsTests
     }
 
     [UnitTest]
+    [Operation(Operations.Reshape)]
+    public void Reshape_NewBoundaryCrossingHole_KeepsUncoveredPartOfHoleOpen()
+    {
+        var shell = Ring((0, 0), (0, 10), (10, 10), (10, 0), (0, 0));
+        var hole = Ring((4, 4), (6, 4), (6, 6), (4, 6), (4, 4));
+        var target = Factory.CreatePolygon(shell, [hole]);
+        var reshaper = Line((-1, 5), (11, 5));
+
+        var reshaped = GeometryServiceHandler.ReshapeGeometry(target, reshaper);
+
+        reshaped.IsValid.Should().BeTrue();
+        reshaped.Area.Should().BeApproximately(48, 1e-9);
+        reshaped.Intersection(Factory.CreatePolygon(hole)).Area.Should().BeApproximately(0, 1e-9);
+    }
+
+    [UnitTest]
     [Operation(Operations.Cut)]
     public void Cut_PolygonByCutterEndingOnBoundary_ReturnsTwoHalves()
     {

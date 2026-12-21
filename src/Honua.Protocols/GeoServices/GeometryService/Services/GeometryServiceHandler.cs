@@ -3051,7 +3051,7 @@ internal sealed class GeometryServiceHandler(
     // reshaper therefore adds its lobe, and an inward one removes the bite on the
     // shorter boundary even when that bite is the larger face. Reshaper
     // orientation is not consulted.
-    private static Polygon ReshapePolygon(Polygon polygon, Geometry reshaper)
+    private static Geometry ReshapePolygon(Polygon polygon, Geometry reshaper)
     {
         if (reshaper is not ILineal || reshaper.IsEmpty || NumericTolerance.IsEffectivelyZero(polygon.Length))
         {
@@ -3118,23 +3118,30 @@ internal sealed class GeometryServiceHandler(
 
     private static MultiPolygon ReshapeMultiPolygon(MultiPolygon multiPolygon, Geometry reshaper)
     {
-        var parts = new Polygon[multiPolygon.NumGeometries];
+        var parts = new List<Polygon>(multiPolygon.NumGeometries);
         var changed = false;
-        for (var i = 0; i < parts.Length; i++)
+        for (var i = 0; i < multiPolygon.NumGeometries; i++)
         {
             var part = (Polygon)multiPolygon.GetGeometryN(i);
             if (!changed && part.ExteriorRing.Intersects(reshaper))
             {
                 var reshaped = ReshapePolygon(part, reshaper);
-                parts[i] = reshaped;
                 changed = !ReferenceEquals(reshaped, part);
+                for (var piece = 0; piece < reshaped.NumGeometries; piece++)
+                {
+                    if (reshaped.GetGeometryN(piece) is Polygon { IsEmpty: false } polygon)
+                    {
+                        parts.Add(polygon);
+                    }
+                }
+
                 continue;
             }
 
-            parts[i] = part;
+            parts.Add(part);
         }
 
-        return changed ? multiPolygon.Factory.CreateMultiPolygon(parts) : multiPolygon;
+        return changed ? multiPolygon.Factory.CreateMultiPolygon(parts.ToArray()) : multiPolygon;
     }
 
     private readonly record struct RingCrossing(double BoundaryIndex, double ReshaperIndex);
@@ -3219,7 +3226,9 @@ internal sealed class GeometryServiceHandler(
     private static double RingIndexEpsilon(double length)
         => Math.Max(1e-8, length * 1e-10);
 
-    private static Polygon RebuildPolygon(Polygon polygon, LinearRing shell)
+    // Holes inside the new shell are kept, holes the new shell crosses are cut out of it,
+    // and holes left outside it are dropped.
+    private static Geometry RebuildPolygon(Polygon polygon, LinearRing shell)
     {
         var factory = polygon.Factory;
         if (polygon.NumInteriorRings == 0)
@@ -3228,19 +3237,30 @@ internal sealed class GeometryServiceHandler(
         }
 
         var shellPolygon = factory.CreatePolygon(shell);
-        var holes = new List<LinearRing>();
+        var enclosedHoles = new List<LinearRing>();
+        var crossedHoles = new List<Polygon>();
         for (var i = 0; i < polygon.NumInteriorRings; i++)
         {
             var hole = (LinearRing)polygon.GetInteriorRingN(i);
             if (shellPolygon.Covers(hole))
             {
-                holes.Add(hole);
+                enclosedHoles.Add(hole);
+            }
+            else if (shellPolygon.Intersects(hole))
+            {
+                crossedHoles.Add(factory.CreatePolygon(hole));
             }
         }
 
-        return holes.Count == 0
+        Geometry rebuilt = enclosedHoles.Count == 0
             ? shellPolygon
-            : factory.CreatePolygon(shell, holes.ToArray());
+            : factory.CreatePolygon(shell, enclosedHoles.ToArray());
+        foreach (var hole in crossedHoles)
+        {
+            rebuilt = rebuilt.Difference(hole);
+        }
+
+        return rebuilt;
     }
 
     private static void AppendCoordinates(Geometry geometry, List<Coordinate> points)
