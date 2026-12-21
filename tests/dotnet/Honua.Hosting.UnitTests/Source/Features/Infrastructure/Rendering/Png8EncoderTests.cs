@@ -49,6 +49,50 @@ public sealed class Png8EncoderTests
     }
 
     [UnitTest]
+    public void Quantize_AlternatingAndConcurrentMaps_KeepColorsAndIndicesIsolated()
+    {
+        static void CheckMap(int iteration)
+        {
+            var red = (byte)(iteration % 15 + 1);
+            var repeatRed = iteration % 2 == 0;
+            byte[] pixels = [red, 0, 0, 255, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0, 0, 0];
+            pixels.AsSpan(repeatRed ? 0 : 4, 4).CopyTo(pixels.AsSpan(12));
+
+            var (palette, indices) = Png8PopularityQuantizer.Quantize(pixels, new byte[4]);
+
+            var redColor = 0xff000000u | red;
+            const uint BlueColor = 0x80ff0000u;
+            palette.Should().Equal(0u, repeatRed ? redColor : BlueColor, repeatRed ? BlueColor : redColor);
+            indices.Should().Equal(repeatRed ? (byte)1 : (byte)2, repeatRed ? (byte)2 : (byte)1, 0, 1);
+        }
+
+        CheckMap(0);
+        CheckMap(1);
+        CheckMap(2);
+        Parallel.For(0, 32, new ParallelOptions { MaxDegreeOfParallelism = 4 }, CheckMap);
+    }
+
+    [UnitTest]
+    public void Quantize_TiedBins_UsesIndex255AndReservesZeroForTransparency()
+    {
+        var pixels = new byte[257 * 4];
+        for (var i = 0; i < 256; i++)
+        {
+            pixels[i * 4] = (byte)((i >> 4) * 16);
+            pixels[i * 4 + 1] = (byte)((i & 15) * 16);
+            pixels[i * 4 + 3] = 255;
+        }
+
+        var (palette, indices) = Png8PopularityQuantizer.Quantize(pixels, new byte[257]);
+
+        palette.Should().HaveCount(256);
+        palette[255].Should().Be(0xff00e0f0u);
+        indices[254].Should().Be(255);
+        indices[255].Should().Be(240); // The two nearest colors tie, so the earlier one wins.
+        indices[256].Should().Be(0);
+    }
+
+    [UnitTest]
     public void Encode_OverflowPalette_PreservesBinMeansAndLastTranslucentPixel()
     {
         var info = new SKImageInfo(17, 17, SKColorType.Rgba8888, SKAlphaType.Premul);

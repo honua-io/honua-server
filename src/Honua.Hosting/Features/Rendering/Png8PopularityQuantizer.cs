@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Microsoft.Extensions.ObjectPool;
+
 namespace Honua.Infrastructure.Rendering;
 
 // Palette for images with more than 256 distinct RGBA values. Pixels are binned at
@@ -12,13 +14,28 @@ internal static class Png8PopularityQuantizer
     private const int BinCount = 1 << 15;
     private const int MaxOpaqueOrPartialEntries = 255;
 
+    // Limit idle scratch storage to 2.31 MiB. Concurrent renders never wait for a rental.
+    private static readonly ObjectPool<BinStats> StatsPool =
+        new DefaultObjectPoolProvider { MaximumRetained = 2 }.Create<BinStats>();
+
     internal static (uint[] Palette, byte[] Indices) Quantize(ReadOnlySpan<byte> rgba, byte[] indices)
     {
-        var bins = BinStats.Accumulate(rgba);
-        var palette = SelectPalette(bins);
-        var binToIndex = new int[BinCount];
-        Array.Fill(binToIndex, -1);
+        var bins = StatsPool.Get();
+        try
+        {
+            bins.Accumulate(rgba);
+            return MapToPalette(rgba, indices, bins);
+        }
+        finally
+        {
+            StatsPool.Return(bins);
+        }
+    }
 
+    private static (uint[] Palette, byte[] Indices) MapToPalette(ReadOnlySpan<byte> rgba, byte[] indices, BinStats bins)
+    {
+        var palette = SelectPalette(bins);
+        var binToIndex = bins.BinToIndex;
         for (var i = 0; i < indices.Length; i++)
         {
             var offset = i * 4;
@@ -29,12 +46,13 @@ internal static class Png8PopularityQuantizer
             }
 
             var bin = BinOf(rgba, offset);
-            if (binToIndex[bin] < 0)
+            // Only nontransparent pixels reach this cache, so valid indices are 1..255.
+            if (binToIndex[bin] == 0)
             {
-                binToIndex[bin] = NearestIndex(palette, bins.MeanColor(bin));
+                binToIndex[bin] = (byte)NearestIndex(palette, bins.MeanColor(bin));
             }
 
-            indices[i] = (byte)binToIndex[bin];
+            indices[i] = binToIndex[bin];
         }
 
         return (palette, indices);
@@ -89,15 +107,24 @@ internal static class Png8PopularityQuantizer
         return (r * r) + (g * g) + (b * b) + (2 * a * a);
     }
 
-    private sealed class BinStats
+    private sealed class BinStats : IResettable
     {
         internal int[] Counts { get; } = new int[BinCount];
 
+        internal byte[] BinToIndex { get; } = new byte[BinCount];
+
         private long[] Sums { get; } = new long[BinCount * 4];
 
-        internal static BinStats Accumulate(ReadOnlySpan<byte> rgba)
+        public bool TryReset()
         {
-            var stats = new BinStats();
+            Array.Clear(Counts);
+            Array.Clear(Sums);
+            Array.Clear(BinToIndex);
+            return true;
+        }
+
+        internal void Accumulate(ReadOnlySpan<byte> rgba)
+        {
             for (var offset = 0; offset < rgba.Length; offset += 4)
             {
                 if (rgba[offset + 3] == 0)
@@ -106,14 +133,12 @@ internal static class Png8PopularityQuantizer
                 }
 
                 var bin = BinOf(rgba, offset);
-                stats.Counts[bin]++;
+                Counts[bin]++;
                 for (var channel = 0; channel < 4; channel++)
                 {
-                    stats.Sums[(bin * 4) + channel] += rgba[offset + channel];
+                    Sums[(bin * 4) + channel] += rgba[offset + channel];
                 }
             }
-
-            return stats;
         }
 
         internal uint MeanColor(int bin)
