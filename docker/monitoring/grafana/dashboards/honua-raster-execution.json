@@ -1,0 +1,122 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Raster execution telemetry (#3104): queue age, placement split (local vs batch), phase durations, admission rejections, cache efficiency, and approximate Batch cost estimate.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Oldest queued raster job age by placement and backend family.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "max(raster_execution_queue_age_seconds) by (placement, backend_family)",
+          "legendFormat": "{{placement}} / {{backend_family}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Raster Queue Age by Placement",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 raster phase duration broken down by placement, phase, and outcome.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "id": 2,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(raster_execution_phase_duration_seconds_bucket[5m])) by (le, placement, phase, outcome))",
+          "legendFormat": "{{placement}} {{phase}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Raster Phase Duration (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Admission rejections by placement, admission class, and outcome.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "id": 3,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(raster_execution_admission_rejections_total[5m])) by (placement, admission, outcome)",
+          "legendFormat": "{{placement}} {{admission}} ({{outcome}})",
+          "refId": "A"
+        }
+      ],
+      "title": "Raster Admission Rejections",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Raster artifact cache hit ratio by placement.",
+      "fieldConfig": { "defaults": { "min": 0, "max": 1, "unit": "percentunit" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "id": 4,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(raster_artifact_cache_operations_total{cache_result=\"hit\"}[10m])) by (placement) / sum(rate(raster_artifact_cache_operations_total{cache_result=~\"hit|miss\"}[10m])) by (placement)",
+          "legendFormat": "{{placement}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Raster Artifact Cache Hit Ratio",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Approximate rolling 24h Batch raster cost estimate by pricing model (not billing reconciliation).",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "currencyUSD" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(raster_batch_estimated_cost_total[24h])) by (pricing_model)",
+          "legendFormat": "{{pricing_model}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Batch Estimated Cost (24h)",
+      "type": "stat"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["honua", "raster", "geoprocessing"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "utc",
+  "title": "Honua Raster Execution",
+  "uid": "honua-raster-execution",
+  "version": 1
+}

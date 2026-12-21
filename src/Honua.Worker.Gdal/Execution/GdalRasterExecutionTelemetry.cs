@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
@@ -24,9 +25,21 @@ internal sealed record DispatchTelemetryObservation
 internal static class GdalRasterExecutionTelemetry
 {
     public const string LogMetadataKey = "honua.raster.telemetry";
+    internal const string TelemetrySourceName = "Honua.Worker.Gdal.RasterExecution";
 
     private const string AwsBatchJobIdEnvVar = "AWS_BATCH_JOB_ID";
     private const string UnknownWorkerVersion = "unknown";
+
+    private static readonly Meter RasterMeter = new(TelemetrySourceName);
+    private static readonly ActivitySource RasterActivitySource = new(TelemetrySourceName);
+    private static readonly Histogram<double> PhaseDurationSeconds = RasterMeter.CreateHistogram<double>(
+        RasterExecutionTelemetry.Metrics.PhaseDuration,
+        unit: "s",
+        description: "Duration of raster execution phases.");
+    private static readonly Counter<long> AdmissionRejections = RasterMeter.CreateCounter<long>(
+        RasterExecutionTelemetry.Metrics.AdmissionRejections,
+        unit: "{rejection}",
+        description: "Count of raster execution admission rejections.");
 
     public static RasterExecutionPlacement ResolvePlacement()
         => ResolvePlacement(Environment.GetEnvironmentVariable(AwsBatchJobIdEnvVar));
@@ -88,6 +101,7 @@ internal static class GdalRasterExecutionTelemetry
         ArgumentNullException.ThrowIfNull(observation);
 
         var summary = BuildSummary(observation);
+        RecordSignals(summary);
         var json = RasterExecutionTelemetryJson.Serialize(summary);
         var level = summary.Outcome == RasterTelemetryOutcome.Succeeded
             ? ExecutionLogLevel.Info
@@ -105,6 +119,41 @@ internal static class GdalRasterExecutionTelemetry
         };
 
         return context.AppendLogAsync(entry, cancellationToken);
+    }
+
+    private static void RecordSignals(RasterExecutionTelemetrySummary summary)
+    {
+        var durationTags = RasterExecutionTelemetry.CreateLifecycleMetricTags(
+            summary.Placement,
+            RasterTelemetryPhase.Run,
+            summary.Outcome);
+        PhaseDurationSeconds.Record(summary.Actual.RunSeconds, durationTags);
+
+        if (summary.Outcome == RasterTelemetryOutcome.Refused)
+        {
+            var admissionTags = RasterExecutionTelemetry.CreateAdmissionMetricTags(
+                summary.Placement,
+                summary.Admission,
+                summary.Outcome);
+            AdmissionRejections.Add(1, admissionTags);
+        }
+
+        if (!RasterActivitySource.HasListeners())
+        {
+            return;
+        }
+
+        using var activity = RasterActivitySource.StartActivity(RasterExecutionTelemetry.Activities.Run);
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag(RasterExecutionTelemetry.TraceAttributes.Placement, summary.Placement.ToString().ToLowerInvariant());
+        activity.SetTag(RasterExecutionTelemetry.TraceAttributes.WorkerVersion, summary.WorkerVersion);
+        activity.SetTag(RasterExecutionTelemetry.TraceAttributes.Admission, summary.Admission.ToString().ToLowerInvariant());
+        activity.SetTag(RasterExecutionTelemetry.TraceAttributes.Outcome, summary.Outcome.ToString().ToLowerInvariant());
+        activity.SetTag(RasterExecutionTelemetry.TraceAttributes.ReasonCode, summary.ReasonCode);
     }
 
     public static (RasterTelemetryOutcome Outcome, string ReasonCode) ClassifyResult(JobExecutionResult result)

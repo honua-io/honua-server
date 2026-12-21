@@ -60,3 +60,45 @@ groups:
           summary: "High database query latency (p95)"
           description: "P95 database query latency > 200ms for 10 minutes."
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#database-connections"
+
+  - name: honua.raster.alerts
+    rules:
+      - alert: HonuaRasterQueueStale
+        expr: max(raster_execution_queue_age_seconds) by (placement, backend_family) > 900
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Raster execution queue age exceeds 15 minutes"
+          description: "Oldest queued raster job for {{ $labels.placement }}/{{ $labels.backend_family }} has waited > 900s."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage"
+
+      - alert: HonuaRasterArtifactBytesAbnormal
+        expr: histogram_quantile(0.95, sum(rate(raster_artifact_size_bytes_bucket[15m])) by (le, placement)) > 10737418240
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Raster output artifact size p95 exceeds 10 GiB"
+          description: "P95 raster artifact size for {{ $labels.placement }} exceeds abnormal threshold (10 GiB)."
+          runbook_url: "https://honua.io/docs/guides/deploy/scaling-and-performance/"
+
+      - alert: HonuaRasterScratchExhaustionRisk
+        expr: histogram_quantile(0.95, sum(rate(raster_worker_peak_scratch_bytes_bucket[15m])) by (le, placement, backend_family)) > 42949672960
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Raster worker peak scratch usage exceeds 40 GiB"
+          description: "Worker scratch usage for {{ $labels.placement }}/{{ $labels.backend_family }} risks disk exhaustion."
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#memory-and-performance"
+
+      - alert: HonuaRasterBatchSpendHigh
+        expr: sum(increase(raster_batch_estimated_cost_total[24h])) > 250
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Estimated daily Batch raster spend exceeds budget threshold"
+          description: "24h approximate Batch raster cost estimate exceeded $250 threshold."
+          runbook_url: "https://honua.io/docs/guides/deploy/scaling-and-performance/"
