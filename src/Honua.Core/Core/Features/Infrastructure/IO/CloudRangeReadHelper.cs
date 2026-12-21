@@ -50,11 +50,8 @@ public static class CloudRangeReadHelper
         }
     }
 
-    /// <summary>
-    /// Wraps a provider range response so it streams without buffering but fails with
-    /// <see cref="InvalidDataException"/> as soon as the provider sends more than the requested length.
-    /// Disposing the returned stream disposes <paramref name="content"/>.
-    /// </summary>
+    // Streams without buffering, but fails once the provider sends more than the requested length.
+    // Disposing the returned stream disposes the content stream.
     public static Stream LimitStream(Stream content, BoundedRangeReadOptions options)
     {
         ArgumentNullException.ThrowIfNull(content);

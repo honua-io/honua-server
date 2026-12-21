@@ -4,6 +4,7 @@
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.IO;
@@ -73,6 +74,10 @@ internal sealed class AzureBlobRangeReader : ICloudRangeReader
         return ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag, cancellationToken);
     }
 
+    [SuppressMessage(
+        "Reliability",
+        "CA2000:Dispose objects before losing scope",
+        Justification = "The returned stream owns the provider response and disposes it.")]
     private async Task<Stream> ReadRangeStreamCoreAsync(
         string bucket,
         string key,
