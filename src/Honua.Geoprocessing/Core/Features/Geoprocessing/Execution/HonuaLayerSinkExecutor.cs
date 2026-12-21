@@ -6,6 +6,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -21,6 +22,10 @@ namespace Honua.Geoprocessing.Execution;
 internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
 {
     internal const string HandledProcessId = "sink.honua-layer";
+
+    private const string PublishedLayersNotRefreshedWarning =
+        "The features were loaded, but a layer published from this table was not refreshed, so its extent and tiles "
+        + "may still show the previous data. Refresh the layer to retry.";
 
     private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _options;
     private readonly IHonuaLayerSink? _sink;
@@ -236,9 +241,24 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
                 ("featuresWritten", outcome.FeaturesWritten),
                 ("featuresRejected", rejected)),
             CancellationToken.None).ConfigureAwait(false);
+
+        await context.ReportProgressAsync(90, "Refreshing published layers", CancellationToken.None).ConfigureAwait(false);
+        var refreshed = await RefreshPublishedLayersAsync(job.OperationId, outcome).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+        return JobExecutionResult.Succeeded(refreshed ? null : [PublishedLayersNotRefreshedWarning]) with
+        {
+            CompletedWithCommittedEffects = true,
+        };
+    }
+
+    private async Task<bool> RefreshPublishedLayersAsync(string operationId, HonuaLayerSinkOutcome outcome)
+    {
+        using var scope = _serviceScopeFactory!.CreateScope();
+        return await ImportedSnapshotRefresher.RefreshAsync(
+            new(scope.ServiceProvider, ex => Log.PublishedLayersNotRefreshed(_logger, operationId, ex)),
+            new ImportedSnapshotRefresher.ImportedTable(outcome.Schema, outcome.Table),
+            CancellationToken.None).ConfigureAwait(false);
     }
 
     // Process.Execute does not authorize this table, so the resolved destination is checked before any DDL or DML.
@@ -394,5 +414,9 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         [LoggerMessage(9273, LogLevel.Error,
             "honua-layer sink failed job {OperationId} while authorizing the sink destination")]
         public static partial void DestinationAuthorizationFailed(ILogger logger, string operationId, Exception exception);
+
+        [LoggerMessage(9269, LogLevel.Error,
+            "honua-layer sink job {OperationId} loaded its features, but a layer published from the destination was not refreshed")]
+        public static partial void PublishedLayersNotRefreshed(ILogger logger, string operationId, Exception exception);
     }
 }

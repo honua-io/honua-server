@@ -5,12 +5,14 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
@@ -27,6 +29,7 @@ using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
@@ -475,6 +478,43 @@ public sealed class HonuaLayerSinkExecutorTests
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
         services.AddSingleton(permissions);
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_CommittedLoad_RefreshesLayersPublishedFromTheTable(bool refreshFails)
+    {
+        using var securityScope = BeginAdminSubmitterScope();
+        var publishing = Substitute.For<ILayerPublishingService>();
+        if (refreshFails)
+        {
+            publishing.RefreshMaterializedFeaturesForSourceTableAsync(
+                    Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .ThrowsAsync(new InvalidOperationException("refresh failed"));
+        }
+
+        var connections = Substitute.For<IDatabaseConnectionProvider>();
+        connections.GetConnectionString().Returns("Host=refresh");
+        var services = new ServiceCollection()
+            .AddSingleton<IMetadataV2GraphProvider>(new EmptyMetadataV2GraphProvider())
+            .AddSingleton(publishing)
+            .AddSingleton(connections)
+            .BuildServiceProvider();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, new CapturingLayerSink(),
+            services.GetRequiredService<IServiceScopeFactory>());
+
+        var result = await executor.ExecuteAsync(
+            CreateRecord(("input", BuildInputUri(Feature(Point(1, 2)))), ("schema", "etl"), ("layer", "parcels")),
+            Substitute.For<IJobExecutionContext>(),
+            CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, "the rows are committed either way");
+        result.Warnings.Should().HaveCount(refreshFails ? 1 : 0);
+        await publishing.Received(1).RefreshMaterializedFeaturesForSourceTableAsync(
+            "Host=refresh", "etl", "parcels", Arg.Any<CancellationToken>());
     }
 
     private static MetadataV2GraphSnapshot CatalogSnapshotWithRelationalLayer(int layerId, string schema, string table)
