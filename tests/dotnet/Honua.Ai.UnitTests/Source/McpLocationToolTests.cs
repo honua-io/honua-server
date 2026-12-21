@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
@@ -239,6 +240,69 @@ public sealed class McpLocationToolTests
         structured.GetProperty("message").GetString().Should().Be("Too many route legs.");
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_geocode_address")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GeocodeAddress_WebMercatorOutSrid_GeocodesInWgs84AndProjectsCandidates()
+    {
+        var coordinator = Substitute.For<IGeocodeCoordinatorService>();
+        coordinator.ForwardGeocodeAsync(
+                Arg.Is<ForwardGeocodeRequest>(request => request.SpatialReferenceWkid == 4326),
+                Arg.Any<string?>(),
+                Arg.Any<bool>(),
+                Arg.Any<CancellationToken>())
+            .Returns(GeocodeResults.Success<IReadOnlyList<GeocodeCandidate>>(
+            [
+                new GeocodeCandidate("1 Main St, Anytown", -122.0, 37.0, 90.0, new Dictionary<string, string?>())
+                {
+                    SpatialReferenceWkid = 4326
+                }
+            ], "mock"));
+        var transform = new FixedPointTransformService((-13580977.9, 4439106.8));
+
+        var result = await GeocodeAddressAsync(coordinator, transform, """
+            {"address":"1 Main St","outSrid":3857}
+            """);
+
+        result.GetProperty("isError").GetBoolean().Should().BeFalse();
+        var candidate = result.GetProperty("structuredContent").GetProperty("candidates")[0];
+        candidate.GetProperty("x").GetDouble().Should().Be(-13580977.9);
+        candidate.GetProperty("y").GetDouble().Should().Be(4439106.8);
+        candidate.GetProperty("srid").GetInt32().Should().Be(3857);
+        transform.Calls.Should().ContainSingle().Which.Should().Be((-122.0, 37.0, 4326, 3857));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_geocode_address")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GeocodeAddress_UnprojectableOutSrid_ReturnsNonRetryableInvalidArgument()
+    {
+        var coordinator = Substitute.For<IGeocodeCoordinatorService>();
+        coordinator.ForwardGeocodeAsync(
+                Arg.Any<ForwardGeocodeRequest>(),
+                Arg.Any<string?>(),
+                Arg.Any<bool>(),
+                Arg.Any<CancellationToken>())
+            .Returns(GeocodeResults.Success<IReadOnlyList<GeocodeCandidate>>(
+            [
+                new GeocodeCandidate("1 Main St, Anytown", -122.0, 37.0, 90.0, new Dictionary<string, string?>())
+            ], "mock"));
+        var transform = new FixedPointTransformService(null);
+
+        var result = await GeocodeAddressAsync(coordinator, transform, """
+            {"address":"1 Main St","outSrid":999999}
+            """);
+
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("code").GetString().Should().Be(McpErrorMapper.Codes.InvalidArgument);
+        var isRetryable = structured.TryGetProperty("retryable", out var retryable)
+            && retryable.ValueKind == JsonValueKind.True;
+        isRetryable.Should().BeFalse("an unsupported output SRID never succeeds on retry");
+    }
+
     [global::Xunit.Trait("Tier", "Fast")]
     [Theory]
     [InlineData(RouteTool.ToolName, RouteTool.EntitlementKey, """{"stops":[{"lon":0,"lat":0},{"lon":1,"lat":1}]}""")]
@@ -393,6 +457,30 @@ public sealed class McpLocationToolTests
         StructuredContentShouldMatchOutputSchema(result, McpToolOutputSchemas.GeocodeOutputSchema);
     }
 
+    private async Task<JsonElement> GeocodeAddressAsync(
+        IGeocodeCoordinatorService coordinator,
+        ICoordinateTransformService transform,
+        string argumentsJson)
+    {
+        var services = BuildServices(
+            ActiveLicense(GeocodeTool.FailoverEntitlementKey),
+            geocodeCoordinator: coordinator,
+            coordinateTransform: transform);
+        var surface = new McpDataAccessSurface(
+            [new GeocodeTool(_jobService, NullLogger<GeocodeTool>.Instance)],
+            [],
+            NullLogger<McpDataAccessSurface>.Instance);
+
+        var response = await surface.DispatchAsync(
+            AuthenticatedContext(services),
+            ToolCall("geo-srid", GeocodeTool.ToolName, argumentsJson),
+            CancellationToken.None);
+
+        response.Should().NotBeNull();
+        response!.Error.Should().BeNull();
+        return response.Result!.Value;
+    }
+
     private static RoutingProviderCapabilities RouteCapabilities(params string[] travelModes)
         => new(SupportsRoute: true) { SupportedTravelModes = travelModes };
 
@@ -419,10 +507,16 @@ public sealed class McpLocationToolTests
     private static ServiceProvider BuildServices(
         ILicenseEntitlementService license,
         IGeocodeCoordinatorService? geocodeCoordinator = null,
-        IRoutingProvider? routingProvider = null)
+        IRoutingProvider? routingProvider = null,
+        ICoordinateTransformService? coordinateTransform = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(license);
+        if (coordinateTransform is not null)
+        {
+            services.AddSingleton(coordinateTransform);
+        }
+
         if (geocodeCoordinator is not null)
         {
             services.AddSingleton(geocodeCoordinator);

@@ -91,12 +91,19 @@ internal sealed class GeocodeAddressesTool : IMcpTool
             var item = await GeocodeOneAsync(
                 coordinator,
                 address,
-                outSrid,
                 countryCodes,
                 providerName,
                 allowFailover,
                 cancellationToken)
                 .ConfigureAwait(false);
+            if (item.Location is { } location)
+            {
+                (location.X, location.Y) = await GeocodeOutputProjection
+                    .ToOutputSridAsync(httpContext.RequestServices, (location.X, location.Y), outSrid, cancellationToken)
+                    .ConfigureAwait(false);
+                location.Srid = outSrid;
+            }
+
             if (item.Ok)
             {
                 succeeded++;
@@ -164,7 +171,6 @@ internal sealed class GeocodeAddressesTool : IMcpTool
     private static async Task<McpGeocodeAddressResult> GeocodeOneAsync(
         IGeocodeCoordinatorService coordinator,
         string address,
-        int outSrid,
         string? countryCodes,
         string? providerName,
         bool allowFailover,
@@ -176,7 +182,7 @@ internal sealed class GeocodeAddressesTool : IMcpTool
             var request = new ForwardGeocodeRequest(
                 Query: address,
                 MaxResults: 1,
-                SpatialReferenceWkid: outSrid,
+                SpatialReferenceWkid: GeocodeOutputProjection.ProviderSrid,
                 CountryCodes: countryCodes);
 
             var result = await coordinator
@@ -200,8 +206,7 @@ internal sealed class GeocodeAddressesTool : IMcpTool
             item.Location = new McpGeocodeAddressLocation
             {
                 X = candidate.X,
-                Y = candidate.Y,
-                Srid = candidate.SpatialReferenceWkid
+                Y = candidate.Y
             };
             item.Score = candidate.Score;
             item.MatchedAddress = candidate.Address;
