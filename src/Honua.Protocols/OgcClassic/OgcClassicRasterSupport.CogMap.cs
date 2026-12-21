@@ -143,7 +143,7 @@ internal static partial class OgcClassicRasterSupport
             .ToArray();
     }
 
-    private static async Task<RasterMapRenderResult> RenderFromRegisteredCogsAsync(
+    internal static async Task<RasterMapRenderResult> RenderFromRegisteredCogsAsync(
         HttpContext context,
         (ICogTileResolver Resolver, CogRegistration[] Registrations, CogMercatorExtent Extent, RasterMapRenderInput Input) plan,
         CancellationToken cancellationToken)
@@ -158,9 +158,16 @@ internal static partial class OgcClassicRasterSupport
             .SelectMany((registration, order) => CoverCogRegistration(registration, plan.Extent, resolution)
                 .Select(tile => new CogTileRead(order, registration, tile)))
             .ToArray();
-        if (reads.Length == 0 || reads.Length > MaxCogMapTiles)
+        if (reads.Length == 0)
         {
             return default;
+        }
+
+        if (reads.Length > MaxCogMapTiles)
+        {
+            return new RasterMapRenderResult(null, StandardErrorHelpers.CreatePayloadTooLarge(
+                context,
+                $"The map needs more than {MaxCogMapTiles} COG tile reads; request a smaller extent."));
         }
 
         var tiles = await ReadRegisteredCogTilesAsync(plan.Resolver, reads, cancellationToken).ConfigureAwait(false);
