@@ -2,10 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Shared.Models;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Routing.Features.Routing.Domain;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Protocols.GeoServices.NAServer;
 
@@ -790,13 +793,13 @@ internal static class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' polyline geometry must have a 'paths' array.");
         }
 
-        var builder = new System.Text.StringBuilder();
-        builder.Append("{\"type\":\"MultiLineString\",\"coordinates\":");
-        AppendCoordinateArray(builder, paths, parameterName, caps, ref totalVertices);
-        builder.Append('}');
-        return builder.ToString();
+        var builder = new StringBuilder("{\"type\":\"MultiLineString\",\"coordinates\":");
+        AppendPositionLists(builder, ReadCoordinateParts(paths, parameterName, caps, ref totalVertices));
+        return builder.Append('}').ToString();
     }
 
+    // Esri rings carry shells and holes in one list, so they are assembled into polygons
+    // first: a second outer ring is its own closed area, not a hole outside the first shell.
     private static string RingsToGeoJson(
         JsonElement geometry,
         string parameterName,
@@ -808,18 +811,45 @@ internal static class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' polygon geometry must have a 'rings' array.");
         }
 
-        // GSR rings collapse to a single GeoJSON Polygon whose ring list is taken
-        // as-is. Barrier semantics only need the area for ST_Intersects, so exact
-        // outer/hole winding is not material to edge exclusion.
-        var builder = new System.Text.StringBuilder();
-        builder.Append("{\"type\":\"Polygon\",\"coordinates\":");
-        AppendCoordinateArray(builder, rings, parameterName, caps, ref totalVertices);
-        builder.Append('}');
-        return builder.ToString();
+        var ringCoordinates = ReadCoordinateParts(rings, parameterName, caps, ref totalVertices);
+        Geometry polygonal;
+        try
+        {
+            polygonal = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+                new GeoServicesGeometry { Rings = ringCoordinates });
+        }
+        catch (ArgumentException)
+        {
+            throw new NAServerParameterException($"'{parameterName}' polygon geometry has no valid ring.");
+        }
+
+        var builder = new StringBuilder("{\"type\":\"MultiPolygon\",\"coordinates\":[");
+        for (var index = 0; index < polygonal.NumGeometries; index++)
+        {
+            if (index > 0)
+            {
+                builder.Append(',');
+            }
+
+            var polygon = (Polygon)polygonal.GetGeometryN(index);
+            AppendPositionLists(
+                builder,
+                polygon.Holes.Prepend(polygon.Shell).Select(ring => ring.Coordinates.Select(c => new[] { c.X, c.Y }).ToArray()));
+        }
+
+        return builder.Append("]}").ToString();
     }
 
-    private static void AppendCoordinateArray(
-        System.Text.StringBuilder builder,
+    private static void AppendPositionLists(StringBuilder builder, IEnumerable<double[][]> positionLists)
+    {
+        builder.Append('[');
+        builder.AppendJoin(',', positionLists.Select(positions =>
+            "[" + string.Join(',', positions.Select(position =>
+                string.Create(CultureInfo.InvariantCulture, $"[{position[0]},{position[1]}]"))) + "]"));
+        builder.Append(']');
+    }
+
+    private static double[][][] ReadCoordinateParts(
         JsonElement partArray,
         string parameterName,
         NAServerInputCaps caps,
@@ -829,9 +859,7 @@ internal static class NAServerParameterTranslation
         var maxPerBarrier = caps.MaxVerticesPerBarrier > 0 ? caps.MaxVerticesPerBarrier : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
         var maxTotal = caps.MaxTotalBarrierVertices > 0 ? caps.MaxTotalBarrierVertices : RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
 
-        builder.Append('[');
-        var firstPart = true;
-        var partCount = 0;
+        var parts = new List<double[][]>();
         var barrierVertices = 0;
         foreach (var part in partArray.EnumerateArray())
         {
@@ -840,58 +868,16 @@ internal static class NAServerParameterTranslation
                 throw new NAServerParameterException($"'{parameterName}' contains a malformed coordinate part.");
             }
 
-            partCount++;
-            if (partCount > maxParts)
+            if (parts.Count >= maxParts)
             {
                 throw new NAServerParameterException(
                     $"'{parameterName}' part/ring count exceeds the maximum of {maxParts}.");
             }
 
-            if (!firstPart)
-            {
-                builder.Append(',');
-            }
-
-            firstPart = false;
-
-            builder.Append('[');
-            var firstVertex = true;
+            var vertices = new List<double[]>();
             foreach (var vertex in part.EnumerateArray())
             {
-                if (vertex.ValueKind != JsonValueKind.Array)
-                {
-                    throw new NAServerParameterException($"'{parameterName}' contains a malformed vertex.");
-                }
-
-                double? vx = null;
-                double? vy = null;
-                foreach (var ordinate in vertex.EnumerateArray())
-                {
-                    if (ordinate.ValueKind != JsonValueKind.Number)
-                    {
-                        break;
-                    }
-
-                    if (vx is null)
-                    {
-                        vx = ordinate.GetDouble();
-                    }
-                    else
-                    {
-                        vy = ordinate.GetDouble();
-                        break;
-                    }
-                }
-
-                if (vx is not { } xv || vy is not { } yv)
-                {
-                    throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
-                }
-
-                if (!double.IsFinite(xv) || !double.IsFinite(yv))
-                {
-                    throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
-                }
+                vertices.Add(ReadVertex(vertex, parameterName));
 
                 barrierVertices++;
                 if (barrierVertices > maxPerBarrier)
@@ -906,20 +892,52 @@ internal static class NAServerParameterTranslation
                     throw new NAServerParameterException(
                         $"'{parameterName}' total barrier vertex count exceeds the maximum of {maxTotal}.");
                 }
-
-                if (!firstVertex)
-                {
-                    builder.Append(',');
-                }
-
-                firstVertex = false;
-                builder.Append(string.Create(CultureInfo.InvariantCulture, $"[{xv},{yv}]"));
             }
 
-            builder.Append(']');
+            parts.Add([.. vertices]);
         }
 
-        builder.Append(']');
+        return [.. parts];
+    }
+
+    private static double[] ReadVertex(JsonElement vertex, string parameterName)
+    {
+        if (vertex.ValueKind != JsonValueKind.Array)
+        {
+            throw new NAServerParameterException($"'{parameterName}' contains a malformed vertex.");
+        }
+
+        double? vx = null;
+        double? vy = null;
+        foreach (var ordinate in vertex.EnumerateArray())
+        {
+            if (ordinate.ValueKind != JsonValueKind.Number)
+            {
+                break;
+            }
+
+            if (vx is null)
+            {
+                vx = ordinate.GetDouble();
+            }
+            else
+            {
+                vy = ordinate.GetDouble();
+                break;
+            }
+        }
+
+        if (vx is not { } xv || vy is not { } yv)
+        {
+            throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
+        }
+
+        if (!double.IsFinite(xv) || !double.IsFinite(yv))
+        {
+            throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
+        }
+
+        return [xv, yv];
     }
 
     private static string? GetValue(IReadOnlyDictionary<string, string> parameters, string key)

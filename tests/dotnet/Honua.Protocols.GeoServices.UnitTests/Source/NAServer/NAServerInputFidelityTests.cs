@@ -4,6 +4,8 @@
 using FluentAssertions;
 using Honua.Protocols.GeoServices.NAServer;
 using Honua.TestKit.Attributes;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.NAServer;
 
@@ -74,6 +76,28 @@ public sealed class NAServerInputFidelityTests
 
         act.Should().Throw<NAServerParameterTranslation.NAServerParameterException>()
             .WithMessage("*'barriers' feature 0 has no geometry*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Directions)]
+    public void ParseBarriers_PolygonWithTwoDisjointOuterRingsAndAHole_KeepsBothAreasClosed()
+    {
+        var parameters = Parameters(("polygonBarriers", """
+            {"features":[{"geometry":{"rings":[
+              [[0,0],[0,4],[4,4],[4,0],[0,0]],
+              [[1,1],[3,1],[3,3],[1,3],[1,1]],
+              [[10,10],[10,12],[12,12],[12,10],[10,10]]
+            ]}}]}
+            """));
+
+        var barrier = NAServerParameterTranslation.ParseBarriers(parameters, NAServerInputCaps.Default).Should().ContainSingle().Subject;
+
+        var areas = new GeoJsonReader().Read<Geometry>(barrier.GeometryGeoJson);
+        areas.Should().BeOfType<MultiPolygon>();
+        areas.IsValid.Should().BeTrue();
+        areas.Intersects(new LineString([new Coordinate(11, 9), new Coordinate(11, 13)])).Should().BeTrue();
+        areas.Covers(new Point(2, 2)).Should().BeFalse("the counter-clockwise ring is a hole");
+        areas.Area.Should().BeApproximately(16 - 4 + 4, 1e-9);
     }
 
     private static Dictionary<string, string> Parameters(params (string Key, string Value)[] entries)
