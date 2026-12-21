@@ -81,4 +81,4 @@ groups:
         annotations:
           summary: "Elevated raster execution admission rejections"
           description: "Raster execution admission rejections for {{ $labels.placement }}/{{ $labels.admission }} exceeded 0.1/s for 10 minutes."
-          runbook_url: "https://honua.io/docs/guides/deploy/scaling-and-performance/"
+          runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage"
