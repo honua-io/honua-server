@@ -579,7 +579,9 @@ internal sealed partial class SpecGroundingService
                 new Dictionary<string, string>(StringComparer.Ordinal) { ["crs"] = crs }));
         }
 
-        return ClausePlanResult.None();
+        return ClausePlanResult.Error(
+            SpecGroundingErrorKind.Unresolvable,
+            $"Clause '{clause}' does not match the supported clause grammar.");
     }
 
     private ClausePlanResult PlanCompute(SpecDocument document, string? explicitComputeId, AddComputeMutation step)

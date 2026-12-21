@@ -121,7 +121,7 @@ The canonical JSON returned in `mutation.next_spec` is always the output of `Spe
 
 ## Deterministic clause grammar
 
-The service's clause planner (`SpecGroundingService.PlanClauseAsync`) recognises the following lowercase patterns per clause. Recognised clauses emit mutations; unrecognised clauses that are not detectable as out-of-scope return `unresolvable`.
+The service's clause planner (`SpecGroundingService.PlanClauseAsync`) recognises the following lowercase patterns per clause. Recognised clauses emit mutations; an unrecognised clause that is not detectable as out-of-scope makes the whole turn `unresolvable`, naming that clause, even when other clauses in the turn are recognised.
 
 | Pattern | Example | Produces |
 |---|---|---|
