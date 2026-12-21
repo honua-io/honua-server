@@ -139,6 +139,8 @@ public sealed class AdminLayerExtrusionTests
     [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":-1}}""", "EXTRUSION_NEGATIVE_DEFAULT_HEIGHT")]
     [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":1000000}}""", "EXTRUSION_DEFAULT_HEIGHT_OUT_OF_RANGE")]
     [InlineData("""{"extrusion":{"heightField":"population","defaultHeight":1e999}}""", "EXTRUSION_DEFAULT_HEIGHT_OUT_OF_RANGE")]
+    [InlineData("""{"symbology3D":{"rules":[{"attribute":"name","comparison":"greaterThan","value":"a"}]}}""", "SYMBOLOGY3D_INVALID")]
+    [InlineData("""{"symbology3D":{"rules":[{"attribute":"population","comparison":"lessThan","value":"many"}]}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"defaultOpacity":1.5}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"defaultColor":{"red":256,"green":0,"blue":0}}}""", "SYMBOLOGY3D_INVALID")]
     [InlineData("""{"symbology3D":{"rules":[{"attribute":"missing"}]}}""", "SYMBOLOGY3D_INVALID")]
@@ -179,6 +181,26 @@ public sealed class AdminLayerExtrusionTests
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         var problem = await response.Content.ReadAsStringAsync();
         problem.Should().Contain("SYMBOLOGY3D_INVALID").And.Contain("population");
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/extrusion")]
+    public async Task Update_HeightFieldHidden_Returns422()
+    {
+        _host.UpdateGraph(static graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(static resource => resource with
+            {
+                SchemaFields = [.. resource.SchemaFields.Select(static field => field with { Hidden = field.Hidden || field.Name == "population" })]
+            })]
+        });
+        using var client = _fixture.CreateAdminClient();
+
+        using var response = await client.PutJsonAsync(Route, ValidBody);
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("code").GetString().Should().Be("EXTRUSION_HEIGHT_FIELD_HIDDEN");
     }
 
     [IntegrationTheory]

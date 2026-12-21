@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Abstractions;
@@ -13,7 +14,8 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
-// Extrusion survives unusable heights and is refused by its projected output size.
+// Extrusion survives unusable heights and is refused by its projected output size; symbology rules compare
+// by their attribute's type.
 public sealed partial class SceneTilesPublishExecutorTests
 {
     private static readonly MetadataV2Field[] _extrusionFields =
@@ -65,6 +67,29 @@ public sealed partial class SceneTilesPublishExecutorTests
         refusal.Limit.Should().Be(SceneLimit.OutputBytes);
         source.Yielded.Should().Be(11);
         _registration.Records.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task Execute_StoredOrderedRuleOnTextField_IsSkippedAndTextEqualityIsQuoted()
+    {
+        var symbology = new Symbology3D
+        {
+            Rules =
+            [
+                new Symbology3DRule { Attribute = "name", Comparison = Symbology3DComparison.GreaterThan, Value = "a", Color = new Symbology3DColor(255, 0, 0) },
+                new Symbology3DRule { Attribute = "name", Value = "7", Color = new Symbology3DColor(0, 0, 255) }
+            ]
+        };
+        _metadataProvider.SetGraph(BuildSceneGraph(symbology: symbology, fields: _extrusionFields));
+        _featureSource.Features = [FootprintWithHeight(1, 10.0) with { Attributes = new Dictionary<string, object?> { ["name"] = "7.0" } }];
+
+        var outcome = await _executor.RunDirectAsync(BuildIntent(sceneId: "typed-rules"), CancellationToken.None);
+
+        using var style = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Join(outcome.Result.AssetRoot, "style.json")));
+        var conditions = style.RootElement.GetProperty("style").GetProperty("color").GetProperty("conditions");
+        conditions[0][0].GetString().Should().Be("${name} === '7'");
+        conditions.GetArrayLength().Should().Be(2);
+        outcome.Result.Warnings.Should().Contain(warning => warning.StartsWith("1 3D symbology rule(s) were skipped", StringComparison.Ordinal));
     }
 
     private SceneTilesPublishExecutor ExecutorOver(ISceneFeatureSource source, SceneBudgetOptions budgets)

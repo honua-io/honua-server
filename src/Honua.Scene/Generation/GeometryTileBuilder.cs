@@ -806,6 +806,20 @@ public sealed record SceneAttributeSchema
     public required string SchemaType { get; init; }
 
     public string SchemaComponentType { get; init; } = string.Empty;
+
+    public Symbology3DOperandKind OperandKind
+        => SchemaType == "STRING" ? Symbology3DOperandKind.Text : Symbology3DOperandKind.Number;
+
+    public static IReadOnlyDictionary<string, Symbology3DOperandKind> OperandKinds(IReadOnlyList<SceneAttributeSchema>? schemas)
+    {
+        var kinds = new Dictionary<string, Symbology3DOperandKind>(StringComparer.OrdinalIgnoreCase);
+        foreach (var schema in schemas ?? [])
+        {
+            kinds.TryAdd(schema.FieldName, schema.OperandKind);
+        }
+
+        return kinds;
+    }
 }
 
 internal sealed class SceneMetadataTable

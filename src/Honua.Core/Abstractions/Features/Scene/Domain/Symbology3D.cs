@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Serialization;
 
 namespace Honua.Core.Features.Scene.Domain;
@@ -59,6 +60,50 @@ public enum Symbology3DComparison
     Unknown = -1
 }
 
+public enum Symbology3DOperandKind
+{
+    Number,
+
+    Text
+}
+
+public static class Symbology3DRuleOperands
+{
+    public static Symbology3DOperandKind? KindOf(MetadataV2FieldType fieldType) => fieldType switch
+    {
+        MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+            or MetadataV2FieldType.Double or MetadataV2FieldType.Float => Symbology3DOperandKind.Number,
+        MetadataV2FieldType.String => Symbology3DOperandKind.Text,
+        _ => null
+    };
+
+    // An ordered comparison needs a numeric attribute and a finite number to compare it with; the viewer
+    // style and the baked colours would otherwise disagree.
+    public static bool Applies(Symbology3DRule rule, Symbology3DOperandKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        return !IsOrdered(rule.Comparison)
+            || (kind == Symbology3DOperandKind.Number && TryParseFiniteNumber(rule.Value, out _));
+    }
+
+    public static bool IsOrdered(Symbology3DComparison comparison)
+        => comparison is Symbology3DComparison.GreaterThan or Symbology3DComparison.GreaterThanOrEqual
+            or Symbology3DComparison.LessThan or Symbology3DComparison.LessThanOrEqual;
+
+    public static bool TryParseFiniteNumber(string? text, out double value)
+    {
+        if (!string.IsNullOrEmpty(text)
+            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+            && double.IsFinite(value))
+        {
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+}
+
 public record struct Symbology3DColor(byte Red, byte Green, byte Blue)
 {
     public byte Red { get; init; } = Red;
@@ -107,7 +152,8 @@ public static class Symbology3DResolver
 {
     public static ResolvedSymbology Resolve(
         Symbology3D? symbology,
-        IReadOnlyDictionary<string, object?> attributes)
+        IReadOnlyDictionary<string, object?> attributes,
+        IReadOnlyDictionary<string, Symbology3DOperandKind>? operandKinds = null)
     {
         ArgumentNullException.ThrowIfNull(attributes);
 
@@ -119,7 +165,7 @@ public static class Symbology3DResolver
         {
             foreach (var rule in rules)
             {
-                if (!Matches(rule, attributes))
+                if (!Matches(rule, attributes, OperandKindOf(operandKinds, rule.Attribute)))
                 {
                     continue;
                 }
@@ -146,15 +192,22 @@ public static class Symbology3DResolver
         return new ResolvedSymbology(color, opacity, visible);
     }
 
-    public static bool Matches(Symbology3DRule rule, IReadOnlyDictionary<string, object?> attributes)
+    public static bool Matches(
+        Symbology3DRule rule,
+        IReadOnlyDictionary<string, object?> attributes,
+        Symbology3DOperandKind? operandKind = null)
     {
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(attributes);
 
         var raw = LookupAttribute(attributes, rule.Attribute);
+        if (operandKind == Symbology3DOperandKind.Text)
+        {
+            return MatchesText(rule, raw);
+        }
 
         var leftIsNumber = TryToDouble(raw, out var left);
-        var rightIsNumber = TryParseDouble(rule.Value, out var right);
+        var rightIsNumber = Symbology3DRuleOperands.TryParseFiniteNumber(rule.Value, out var right);
 
         // Numeric path when both operands are numeric — covers all ordered
         // comparisons and numeric (in)equality.
@@ -172,16 +225,24 @@ public static class Symbology3DResolver
             };
         }
 
-        // Ordered comparisons require numeric operands; a non-numeric side
-        // can never satisfy them.
+        return MatchesText(rule, raw);
+    }
+
+    private static Symbology3DOperandKind? OperandKindOf(
+        IReadOnlyDictionary<string, Symbology3DOperandKind>? operandKinds,
+        string attribute)
+        => operandKinds is not null && operandKinds.TryGetValue(attribute, out var kind) ? kind : null;
+
+    // Ordered comparisons never match text. Equality is ordinal, and a null attribute compares equal only
+    // to a null or empty operand.
+    private static bool MatchesText(Symbology3DRule rule, object? raw)
+    {
         if (rule.Comparison is not (Symbology3DComparison.Equals or Symbology3DComparison.NotEquals))
         {
             return false;
         }
 
-        // String (in)equality fallback. A null attribute compares equal only
-        // to a null/empty operand.
-        var leftText = raw?.ToString();
+        var leftText = Convert.ToString(raw, CultureInfo.InvariantCulture);
         var equal = string.Equals(leftText, rule.Value, StringComparison.Ordinal)
             || (string.IsNullOrEmpty(leftText) && string.IsNullOrEmpty(rule.Value));
         return rule.Comparison == Symbology3DComparison.Equals ? equal : !equal;
@@ -249,21 +310,10 @@ public static class Symbology3DResolver
                 result = (double)m;
                 return true;
             case string str:
-                return TryParseDouble(str, out result);
+                return Symbology3DRuleOperands.TryParseFiniteNumber(str, out result);
             default:
                 result = 0;
                 return false;
         }
-    }
-
-    private static bool TryParseDouble(string? text, out double result)
-    {
-        if (!string.IsNullOrEmpty(text)
-            && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out result))
-        {
-            return true;
-        }
-        result = 0;
-        return false;
     }
 }

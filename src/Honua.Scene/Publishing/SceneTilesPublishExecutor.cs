@@ -169,7 +169,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             await PreflightSceneRegistrationConflictAsync(sceneId, cancellationToken).ConfigureAwait(false);
 
             var extrusion = generationOptions.ExtrusionOverride ?? resource.Extrusion;
-            var symbology = resource.Symbology3D;
+            var operandKinds = SymbologyOperandKinds(resource);
+            var symbology = KeepApplicableRules(resource.Symbology3D, operandKinds);
             var renderingFields = ResolveRenderingFields(resource, extrusion);
             var attributeSchemas = BuildAttributeSchemas(resource, includeAttributes);
             var collected = await CollectFeaturesAsync(
@@ -182,6 +183,8 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 },
                 job,
                 cancellationToken).ConfigureAwait(false);
+
+            collected.WarnAboutSkippedRules((resource.Symbology3D?.Rules.Count ?? 0) - (symbology?.Rules.Count ?? 0));
 
             var bounds = collected.Bounds;
             var minHeight = collected.MinHeight;
@@ -248,7 +251,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // the tileset advertises the matching style-metadata contract.
                 // Resolution is parallel to collected.Features and is null when
                 // the layer has no symbology (legacy white-material output).
-                var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, collected.Features);
+                var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, collected.Features);
 
                 // Emit the style-metadata contract sidecar and advertise it from
                 // the tileset's extras so the JS client can apply the
@@ -294,6 +297,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                         attributeSchemas,
                         extrusion,
                         symbology,
+                        operandKinds,
                         bounds,
                         geometricError,
                         serverOptions,
@@ -474,6 +478,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         IReadOnlyList<SceneAttributeSchema> attributeSchemas,
         MetadataV2ExtrusionInfo? extrusion,
         Symbology3D? symbology,
+        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds,
         double[] bounds,
         double rootGeometricError,
         SceneGenerationServerOptions serverOptions,
@@ -506,7 +511,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             job.EnsureTileFits(
                 SceneOutputProjection.TileBytes(node.Features, extrusion, withColors: symbology is not null),
                 new SceneOutputSize(stagedBytes, i));
-            var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, node.Features);
+            var perFeatureSymbology = ResolvePerFeatureSymbology(symbology, operandKinds, node.Features);
             var glb = GeometryTileBuilder.BuildGlb(
                 node.Features,
                 attributeSchemas,
@@ -851,6 +856,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
 
     private static ResolvedSymbology[]? ResolvePerFeatureSymbology(
         Symbology3D? symbology,
+        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds,
         IReadOnlyList<SceneFeature> features)
     {
         if (symbology is null)
@@ -861,7 +867,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         var resolved = new ResolvedSymbology[features.Count];
         for (var i = 0; i < features.Count; i++)
         {
-            resolved[i] = Symbology3DResolver.Resolve(symbology, features[i].Attributes);
+            resolved[i] = Symbology3DResolver.Resolve(symbology, features[i].Attributes, operandKinds);
         }
         return resolved;
     }
@@ -1255,7 +1261,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             {
                 Warnings.Add(string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0} 3D symbology rule(s) were skipped because the scene does not carry their attribute.",
+                    "{0} 3D symbology rule(s) were skipped because an ordered comparison needs a numeric attribute and a finite number.",
                     skippedRules));
             }
         }

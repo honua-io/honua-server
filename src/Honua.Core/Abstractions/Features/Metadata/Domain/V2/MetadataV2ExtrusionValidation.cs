@@ -11,9 +11,13 @@ public static class MetadataV2ExtrusionErrorCodes
 
     public const string HeightFieldTypeInvalid = "EXTRUSION_HEIGHT_FIELD_TYPE_INVALID";
 
+    public const string HeightFieldHidden = "EXTRUSION_HEIGHT_FIELD_HIDDEN";
+
     public const string BaseFieldNotFound = "EXTRUSION_BASE_FIELD_NOT_FOUND";
 
     public const string BaseFieldTypeInvalid = "EXTRUSION_BASE_FIELD_TYPE_INVALID";
+
+    public const string BaseFieldHidden = "EXTRUSION_BASE_FIELD_HIDDEN";
 
     public const string UnitUnrecognized = "EXTRUSION_UNIT_UNRECOGNIZED";
 

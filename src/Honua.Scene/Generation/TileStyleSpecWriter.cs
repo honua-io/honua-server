@@ -33,6 +33,7 @@ public static class TileStyleSpecWriter
         }
 
         var propertyIdByFieldName = BuildPropertyIdMap(attributeSchemas);
+        var operandKinds = SceneAttributeSchema.OperandKinds(attributeSchemas);
 
         var colorConditions = new List<string[]>();
         var showConditions = new List<string[]>();
@@ -41,7 +42,7 @@ public static class TileStyleSpecWriter
 
         foreach (var rule in rules)
         {
-            var test = BuildTestExpression(rule, propertyIdByFieldName);
+            var test = BuildTestExpression(rule, propertyIdByFieldName, operandKinds);
 
             // Color conditions must replicate Symbology3DResolver's
             // first-match-wins exactly: the resolver stops at the FIRST matching
@@ -134,7 +135,8 @@ public static class TileStyleSpecWriter
 
     private static string BuildTestExpression(
         Symbology3DRule rule,
-        Dictionary<string, string>? propertyIdByFieldName)
+        Dictionary<string, string>? propertyIdByFieldName,
+        IReadOnlyDictionary<string, Symbology3DOperandKind> operandKinds)
     {
         // 3D Tiles Styling references a feature property as ${propertyId}. The
         // property id is the sanitized/de-duplicated name actually written into
@@ -160,21 +162,23 @@ public static class TileStyleSpecWriter
             _ => null
         };
 
-        return op is null ? "false" : string.Concat(lhs, " ", op, " ", BuildOperand(rule));
+        var operand = BuildOperand(rule, operandKinds.TryGetValue(rule.Attribute, out var kind) ? kind : null);
+        return op is null || operand is null ? "false" : string.Concat(lhs, " ", op, " ", operand);
     }
 
-    private static string BuildOperand(Symbology3DRule rule)
+    // A text property compares with a quoted literal and a numeric property with a finite number, matching
+    // Symbology3DResolver. A comparison with no faithful expression never matches.
+    private static string? BuildOperand(Symbology3DRule rule, Symbology3DOperandKind? kind)
     {
-        // Numeric operands are emitted bare; non-numeric operands are quoted as
-        // string literals. Ordered comparisons only make sense numerically, so
-        // they always emit the numeric form (mirroring the resolver, which only
-        // matches an ordered comparison when both sides are numeric).
-        if (double.TryParse(rule.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var numeric))
+        var isNumber = Symbology3DRuleOperands.TryParseFiniteNumber(rule.Value, out var numeric);
+        if (kind == Symbology3DOperandKind.Text || !isNumber)
         {
-            return numeric.ToString(CultureInfo.InvariantCulture);
+            return Symbology3DRuleOperands.IsOrdered(rule.Comparison)
+                ? null
+                : QuoteStringLiteral(rule.Value ?? string.Empty);
         }
 
-        return QuoteStringLiteral(rule.Value ?? string.Empty);
+        return numeric.ToString(CultureInfo.InvariantCulture);
     }
 
     private static string BuildColorExpression(Symbology3DColor color, double opacity)

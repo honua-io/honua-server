@@ -39,4 +39,31 @@ internal sealed partial class SceneTilesPublishExecutor
             .Where(attribute => !attributeSchemas.Any(
                 schema => string.Equals(schema.FieldName, attribute, StringComparison.OrdinalIgnoreCase)))
             .ToList();
+
+    private static Dictionary<string, Symbology3DOperandKind> SymbologyOperandKinds(MetadataV2Object resource)
+    {
+        var kinds = new Dictionary<string, Symbology3DOperandKind>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in resource.SchemaFields)
+        {
+            if (Symbology3DRuleOperands.KindOf(field.Type) is { } kind)
+            {
+                kinds.TryAdd(field.Name, kind);
+            }
+        }
+
+        return kinds;
+    }
+
+    // A stored rule whose comparison does not fit its attribute's type has no style expression that matches
+    // the baked colours, so it is skipped.
+    private static Symbology3D? KeepApplicableRules(
+        Symbology3D? symbology,
+        Dictionary<string, Symbology3DOperandKind> operandKinds)
+        => symbology is null
+            ? null
+            : symbology with
+            {
+                Rules = [.. symbology.Rules.Where(rule =>
+                    !operandKinds.TryGetValue(rule.Attribute, out var kind) || Symbology3DRuleOperands.Applies(rule, kind))]
+            };
 }
