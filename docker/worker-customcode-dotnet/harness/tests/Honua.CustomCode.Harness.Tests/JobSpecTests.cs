@@ -246,6 +246,20 @@ public sealed class JobSpecTests
     }
 
     [Theory]
+    [InlineData("https://github.com\\honua-io\\example.git")]
+    [InlineData("https://github.com/honua-io/exam ple.git")]
+    [InlineData("https://github.com/honua-io/exam\tple.git")]
+    public void Load_RepoUrlWithUnsupportedCharacters_Rejected(string url)
+    {
+        var env = BaseEnv();
+        env["CUSTOMCODE_REPO_URL"] = url;
+
+        var act = () => JobSpec.Load(env);
+
+        act.Should().Throw<JobSpecException>().WithMessage("*repo_url*");
+    }
+
+    [Theory]
     [InlineData("git@github.com:honua-io/example.git")]
     [InlineData("ssh://git@github.com/honua-io/example.git")]
     public void Load_RepoUrlWithPlainSshUser_Accepted(string url)

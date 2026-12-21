@@ -733,6 +733,9 @@ public sealed record BatchComputeObservation
 
     public required ExecutionJobStatus Status { get; init; }
 
+    // False when the workload itself reported the failure, so running it again would repeat its effects.
+    public bool IsRetryable { get; init; } = true;
+
     public string? ProviderOperationId { get; init; }
 
     public double? PercentComplete { get; init; }
