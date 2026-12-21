@@ -95,6 +95,11 @@ if ! command -v docker &> /dev/null; then
     exit 1
 fi
 
+if ! command -v python3 &> /dev/null; then
+    echo -e "${RED}Python 3 not found. Please install Python 3${NC}"
+    exit 2
+fi
+
 if ! command -v docker-compose &> /dev/null && ! command -v docker compose &> /dev/null; then
     echo -e "${RED}Docker Compose not found. Please install Docker Compose${NC}"
     exit 1
@@ -351,22 +356,28 @@ test_run_started_epoch=$(date +%s)
 # Start the CITE runner with test profile
 run_cite_runner() {
     $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" rm -f -s cite-runner >/dev/null 2>&1 || true
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate cite-runner
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner
 }
 
+CITE_RUNNER_EXIT_CODE=0
 runner_attempt=1
 max_runner_attempts=2
 while true; do
+    attempt_exit=0
     if run_cite_runner; then
+        CITE_RUNNER_EXIT_CODE=0
         break
+    else
+        attempt_exit=$?
     fi
 
     if [[ $runner_attempt -ge $max_runner_attempts ]]; then
-        echo -e "${RED}CITE runner failed after ${runner_attempt} attempt(s)${NC}"
-        exit 1
+        echo -e "${RED}CITE runner failed after ${runner_attempt} attempt(s) (exit ${attempt_exit})${NC}"
+        CITE_RUNNER_EXIT_CODE="$attempt_exit"
+        break
     fi
 
-    echo -e "${YELLOW}CITE runner failed on attempt ${runner_attempt}; retrying once...${NC}"
+    echo -e "${YELLOW}CITE runner failed on attempt ${runner_attempt} (exit ${attempt_exit}); retrying once...${NC}"
     runner_attempt=$((runner_attempt + 1))
     sleep 10
 done
@@ -381,6 +392,7 @@ while true; do
 
     if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
         echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
+        CITE_RUNNER_EXIT_CODE=124
         break
     fi
 
@@ -400,6 +412,12 @@ done
 echo -e "${YELLOW}Extracting CITE test results...${NC}"
 CITE_RUNNER_CONTAINER=$($COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps -aq cite-runner 2>/dev/null | tail -n 1 || echo "")
 if [[ -n "$CITE_RUNNER_CONTAINER" ]]; then
+    if [[ $CITE_RUNNER_EXIT_CODE -eq 0 ]]; then
+        CONTAINER_EXIT_CODE=$(docker inspect --format '{{.State.ExitCode}}' "$CITE_RUNNER_CONTAINER" 2>/dev/null || true)
+        if [[ "$CONTAINER_EXIT_CODE" =~ ^[0-9]+$ && "$CONTAINER_EXIT_CODE" -ne 0 ]]; then
+            CITE_RUNNER_EXIT_CODE="$CONTAINER_EXIT_CODE"
+        fi
+    fi
     docker cp "$CITE_RUNNER_CONTAINER":"$CITE_RESULTS_CONTAINER_DIR"/. "$CITE_RESULTS_DIR/" 2>/dev/null || true
 fi
 
@@ -416,63 +434,51 @@ fi
 echo -e "\n${BLUE}CITE Test Results Analysis${NC}"
 echo "==============================="
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PARSE_ENV_FILE="$(mktemp)"
+PARSE_EXIT_CODE=0
 RESULTS_FOUND=false
-if [[ -d "$RESULTS_SOURCE_DIR" && $(ls -A "$RESULTS_SOURCE_DIR" 2>/dev/null) ]]; then
-    RESULTS_FOUND=true
+PARSE_ERROR=false
+
+python3 "${SCRIPT_DIR}/parse_legacy_cite_results.py" \
+    --results-dir "$RESULTS_SOURCE_DIR" \
+    --mode tiles \
+    --ets-exit-code "$CITE_RUNNER_EXIT_CODE" \
+    --error-log-fallback \
+    --output-env "$PARSE_ENV_FILE" || PARSE_EXIT_CODE=$?
+
+while IFS='=' read -r key value; do
+    case "$key" in
+        RESULTS_FOUND) RESULTS_FOUND="$value" ;;
+        TOTAL_TESTS) TOTAL_TESTS="$value" ;;
+        PASSED_TESTS) PASSED_TESTS="$value" ;;
+        FAILED_TESTS) FAILED_TESTS="$value" ;;
+        SKIPPED_TESTS) SKIPPED_TESTS="$value" ;;
+        CANTTELL_TESTS) CANTTELL_TESTS="$value" ;;
+        PARSE_ERROR) PARSE_ERROR="$value" ;;
+    esac
+done < "$PARSE_ENV_FILE"
+rm -f "$PARSE_ENV_FILE"
+
+if [[ "$RESULTS_FOUND" == "true" ]]; then
     echo "Results saved to: $RESULTS_SOURCE_DIR/"
-
-    # Look for test result files
-    RESULTS_XML=$(find "$RESULTS_SOURCE_DIR" -type f -name "testng-results.xml" | sort | tail -n 1)
-    if [[ -n "$RESULTS_XML" && -f "$RESULTS_XML" ]]; then
-        echo -e "${GREEN}Test result files found${NC}"
-        TOTAL_TESTS=$(sed -n 's/.*total="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        PASSED_TESTS=$(sed -n 's/.*passed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        FAILED_TESTS=$(sed -n 's/.*failed="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        SKIPPED_TESTS=$(sed -n 's/.*skipped="\([0-9]\+\)".*/\1/p' "$RESULTS_XML" | head -n 1)
-        CANTTELL_TESTS=0
-    elif find "$RESULTS_SOURCE_DIR" -type f \( -name "*.xml" -o -name "*.html" \) -print -quit | grep -q .; then
-        echo -e "${GREEN}Test result files found${NC}"
-        # Fallback if summary files are present
-        PASSED_TESTS=$(wc -l < "$RESULTS_SOURCE_DIR/passed-tests.txt" 2>/dev/null || echo "0")
-        FAILED_TESTS=$(wc -l < "$RESULTS_SOURCE_DIR/failed-tests.txt" 2>/dev/null || echo "0")
-        SKIPPED_TESTS=$(wc -l < "$RESULTS_SOURCE_DIR/skipped-tests.txt" 2>/dev/null || echo "0")
-        CANTTELL_TESTS=$(wc -l < "$RESULTS_SOURCE_DIR/canttell-tests.txt" 2>/dev/null || echo "0")
-        TOTAL_TESTS=$((PASSED_TESTS + FAILED_TESTS + SKIPPED_TESTS + CANTTELL_TESTS))
-    elif [[ -f "$RESULTS_SOURCE_DIR/error_log/log.txt" ]]; then
-        echo -e "${YELLOW}CITE session produced an error log and no test results${NC}"
-        TOTAL_TESTS=1
-        PASSED_TESTS=0
-        FAILED_TESTS=1
-        SKIPPED_TESTS=0
-        CANTTELL_TESTS=0
-    else
-        echo -e "${YELLOW}No test result files found${NC}"
-    fi
-
-    TOTAL_TESTS=${TOTAL_TESTS:-0}
-    PASSED_TESTS=${PASSED_TESTS:-0}
-    FAILED_TESTS=${FAILED_TESTS:-0}
-    SKIPPED_TESTS=${SKIPPED_TESTS:-0}
-    CANTTELL_TESTS=${CANTTELL_TESTS:-0}
-    TOTAL_TESTS=$((PASSED_TESTS + FAILED_TESTS + SKIPPED_TESTS + CANTTELL_TESTS))
-
     echo "Total tests executed: $TOTAL_TESTS"
     echo "Tests passed: $PASSED_TESTS"
     echo "Tests failed: $FAILED_TESTS"
     echo "Tests skipped: $SKIPPED_TESTS"
     echo "Tests canttell: $CANTTELL_TESTS"
 
-    if [[ $FAILED_TESTS -eq 0 && $TOTAL_TESTS -gt 0 ]]; then
+    if [[ $PARSE_EXIT_CODE -eq 0 && $FAILED_TESTS -eq 0 && $TOTAL_TESTS -gt 0 ]]; then
         echo -e "${GREEN}All CITE conformance tests passed!${NC}"
     elif [[ $TOTAL_TESTS -gt 0 ]]; then
         echo -e "${YELLOW}Some tests failed. Review results for details.${NC}"
     fi
 else
-    echo -e "${RED}No test results found${NC}"
+    echo -e "${RED}No authoritative test results found${NC}"
 fi
 
 # Show logs if verbose or if tests failed
-if [[ "$VERBOSE" == "true" || $FAILED_TESTS -gt 0 ]]; then
+if [[ "$VERBOSE" == "true" || $FAILED_TESTS -gt 0 || $PARSE_EXIT_CODE -ne 0 ]]; then
     echo -e "\n${BLUE}Service Logs${NC}"
     echo "==============="
     echo -e "${YELLOW}Honua Server logs:${NC}"
@@ -519,8 +525,12 @@ cat > "$SUMMARY_FILE" << EOF
 
 ## Results
 
-$(if [[ $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $TOTAL_TESTS -gt 0 ]]; then
+$(if [[ $PARSE_EXIT_CODE -eq 0 && $CITE_RUNNER_EXIT_CODE -eq 0 && "$PARSE_ERROR" != "true" && "$RESULTS_FOUND" == "true" && $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $TOTAL_TESTS -gt 0 && $PASSED_TESTS -eq $TOTAL_TESTS ]]; then
     echo "**PASSED**: All conformance tests passed successfully."
+elif [[ $CITE_RUNNER_EXIT_CODE -ne 0 ]]; then
+    echo "**ERROR**: cite-runner exited with status ${CITE_RUNNER_EXIT_CODE}."
+elif [[ "$PARSE_ERROR" == "true" || "$RESULTS_FOUND" != "true" ]]; then
+    echo "**ERROR**: Authoritative test results are missing or malformed."
 elif [[ $TOTAL_TESTS -gt 0 ]]; then
     echo "**PARTIAL**: Some tests failed, skipped, or returned CantTell. Review detailed results."
 else
@@ -557,13 +567,22 @@ cp "$SUMMARY_FILE" "$CITE_RESULTS_DIR/cite-summary.md"
 echo -e "${GREEN}Summary report saved to: $SUMMARY_FILE${NC}"
 
 # Final status
-if [[ $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $TOTAL_TESTS -gt 0 ]]; then
+if [[ $PARSE_EXIT_CODE -eq 0 && $CITE_RUNNER_EXIT_CODE -eq 0 && "$PARSE_ERROR" != "true" && "$RESULTS_FOUND" == "true" && $FAILED_TESTS -eq 0 && $SKIPPED_TESTS -eq 0 && $CANTTELL_TESTS -eq 0 && $TOTAL_TESTS -gt 0 && $PASSED_TESTS -eq $TOTAL_TESTS ]]; then
     echo -e "\n${GREEN}CITE conformance testing completed successfully!${NC}"
     exit 0
+elif [[ $CITE_RUNNER_EXIT_CODE -eq 124 ]]; then
+    echo -e "\n${RED}CITE testing timed out.${NC}"
+    exit 124
+elif [[ "$PARSE_ERROR" == "true" || "$RESULTS_FOUND" != "true" ]]; then
+    echo -e "\n${RED}CITE results are missing or malformed.${NC}"
+    exit "${PARSE_EXIT_CODE:-2}"
+elif [[ $CITE_RUNNER_EXIT_CODE -ne 0 ]]; then
+    echo -e "\n${RED}CITE runner exited with status ${CITE_RUNNER_EXIT_CODE}.${NC}"
+    exit "${PARSE_EXIT_CODE:-$CITE_RUNNER_EXIT_CODE}"
 elif [[ $TOTAL_TESTS -gt 0 ]]; then
     echo -e "\n${YELLOW}CITE testing completed with failures, skips, or CantTell results. Review results.${NC}"
-    exit 1
+    exit "${PARSE_EXIT_CODE:-1}"
 else
     echo -e "\n${RED}CITE testing failed to execute properly.${NC}"
-    exit 1
+    exit "${PARSE_EXIT_CODE:-2}"
 fi
