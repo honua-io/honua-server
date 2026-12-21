@@ -36,10 +36,15 @@ public sealed partial class GeoservicesImportReplacementTests
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ImportLayerAsync_OutputFieldsWithoutObjectId_KeepsSourceObjectIds(bool supportsPagination)
+    [Fact]
+    public Task ImportLayerAsync_PagedOutputFieldsWithoutObjectId_KeepsSourceObjectIds()
+        => AssertOutputFieldsWithoutObjectIdKeepSourceObjectIdsAsync(SourcePagination.Supported);
+
+    [Fact]
+    public Task ImportLayerAsync_UnpagedOutputFieldsWithoutObjectId_KeepsSourceObjectIds()
+        => AssertOutputFieldsWithoutObjectIdKeepSourceObjectIdsAsync(SourcePagination.Unsupported);
+
+    private async Task AssertOutputFieldsWithoutObjectIdKeepSourceObjectIdsAsync(SourcePagination pagination)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportOutputFieldsObjectIds");
         try
@@ -47,7 +52,7 @@ public sealed partial class GeoservicesImportReplacementTests
             using var handler = new ReplacementFeatureServerHandler(["AAA", "BBB", "CCC"])
             {
                 SourceObjectIds = [10, 11, 57],
-                SupportsPagination = supportsPagination
+                SupportsPagination = pagination == SourcePagination.Supported
             };
             var service = CreateService(handler, targetSchema: schemaName);
 
@@ -65,5 +70,11 @@ public sealed partial class GeoservicesImportReplacementTests
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    private enum SourcePagination
+    {
+        Supported,
+        Unsupported
     }
 }

@@ -288,7 +288,6 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
             CancellationToken cancellationToken)
         {
             var pathAndQuery = request.RequestUri?.PathAndQuery ?? string.Empty;
-            var returnsObjectId = RequestsObjectIdField(pathAndQuery);
 
             string payload;
             if (pathAndQuery.EndsWith("/FeatureServer/0?f=json", StringComparison.Ordinal))
@@ -318,15 +317,15 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
             {
                 ObjectIdWindowsServed.Add(objectId);
                 OnObjectIdWindow?.Invoke(objectId);
-                payload = FeaturePage([objectId], returnsObjectId);
+                payload = FeaturePage([objectId], pathAndQuery);
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(ObjectIds, returnsObjectId);
+                payload = FeaturePage(ObjectIds, pathAndQuery);
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {
-                payload = FeaturePage([], returnsObjectId);
+                payload = FeaturePage([], pathAndQuery);
             }
             else
             {
@@ -342,8 +341,9 @@ public sealed partial class GeoservicesImportReplacementTests(PostgresFixture fi
                 });
         }
 
-        private string FeaturePage(long[] objectIds, bool returnsObjectId)
+        private string FeaturePage(long[] objectIds, string pathAndQuery)
         {
+            var returnsObjectId = RequestsObjectIdField(pathAndQuery);
             var features = objectIds.Select(id => $$"""
                 {
                   "attributes": { {{(returnsObjectId ? $"\"OBJECTID\": {id}, " : string.Empty)}}"code": "{{codes[Array.IndexOf(ObjectIds, id)]}}" },
