@@ -180,10 +180,45 @@ public sealed class DatacubeTileEndpointTests : IAsyncLifetime
             $"/api/v1/datacubes/{CubeLayerId}/tiles/WebMercatorQuad/0/0/0");
 
         var png = await ReadTilePngAsync(response);
+        response.Headers.Contains("X-Honua-Zarr-Store-Id").Should().BeTrue();
 
         // Zoom 0 is the whole WebMercatorQuad world, which is exactly the cube's declared extent,
         // so the selected window is the entire grid.
         AssertTilePixels(png, new TileExpectation { Z = 0, TileX = 0, TileY = 0, WindowRow = 0, WindowCol = 0, WindowRows = Grid, WindowCols = Grid });
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}/plan")]
+    public async Task DatacubeTilePlan_RegisteredCoverage_ReturnsAllowPlanMatchingTileStoreHeader()
+    {
+        var client = await StartCubeAsync();
+        var tileResponse = await client.GetAsync($"/api/v1/datacubes/{CubeLayerId}/tiles/WebMercatorQuad/0/0/0");
+        tileResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var tileStoreId = tileResponse.Headers.GetValues("X-Honua-Zarr-Store-Id").Single();
+
+        var planResponse = await client.GetAsync($"/api/v1/datacubes/{CubeLayerId}/tiles/WebMercatorQuad/0/0/0/plan");
+        planResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await planResponse.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("schema").GetString().Should().Be("honua.zarr-tile-plan-explain/v1");
+        doc.RootElement.GetProperty("request").GetProperty("request_kind").GetString().Should().Be("tile");
+        doc.RootElement.GetProperty("store_selection").GetProperty("store_id").GetString().Should().Be(tileStoreId);
+        doc.RootElement.GetProperty("decision").GetProperty("outcome").GetString().Should().Be("allow");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/datacubes/{layerId}/plan")]
+    public async Task DatacubeWindowPlan_RegisteredCoverage_ReturnsAllowPlan()
+    {
+        var client = await StartCubeAsync();
+        var bbox = FormattableString.Invariant($"{-WorldExtent},{-WorldExtent},{WorldExtent},{WorldExtent}");
+        var planResponse = await client.GetAsync($"/api/v1/datacubes/{CubeLayerId}/plan?bbox={bbox}&crs=EPSG:3857");
+
+        planResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await planResponse.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("schema").GetString().Should().Be("honua.zarr-tile-plan-explain/v1");
+        doc.RootElement.GetProperty("request").GetProperty("request_kind").GetString().Should().Be("window");
+        doc.RootElement.GetProperty("decision").GetProperty("outcome").GetString().Should().Be("allow");
+        doc.RootElement.GetProperty("totals").GetProperty("max_chunks").GetInt32().Should().Be(4096);
     }
 
     [IntegrationTheory]
