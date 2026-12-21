@@ -317,6 +317,7 @@ internal static partial class RasterMapRenderingPipeline
             featureQuery = featureQuery with { EnforcedMaskedFields = layer.EnforcedMaskedFields };
             FeatureQuerySecurity.Validate(featureQuery);
 
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Source?.Publication);
             totalFeatureCount += await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {

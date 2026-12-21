@@ -3,12 +3,15 @@
 
 using System.Diagnostics;
 using Honua.Core.Exceptions;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.SharedCaching;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Queries.Filters;
@@ -64,12 +67,36 @@ internal static partial class VectorTileExecution
                 context, "Invalid query parameters", ["The request references a field that is not available."]);
         }
 
+        var cachePlan = await MvtTileCache.TryPlanAsync(
+            context,
+            new MvtTileCachePlanRequest
+            {
+                StorageLayerId = storageLayerId,
+                X = tileCol,
+                Y = tileRow,
+                Z = zoomLevel,
+                Query = query.Value,
+                ServiceId = serviceId,
+                LayerId = layerId,
+                TileMatrixSetId = tileMatrixSetId,
+                Style = context.Request.Query["style"].ToString()
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (cachePlan is not null && await MvtTileCache.TryReadAsync(cachePlan, cancellationToken).ConfigureAwait(false) is { } hit)
+        {
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            activity?.SetTag("honua.tile.bytes", hit.Data.Length);
+            activity?.SetTag("honua.tile.cache_hit", true);
+            UseTilesetLifetime(context, tileOptions, serviceId, layerId, storageLayerId, tileMatrixSetId);
+            return Results.Bytes(hit.Data, MvtContentType);
+        }
+
         if (tileProvider is IPooledTileProvider pooledProvider)
         {
             return await ExecutePooledAsync(
                 pooledProvider,
                 new MvtTileRequest { LayerId = storageLayerId, X = tileCol, Y = tileRow, Z = zoomLevel, Query = query.Value, TileOptions = tileOptions, TileLimits = tileLimits, GridGeometry = gridGeometry },
-                new TileResponseContext { HttpContext = context, Activity = activity, ServiceId = serviceId, LayerId = layerId, TileMatrixSetId = tileMatrixSetId, CancellationToken = cancellationToken }).ConfigureAwait(false);
+                new TileResponseContext { HttpContext = context, Activity = activity, ServiceId = serviceId, LayerId = layerId, TileMatrixSetId = tileMatrixSetId, CachePlan = cachePlan, CancellationToken = cancellationToken }).ConfigureAwait(false);
         }
 
         byte[]? tileData;
@@ -105,6 +132,11 @@ internal static partial class VectorTileExecution
             activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
             UseTilesetLifetime(context, tileOptions, serviceId, layerId, storageLayerId, tileMatrixSetId);
             return Results.NoContent();
+        }
+
+        if (cachePlan is not null)
+        {
+            await MvtTileCache.TryWriteAsync(cachePlan, tileData, cancellationToken).ConfigureAwait(false);
         }
 
         activity?.SetStatus(ActivityStatusCode.Ok);
@@ -224,6 +256,7 @@ internal static partial class VectorTileExecution
     {
         try
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var data = await layer.Provider.GetMvtTileAsync(
                 layer.StorageLayerId,
                 request.TileCol,
@@ -253,6 +286,7 @@ internal static partial class VectorTileExecution
         internal string? ServiceId { get; init; }
         internal string? LayerId { get; init; }
         internal string? TileMatrixSetId { get; init; }
+        internal MvtTileCachePlan? CachePlan { get; init; }
         internal CancellationToken CancellationToken { get; init; }
     }
 
@@ -271,10 +305,10 @@ internal static partial class VectorTileExecution
                 ex.EncodedBytes, request.TileLimits.MaxTileSize);
         }
 
-        return FinalizePooledTile(tileData, request, response);
+        return await FinalizePooledTileAsync(tileData, request, response).ConfigureAwait(false);
     }
 
-    private static IResult FinalizePooledTile(PooledTileData? tileData, MvtTileRequest request, TileResponseContext response)
+    private static async Task<IResult> FinalizePooledTileAsync(PooledTileData? tileData, MvtTileRequest request, TileResponseContext response)
     {
         try
         {
@@ -295,6 +329,11 @@ internal static partial class VectorTileExecution
                 tileData?.Dispose();
                 response.Activity?.SetTag(HonuaTelemetry.Tags.FeatureCount, 0);
                 return Results.NoContent();
+            }
+
+            if (response.CachePlan is { } cachePlan)
+            {
+                await MvtTileCache.TryWriteAsync(cachePlan, tileData.Span.ToArray(), response.CancellationToken).ConfigureAwait(false);
             }
 
             response.Activity?.SetTag("honua.tile.bytes", tileData.Length);
@@ -377,6 +416,8 @@ internal sealed class ComposedTileLayer
     internal required int StorageLayerId { get; init; }
 
     internal required VectorTileQuery Query { get; init; }
+
+    internal MetadataV2Layer? Publication { get; init; }
 }
 
 internal sealed class ComposedTileRequest

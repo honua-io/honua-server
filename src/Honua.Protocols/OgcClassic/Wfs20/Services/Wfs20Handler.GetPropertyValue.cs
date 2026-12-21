@@ -10,6 +10,7 @@ using System.Xml;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
@@ -365,6 +366,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var plan in planSet.Plans)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
             if (plan.ValueReference.IsGeometry)
             {
                 var gmlFeatures = await QueryValueGmlFeaturesAsync(plan, cancellationToken).ConfigureAwait(false);
@@ -438,6 +440,7 @@ internal sealed partial class Wfs20Handler
             // GeoJSON positions are always longitude,latitude (RFC 7946 §3.1.1);
             // OutputAxisOrder applies only to GML serialization.
             const AxisOrder axisOrder = AxisOrder.EastNorth;
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
             var featureResult = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
             foreach (var feature in featureResult.Items)
             {
