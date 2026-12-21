@@ -130,7 +130,9 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         var aliases = new Dictionary<string, string> { ["double_area"] = "total" };
         var computed = new MetadataV2Field
         {
-            Name = "double_area", Type = MetadataV2FieldType.Double, Expression = "$feature.area * 2"
+            Name = "double_area",
+            Type = MetadataV2FieldType.Double,
+            Expression = "$feature.area * 2"
         };
         BindAliasedSource(aliases, computed);
     }
