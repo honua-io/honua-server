@@ -48,7 +48,8 @@ internal static class McpInputDescriptions
             return $"Caller-supplied replay label. {description} Reuse the same value when replaying this import.";
         var source = ReadSource(operationId, parameter);
         if (source is not null) return $"{description} Source: {source}.";
-        if (operationId is "admin.layer.display.set" or "admin.layer.spatial.set")
+        if (operationId is "admin.layer.display.set" or "admin.layer.spatial.set" or
+            "admin.layer.extrusion.set" or "admin.layer.status.set")
         {
             var readTool = PublishedOperationTool.ProjectName(operationId[..^3] + "get");
             return $"Caller-supplied patch value. {description} Read current values with {readTool}; omitted fields are preserved.";

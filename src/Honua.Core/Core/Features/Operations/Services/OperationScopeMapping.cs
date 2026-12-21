@@ -88,10 +88,12 @@ public static class OperationScopeMapping
     private static OperatorOperation ResolveLayerConfiguration(string operationId) => operationId switch
     {
         "admin.layer.display.get" or "admin.layer.spatial.get" or "admin.layer.fields.get" or
+            "admin.layer.extrusion.get" or "admin.layer.status.get" or
             "admin.layer.filter.get" or "admin.layer.popup-info.get" or "admin.layer.drawing-info.get" or
             "admin.layer.style.get" or "admin.layer.style.export-sld" or
             "admin.services.list" or "admin.services.settings.get" => OperatorOperation.Read,
-        "admin.layer.display.set" or "admin.layer.spatial.set" => OperatorOperation.Update,
+        "admin.layer.display.set" or "admin.layer.spatial.set" or
+            "admin.layer.extrusion.set" or "admin.layer.status.set" => OperatorOperation.Update,
         _ => default,
     };
 

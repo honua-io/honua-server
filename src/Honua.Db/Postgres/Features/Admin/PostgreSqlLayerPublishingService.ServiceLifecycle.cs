@@ -225,16 +225,25 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var enabledLayerIds = write.Change.LayerIds
             .Where(layerId => IsStorageLayerLive(write.Graph, layerId, write.Change))
             .ToArray();
-        var disabledLayerIds = write.Change.LayerIds.Except(enabledLayerIds).ToArray();
+        await WriteLayersEnabledAsync(
+                write.Transaction,
+                new LayerServingState(enabledLayerIds, write.Change.LayerIds.Except(enabledLayerIds).ToArray()),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task WriteLayersEnabledAsync(
+        NpgsqlTransaction transaction, LayerServingState layers, CancellationToken cancellationToken)
+    {
         var sql = $"""
             UPDATE {LayersTable}
             SET enabled = layer_id = ANY(@enabledLayerIds)
             WHERE layer_id = ANY(@enabledLayerIds) OR layer_id = ANY(@disabledLayerIds);
             """;
 
-        await using var command = new NpgsqlCommand(sql, write.Transaction.Connection, write.Transaction);
-        command.Parameters.AddWithValue("@enabledLayerIds", enabledLayerIds);
-        command.Parameters.AddWithValue("@disabledLayerIds", disabledLayerIds);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("@enabledLayerIds", layers.Enabled);
+        command.Parameters.AddWithValue("@disabledLayerIds", layers.Disabled);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -245,6 +254,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ToArray();
         return bindings.Length == 0
             ? change.Enabled
-            : bindings.Any(binding => binding.Status.Lifecycle is MetadataV2LifecycleStatus.Active or MetadataV2LifecycleStatus.Deprecated);
+            : bindings.Any(binding => binding.IsServed());
     }
 }

@@ -59,6 +59,18 @@ public static class MetadataV2GraphSnapshotExtensions
             IsServingStatus(service.Status);
     }
 
+    public static bool IsServed(this MetadataV2StorageBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        return IsServingStatus(binding.Status);
+    }
+
+    public static bool IsServed(this MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return IsServingStatus(resource.Status);
+    }
+
     // Retired entries stay addressable for administration and must not be served.
     public static bool IsRoutable(
         this MetadataV2Layer publication,

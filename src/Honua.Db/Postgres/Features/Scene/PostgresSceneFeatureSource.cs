@@ -294,10 +294,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         MetadataV2Object resource,
         IReadOnlyList<string> includeAttributes)
     {
-        var candidates = resource.SchemaFields
-            .Where(f => !f.Hidden && f.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-                or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.String)
-            .ToList();
+        var candidates = resource.SchemaFields.Where(static field => field.IsSceneAttribute()).ToList();
 
         if (includeAttributes.Count == 0)
         {

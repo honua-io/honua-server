@@ -106,11 +106,28 @@ Run `GET /api/v1/admin/connections/primary-db/tables` in the explorer. Table dis
 | POST | `/api/v1/admin/connections/{id}/layers` | Publish a layer from a table |
 | PUT | `/api/v1/admin/connections/{id}/layers/{layerId}/enabled` | Enable or disable one published layer |
 | PUT | `/api/v1/admin/connections/{id}/layers/enabled` | Enable or disable all layers on a connection (bulk) |
+| GET, PUT | `/api/v1/admin/metadata/layers/{storageLayerId}/status` | Read or set a layer's lifecycle and operational state |
+| GET, PUT | `/api/v1/admin/metadata/layers/{storageLayerId}/extrusion` | Read or set a layer's 3D extrusion and 3D symbology |
 | POST | `/api/v1/admin/connections/{id}/layers/extents/refresh` | Recompute published layer extents from current data |
 | DELETE | `/api/v1/admin/connections/{id}/layers/{layerId}` | Delete a published layer |
 | DELETE | `/api/v1/admin/connections/{id}/services/{serviceName}` | Delete a service and the layers only it publishes |
 
 Run `POST /api/v1/admin/connections/primary-db/layers` with `{"schema":"public","table":"parcels","layerName":"city-parcels","geometryColumn":"geom","srid":4326}`.
+
+### Set a layer's lifecycle
+
+`PUT /api/v1/admin/metadata/layers/{storageLayerId}/status` takes `lifecycle`, `state` or both.
+
+| `lifecycle` | Served |
+|---|---|
+| `active`, `deprecated` | Yes |
+| `draft`, `retired`, `archived` | No. Every protocol answers as if the layer did not exist. |
+
+The lifecycle applies in every service that publishes the layer, except a service where the layer was disabled on its own: that service stays disabled when the layer goes from `draft` back to `active`. Retiring a layer disables it in every service, so setting a retired layer to `active` enables it in all of them. Enabling a layer in one service, or linking it into another, makes it `active` there whatever its lifecycle was.
+
+`state` (`unknown`, `ready`, `pending`, `degraded` or `failed`) describes the layer and does not change whether it is served. Enabling or disabling the layer resets it to `ready`.
+
+While a layer is not served, its other layer configuration routes answer `404`; the status route still works. It answers `409`, and changes nothing, when more than one resource is bound to the same storage layer, served or not. An agent's change needs a person's approval.
 
 ### Delete a layer or a service
 

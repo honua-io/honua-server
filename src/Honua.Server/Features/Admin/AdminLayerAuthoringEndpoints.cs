@@ -20,6 +20,8 @@ internal static partial class AdminLayerAuthoringEndpoints
     private const string PopupInfoExtensionKey = "geoservices:popupInfo";
     private const string DrawingInfoExtensionKey = "geoservices:drawingInfo";
     private const int MaxRelationships = 64;
+    internal const int MaxSymbologyRules = 256;
+    internal const int MaxSymbologyRuleTextLength = 256;
     private const int MetadataMutationMaxAttempts = 5;
 
     public static void MapAdminLayerAuthoringEndpoints(this IEndpointRouteBuilder endpoints)
@@ -38,6 +40,15 @@ internal static partial class AdminLayerAuthoringEndpoints
         _ = group.MapMethods(getSpatial.RoutePattern, getSpatial.Methods, HandleGetSpatial).WithAdminOperation(getSpatial.Definition);
         var setSpatial = AdminHttpOperationRouteBinding.ForApi("admin.layer.spatial.set", "/metadata/layers", "/{storageLayerId:int}/spatial");
         _ = group.MapMethods(setSpatial.RoutePattern, setSpatial.Methods, HandleSetSpatial).WithAdminOperation(setSpatial.Definition);
+        var getExtrusion = AdminHttpOperationRouteBinding.ForApi("admin.layer.extrusion.get", "/metadata/layers", "/{storageLayerId:int}/extrusion");
+        _ = group.MapMethods(getExtrusion.RoutePattern, getExtrusion.Methods, HandleGetExtrusion).WithAdminOperation(getExtrusion.Definition);
+        var setExtrusion = AdminHttpOperationRouteBinding.ForApi("admin.layer.extrusion.set", "/metadata/layers", "/{storageLayerId:int}/extrusion");
+        _ = group.MapMethods(setExtrusion.RoutePattern, setExtrusion.Methods, HandleSetExtrusion).WithAdminOperation(setExtrusion.Definition);
+        var getStatus = AdminHttpOperationRouteBinding.ForApi("admin.layer.status.get", "/metadata/layers", "/{storageLayerId:int}/status");
+        _ = group.MapMethods(getStatus.RoutePattern, getStatus.Methods, HandleGetStatus).WithAdminOperation(getStatus.Definition);
+        var setStatus = AdminHttpOperationRouteBinding.ForApi("admin.layer.status.set", "/metadata/layers", "/{storageLayerId:int}/status");
+        _ = group.MapMethods(setStatus.RoutePattern, setStatus.Methods, HandleSetStatus).WithAdminOperation(setStatus.Definition)
+            .AddAgentApprovalFilter(AgentApprovalFilter.LayerState);
         var getPopup = AdminHttpOperationRouteBinding.ForApi("admin.layer.popup-info.get", "/metadata/layers", "/{storageLayerId:int}/popup-info");
         _ = group.MapMethods(getPopup.RoutePattern, getPopup.Methods, HandleGetPopupInfo).WithAdminOperation(getPopup.Definition);
         var setPopup = AdminHttpOperationRouteBinding.ForApi("admin.layer.popup-info.set", "/metadata/layers", "/{storageLayerId:int}/popup-info");

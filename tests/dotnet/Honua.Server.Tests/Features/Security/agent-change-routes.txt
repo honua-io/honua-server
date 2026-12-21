@@ -363,11 +363,13 @@ PUT /api/v{version:apiVersion}/admin/metadata/layers/relationships/batch
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/discovery
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/display
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/drawing-info
+PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/extrusion
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/fields
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/filter
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/popup-info
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/relationships
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/spatial
+PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/status
 PUT /api/v{version:apiVersion}/admin/metadata/layers/{storageLayerId:int}/style
 PUT /api/v{version:apiVersion}/admin/metadata/published-layers/{layerId}/filter
 PUT /api/v{version:apiVersion}/admin/metadata/schemas

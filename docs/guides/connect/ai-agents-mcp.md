@@ -422,9 +422,11 @@ Replace the example pair and extent with the selected layer and the requested ar
 Layer display and spatial configuration tools are discoverable through the authenticated `full` catalog as
 `honua_admin_layer_display_get`, `honua_admin_layer_display_set`,
 `honua_admin_layer_spatial_get`, and `honua_admin_layer_spatial_set`.
+3D extrusion and symbology use `honua_admin_layer_extrusion_get` and `honua_admin_layer_extrusion_set`;
+lifecycle and operational state use `honua_admin_layer_status_get` and `honua_admin_layer_status_set`.
 Use the storage layer ID from connection-layer discovery. Read the current configuration
 before proposing a change. Set calls preserve omitted fields and require human approval;
-spatial clear flags explicitly remove stored CRS metadata. These tools use the canonical
+clear flags explicitly remove stored CRS, extrusion or symbology metadata. These tools use the canonical
 Admin API validation. They do not yet offer revision-bound dry-run previews or guarded undo.
 
 A view is **discovery, not authority**:
