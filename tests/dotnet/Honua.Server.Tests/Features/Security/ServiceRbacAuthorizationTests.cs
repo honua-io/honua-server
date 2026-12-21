@@ -96,7 +96,7 @@ public sealed class FeatureServerServiceRbacTests : IClassFixture<FeatureServerS
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/{ServiceRbacTestFixture.AlphaLayerId}/applyEdits",
             ServiceRbacTestFixture.CreateApplyEditsContent());
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "addResults.0.success");
     }
 
     [IntegrationTest]
@@ -127,7 +127,7 @@ public sealed class FeatureServerServiceRbacTests : IClassFixture<FeatureServerS
             $"/rest/services/{ServiceRbacTestFixture.BetaService}/FeatureServer/{ServiceRbacTestFixture.BetaLayerId}/applyEdits",
             ServiceRbacTestFixture.CreateApplyEditsContent());
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "addResults.0.success");
     }
 
     [IntegrationTest]
@@ -238,7 +238,7 @@ public sealed class FeatureServerServiceRbacTests : IClassFixture<FeatureServerS
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/{ServiceRbacTestFixture.AlphaLayerId}/calculate",
             calculateContent);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "success");
     }
 
     [IntegrationTest]
@@ -563,14 +563,14 @@ public sealed class FeatureServerServiceAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/{ServiceRbacTestFixture.AlphaLayerId}/applyEdits",
             ServiceRbacTestFixture.CreateApplyEditsContent());
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "addResults.0.success");
     }
 
     [IntegrationTest]
     [Protocol(TestProtocols.FeatureServer)]
     [Operation(Operations.CreateReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
-    public async Task CreateReplica_WithAnonymousClient_AndAnonymousWriteServicePolicy_AllowsMatchingService()
+    public async Task CreateReplica_WithAnonymousClient_AndAnonymousWriteServicePolicy_RequiresAnAuthenticatedOwner()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -589,7 +589,7 @@ public sealed class FeatureServerServiceAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/createReplica",
             content);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(403);
     }
 
     [IntegrationTest]
@@ -610,7 +610,7 @@ public sealed class FeatureServerServiceAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/{ServiceRbacTestFixture.AlphaLayerId}/applyEdits",
             ServiceRbacTestFixture.CreateApplyEditsContent());
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "addResults.0.success");
     }
 
     [IntegrationTest]
@@ -628,7 +628,7 @@ public sealed class FeatureServerServiceAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/{ServiceRbacTestFixture.AlphaLayerId}/applyEdits",
             ServiceRbacTestFixture.CreateApplyEditsContent());
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "addResults.0.success");
     }
 
     [IntegrationTest]
@@ -650,7 +650,7 @@ public sealed class FeatureServerServiceAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/{ServiceRbacTestFixture.AlphaLayerId}/calculate",
             calculateContent);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "success");
     }
 }
 
@@ -660,7 +660,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
     [Protocol(TestProtocols.FeatureServer)]
     [Operation(Operations.CreateReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
-    public async Task CreateReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_AllowsMatchingLayer()
+    public async Task CreateReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_RequiresAnAuthenticatedOwner()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -682,7 +682,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/createReplica",
             content);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(403);
     }
 
     [IntegrationTest]
@@ -708,7 +708,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/createReplica",
             content);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await ServiceRbacTestFixture.AssertOperationSucceededAsync(response, "replicaID");
     }
 
     [IntegrationTest]
@@ -790,7 +790,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
     [Operation(Operations.ExtractChanges)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/extractChanges")]
-    public async Task ExtractChanges_WithAnonymousClient_AndAnonymousReadLayerPolicy_AllowsMatchingLayer()
+    public async Task ExtractChanges_WithAnonymousClient_AndAnonymousReadLayerPolicy_HidesAnotherOwnersReplica()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -819,7 +819,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/extractChanges",
             content);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -827,7 +827,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
     [Operation(Operations.SynchronizeReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
-    public async Task SynchronizeReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_AllowsMatchingLayer()
+    public async Task SynchronizeReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_HidesAnotherOwnersReplica()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -856,7 +856,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/synchronizeReplica",
             content);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     [IntegrationTest]
@@ -864,7 +864,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
     [Operation(Operations.UnRegisterReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/unRegisterReplica")]
-    public async Task UnRegisterReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_AllowsMatchingLayer()
+    public async Task UnRegisterReplica_WithAnonymousClient_AndAnonymousWriteLayerPolicy_HidesAnotherOwnersReplica()
     {
         using var factory = ServiceRbacTestFixture.CreateFactory(static () =>
             new RbacTestLayerCatalog(
@@ -892,7 +892,7 @@ public sealed class FeatureServerReplicationAccessPolicyTests
             $"/rest/services/{ServiceRbacTestFixture.AlphaService}/FeatureServer/unRegisterReplica",
             content);
 
-        await ServiceRbacTestFixture.AssertStatusAsync(response, HttpStatusCode.OK);
+        await response.AssertGeoServicesErrorAsync(404);
     }
 
     private static async Task<string> CreateReplicaAsync(
