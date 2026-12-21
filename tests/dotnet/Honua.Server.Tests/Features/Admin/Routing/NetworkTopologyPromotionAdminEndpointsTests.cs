@@ -345,15 +345,16 @@ public class NetworkTopologyPromotionAdminEndpointsTests
     }
 
     private static object PenaltyDto(
-        string restrictionId, (string FromEdge, string ViaVertex, string ToEdge) turn, double penalty) => new
-    {
-        RestrictionId = restrictionId,
-        FromEdgeId = turn.FromEdge,
-        ViaVertexId = turn.ViaVertex,
-        ToEdgeId = turn.ToEdge,
-        Kind = "penalty",
-        Penalty = penalty,
-    };
+        string restrictionId, (string FromEdge, string ViaVertex, string ToEdge) turn, double penalty)
+        => new
+        {
+            RestrictionId = restrictionId,
+            FromEdgeId = turn.FromEdge,
+            ViaVertexId = turn.ViaVertex,
+            ToEdgeId = turn.ToEdge,
+            Kind = "penalty",
+            Penalty = penalty,
+        };
 
     private async Task PromoteActiveToAsync(string datasetId, long candidate)
     {
