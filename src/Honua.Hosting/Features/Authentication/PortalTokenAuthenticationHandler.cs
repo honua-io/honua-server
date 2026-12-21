@@ -388,9 +388,8 @@ internal sealed class PortalTokenAuthenticationHandler(
             Request.EnableBuffering(FormTokenBufferThresholdBytes, maxBodyBytes);
         }
 
-        return await UrlEncodedFormFieldScanner.ReadDistinctValuesAsync(
-            Request.Body, TokenQueryParameter, ResolvePreAuthenticationScanBytes(maxBodyBytes), Context.RequestAborted)
-            .ConfigureAwait(false);
+        var scanner = new UrlEncodedFormFieldScanner(TokenQueryParameter, ResolvePreAuthenticationScanBytes(maxBodyBytes));
+        return await scanner.ReadDistinctValuesAsync(Request.Body, Context.RequestAborted).ConfigureAwait(false);
     }
 
     // The caller is unknown while the token is looked for, so the search stops at the ceiling an anonymous

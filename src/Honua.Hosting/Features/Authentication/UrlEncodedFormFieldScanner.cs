@@ -20,25 +20,25 @@ internal sealed class UrlEncodedFormFieldScanner
     private const int MaxDistinctValues = 2;
 
     private readonly string _fieldName;
+    private readonly long _maxScanBytes;
     private readonly ArrayBufferWriter<byte> _encodedName = new(MaxEncodedNameBytes);
     private readonly ArrayBufferWriter<byte> _encodedValue = new();
     private readonly List<string> _distinctValues = [];
     private bool _readingValue;
     private bool _isRequestedField;
 
-    private UrlEncodedFormFieldScanner(string fieldName) => _fieldName = fieldName;
-
-    public static async Task<StringValues> ReadDistinctValuesAsync(
-        Stream body,
-        string fieldName,
-        long maxScanBytes,
-        CancellationToken cancellationToken)
+    public UrlEncodedFormFieldScanner(string fieldName, long maxScanBytes)
     {
-        var scanner = new UrlEncodedFormFieldScanner(fieldName);
+        _fieldName = fieldName;
+        _maxScanBytes = maxScanBytes;
+    }
+
+    public async Task<StringValues> ReadDistinctValuesAsync(Stream body, CancellationToken cancellationToken)
+    {
         var buffer = ArrayPool<byte>.Shared.Rent(ReadBufferBytes);
         try
         {
-            var remaining = maxScanBytes;
+            var remaining = _maxScanBytes;
             var reachedEnd = false;
             while (!reachedEnd && remaining > 0)
             {
@@ -46,13 +46,13 @@ internal sealed class UrlEncodedFormFieldScanner
                     .ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), cancellationToken)
                     .ConfigureAwait(false);
                 reachedEnd = read == 0;
-                scanner.Scan(buffer.AsSpan(0, read));
+                Scan(buffer.AsSpan(0, read));
                 remaining -= read;
             }
 
             if (reachedEnd || await EndsHereAsync(body, buffer, cancellationToken).ConfigureAwait(false))
             {
-                scanner.EndPair();
+                EndPair();
             }
         }
         finally
@@ -60,7 +60,7 @@ internal sealed class UrlEncodedFormFieldScanner
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
 
-        return new StringValues([.. scanner._distinctValues]);
+        return new StringValues([.. _distinctValues]);
     }
 
     private static async ValueTask<bool> EndsHereAsync(Stream body, byte[] buffer, CancellationToken cancellationToken)

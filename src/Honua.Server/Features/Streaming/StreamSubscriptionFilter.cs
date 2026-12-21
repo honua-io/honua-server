@@ -37,8 +37,7 @@ internal sealed class StreamSubscriptionFilter
         FilterExpression? attributeFilter = null,
         StreamTemporalFilter? temporalFilter = null,
         FeatureStreamRoutabilityGuard? routabilityGuard = null,
-        StreamSubscriberSecurity? subscriberSecurity = null,
-        MetadataV2GraphSnapshot? metadataSnapshot = null)
+        StreamSubscriberSecurity? subscriberSecurity = null)
     {
         _subscriberSecurity = subscriberSecurity;
         _serviceId = serviceId;
@@ -53,7 +52,6 @@ internal sealed class StreamSubscriptionFilter
         _temporalFilter = temporalFilter;
         _valueFilterFields = CollectValueFilterFields(attributeFilter, temporalFilter);
         _routabilityGuard = routabilityGuard;
-        _layerOutsideChangeLog = metadataSnapshot is null ? null : FindLayerOutsideChangeLog(metadataSnapshot, layerIds);
     }
 
     public string? ServiceId => _serviceId;
@@ -76,6 +74,11 @@ internal sealed class StreamSubscriptionFilter
     public bool HasValueDependentPredicate =>
         _subscriberSecurity?.HasRowPredicates == true ||
         _bbox is not null || _attributeFilter is not null || _temporalFilter is not null;
+
+    internal MetadataV2GraphSnapshot? MetadataAtSubscribe
+    {
+        init => _layerOutsideChangeLog = value is null ? null : FindLayerOutsideChangeLog(value, _layerIds);
+    }
 
     internal int? LayerOutsideChangeLog => _layerOutsideChangeLog;
 

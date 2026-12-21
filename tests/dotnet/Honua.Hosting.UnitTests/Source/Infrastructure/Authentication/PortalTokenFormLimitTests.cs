@@ -22,6 +22,9 @@ public sealed class PortalTokenFormLimitTests
     private const string Referer = "https://native-proof.example/";
     private const int PreAuthenticationCeilingBytes = 1_048_576;
 
+    private static readonly byte[] UncredentialedEditForm =
+        Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 20_000_000));
+
     [UnitTest]
     public async Task AuthenticateAsync_ChunkedFormOverReadOnlyCeiling_StopsAtBodyLimitWithoutAuthenticating()
     {
@@ -78,17 +81,26 @@ public sealed class PortalTokenFormLimitTests
         replayed.ToArray().Should().Equal(payload);
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AuthenticateAsync_EditFormOverOneMibWithoutCredentials_StopsAtThePreAuthenticationCeiling(
-        bool declaresLength)
+    [UnitTest]
+    public async Task AuthenticateAsync_ChunkedEditFormWithoutCredentials_StopsAtThePreAuthenticationCeiling()
     {
-        await using var services = CreateServices();
-        var payload = Encoding.UTF8.GetBytes("f=json&adds=" + new string('a', 20_000_000));
-        using var body = new CountingNonSeekableStream(payload);
-        var context = CreateEditContext(services, body);
-        context.Request.ContentLength = declaresLength ? payload.Length : null;
+        var context = CreateEditContext(CreateServices(), UncredentialedEditForm);
+
+        await AssertAnonymousWithinThePreAuthenticationCeilingAsync(context);
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_DeclaredLengthEditFormWithoutCredentials_StopsAtThePreAuthenticationCeiling()
+    {
+        var context = CreateEditContext(CreateServices(), UncredentialedEditForm);
+        context.Request.ContentLength = UncredentialedEditForm.Length;
+
+        await AssertAnonymousWithinThePreAuthenticationCeilingAsync(context);
+    }
+
+    private static async Task AssertAnonymousWithinThePreAuthenticationCeilingAsync(DefaultHttpContext context)
+    {
+        var body = (CountingNonSeekableStream)context.Request.Body;
 
         var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
 
