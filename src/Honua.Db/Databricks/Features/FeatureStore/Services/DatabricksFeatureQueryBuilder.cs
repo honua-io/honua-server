@@ -24,7 +24,7 @@ internal static class DatabricksFeatureQueryBuilder
     public static DatabricksSqlStatement BuildSelect(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        EnsureSupported(mapping, query);
+        query = PrepareSupportedQuery(mapping, query);
         GuardUnsupportedOutputSrid(mapping, query);
 
         var parameters = new List<DatabricksSqlParameter>();
@@ -49,7 +49,7 @@ internal static class DatabricksFeatureQueryBuilder
     public static DatabricksSqlStatement BuildCount(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        EnsureSupported(mapping, query);
+        query = PrepareSupportedQuery(mapping, query);
 
         var parameters = new List<DatabricksSqlParameter>();
         var sql = new StringBuilder("SELECT COUNT(*) AS __honua_count FROM ");
@@ -62,8 +62,7 @@ internal static class DatabricksFeatureQueryBuilder
     public static DatabricksSqlStatement BuildExtent(DatabricksLayerMapping mapping, FeatureQuery? query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        var effectiveQuery = query ?? default;
-        EnsureSupported(mapping, effectiveQuery);
+        var effectiveQuery = PrepareSupportedQuery(mapping, query ?? default);
         GuardUnsupportedOutputSrid(mapping, effectiveQuery);
 
         var parameters = new List<DatabricksSqlParameter>();
@@ -82,7 +81,7 @@ internal static class DatabricksFeatureQueryBuilder
     public static DatabricksSqlStatement BuildObjectIds(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        EnsureSupported(mapping, query);
+        query = PrepareSupportedQuery(mapping, query);
 
         var parameters = new List<DatabricksSqlParameter>();
         var sql = new StringBuilder("SELECT ");
@@ -253,7 +252,7 @@ internal static class DatabricksFeatureQueryBuilder
     public static DatabricksSqlStatement BuildStatistics(DatabricksLayerMapping mapping, FeatureQuery query)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        EnsureSupported(mapping, query);
+        query = PrepareSupportedQuery(mapping, query);
 
         if (!query.OutStatistics.HasValue || query.OutStatistics.Value.IsDefaultOrEmpty)
         {
@@ -303,7 +302,7 @@ internal static class DatabricksFeatureQueryBuilder
         h3Query.RejectSummaryDefinitions();
 
         ArgumentNullException.ThrowIfNull(mapping);
-        EnsureSupported(mapping, query);
+        query = PrepareSupportedQuery(mapping, query);
         GuardUnsupportedOutputSrid(mapping, query);
 
         if (h3Query.Resolution is < H3AggregationQuery.MinResolution or > H3AggregationQuery.MaxResolution)
@@ -695,8 +694,9 @@ internal static class DatabricksFeatureQueryBuilder
         }
     }
 
-    private static void EnsureSupported(DatabricksLayerMapping mapping, FeatureQuery query)
+    private static FeatureQuery PrepareSupportedQuery(DatabricksLayerMapping mapping, FeatureQuery query)
     {
+        query = NonPostgresObjectIdConstraintNormalizer.LiftSupplementalObjectIds(query, "Databricks provider", mapping.PrimaryKeyColumn);
         if (query.EnforcedSqlFilter is not null)
         {
             throw new NotSupportedException(
@@ -706,8 +706,8 @@ internal static class DatabricksFeatureQueryBuilder
 
         // The shared filter pipeline emits a Postgres-flavored SqlFilter alongside the canonical
         // Where text. Re-parsing Where is valid only when SqlFilter is that translation. A
-        // supplemental fragment carries predicates Where does not (time, or object ids that were
-        // not forwarded) and must not be dropped.
+        // supplemental fragment that is not an object-id list carries predicates Where does not
+        // (such as time) and must not be dropped.
         if (query.SqlFilterSupplementsWhere)
         {
             throw new NotSupportedException(
@@ -768,6 +768,8 @@ internal static class DatabricksFeatureQueryBuilder
                     $"Databricks provider does not support spatial relationship '{spatial.SpatialRelationship}'.");
             }
         }
+
+        return query;
     }
 
     // GSR spatialRel is evaluated from the filter geometry: Within and Contains lead with the

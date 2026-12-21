@@ -217,6 +217,21 @@ public class RedshiftFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelectQuery_FeatureServerObjectIdFilter_FiltersByPrimaryKey()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new Honua.Core.Queries.Filters.SqlFragment("\"objectid\" IN (@p0)", new object?[] { 5L }),
+            SqlFilterSupplementsWhere = true
+        };
+
+        var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), query, _attributes);
+
+        Assert.Contains("\"id\" IN (@p0)", result.Sql, StringComparison.Ordinal);
+        Assert.Equal(new object[] { 5L }, result.WhereParameters.ToArray());
+    }
+
+    [Fact]
     public void BuildSelectQuery_SupplementalSqlFilter_DoesNotEmitWhereThatIgnoresIt()
     {
         var query = new FeatureQuery

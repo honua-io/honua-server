@@ -352,6 +352,21 @@ public class DatabricksFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildSelect_FeatureServerObjectIdFilter_FiltersByPrimaryKey()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("NULLIF(\"attributes\" ->> 'id', '')::bigint IN (@p0, @p1)", new object?[] { 10L, 20L }),
+            SqlFilterSupplementsWhere = true
+        };
+
+        var statement = DatabricksFeatureQueryBuilder.BuildSelect(Mapping(), query);
+
+        Assert.Contains("`id` IN (:oid0, :oid1)", statement.Sql, StringComparison.Ordinal);
+        Assert.Equal(new string?[] { "10", "20" }, statement.Parameters.Select(parameter => parameter.Value));
+    }
+
+    [Fact]
     public void BuildSelect_SupplementalSqlFilter_DoesNotEmitWhereThatIgnoresIt()
     {
         var query = new FeatureQuery
