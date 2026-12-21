@@ -11,7 +11,7 @@
     "reconciledEntryCount": 43,
     "countBasis": "Distinct client identities. declaredEntryCount is the artifact's own headline tally (11 certified live + 4 built-unrun + 22 proposed + 4 out of scope). reconciledEntryCount is the number of entries in this file. Every difference is itemised in reconciliationNotes, and the note deltas must sum to reconciledEntryCount minus declaredEntryCount.",
     "trackingIssue": "https://github.com/honua-io/honua-server/issues/3395",
-    "parentIssue": "https://github.com/honua-io/honua-server/issues/3389"
+    "parentIssue": "https://github.com/honua-io/honua-release/issues/1801"
   },
   "generatedFrom": {
     "generator": "honua-server#3395 classification pass",
@@ -643,7 +643,7 @@
         "matrixLaneId": null,
         "role": "external-producer"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": false,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -783,7 +783,7 @@
         "matrixLaneId": null,
         "role": "external-producer"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": false,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -851,7 +851,7 @@
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": false,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -1154,7 +1154,7 @@
       "needsOwningIssue": false,
       "exclusionRationale": null,
       "coveredAlternative": null,
-      "notes": "Promoted from `plannedLanes` to `lanes` in #3392. Not named in the bounded 2026.1 roster (#3434); it activates with workstream B of #3389."
+      "notes": "Promoted from `plannedLanes` to `lanes` in #3392. Not named in the bounded 2026.1 roster (#3434); activated under #3392 (Linux canonical-client lane)."
     },
     {
       "id": "py-owslib",
@@ -1424,14 +1424,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -1566,14 +1566,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -1852,14 +1852,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -1924,14 +1924,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2057,14 +2057,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2135,14 +2135,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2212,14 +2212,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2345,14 +2345,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2412,14 +2412,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2475,14 +2475,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2541,14 +2541,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2607,14 +2607,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2673,14 +2673,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2740,14 +2740,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2818,14 +2818,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2896,14 +2896,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
@@ -2963,14 +2963,14 @@
         "kind": "not-yet-assigned",
         "status": "not-yet-assigned",
         "inputs": [],
-        "note": "Fixture projection is assigned when the lane is implemented (#3389); the canonical fixture contract is #3393."
+        "note": "Fixture projection is assigned when the lane is implemented (honua-release#1801); the canonical fixture contract is #3393."
       },
       "evidenceProducer": null,
       "laneBinding": {
         "matrixLaneId": null,
         "role": "unregistered"
       },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
+      "owningIssue": "https://github.com/honua-io/honua-release/issues/1801",
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
