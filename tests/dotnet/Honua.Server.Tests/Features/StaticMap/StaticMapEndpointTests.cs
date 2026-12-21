@@ -205,21 +205,35 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
     [Endpoint("GET /static/{serviceId}/{center}/{dimensions}.{format}")]
     public async Task CenterZoom_IfNoneMatch_Returns304WhenUnmodified()
     {
-        // First request to get ETag
-        var firstResponse = await _fixture.Client.GetAsync(
-            $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png");
-        firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var etag = firstResponse.Headers.ETag;
-        etag.Should().NotBeNull();
+        var path = $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png";
 
-        // Second request with If-None-Match
-        using var request = new HttpRequestMessage(HttpMethod.Get,
-            $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/400x300.png");
-        request.Headers.IfNoneMatch.Add(etag!);
+        // The ETag carries the configuration generation, which the host's background poll can advance
+        // between two requests. A 200 is accepted only with a new ETag, and revalidation repeats against it.
+        for (var attempt = 1; ; attempt++)
+        {
+            var firstResponse = await _fixture.Client.GetAsync(path);
+            firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            var etag = firstResponse.Headers.ETag;
+            etag.Should().NotBeNull();
 
-        var secondResponse = await _fixture.Client.SendAsync(request);
-        secondResponse.StatusCode.Should().Be(HttpStatusCode.NotModified);
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.IfNoneMatch.Add(etag!);
+            var secondResponse = await _fixture.Client.SendAsync(request);
+            if (secondResponse.StatusCode == HttpStatusCode.NotModified)
+            {
+                return;
+            }
+
+            secondResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            var renewed = secondResponse.Headers.ETag;
+            renewed.Should().NotBe(etag, "a matching If-None-Match is answered 304 unless the representation changed");
+            WithoutGeneration(renewed!.Tag).Should().Be(WithoutGeneration(etag!.Tag), "the same map renders the same bytes");
+            attempt.Should().BeLessThan(3, "the configuration generation settles once nothing writes");
+        }
     }
+
+    // The configuration generation is the ETag's last "-g<generation>" segment.
+    private static string WithoutGeneration(string etag) => etag[..etag.LastIndexOf("-g", StringComparison.Ordinal)];
 
     // --- Layers parameter ---
 
