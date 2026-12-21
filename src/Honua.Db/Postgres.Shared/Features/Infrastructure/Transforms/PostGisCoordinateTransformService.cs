@@ -356,7 +356,8 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
                         ),
                         @fromSrid) AS geom
                 ),
-                transformed AS (
+                -- Reuse the projected point across all four bounds.
+                transformed AS MATERIALIZED (
                     SELECT {{transformExpression}} AS geom
                     FROM points
                 ){{edgesCte}}
@@ -493,6 +494,8 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
                                u.ord
                         FROM unnest(@xs, @ys) WITH ORDINALITY AS u(x, y, ord)
                     ) p
+                    -- Prevent flattening so X and Y share one projection per pair.
+                    OFFSET 0
                 ) t
                 ORDER BY t.ord
                 """;
