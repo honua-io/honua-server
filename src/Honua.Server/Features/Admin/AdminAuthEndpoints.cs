@@ -244,6 +244,7 @@ internal static partial class AdminAuthEndpoints
             return TypedResults.Ok(new AdminAuthSessionResponse());
         }
 
+        AdminSessionVerificationOutage.ThrowIfMarked(context);
         var sessionId = context.Request.Cookies[AdminAuthSessionStore.AuthSessionCookieName];
         var session = await sessionStore.GetAuthenticatedSessionAsync(sessionId, context.RequestAborted).ConfigureAwait(false);
         if (session is null)
@@ -296,7 +297,10 @@ internal static partial class AdminAuthEndpoints
 
         var binding = await sessionStore.BindOperatorBearerAsync(sessionId!, session!.ExpiresAt, context.RequestAborted)
             .ConfigureAwait(false);
-        var issuance = bearerTokenService.Issue(session.Claims!, session.EffectiveCredentialExpiresAt, new OperatorBearerBinding(Session: binding));
+        var issuance = bearerTokenService.Issue(
+            session.Claims!,
+            session.EffectiveCredentialExpiresAt,
+            bearerTokenService.CreateSessionBinding(binding, session.AdminPasswordVersion));
         if (issuance is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(
@@ -310,6 +314,7 @@ internal static partial class AdminAuthEndpoints
     private static async Task<(string? SessionId, AdminAuthAuthenticatedSession? Session, IResult? Unauthorized)>
         ResolveAuthenticatedAdminSessionAsync(HttpContext context, AdminAuthSessionStore sessionStore)
     {
+        AdminSessionVerificationOutage.ThrowIfMarked(context);
         var sessionId = context.Request.Cookies[AdminAuthSessionStore.AuthSessionCookieName];
         var session = await sessionStore.GetAuthenticatedSessionAsync(sessionId, context.RequestAborted).ConfigureAwait(false);
         if (session is null || session.Claims is null || session.Claims.Length == 0)

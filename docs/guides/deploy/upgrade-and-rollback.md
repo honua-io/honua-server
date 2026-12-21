@@ -535,8 +535,21 @@ For an RDS-backed cell (such as ECS) that also uses the product restore executor
 - `ControlPlane:Restore:RdsWaitSeconds` (default `1200`) and `ControlPlane:Restore:ImageWaitSeconds` (default `600`) — wait budgets for RDS availability and prior-image readiness.
 
 The executor refuses a restore when the security groups are absent or the cell prefix cannot
-fit a unique replacement instance ID. A failed restore retains the cell ownership record for
-operator investigation before another restore is attempted.
+fit a unique replacement instance ID. A restore that fails before it submits anything to the
+provider (for example, an audit write or cell-scope check fails), or whose RDS restore request
+RDS rejects outright (for example, missing permissions or an unknown subnet group), releases the
+cell on the next deploy or restore. A restore that fails after RDS accepted a restore, when the
+RDS response was lost, or after a prior-image deploy was submitted to a cloud target retains the
+cell ownership record for operator investigation, and deploy create, submit, promote and
+rollback are refused with a conflict that names the restore while it remains.
+
+To clear it, first confirm the cell is quiet: no restored RDS instance is still being created
+or modified, and the restore's deployment, if it has one, has finished. Then a person with
+deploy approval authority approves the `release-cell` action on the failed restore operation
+(Admin API operation `releaseRestoreCell`), with the approval review opened from an interactive
+Console session. API keys and MCP tokens cannot release a cell. The approval is recorded on the
+restore, and the next deploy or restore clears the cell. A restore that has not failed, or whose
+deployment is still running, cannot be released.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider

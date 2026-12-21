@@ -78,7 +78,7 @@ public static partial class HttpClientResilienceExtensions
                     var errorMessage = GetFailureMessage(result);
                     if (logger is not null)
                     {
-                        LogRetry(logger, request.RequestUri, attempt, delay.TotalMilliseconds, serviceType, errorMessage);
+                        LogRetry(logger, DescribeEndpoint(request.RequestUri), attempt, delay.TotalMilliseconds, serviceType, errorMessage);
                     }
 
                     // Record retry metrics
@@ -127,10 +127,10 @@ public static partial class HttpClientResilienceExtensions
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "HTTP request to {RequestUri} failed (attempt {Attempt}), retrying in {DelayMs}ms. Service: {ServiceType}, Error: {ErrorMessage}")]
+        Message = "HTTP request to {Endpoint} failed (attempt {Attempt}), retrying in {DelayMs}ms. Service: {ServiceType}, Error: {ErrorMessage}")]
     private static partial void LogRetry(
         ILogger logger,
-        Uri? requestUri,
+        string endpoint,
         int attempt,
         double delayMs,
         string serviceType,
@@ -158,6 +158,12 @@ public static partial class HttpClientResilienceExtensions
     private static partial void LogCircuitClosed(
         ILogger logger,
         string serviceType);
+
+    // Paths, queries and user info can carry credentials (webhook secrets, signed URLs), so only the server is named.
+    internal static string DescribeEndpoint(Uri? requestUri)
+        => requestUri is { IsAbsoluteUri: true }
+            ? requestUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
+            : "unknown endpoint";
 
     private static string GetFailureMessage(DelegateResult<HttpResponseMessage> result)
     {

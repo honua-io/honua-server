@@ -699,6 +699,9 @@ public sealed record DeployObservation
     public bool PromotionRecommended { get; init; }
 
     public bool RollbackRecommended { get; init; }
+
+    // Provider bookkeeping carried to the next observation; null leaves the deploy parameters unchanged.
+    public IReadOnlyDictionary<string, string>? UpdatedDeployParameters { get; init; }
 }
 
 public sealed record BatchComputeBackendCapabilities
@@ -732,6 +735,9 @@ public sealed record BatchComputeObservation
     public int? RecoveredAttemptCount { get; init; }
 
     public required ExecutionJobStatus Status { get; init; }
+
+    // False when the workload itself reported the failure, so running it again would repeat its effects.
+    public bool IsRetryable { get; init; } = true;
 
     public string? ProviderOperationId { get; init; }
 

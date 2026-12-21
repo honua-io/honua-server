@@ -7,6 +7,7 @@ using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.ControlPlane;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -146,6 +147,37 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
         // The transient-attempt counter is cleared once the rollback settles.
         afterSecond.Deploy!.Parameters.Should().NotContainKey(
             DeployWorkflowReconciler.RollbackTransientAttemptsParameterKey);
+    }
+
+    [UnitTest]
+    public async Task Reconciler_WhenSignalsRecoverAfterTransientRollbackFailure_StillCompletesTheRollback()
+    {
+        var store = new InMemoryWorkflowOperationStore();
+        var backend = new FailingRollbackBackend(
+            rollbackStatusSequence:
+            [
+                WorkflowOperationStatus.Reconciling,
+                WorkflowOperationStatus.RollbackRequested
+            ],
+            rollbackMessage: "Rollback throttled, then accepted.");
+        var operation = CreateOperation(WorkflowOperationStatus.Reconciling);
+        await store.TryCreateAsync(operation);
+        var telemetry = new StubDeployTelemetrySignalEvaluator(new DeployTelemetryDecision
+        {
+            RollbackRecommended = true,
+            Message = "Automatic rollback requested because telemetry detected canary degradation."
+        });
+        var reconciler = CreateReconciler(store, backend, telemetry);
+
+        await reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
+        telemetry.Decision = null;
+        backend.ObservedStatus = WorkflowOperationStatus.Succeeded;
+        await reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
+        var updated = await store.GetAsync(operation.OperationId);
+
+        backend.RollbackCalls.Should().Be(2, "the decided rollback is re-driven although the targets look healthy again");
+        updated!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        updated.Deploy!.Parameters.Should().NotContainKey(DeployWorkflowReconciler.RollbackTransientAttemptsParameterKey);
     }
 
     [Fact]
@@ -297,6 +329,8 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
 
         public int RollbackCalls { get; private set; }
 
+        public WorkflowOperationStatus? ObservedStatus { get; set; }
+
         public string BackendName => "honua-gitops-kubernetes";
 
         public DeployTargetKind TargetKind => DeployTargetKind.Kubernetes;
@@ -323,7 +357,7 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
         public Task<DeployObservation> ObserveAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
             => Task.FromResult(new DeployObservation
             {
-                Status = operation.Status,
+                Status = ObservedStatus ?? operation.Status,
                 ProviderOperationId = operation.ProviderOperationId,
                 ObservedRevision = operation.Deploy?.DesiredRevision,
                 Message = operation.CurrentPhase
@@ -368,10 +402,12 @@ public sealed class DeployWorkflowReconcilerRollbackFailureTests
 
     private sealed class StubDeployTelemetrySignalEvaluator(DeployTelemetryDecision? decision) : IDeployTelemetrySignalEvaluator
     {
+        public DeployTelemetryDecision? Decision { get; set; } = decision;
+
         public Task<DeployTelemetryDecision?> EvaluateAsync(
             WorkflowOperationRecord operation,
             CancellationToken cancellationToken = default)
-            => Task.FromResult(decision);
+            => Task.FromResult(Decision);
     }
 
     private sealed class InMemoryWorkflowOperationStore : IWorkflowOperationStore

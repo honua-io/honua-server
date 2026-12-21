@@ -158,8 +158,15 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         int batchSize,
         CancellationToken cancellationToken = default)
     {
+        // Rows of rules the scope excludes are never fetched, or they would hold the head of the
+        // due queue and crowd out rows the sweep can act on.
+        if (_editionPolicy.GetEvaluationScope() is not { } scope)
+        {
+            return 0;
+        }
+
         var states = await _stateStore
-            .GetDwellCandidatesAsync(evaluatedAt, batchSize, cancellationToken)
+            .GetDwellCandidatesAsync(new AlertDwellCandidateQuery(evaluatedAt, scope, batchSize), cancellationToken)
             .ConfigureAwait(false);
 
         if (states.Count == 0)
@@ -196,7 +203,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
                 continue;
             }
 
-            if (!_editionPolicy.IsRuleAllowed(rule))
+            if (!scope.Allows(rule))
             {
                 continue;
             }

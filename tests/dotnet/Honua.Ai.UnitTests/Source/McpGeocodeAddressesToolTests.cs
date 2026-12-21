@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
@@ -225,15 +226,62 @@ public sealed class McpGeocodeAddressesToolTests
         descriptor.Annotations!.ReadOnlyHint.Should().BeTrue();
     }
 
-    private async Task<McpJsonRpcResponse?> DispatchAsync(
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_geocode_addresses")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GeocodeAddresses_WebMercatorOutSrid_ProjectsEachLocation()
+    {
+        var coordinator = Substitute.For<IGeocodeCoordinatorService>();
+        coordinator.ForwardGeocodeAsync(
+                Arg.Is<ForwardGeocodeRequest>(r => r.SpatialReferenceWkid == 4326),
+                null,
+                true,
+                Arg.Any<CancellationToken>())
+            .Returns(GeocodeResults.Success<IReadOnlyList<GeocodeCandidate>>(
+                [new GeocodeCandidate("1100 Congress Ave, Austin, TX", -97.7404, 30.2747, 98.5,
+                    new Dictionary<string, string?>()) { SpatialReferenceWkid = 4326 }], "mock"));
+        var transform = new FixedPointTransformService((-10880289.5, 3535555.1));
+        var services = RequestServices(ActiveLicense(GeocodeAddressesTool.EntitlementKey), coordinator);
+        services.AddSingleton<ICoordinateTransformService>(transform);
+
+        var response = await DispatchAsync(
+            services,
+            """{"addresses":["1100 Congress Ave","1100 Congress Ave"],"outSrid":3857}""");
+
+        response!.Error.Should().BeNull();
+        var structured = response.Result!.Value.GetProperty("structuredContent");
+        structured.GetProperty("succeeded").GetInt32().Should().Be(2);
+        structured.GetProperty("srid").GetInt32().Should().Be(3857);
+        foreach (var item in structured.GetProperty("results").EnumerateArray())
+        {
+            var location = item.GetProperty("location");
+            location.GetProperty("x").GetDouble().Should().Be(-10880289.5);
+            location.GetProperty("y").GetDouble().Should().Be(3535555.1);
+            location.GetProperty("srid").GetInt32().Should().Be(3857);
+        }
+
+        transform.Calls.Should().AllBeEquivalentTo((-97.7404, 30.2747, 4326, 3857));
+    }
+
+    private Task<McpJsonRpcResponse?> DispatchAsync(
         ILicenseEntitlementService license,
         IGeocodeCoordinatorService coordinator,
         string argumentsJson)
+        => DispatchAsync(RequestServices(license, coordinator), argumentsJson);
+
+    private static ServiceCollection RequestServices(
+        ILicenseEntitlementService license,
+        IGeocodeCoordinatorService coordinator)
     {
         var services = new ServiceCollection();
         services.AddSingleton(license);
         services.AddSingleton(coordinator);
+        return services;
+    }
 
+    private async Task<McpJsonRpcResponse?> DispatchAsync(ServiceCollection services, string argumentsJson)
+    {
         var surface = new McpDataAccessSurface(
             [new GeocodeAddressesTool(_jobService, NullLogger<GeocodeAddressesTool>.Instance)],
             [],

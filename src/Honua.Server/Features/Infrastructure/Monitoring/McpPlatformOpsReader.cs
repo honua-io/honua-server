@@ -425,7 +425,7 @@ internal sealed class McpPlatformOpsReader(
         var scopeGoverned = OperatorScopeCatalog.IsScopeGoverned(principal);
         var scopes = OperatorScopeCatalog.CollectRecognizedScopes(principal).OrderBy(scope => scope, StringComparer.Ordinal).ToArray();
         var authorizationOutcome = scopeGoverned ? "admin-policy-and-oauth-scope-authorized" : "admin-policy-authorized";
-        var accepted = await envelopeFactory.CreateAcceptedAsync($"control-plane.{kind.ToString().ToLowerInvariant()}", new OperationPolicyContext
+        var context = new OperationPolicyContext
         {
             PrincipalId = actor,
             Roles = principal.FindAll(ClaimTypes.Role).Select(claim => claim.Value)
@@ -442,7 +442,10 @@ internal sealed class McpPlatformOpsReader(
             AuthorizationOutcome = authorizationOutcome,
             ScopeGoverned = scopeGoverned,
             RecognizedScopes = scopes,
-        }, cancellationToken).ConfigureAwait(false);
+        };
+        var accepted = autonomyContext is null
+            ? await envelopeFactory.CreateAcceptedAsync(LegacyOperationIds.For(kind), context, cancellationToken).ConfigureAwait(false)
+            : await new FindingInvocation(envelopeFactory).AcceptAsync(kind, context, cancellationToken).ConfigureAwait(false);
         if (accepted.Status == OperationHandleStatus.Failed || string.IsNullOrWhiteSpace(accepted.AuditId))
             return new McpProposeOperationOutput { Outcome = "Failed", SupportedKinds = ResolveSupportedKinds(), Message = accepted.Reason ?? "The proposal could not be durably accepted and audited." };
 

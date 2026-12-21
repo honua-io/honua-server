@@ -10,6 +10,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -235,6 +236,31 @@ public sealed class OperationGatewayIdempotencyTests
                 });
             });
         return envelopes;
+    }
+
+    [UnitTest]
+    public async Task CreateApprovalProposalAsync_SameKeyBoundToDifferentRequest_RefusesInsteadOfReturningOldProposal()
+    {
+        var store = new MultiProposalStore();
+        var sut = BuildGateway(store, ApprovalLadder());
+        var planA = new OperationGatewayRequest
+        {
+            Kind = OperationClass.Deploy,
+            RequestedBy = "agent",
+            IdempotencyKey = "idem-plan",
+            IdempotencyRequestFingerprint = "plan-a",
+        };
+
+        var first = await sut.CreateApprovalProposalAsync("opinst-plan", planA);
+        var replay = await sut.CreateApprovalProposalAsync("opinst-plan", planA);
+        var corrected = await sut.CreateApprovalProposalAsync(
+            "opinst-plan", planA with { IdempotencyRequestFingerprint = "plan-b" });
+
+        first.Outcome.Should().Be(OperationGatewayOutcome.ProposalCreated, first.Message);
+        replay.ProposalId.Should().Be(first.ProposalId, "the same request under the same key folds onto its proposal");
+        corrected.IsIdempotencyConflict.Should().BeTrue(corrected.Message);
+        corrected.ProposalId.Should().BeNull("the earlier proposal holds a different request");
+        store.Count.Should().Be(1);
     }
 
     [Fact]

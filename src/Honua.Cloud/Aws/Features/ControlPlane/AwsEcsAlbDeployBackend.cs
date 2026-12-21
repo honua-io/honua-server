@@ -115,10 +115,19 @@ internal sealed record AwsAlbTargetHealthState
 {
     public IReadOnlyList<AwsAlbTargetHealth> Targets { get; init; } = Array.Empty<AwsAlbTargetHealth>();
 
-    public int HealthyCount => Targets.Count(target =>
-        string.Equals(target.State, "healthy", StringComparison.OrdinalIgnoreCase));
+    public int HealthyCount => Targets.Count(target => HasState(target, "healthy"));
 
     public int RegisteredCount => Targets.Count;
+
+    // A replacement task's target stays "initial" until its first health checks pass, while the task it
+    // replaces drains; neither has failed a check, so the shortfall is not yet evidence for rollback.
+    public bool IsReplacingTargets =>
+        HealthyCount > 0 &&
+        Targets.Any(target => HasState(target, "initial")) &&
+        Targets.All(target => HasState(target, "healthy") || HasState(target, "initial") || HasState(target, "draining"));
+
+    private static bool HasState(AwsAlbTargetHealth target, string state)
+        => string.Equals(target.State, state, StringComparison.OrdinalIgnoreCase);
 }
 
 internal interface IAwsAlbClient
@@ -798,210 +807,10 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             var singleServiceImageRollout = ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
                 IsSingleServiceRollingMode(spec, target);
             EnsureValidTarget(target, requireAlbRouting: !singleServiceImageRollout);
-            if (singleServiceImageRollout)
-            {
-                return await ObserveSingleServiceImageAsync(operation, spec, target, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var desiredCanaryWeight, out _);
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && spec.CanaryRamp is { IsValid: true } ramp)
-            {
-                desiredCanaryWeight = ramp.CurrentStepWeight;
-            }
-
-            var ruleState = await AlbClient.GetListenerRuleWeightsAsync(
-                    target.ListenerRuleArn!,
-                    target.Region,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            var serviceState = await EcsClient.DescribeServiceAsync(
-                    target.Cluster!,
-                    target.CanaryService!,
-                    target.Region,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            var albWeights = SummarizeAlbWeights(ruleState, target);
-            Log.StateObserved(logger, target.CanaryService!, serviceState.RunningCount, serviceState.DesiredCount, albWeights.CanaryShare);
-
-            if (operation.Status == WorkflowOperationStatus.RollbackRequested)
-            {
-                // Weights and a settled canary are routing convergence only. A warm canary
-                // (pending == 0, tasks still running) is expected and is not the restored
-                // revision. Terminal RolledBack requires the stable service's task definition,
-                // stable target health, and a functional query — see CompleteEcsRollbackAsync.
-                if (albWeights.MatchesExpectedShare(0) && IsCanaryDeploymentSettled(serviceState))
-                {
-                    return await CompleteEcsRollbackAsync(operation, spec, target, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-
-                if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && !albWeights.MatchesExpectedShare(0))
-                {
-                    await RestoreStableServiceWhenReadyAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
-                }
-
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.RollbackRequested,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = serviceState.TaskDefinitionArn,
-                    Message = $"ECS/ALB rollout rollback is still settling canary service '{target.CanaryService}' (pending={serviceState.PendingCount}, canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
-                };
-            }
-
-            // Promotion or success requires the ECS PRIMARY deployment to actually be
-            // running the requested task definition with no old ACTIVE deployment
-            // still serving traffic. Aggregate service counts can satisfy
-            // RunningCount >= DesiredCount while ECS is still draining a previous
-            // deployment, so deployment-level state is the source of truth here.
-            // A digest is not itself a task definition. Convergence compares the
-            // registered ARN recorded when the rollout started.
-            var desiredTaskDefinition = spec.DesiredRevision;
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision))
-            {
-                if (!ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId))
-                {
-                    return new DeployObservation
-                    {
-                        Status = WorkflowOperationStatus.Reconciling,
-                        ProviderOperationId = operation.ProviderOperationId,
-                        ObservedRevision = serviceState.TaskDefinitionArn,
-                        Message = "ECS image convergence is waiting for the registered task definition."
-                    };
-                }
-
-                desiredTaskDefinition = operation.ProviderOperationId!;
-                var primary = serviceState.Deployments.FirstOrDefault(deployment =>
-                    string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
-                if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
-                {
-                    return new DeployObservation
-                    {
-                        Status = WorkflowOperationStatus.Reconciling,
-                        ProviderOperationId = operation.ProviderOperationId,
-                        ObservedRevision = primary?.TaskDefinitionArn ?? serviceState.TaskDefinitionArn,
-                        RollbackRecommended = true,
-                        Message = "ECS rollout failed before the service reached steady state; rollback is required."
-                    };
-                }
-            }
-
-            var convergence = EvaluateDeploymentConvergence(serviceState, desiredTaskDefinition);
-            var primaryRevision = convergence.PrimaryTaskDefinitionArn ?? serviceState.TaskDefinitionArn;
-
-            // ALB target-group weights are relative; the deploy controller writes
-            // pairs that always sum to 100 with no other target groups. A rule that
-            // does not normalize to that contract (e.g. canary=100/stable=100, a
-            // third target group with non-zero weight, or partial weight drift)
-            // cannot be treated as a stable rollout endpoint regardless of the
-            // canary share, so PromotionRecommended and Succeeded both require
-            // MatchesExpectedShare on the configured share.
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && !convergence.IsConverged &&
-                operation.Deploy?.TrafficExposedAt is null)
-            {
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Submitted,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primaryRevision,
-                    Message = "ECS candidate is converging before traffic shift."
-                };
-            }
-
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && convergence.IsConverged &&
-                operation.Deploy?.TrafficExposedAt is null)
-            {
-                var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
-                if (serviceState.DesiredCount <= 0 || health.HealthyCount < serviceState.DesiredCount)
-                {
-                    return new DeployObservation
-                    {
-                        Status = WorkflowOperationStatus.Submitted,
-                        ProviderOperationId = operation.ProviderOperationId,
-                        Message = "ECS candidate is waiting for healthy load balancer targets."
-                    };
-                }
-
-                if (albWeights.MatchesExpectedShare(0))
-                {
-                    return new DeployObservation
-                    {
-                        Status = WorkflowOperationStatus.Submitted,
-                        ProviderOperationId = operation.ProviderOperationId,
-                        PromotionRecommended = true,
-                        Message = "ECS candidate is ready for the pre-cutover checks."
-                    };
-                }
-
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.ManualInterventionRequired,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    Message = "ECS traffic routing changed before cutover."
-                };
-            }
-
-            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && operation.Deploy?.TrafficExposedAt is not null &&
-                convergence.IsConverged && !albWeights.MatchesExpectedShare(0))
-            {
-                var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
-                if (serviceState.DesiredCount <= 0 || health.HealthyCount < serviceState.DesiredCount)
-                {
-                    return new DeployObservation
-                    {
-                        Status = WorkflowOperationStatus.Reconciling,
-                        ProviderOperationId = operation.ProviderOperationId,
-                        RollbackRecommended = true,
-                        Message = "ECS candidate load balancer targets are unhealthy; rollback is required."
-                    };
-                }
-            }
-
-            if (albWeights.MatchesExpectedShare(100) && convergence.IsConverged)
-            {
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Succeeded,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primaryRevision,
-                    Message = $"ECS canary service '{target.CanaryService}' is serving 100% of traffic on task definition '{desiredTaskDefinition}'."
-                };
-            }
-
-            if (desiredCanaryWeight.HasValue &&
-                albWeights.MatchesExpectedShare(desiredCanaryWeight.Value) &&
-                convergence.IsConverged)
-            {
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Reconciling,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primaryRevision,
-                    PromotionRecommended = true,
-                    Message = $"ECS canary service '{target.CanaryService}' is holding {albWeights.CanaryShare}% of traffic on task definition '{desiredTaskDefinition}' and is ready for promotion."
-                };
-            }
-
-            if (!convergence.IsConverged)
-            {
-                return new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Reconciling,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primaryRevision,
-                    Message = $"ECS canary service '{target.CanaryService}' is reconciling: {convergence.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
-                };
-            }
-
-            return new DeployObservation
-            {
-                Status = WorkflowOperationStatus.Reconciling,
-                ProviderOperationId = operation.ProviderOperationId,
-                ObservedRevision = primaryRevision,
-                Message = $"ECS canary service '{target.CanaryService}' is converging on ALB weights (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare}, sum={albWeights.Sum}{(albWeights.HasUnexpectedTargets ? ", unexpected target groups" : string.Empty)})."
-            };
+            var observation = singleServiceImageRollout
+                ? await ObserveSingleServiceImageAsync(operation, spec, target, cancellationToken).ConfigureAwait(false)
+                : await ObserveCanaryRolloutAsync(operation, target, cancellationToken).ConfigureAwait(false);
+            return ForgetTargetReplacementUnlessWaiting(spec, observation);
         }
         catch (Exception ex) when (IsAwsRuntimeException(ex))
         {
@@ -1016,6 +825,215 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
             return SanitizedFailure(operation, ex);
         }
+    }
+
+    private async Task<DeployObservation> ObserveCanaryRolloutAsync(
+        WorkflowOperationRecord operation,
+        AwsEcsAlbDeployTarget target,
+        CancellationToken cancellationToken)
+    {
+        var spec = operation.Deploy!;
+        _ = TryResolveCanaryWeightPercentage(spec.Parameters, out var desiredCanaryWeight, out _);
+        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && spec.CanaryRamp is { IsValid: true } ramp)
+        {
+            desiredCanaryWeight = ramp.CurrentStepWeight;
+        }
+
+        var ruleState = await AlbClient.GetListenerRuleWeightsAsync(
+                target.ListenerRuleArn!,
+                target.Region,
+                cancellationToken)
+            .ConfigureAwait(false);
+        var serviceState = await EcsClient.DescribeServiceAsync(
+                target.Cluster!,
+                target.CanaryService!,
+                target.Region,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        var albWeights = SummarizeAlbWeights(ruleState, target);
+        Log.StateObserved(logger, target.CanaryService!, serviceState.RunningCount, serviceState.DesiredCount, albWeights.CanaryShare);
+
+        if (operation.Status == WorkflowOperationStatus.RollbackRequested)
+        {
+            // Weights and a settled canary are routing convergence only. A warm canary
+            // (pending == 0, tasks still running) is expected and is not the restored
+            // revision. Terminal RolledBack requires the stable service's task definition,
+            // stable target health, and a functional query — see CompleteEcsRollbackAsync.
+            if (albWeights.MatchesExpectedShare(0) && IsCanaryDeploymentSettled(serviceState))
+            {
+                return await CompleteEcsRollbackAsync(operation, spec, target, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && !albWeights.MatchesExpectedShare(0))
+            {
+                await RestoreStableServiceWhenReadyAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.RollbackRequested,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = serviceState.TaskDefinitionArn,
+                Message = $"ECS/ALB rollout rollback is still settling canary service '{target.CanaryService}' (pending={serviceState.PendingCount}, canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
+            };
+        }
+
+        // Promotion or success requires the ECS PRIMARY deployment to actually be
+        // running the requested task definition with no old ACTIVE deployment
+        // still serving traffic. Aggregate service counts can satisfy
+        // RunningCount >= DesiredCount while ECS is still draining a previous
+        // deployment, so deployment-level state is the source of truth here.
+        // A digest is not itself a task definition. Convergence compares the
+        // registered ARN recorded when the rollout started.
+        var desiredTaskDefinition = spec.DesiredRevision;
+        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision))
+        {
+            if (!ReleaseImageDigest.IsEcsTaskDefinitionArn(operation.ProviderOperationId))
+            {
+                return new DeployObservation
+                {
+                    Status = WorkflowOperationStatus.Reconciling,
+                    ProviderOperationId = operation.ProviderOperationId,
+                    ObservedRevision = serviceState.TaskDefinitionArn,
+                    Message = "ECS image convergence is waiting for the registered task definition."
+                };
+            }
+
+            desiredTaskDefinition = operation.ProviderOperationId!;
+            var primary = serviceState.Deployments.FirstOrDefault(deployment =>
+                string.Equals(deployment.Status, "PRIMARY", StringComparison.OrdinalIgnoreCase));
+            if (string.Equals(primary?.RolloutState, "FAILED", StringComparison.OrdinalIgnoreCase))
+            {
+                return new DeployObservation
+                {
+                    Status = WorkflowOperationStatus.Reconciling,
+                    ProviderOperationId = operation.ProviderOperationId,
+                    ObservedRevision = primary?.TaskDefinitionArn ?? serviceState.TaskDefinitionArn,
+                    RollbackRecommended = true,
+                    Message = "ECS rollout failed before the service reached steady state; rollback is required."
+                };
+            }
+        }
+
+        var convergence = EvaluateDeploymentConvergence(serviceState, desiredTaskDefinition);
+        var primaryRevision = convergence.PrimaryTaskDefinitionArn ?? serviceState.TaskDefinitionArn;
+
+        // ALB target-group weights are relative; the deploy controller writes
+        // pairs that always sum to 100 with no other target groups. A rule that
+        // does not normalize to that contract (e.g. canary=100/stable=100, a
+        // third target group with non-zero weight, or partial weight drift)
+        // cannot be treated as a stable rollout endpoint regardless of the
+        // canary share, so PromotionRecommended and Succeeded both require
+        // MatchesExpectedShare on the configured share.
+        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && !convergence.IsConverged &&
+            operation.Deploy?.TrafficExposedAt is null)
+        {
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Submitted,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = primaryRevision,
+                Message = "ECS candidate is converging before traffic shift."
+            };
+        }
+
+        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && convergence.IsConverged &&
+            operation.Deploy?.TrafficExposedAt is null)
+        {
+            var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
+            if (serviceState.DesiredCount <= 0 || health.HealthyCount < serviceState.DesiredCount)
+            {
+                return new DeployObservation
+                {
+                    Status = WorkflowOperationStatus.Submitted,
+                    ProviderOperationId = operation.ProviderOperationId,
+                    Message = "ECS candidate is waiting for healthy load balancer targets."
+                };
+            }
+
+            if (albWeights.MatchesExpectedShare(0))
+            {
+                return new DeployObservation
+                {
+                    Status = WorkflowOperationStatus.Submitted,
+                    ProviderOperationId = operation.ProviderOperationId,
+                    PromotionRecommended = true,
+                    Message = "ECS candidate is ready for the pre-cutover checks."
+                };
+            }
+
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.ManualInterventionRequired,
+                ProviderOperationId = operation.ProviderOperationId,
+                Message = "ECS traffic routing changed before cutover."
+            };
+        }
+
+        if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && operation.Deploy?.TrafficExposedAt is not null &&
+            convergence.IsConverged && !albWeights.MatchesExpectedShare(0))
+        {
+            var health = await AlbClient.DescribeTargetHealthAsync(target.CanaryTargetGroupArn!, target.Region, cancellationToken).ConfigureAwait(false);
+            if (serviceState.DesiredCount <= 0 || health.HealthyCount < serviceState.DesiredCount)
+            {
+                var rollback = new DeployObservation
+                {
+                    Status = WorkflowOperationStatus.Reconciling,
+                    ProviderOperationId = operation.ProviderOperationId,
+                    RollbackRecommended = true,
+                    Message = "ECS candidate load balancer targets are unhealthy; rollback is required."
+                };
+                return health.IsReplacingTargets
+                    ? ObserveTargetReplacement(operation, primaryRevision, rollback)
+                    : rollback;
+            }
+        }
+
+        if (albWeights.MatchesExpectedShare(100) && convergence.IsConverged)
+        {
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Succeeded,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = primaryRevision,
+                Message = $"ECS canary service '{target.CanaryService}' is serving 100% of traffic on task definition '{desiredTaskDefinition}'."
+            };
+        }
+
+        if (desiredCanaryWeight.HasValue &&
+            albWeights.MatchesExpectedShare(desiredCanaryWeight.Value) &&
+            convergence.IsConverged)
+        {
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Reconciling,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = primaryRevision,
+                PromotionRecommended = true,
+                Message = $"ECS canary service '{target.CanaryService}' is holding {albWeights.CanaryShare}% of traffic on task definition '{desiredTaskDefinition}' and is ready for promotion."
+            };
+        }
+
+        if (!convergence.IsConverged)
+        {
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Reconciling,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = primaryRevision,
+                Message = $"ECS canary service '{target.CanaryService}' is reconciling: {convergence.Reason} (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare})."
+            };
+        }
+
+        return new DeployObservation
+        {
+            Status = WorkflowOperationStatus.Reconciling,
+            ProviderOperationId = operation.ProviderOperationId,
+            ObservedRevision = primaryRevision,
+            Message = $"ECS canary service '{target.CanaryService}' is converging on ALB weights (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare}, sum={albWeights.Sum}{(albWeights.HasUnexpectedTargets ? ", unexpected target groups" : string.Empty)})."
+        };
     }
 
     private async Task<DeployObservation> ObserveSingleServiceImageAsync(
@@ -1115,32 +1133,38 @@ internal sealed partial class AwsEcsAlbDeployBackend(
         }
 
         var healthy = serviceState.DesiredCount > 0 && serviceState.RunningCount >= serviceState.DesiredCount;
+        var replacingTargets = false;
         var healthTargetGroupArn = target.CanaryTargetGroupArn ?? target.StableTargetGroupArn;
         if (healthy && !string.IsNullOrWhiteSpace(healthTargetGroupArn))
         {
             var health = await AlbClient.DescribeTargetHealthAsync(healthTargetGroupArn, target.Region, cancellationToken)
                 .ConfigureAwait(false);
             healthy = health.HealthyCount >= serviceState.DesiredCount;
+            replacingTargets = health.IsReplacingTargets;
+        }
+
+        if (!healthy && operation.Deploy?.TrafficExposedAt is null)
+        {
+            return new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Submitted,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = primaryRevision,
+                Message = "ECS candidate is waiting for healthy service targets."
+            };
         }
 
         if (!healthy)
         {
-            return operation.Deploy?.TrafficExposedAt is null
-                ? new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Submitted,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primaryRevision,
-                    Message = "ECS candidate is waiting for healthy service targets."
-                }
-                : new DeployObservation
-                {
-                    Status = WorkflowOperationStatus.Reconciling,
-                    ProviderOperationId = operation.ProviderOperationId,
-                    ObservedRevision = primaryRevision,
-                    RollbackRecommended = true,
-                    Message = "ECS service targets are unhealthy; rollback is required."
-                };
+            var rollback = new DeployObservation
+            {
+                Status = WorkflowOperationStatus.Reconciling,
+                ProviderOperationId = operation.ProviderOperationId,
+                ObservedRevision = primaryRevision,
+                RollbackRecommended = true,
+                Message = "ECS service targets are unhealthy; rollback is required."
+            };
+            return replacingTargets ? ObserveTargetReplacement(operation, primaryRevision, rollback) : rollback;
         }
 
         if (operation.Deploy?.TrafficExposedAt is null)
@@ -1225,7 +1249,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
 
         if (RequiresCheckpoint(operation) && spec.TrafficExposedAt is null)
         {
-            return await ExposeCheckpointedCandidateAsync(operation, spec, target, cancellationToken).ConfigureAwait(false);
+            return await DeferOnTransientAwsErrorAsync(
+                    () => ExposeCheckpointedCandidateAsync(operation, spec, target, cancellationToken), "ECS traffic exposure")
+                .ConfigureAwait(false);
         }
 
         if (ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
