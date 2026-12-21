@@ -251,7 +251,7 @@ public sealed class OperatorJourneyMcpIntegrationTests
         var previewResponse = refusal.GetProperty("details").GetProperty("response").GetString();
         previewResponse.Should().Contain("Failed to preview file");
         previewResponse.Should().NotContain("JsonException").And.NotContain("BytePositionInLine");
-        var refusalText = malformedResult.GetProperty("content")[0].GetProperty("text").GetString();
+        var refusalText = malformedResult.GetProperty("content")[1].GetProperty("text").GetString();
         using var refusalDocument = JsonDocument.Parse(refusalText!);
         JsonElement.DeepEquals(refusalDocument.RootElement, refusal).Should().BeTrue();
     }

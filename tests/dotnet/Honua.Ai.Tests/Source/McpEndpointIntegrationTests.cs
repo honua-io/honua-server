@@ -1315,7 +1315,7 @@ public sealed class McpEndpointIntegrationTests : IClassFixture<WebAppFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var document = await ReadJsonAsync(response);
         document.RootElement.TryGetProperty("error", out _).Should().BeFalse();
-        var content = document.RootElement.GetProperty("result").GetProperty("contents")[0];
+        var content = document.RootElement.GetProperty("result").GetProperty("contents")[1];
         content.GetProperty("uri").GetString().Should().Be(uri);
         content.GetProperty("mimeType").GetString().Should().Be("image/png");
         Convert.FromBase64String(content.GetProperty("blob").GetString()!).Should().Equal(png);

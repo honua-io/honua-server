@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.AuditLog;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.AuditLog.Export;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.ObjectStorage;
@@ -59,6 +60,10 @@ internal static class AuditExportServiceCollectionExtensions
                 return new PostgresAuditLogRetentionPruner(
                     connectionProvider,
                     sp.GetRequiredService<ILogger<PostgresAuditLogRetentionPruner>>(),
+                    new AuditRetentionChainRecorder(
+                        sp.GetRequiredService<IAuditLog>(),
+                        sp.GetRequiredService<IAuditLogIntegrityVerifier>(),
+                        AuditChainKeyMaterial.IsConfigured(sp.GetService<AuditChainKeySnapshot>()?.Key ?? default)),
                     schemaName: null,
                     batchSize: pruneBatchSize);
             });

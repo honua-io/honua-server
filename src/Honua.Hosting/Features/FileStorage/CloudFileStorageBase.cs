@@ -24,9 +24,26 @@ internal abstract class CloudFileStorageBase : ICloudFileStorage
     internal TimeSpan BatchIndexRetention { get; init; } = DefaultBatchIndexRetention;
 
     protected ILogger Logger { get; }
+
+    protected IReadOnlyList<string> DeleteProtectedFolders { get; init; } = [];
     protected IUploadProgressStore ProgressStore { get; }
     protected ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> BatchIndex { get; } = new();
     protected ConcurrentDictionary<string, CancellationTokenSource> UploadCancellationTokens { get; } = new();
+
+    protected static IReadOnlyList<string> NormalizeFolders(IEnumerable<string>? folders)
+        => [.. (folders ?? []).Select(static folder => folder.Trim().Trim('/')).Where(static folder => folder.Length > 0)];
+
+    protected bool RefusesDelete(string fileId)
+    {
+        var key = fileId.TrimStart('/');
+        if (!DeleteProtectedFolders.Any(folder => key.StartsWith(folder + "/", StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        FileStorageLog.DeleteRefused(Logger, fileId);
+        return true;
+    }
 
     protected static void ValidateUploadRequest(FileUploadRequest request, bool conditional, string? expectedETag)
     {

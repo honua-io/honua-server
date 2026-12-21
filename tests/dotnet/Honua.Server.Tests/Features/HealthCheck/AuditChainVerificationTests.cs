@@ -6,6 +6,7 @@ using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Server.Features.Infrastructure.AuditLog;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -104,6 +105,124 @@ public sealed class AuditChainVerificationTests
         result.Status.Should().Be(HealthStatus.Healthy);
     }
 
+    [UnitTest]
+    public async Task Verifier_WhenChainIntact_PublishesTheSignedHead()
+    {
+        var key = Enumerable.Repeat((byte)0x21, 32).ToArray();
+        var head = new AuditChainHead(12, 40, new string('c', 64));
+        var anchors = new RecordingAnchorStore();
+        using var service = CreateService(
+            new FakeVerifier(new AuditIntegrityReport { Verified = true, RowsChecked = 12, UnhashedRows = 0, Head = head, AnchorStatus = AuditChainAnchorStatus.NotPublished }),
+            anchors,
+            key);
+
+        await service.VerifyOnceAsync(CancellationToken.None);
+
+        anchors.Written.Should().ContainSingle();
+        anchors.Written[0].Sequence.Should().Be(12);
+        anchors.Written[0].Verifies(key).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task Verifier_WhenChainBroken_DoesNotMoveThePublishedHead()
+    {
+        var anchors = new RecordingAnchorStore();
+        using var service = CreateService(
+            new FakeVerifier(new AuditIntegrityReport
+            {
+                Verified = false,
+                RowsChecked = 2,
+                UnhashedRows = 0,
+                FailureReason = "rows were removed from the end of the log.",
+                Head = new AuditChainHead(2, 2, new string('d', 64)),
+            }),
+            anchors,
+            Enumerable.Repeat((byte)0x21, 32).ToArray());
+
+        await service.VerifyOnceAsync(CancellationToken.None);
+
+        anchors.Written.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task Verifier_WhenThePublishedHeadIsUnreadable_DoesNotReplaceIt()
+    {
+        var anchors = new RecordingAnchorStore();
+        using var service = CreateService(
+            new FakeVerifier(new AuditIntegrityReport
+            {
+                Verified = true,
+                RowsChecked = 1,
+                UnhashedRows = 0,
+                Head = new AuditChainHead(1, 1, new string('e', 64)),
+                AnchorStatus = AuditChainAnchorStatus.Unavailable,
+            }),
+            anchors,
+            Enumerable.Repeat((byte)0x21, 32).ToArray());
+
+        await service.VerifyOnceAsync(CancellationToken.None);
+
+        anchors.Written.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task HealthCheck_WithoutExternalAnchor_StaysHealthyAndSaysSo()
+    {
+        var sut = new AuditChainIntegrityHealthCheck(new FakeSignal
+        {
+            HasVerified = true,
+            LastReport = new AuditIntegrityReport { Verified = true, RowsChecked = 1, UnhashedRows = 0 },
+        });
+
+        var result = await sut.CheckHealthAsync(new HealthCheckContext());
+
+        result.Status.Should().Be(HealthStatus.Healthy);
+        result.Description.Should().Contain("no external anchor is configured");
+        result.Data["anchor_status"].Should().Be("NotConfigured");
+    }
+
+    [UnitTheory]
+    [InlineData(null, true, false)]
+    [InlineData("Local", true, false)]
+    [InlineData("AwsS3", true, true)]
+    [InlineData("AwsS3", false, false)]
+    public void AddAuditChainVerification_RegistersAnAnchorOnlyForObjectStorage(string? provider, bool enabled, bool expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["FileStorage:Provider"] = provider ?? string.Empty,
+            ["AuditLog:ChainVerification:AnchorEnabled"] = enabled.ToString(),
+        }).Build();
+
+        using var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton(NSubstitute.Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>())
+            .AddAuditChainVerification(configuration)
+            .BuildServiceProvider();
+
+        (services.GetService<IAuditChainAnchorStore>() is not null).Should().Be(expected);
+        services.GetRequiredService<AuditChainAnchorPublisher>().Should().NotBeNull();
+        services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Honua.Core.Features.Infrastructure.Domain.CloudStorageOptions>>()
+            .Value.DeleteProtectedFolders.Contains("audit-chain").Should().Be(expected);
+    }
+
+    private static AuditChainVerificationBackgroundService CreateService(
+        IAuditLogIntegrityVerifier verifier,
+        IAuditChainAnchorStore anchors,
+        byte[] key)
+    {
+        var provider = new ServiceCollection()
+            .AddScoped(_ => verifier)
+            .AddSingleton(new AuditChainAnchorPublisher(
+                anchors, new AuditChainKeySnapshot(Convert.ToBase64String(key)), NullLogger<AuditChainAnchorPublisher>.Instance))
+            .BuildServiceProvider();
+
+        return new AuditChainVerificationBackgroundService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new AuditChainVerificationOptions()),
+            NullLogger<AuditChainVerificationBackgroundService>.Instance);
+    }
+
     private static AuditChainVerificationBackgroundService CreateService(IAuditLogIntegrityVerifier verifier)
     {
         var provider = new ServiceCollection()
@@ -120,6 +239,20 @@ public sealed class AuditChainVerificationTests
     {
         public Task<AuditIntegrityReport> VerifyAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(report);
+    }
+
+    private sealed class RecordingAnchorStore : IAuditChainAnchorStore
+    {
+        public List<AuditChainAnchor> Written { get; } = [];
+
+        public Task<AuditChainAnchor?> ReadAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(Written.LastOrDefault());
+
+        public Task<bool> WriteAsync(AuditChainAnchor anchor, CancellationToken cancellationToken = default)
+        {
+            Written.Add(anchor);
+            return Task.FromResult(true);
+        }
     }
 
     private sealed class FakeSignal : IAuditChainIntegritySignal

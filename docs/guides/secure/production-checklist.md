@@ -21,6 +21,8 @@ Work through this checklist before exposing Honua to the internet. Where an item
 - [ ] `Security__RequestSecretReferences__*` lists only the secrets that imports, workflow source steps and registered connections are meant to name. Secret references that arrive in a request (`accessTokenSecretReference`, `passwordSecretReference`, `honuaApiKeySecretReference`, workflow `tokenSecretReference`/`passwordSecretReference`, and a connection's `secretReference`) are refused unless they match an entry, and nothing is permitted when the section is empty. Keep the entries narrow: a dedicated variable prefix such as `HONUA_IMPORT_` or a dedicated secret path such as `aws:secretsmanager:honua/imports/` — never the variables or secrets that hold the server's own credentials. Bind each secret sent to a remote service to that service's origin under `DestinationBindings` ([Secret references](../deploy/configuration.md#secret-references)).
 - [ ] `HONUA_DEV_AUTH` is **unset** — in production it blocks startup, and the only valid use is the in-process `Test` environment.
 
+- [ ] `AuditLog__ChainVerification__Key` is set from your secret manager and `GET /api/v1/admin/observability/audit/verify` reports `"verified": true` with `"anchorStatus": "Checked"` ([Verify the audit trail](compliance.md#verify-the-audit-trail)).
+
 ### Transport and edge
 
 - [ ] TLS terminates at your reverse proxy or load balancer, and `SecurityHeaders__EnableHsts=true` with `SecurityHeaders__HstsMaxAge=31536000` — see [TLS and mTLS](tls-and-mtls.md).
