@@ -480,7 +480,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         return fallbackIndex.ToString(CultureInfo.InvariantCulture);
     }
 
-    private static Dictionary<string, double?> ExtractZoneStatistics(
+    internal static Dictionary<string, double?> ExtractZoneStatistics(
         string statisticsJson,
         int band,
         HashSet<string> requested)
@@ -493,9 +493,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         }
 
         var target = bandsElement.EnumerateArray().FirstOrDefault(entry =>
-            entry.TryGetProperty("band", out var bandIndex)
-            && bandIndex.ValueKind == JsonValueKind.Number
-            && bandIndex.GetInt32() == band);
+            GdalRasterStatisticsJobExecutor.ReadBandIndex(entry) == band);
 
         if (target.ValueKind == JsonValueKind.Undefined)
         {
@@ -529,7 +527,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         // all-nodata zones. Retain null for an incomplete statistics document.
         double? count = null;
         if (target.TryGetProperty("validCount", out var validCountElement) && validCountElement.ValueKind == JsonValueKind.Number
-            && validCountElement.TryGetDouble(out var validCount))
+            && validCountElement.TryGetDouble(out var validCount) && double.IsFinite(validCount))
         {
             count = validCount;
         }
@@ -538,7 +536,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         {
             // Cannot compute count without total pixel count; leave null but
             // record the percentage so callers can reconstitute it if needed.
-            stats["validPercent"] = validPercentElement.GetDouble();
+            stats["validPercent"] = ReadNumber(target, "validPercent");
         }
         if (requested.Contains("count"))
         {
@@ -567,7 +565,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
     private static double? ReadNumber(JsonElement element, string propertyName)
     {
         if (element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.Number
-            && prop.TryGetDouble(out var value))
+            && prop.TryGetDouble(out var value) && double.IsFinite(value))
         {
             return value;
         }
@@ -582,7 +580,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         "count", "sum", "mean", "min", "max", "stddev", "variance"
     ];
 
-    private static string BuildScalar(int band, HashSet<string> requested, List<ZonalRow> rows)
+    internal static string BuildScalar(int band, HashSet<string> requested, List<ZonalRow> rows)
     {
         var orderedStatistics = StatisticOrder.Where(requested.Contains).ToArray();
 
@@ -613,9 +611,9 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 {
                     foreach (var stat in orderedStatistics)
                     {
-                        if (row.Statistics.TryGetValue(stat, out var value) && value.HasValue)
+                        if (row.Statistics.TryGetValue(stat, out var value) && value is { } number && double.IsFinite(number))
                         {
-                            writer.WriteNumber(stat, value.Value);
+                            writer.WriteNumber(stat, number);
                         }
                         else
                         {
@@ -718,7 +716,7 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
         return false;
     }
 
-    private sealed record ZonalRow(
+    internal sealed record ZonalRow(
         int ZoneIndex,
         string ZoneId,
         IReadOnlyDictionary<string, double?> Statistics,

@@ -20,6 +20,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
 {
     private const string TagAdmin = "Admin";
     private const string TagNetworkDatasets = "Network Datasets";
+    private const int MaxEditBatchBytes = 10 * 1_048_576;
 
     public static IEndpointRouteBuilder MapNetworkTopologyEditAdminEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -61,12 +62,13 @@ internal static partial class NetworkTopologyEditAdminEndpoints
             .Produces<NetworkTopologyEditResultDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
 
         return endpoints;
     }
 
-    private static async Task<IResult> HandleListGenerations(
+    internal static async Task<IResult> HandleListGenerations(
         string id,
         HttpContext context,
         [FromServices] INetworkTopologyGenerationStore generationStore,
@@ -85,7 +87,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
             NetworkTopologyEditAdminLog.ListedGenerations(logger, id, dtos.Length);
             return Results.Json(dtos, NetworkTopologyEditAdminJsonContext.Default.NetworkTopologyGenerationDtoArray);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             NetworkTopologyEditAdminLog.OperationFailed(logger, "list-generations", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -114,7 +116,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound,
                 "Network dataset not found or has no active topology generation.");
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             NetworkTopologyEditAdminLog.OperationFailed(logger, "allocate-draft", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -122,7 +124,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
         }
     }
 
-    private static async Task<IResult> HandleApplyEditBatch(
+    internal static async Task<IResult> HandleApplyEditBatch(
         string id,
         long generation,
         HttpContext context,
@@ -152,7 +154,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
         {
             targetGeneration = await generationStore.GetAsync(id, generation, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             NetworkTopologyEditAdminLog.OperationFailed(logger, "edit-batch.lookup-generation", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -170,7 +172,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
         {
             dataset = await datasetResolver.ResolveAsync(id, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             NetworkTopologyEditAdminLog.OperationFailed(logger, "edit-batch.resolve-dataset", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
@@ -190,11 +192,10 @@ internal static partial class NetworkTopologyEditAdminEndpoints
             allowedAttributeKeys.Add(profile.ReverseCostColumn);
         }
 
-        byte[] bodyBytes;
-        using (var buffer = new MemoryStream())
+        var bodyBytes = await BoundedRequestBodyReader.ReadAsync(context.Request, MaxEditBatchBytes, cancellationToken).ConfigureAwait(false);
+        if (bodyBytes is null)
         {
-            await context.Request.Body.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-            bodyBytes = buffer.ToArray();
+            return BoundedRequestBodyReader.PayloadTooLarge(context, "Edit batch", MaxEditBatchBytes);
         }
 
         NetworkTopologyEditBatchRequest? requestDto;
@@ -269,7 +270,7 @@ internal static partial class NetworkTopologyEditAdminEndpoints
             NetworkTopologyEditAdminLog.ValidationFailed(logger, id, generation, ex.Message);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, ex.Message);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
             NetworkTopologyEditAdminLog.OperationFailed(logger, "edit-batch.apply", ex);
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
