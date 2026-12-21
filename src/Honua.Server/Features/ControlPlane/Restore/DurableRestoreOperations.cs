@@ -273,17 +273,22 @@ internal sealed partial class DurableRestoreWorker(
         }
         finally
         {
-            await lostLease.CancelAsync().ConfigureAwait(false);
-            try
-            {
-                await renewal.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                Log.RenewalCancelled(logger, id);
-            }
-            await store.ReleaseLeaseAsync(id, _owner, CancellationToken.None).ConfigureAwait(false);
+            await ReleaseLeaseAsync(id, lostLease, renewal).ConfigureAwait(false);
         }
+    }
+
+    private async Task ReleaseLeaseAsync(string id, CancellationTokenSource lostLease, Task renewal)
+    {
+        await lostLease.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await renewal.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            Log.RenewalCancelled(logger, id);
+        }
+        await store.ReleaseLeaseAsync(id, _owner, CancellationToken.None).ConfigureAwait(false);
     }
 
     private static bool MatchesQueuedApproval(OperationProposal proposal, WorkflowOperationRecord record) =>
