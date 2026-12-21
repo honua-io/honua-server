@@ -60,9 +60,13 @@ internal static class GpRunArtifactWriter
             json.WriteString("type", "FeatureCollection");
             json.WritePropertyName("features");
             json.WriteStartArray();
+            var frame = new FeatureArtifactSpatialReferenceAccumulator();
+            var featureSrids = new List<int>();
             await foreach (var feature in features.ConfigureAwait(false))
             {
                 featureWriter.Write(json, feature);
+                frame.Add(feature.Geometry);
+                featureSrids.Add(Math.Max(feature.Geometry?.SRID ?? 0, 0));
                 if (json.BytesPending > FlushThresholdBytes)
                 {
                     await json.FlushAsync().ConfigureAwait(false);
@@ -70,9 +74,28 @@ internal static class GpRunArtifactWriter
             }
 
             json.WriteEndArray();
+            WriteSpatialReference(json, frame.Value, featureSrids);
             json.WriteEndObject();
         }
 
         return file.Length;
+    }
+
+    // The same coordinate frame members an inline artifact carries, so a projected stream is not read back as WGS 84.
+    private static void WriteSpatialReference(Utf8JsonWriter json, FeatureArtifactSpatialReference frame, List<int> featureSrids)
+    {
+        frame.Write(json);
+        if (frame.State != "mixed")
+        {
+            return;
+        }
+
+        json.WriteStartArray(FeatureArtifactFeatureSrids.MemberName);
+        foreach (var srid in featureSrids)
+        {
+            json.WriteNumberValue(srid);
+        }
+
+        json.WriteEndArray();
     }
 }

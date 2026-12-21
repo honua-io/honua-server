@@ -20,6 +20,7 @@ internal sealed record RegionBbox
 
     private const double MaxLongitude = 180.0;
     private const double MaxLatitude = 90.0;
+    private const double FullTurn = 360.0;
 
     internal bool CrossesAntimeridian => MinX > MaxX;
 
@@ -70,15 +71,13 @@ internal sealed record RegionBbox
             return factory.ToGeometry(new Envelope(MinX, MaxX, MinY, MaxY));
         }
 
-        NtsGeometry[] sides =
+        // The box is laid out once from each side of the antimeridian, so a feature on the
+        // meridian itself is inside whether its longitude is written as 180 or -180.
+        return factory.BuildGeometry(
         [
-            factory.ToGeometry(new Envelope(MinX, MaxLongitude, MinY, MaxY)),
-            factory.ToGeometry(new Envelope(-MaxLongitude, MaxX, MinY, MaxY)),
-        ];
-
-        // A side of zero width is a line; mixing it with a polygon would give a collection that predicates reject.
-        var dimension = sides.Max(side => side.Dimension);
-        return factory.BuildGeometry(sides.Where(side => side.Dimension == dimension));
+            factory.ToGeometry(new Envelope(MinX, MaxX + FullTurn, MinY, MaxY)),
+            factory.ToGeometry(new Envelope(MinX - FullTurn, MaxX, MinY, MaxY)),
+        ]);
     }
 
     private bool HasLongitudeLatitudeOrdinates

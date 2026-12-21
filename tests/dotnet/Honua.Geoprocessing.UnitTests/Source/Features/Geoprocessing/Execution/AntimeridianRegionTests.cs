@@ -60,6 +60,23 @@ public sealed class AntimeridianRegionTests : ManagedExecutorTestBase
     }
 
     [Theory]
+    [InlineData("180,-25,-170,-10", 180)]
+    [InlineData("180,-25,-170,-10", -180)]
+    [InlineData("170,-25,-180,-10", -180)]
+    [InlineData("170,-25,-180,-10", 180)]
+    [Trait("Tier", "Fast")]
+    public async Task SpatialFilter_BboxEndingOnTheAntimeridian_KeepsAFeatureOnTheMeridian(string bbox, double longitude)
+    {
+        var (status, uri) = await RunAsync(
+            new SpatialFilterTransformExecutor(Options()),
+            SpatialFilterTransformExecutor.HandledProcessId,
+            ("input", BuildUri(Feature(Point(longitude, -20)))), ("bbox", bbox));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Should().ContainSingle();
+    }
+
+    [Theory]
     [InlineData("500000,0,400000,10")]
     [InlineData("0,10,10,0")]
     [Trait("Tier", "Fast")]
