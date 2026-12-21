@@ -65,6 +65,7 @@
     <InternalsVisibleTo Include="Honua.Geometry" />
     <InternalsVisibleTo Include="Honua.Io" />
     <InternalsVisibleTo Include="Honua.Protocols.OgcApi" />
+    <InternalsVisibleTo Include="Honua.Protocols.OgcClassic" />
     <InternalsVisibleTo Include="Honua.Import" />
     <InternalsVisibleTo Include="Honua.Server.Tests" />
     <InternalsVisibleTo Include="Honua.Server" />

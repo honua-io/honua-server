@@ -3,6 +3,7 @@
 
 using System.Net;
 using System.Text.Json;
+using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
@@ -33,12 +34,14 @@ public sealed partial class WfsWmsStorageBoundReadTests
     public Task GetFeature_RegisteredSource_BatchesSchemaAndRegistrationAndRechecksMasks(string connectionId)
         => AssertFieldMasksAsync(connectionId, Wfs20NumberMatchedPolicy.UnknownWhenExpensive);
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("test")]
+    [InlineData("unregistered")]
     [Endpoint("GET /wfs")]
     [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
-    public Task GetFeature_ExactFirstPage_RechecksFieldMasks()
-        => AssertFieldMasksAsync("unregistered", Wfs20NumberMatchedPolicy.Exact);
+    public Task GetFeature_ExactFirstPage_RechecksFieldMasks(string connectionId)
+        => AssertFieldMasksAsync(connectionId, Wfs20NumberMatchedPolicy.Exact);
 
     private async Task AssertFieldMasksAsync(string connectionId, Wfs20NumberMatchedPolicy countPolicy)
     {
@@ -77,27 +80,34 @@ public sealed partial class WfsWmsStorageBoundReadTests
 
     private void AssertMaskedQuery(string connectionId, Wfs20NumberMatchedPolicy countPolicy, JsonElement masked)
     {
-        AssertLiveLookups(countPolicy);
+        AssertLiveLookups();
         if (countPolicy == Wfs20NumberMatchedPolicy.Exact)
         {
             masked.GetProperty("numberMatched").GetInt64().Should().Be(1);
-            _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal))
-                .Should().ContainSingle().Which.Should().Contain("COUNT(*) FROM matched");
         }
 
+        // Only the metadata fallback uses the fixture's traced data source for feature reads.
         if (connectionId == "unregistered")
         {
-            _commands.Should().Contain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
+            var query = _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal))
+                .Should().ContainSingle().Which;
+            if (countPolicy == Wfs20NumberMatchedPolicy.Exact)
+            {
+                query.Should().Contain("COUNT(*) FROM matched");
+            }
         }
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(nameof(Wfs20NumberMatchedPolicy.UnknownWhenExpensive))]
+    [InlineData(nameof(Wfs20NumberMatchedPolicy.Exact))]
     [Endpoint("GET /wfs")]
     [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
-    public async Task GetFeature_RegisteredSourceWithMaskedIdentifier_RefusesBeforeReadingRows()
+    public async Task GetFeature_RegisteredSourceWithMaskedIdentifier_RefusesBeforeReadingRows(
+        string policyName)
     {
-        BindConnection("unregistered");
+        BindConnection("unregistered", Enum.Parse<Wfs20NumberMatchedPolicy>(policyName));
         using var client = _fixture.CreateClient();
         await using var scope = _fixture.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
@@ -123,13 +133,16 @@ public sealed partial class WfsWmsStorageBoundReadTests
         }
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(nameof(Wfs20NumberMatchedPolicy.UnknownWhenExpensive))]
+    [InlineData(nameof(Wfs20NumberMatchedPolicy.Exact))]
     [Endpoint("GET /wfs")]
     [Operation(Operations.Query)]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
-    public async Task GetFeature_CallerWithReaderRole_ResolvesMasksSeparatelyFromRegistration()
+    public async Task GetFeature_CallerWithReaderRole_ResolvesMasksSeparatelyFromRegistration(
+        string policyName)
     {
-        BindConnection("test");
+        BindConnection("test", Enum.Parse<Wfs20NumberMatchedPolicy>(policyName));
         using var client = _fixture.CreateClient();
         client.DefaultRequestHeaders.Add(TestAuthHandler.UserHeader, "wfs-reader");
         client.DefaultRequestHeaders.Add(TestAuthHandler.RolesHeader, "reader");
@@ -138,6 +151,45 @@ public sealed partial class WfsWmsStorageBoundReadTests
         body.Should().Contain(Marker);
         _commands.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
         _batches.Should().NotContain(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_ExactFirstPageWithUnknownProperty_ValidatesBeforeBindingProvider()
+    {
+        BindConnection("unregistered", Wfs20NumberMatchedPolicy.Exact, "unavailable-provider");
+        using var client = _fixture.CreateClient();
+        using var listener = CaptureCommands();
+        using var response = await client.GetAsync(WindowQuery + "&PROPERTYNAME=missing_field");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("InvalidParameterValue").And.NotContain("unavailable-provider");
+        _commands.Should().NotContain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_RegisteredGmlPage_UsesOneRegistrationAndOneCount()
+    {
+        BindConnection("unregistered", Wfs20NumberMatchedPolicy.UnknownWhenExpensive);
+        using var client = _fixture.CreateClient();
+        using var listener = CaptureCommands();
+        var body = await ReadAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&COUNT=1&SORTBY=objectid",
+            client);
+
+        var collection = XDocument.Parse(body).Root!;
+        collection.Attribute("numberMatched")!.Value.Should().Be("2");
+        collection.Attribute("numberReturned")!.Value.Should().Be("1");
+        collection.Attribute("next")!.Value.Should().ContainEquivalentOf("startIndex=1");
+        body.Should().Contain(Marker).And.NotContain("outside");
+        _commands.Should().ContainSingle(sql => sql.Contains(SourceTable, StringComparison.Ordinal) &&
+            sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+        _commands.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
     }
 
     private void ConfigureCallerAuthentication()
@@ -153,19 +205,10 @@ public sealed partial class WfsWmsStorageBoundReadTests
             });
     }
 
-    private void AssertLiveLookups(Wfs20NumberMatchedPolicy countPolicy)
+    private void AssertLiveLookups()
     {
         var masks = _batches.Where(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal));
-        if (countPolicy == Wfs20NumberMatchedPolicy.UnknownWhenExpensive)
-        {
-            masks.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
-        }
-        else
-        {
-            // Exact reads resolve registration separately after applying the caller's masks.
-            _batches.Should().NotContain(sql => sql.Contains("data_connections", StringComparison.Ordinal));
-        }
-
+        masks.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
         masks.Should().ContainSingle(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal));
         _commands.Count(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal)).Should().Be(2);
         _commands.Count(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal)).Should().Be(1);
@@ -173,7 +216,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
     }
 
     private void BindConnection(
-        string connectionId, Wfs20NumberMatchedPolicy countPolicy = Wfs20NumberMatchedPolicy.UnknownWhenExpensive)
+        string connectionId, Wfs20NumberMatchedPolicy countPolicy, string provider = "postgis")
     {
         var schema = _fixture.CurrentSchema!;
         var graph = BuildSourceTableGraph(schema);
@@ -182,7 +225,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
         {
             Metadata = new MetadataV2ObjectMetadata { Id = connectionId, Name = connectionId },
             Type = MetadataV2ConnectionType.Managed,
-            Provider = "postgis"
+            Provider = provider
         };
         _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
             .SetGraph(graph with { StorageBindings = [binding], Connections = [connection] }, schema: schema);

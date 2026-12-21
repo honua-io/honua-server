@@ -102,6 +102,8 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct LayerQueryRequest(LayerPage Page)
     {
+        public FeatureProviderQueryRouter.RegisteredQuery? Registration { get; init; }
+        public IFeatureReader? ResolvedReader { get; init; }
         public string? PropertyName { get; init; }
         public string? SortBy { get; init; }
         public string? Bbox { get; init; }
@@ -131,14 +133,17 @@ internal sealed partial class Wfs20Handler
         public ImmutableArray<Feature> Rows { get; init; }
     }
 
+    private bool CanReadExactFirstPage(int typeCount, LayerPage page)
+        => typeCount == 1 && _wfs20Options.NumberMatchedPolicy == Wfs20NumberMatchedPolicy.Exact &&
+            page is { Offset: 0, Count: > 0, ResultsFormat: Wfs20Utilities.OutputFormats.Json or Wfs20Utilities.OutputFormats.GeoJson };
+
     private async Task<LayerQueryPlanSet> BuildLayerQueryPlansAsync(
         IReadOnlyList<WfsFeatureTypeDescriptor> featureTypes,
         LayerQueryRequest request,
         CancellationToken cancellationToken)
     {
         var perTypeCqlFilters = WfsCqlFilterHelper.ResolvePerTypeFilters(WfsCqlFilterHelper.Current, request.Filter, featureTypes.Count);
-        var canReadFirstPage = featureTypes.Count == 1 && _wfs20Options.NumberMatchedPolicy == Wfs20NumberMatchedPolicy.Exact &&
-            request.Page is { Offset: 0, Count: > 0, ResultsFormat: Wfs20Utilities.OutputFormats.Json or Wfs20Utilities.OutputFormats.GeoJson };
+        var canReadFirstPage = CanReadExactFirstPage(featureTypes.Count, request.Page);
 
         // A qualified RESOURCEID only constrains its own type in a multi-type request.
         var mode = featureTypes.Count == 1 ? ResourceIdMatchingMode.SingleType : ResourceIdMatchingMode.MultiTypeQualified;
@@ -151,7 +156,8 @@ internal sealed partial class Wfs20Handler
             using var typeCqlScope = WfsCqlFilterHelper.BeginScope(perTypeCqlFilters?[index]);
             var builtQuery = await BuildFeatureQueryWithProjectionAsync(request.ForType(featureType, mode), typeCancellation)
                 .ConfigureAwait(false);
-            var reader = await ResolveQueryReaderAsync(featureType, typeCancellation).ConfigureAwait(false);
+            var reader = request.ResolvedReader ??
+                await ResolveQueryReaderAsync(featureType, typeCancellation, request.Registration).ConfigureAwait(false);
             if (canReadFirstPage && reader is IPagedFeatureReader pages && reader is not IGeoJsonFeatureStore)
             {
                 var firstPage = builtQuery.Query with { Offset = 0, Limit = request.Page.Count };
@@ -2036,8 +2042,15 @@ internal sealed partial class Wfs20Handler
 
     private async Task<IFeatureReader> ResolveQueryReaderAsync(
         WfsFeatureTypeDescriptor descriptor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        FeatureProviderQueryRouter.RegisteredQuery? registration = null)
     {
+        if (registration is not null)
+        {
+            var binding = await registration.ResolveMaskedBindingAsync(cancellationToken).ConfigureAwait(false);
+            return ReaderFor(StorageBoundFeatureReader.Create(binding));
+        }
+
         var publication = descriptor.Publication;
         if (_providerQueryRouter is null ||
             descriptor.Service is null ||

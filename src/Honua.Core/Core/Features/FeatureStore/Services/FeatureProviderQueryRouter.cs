@@ -141,15 +141,8 @@ public sealed partial class FeatureProviderQueryRouter
         IRegisteredLayerMaskSource masks,
         CancellationToken cancellationToken)
     {
-        var resolved = await TryResolveRegisteredMasksAsync(layer, masks, cancellationToken).ConfigureAwait(false);
-        if (resolved is null)
-        {
-            return null;
-        }
-
-        var visible = layer.Resource.WithSchemaFieldsHidden(resolved.Fields);
-        return await ResolveRegisteredBindingAsync(layer with { Resource = visible }, resolved.Connection, cancellationToken)
-            .ConfigureAwait(false);
+        var query = await TryPrepareRegisteredQueryAsync(layer, masks, cancellationToken).ConfigureAwait(false);
+        return query is null ? null : await query.ResolveMaskedBindingAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal async ValueTask<RegisteredQuery?> TryPrepareRegisteredQueryAsync(
@@ -162,12 +155,15 @@ public sealed partial class FeatureProviderQueryRouter
     }
 
     // Keep the registration tied to its authorized publication. Validate against the caller's schema
-    // before checking provider availability and binding the reader to the original storage schema.
+    // before checking provider availability. WFS also binds storage to that restricted schema.
     internal sealed class RegisteredQuery(
         FeatureProviderQueryRouter router, MetadataV2ServiceLayerTriple layer, RegisteredLayerMasks masks)
     {
         internal MetadataV2Object Resource => layer.Resource;
-        internal MetadataV2Object CallerResource => Resource.WithSchemaFieldsHidden(masks.Fields);
+        internal MetadataV2Object CallerResource { get; } = layer.Resource.WithSchemaFieldsHidden(masks.Fields);
+
+        internal Task<FeatureProviderBinding> ResolveMaskedBindingAsync(CancellationToken cancellationToken)
+            => router.ResolveRegisteredBindingAsync(layer with { Resource = CallerResource }, masks.Connection, cancellationToken);
 
         internal async Task<IFeatureReader> ResolveReaderAsync(CancellationToken cancellationToken)
         {
