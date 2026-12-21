@@ -12,11 +12,11 @@
       "requiredProperties": ["where", "bbox", "bboxSrid", "outFields", "limit", "resultOffset", "returnGeometry", "returnCountOnly", "outSrid", "geometryPrecision"]
     },
     {
-      "skill": "choosing-a-visualization", "standardTool": "summarize_statistics", "profile": "analysis", "fallbackTool": "plan_analysis",
+      "skill": "choosing-a-visualization", "standardTool": "summarize_statistics", "profile": "analysis", "fallbackTool": "execute_plan",
       "requiredFields": ["source", "statistics"], "requiredProperties": ["groupByFields", "where"]
     },
     {
-      "skill": "choosing-a-visualization", "standardTool": "reproject_features", "profile": "analysis", "fallbackTool": "plan_analysis",
+      "skill": "choosing-a-visualization", "standardTool": "reproject_features", "profile": "analysis", "fallbackTool": "execute_plan",
       "requiredFields": ["source", "targetSrid"], "requiredProperties": ["sourceSrid", "where"]
     },
     {
@@ -89,7 +89,7 @@
       "requiredProperties": ["where", "bbox", "bboxSrid", "outFields", "limit", "resultOffset", "returnGeometry", "returnCountOnly", "outSrid", "geometryPrecision"]
     },
     {
-      "skill": "query-shaping", "standardTool": "summarize_statistics", "profile": "analysis", "fallbackTool": "plan_analysis",
+      "skill": "query-shaping", "standardTool": "summarize_statistics", "profile": "analysis", "fallbackTool": "execute_plan",
       "requiredFields": ["source", "statistics"], "requiredProperties": ["groupByFields", "where"]
     },
     {
@@ -105,7 +105,7 @@
       "requiredFields": ["plan"], "requiredProperties": ["plan", "idempotencyKey"]
     },
     {
-      "skill": "query-shaping", "standardTool": "reproject_features", "profile": "analysis", "fallbackTool": "plan_analysis",
+      "skill": "query-shaping", "standardTool": "reproject_features", "profile": "analysis", "fallbackTool": "execute_plan",
       "requiredFields": ["source", "targetSrid"], "requiredProperties": ["sourceSrid", "where"]
     },
     {

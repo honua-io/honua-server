@@ -8,6 +8,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Server.Features.Protocols.Coverages.Multidimensional;
 using Honua.TestKit.Attributes;
 
@@ -198,7 +199,7 @@ public sealed class MultidimCoverageScanJobTests
             Temporal = new TemporalExtent(
                 new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
                 new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero), 3),
-            Vertical = new VerticalExtent(100, 1000, 4, "hPa"),
+            Vertical = VerticalExtent.FromStoredLevels([1000, 700, 400, 100], "hPa"),
             YAxisAscending = true,
             Variables =
             [
@@ -222,6 +223,60 @@ public sealed class MultidimCoverageScanJobTests
         enriched.Temporal.Should().Be(source.Temporal);
         enriched.Axes.Should().ContainSingle().Which.Name.Should().Be("elevation");
         enriched.YAxisAscending.Should().BeTrue();
+    }
+
+    private const string NetCdfLevels =
+        """{"metadata":{"":{"NETCDF_DIM_EXTRA":"{level}","level#units":"hPa","NETCDF_DIM_level_VALUES":"{1000,850,500}"}}}""";
+
+    private const string BandLevels =
+        """{"bands":[{"metadata":{"":{"DIM_level_VALUE":"1000","DIM_level_UNIT":"hPa"}}},{"metadata":{"":{"DIM_level_VALUE":"850"}}},{"metadata":{"":{"DIM_level_VALUE":"500"}}}]}""";
+
+    private const string RepeatedLevels =
+        """{"bands":[{"metadata":{"":{"DIM_level_VALUE":"1000"}}},{"metadata":{"":{"DIM_level_VALUE":"1000"}}},{"metadata":{"":{"DIM_level_VALUE":"500"}}}]}""";
+
+    [Theory]
+    [InlineData(NetCdfLevels)]
+    [InlineData(BandLevels)]
+    [Trait("Tier", "Fast")]
+    public void EnrichDerivedZarrMetadata_IrregularDescendingLevels_ResolveToTheirStoredIndex(string gdalInfo)
+    {
+        var store = DeriveLevelStore(gdalInfo);
+
+        foreach (var (level, storedIndex) in new[] { (1000d, 0), (850d, 1), (500d, 2) })
+        {
+            ZarrDimensionSliceResolver.TryResolveSliceIndex(store, "level", level, out var index, out var error)
+                .Should().BeTrue(error);
+            index.Should().Be(storedIndex, "{0} hPa is stored there", level);
+        }
+
+        ZarrDimensionSliceResolver.TryResolveSliceIndex(store, "level", 675, out _, out _)
+            .Should().BeFalse("no stored level is near 675 hPa");
+    }
+
+    [UnitTest]
+    public void EnrichDerivedZarrMetadata_LevelsDoNotCoverTheStoredAxis_RejectsLevelSelection()
+    {
+        var store = DeriveLevelStore(RepeatedLevels);
+
+        ZarrDimensionSliceResolver.TryResolveSliceIndex(store, "level", 500, out _, out var error).Should().BeFalse();
+        error.Should().NotBeNullOrEmpty();
+    }
+
+    private static ZarrStoreMetadata DeriveLevelStore(string gdalInfo)
+    {
+        var envelope = $$"""{"mdiminfo":{{GdalMdimInfoJson}},"info":{{gdalInfo}}}""";
+        var source = MultidimCoverageScanJob.TryMapArtifact(
+            "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(envelope)),
+            MultidimensionalCoverageFormat.NetCdf4,
+            []);
+        var array = new ZarrArrayMetadata(
+            "sst", ZarrFormatVersion.V2, "sst", [3, 4, 5], [1, 4, 5], "<f4", "C", null, double.NaN,
+            ["level", "latitude", "longitude"]);
+        var derived = new ZarrStoreMetadata(
+            ZarrFormatVersion.V2, 4326,
+            new RasterExtent { XMin = 0, YMin = 0, XMax = 5, YMax = 4, Srid = 4326 },
+            [array], "sst", null, null, null);
+        return MultidimCoverageScanJob.EnrichDerivedZarrMetadata(derived, source!);
     }
 
     [UnitTest]

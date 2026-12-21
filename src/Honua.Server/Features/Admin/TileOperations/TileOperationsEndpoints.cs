@@ -16,6 +16,8 @@ namespace Honua.Server.Features.Admin.TileOperations;
 
 internal static class TileOperationsEndpoints
 {
+    private const string InvalidStartRequestMessage = "The tile operation request is invalid.";
+
     public static void MapTileOperationsEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/v{version:apiVersion}/admin/tile-operations")
@@ -51,7 +53,7 @@ internal static class TileOperationsEndpoints
             .WithDescription("Queues a retry of a failed or cancelled tile operation job");
     }
 
-    private static async Task<Results<JsonHttpResult<TileOperationStartResponse>, JsonHttpResult<ProblemDetailsResponse>>> HandleStartJob(
+    internal static async Task<Results<JsonHttpResult<TileOperationStartResponse>, JsonHttpResult<ProblemDetailsResponse>>> HandleStartJob(
         TileOperationStartRequest request,
         HttpContext context,
         [FromServices] ITileCacheJobService jobService,
@@ -82,10 +84,10 @@ internal static class TileOperationsEndpoints
                 TileOperationsJsonContext.Default.TileOperationStartResponse,
                 statusCode: StatusCodes.Status202Accepted);
         }
-        catch (ArgumentException ex)
+        catch (ArgumentException)
         {
             return ProblemJson(
-                ProblemDetailsHelpers.CreateAdminProblemDetails(context, StatusCodes.Status400BadRequest, ex.Message));
+                ProblemDetailsHelpers.CreateAdminProblemDetails(context, StatusCodes.Status400BadRequest, InvalidStartRequestMessage));
         }
         catch (InvalidOperationException ex) when (string.Equals(
             ex.Message,
@@ -269,7 +271,7 @@ internal static class TileOperationsEndpoints
             : null;
     }
 
-    private static ProblemDetailsResponse? ValidateStartRequest(HttpContext context, TileOperationStartRequest request)
+    internal static ProblemDetailsResponse? ValidateStartRequest(HttpContext context, TileOperationStartRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.Operation))
         {
@@ -345,7 +347,13 @@ internal static class TileOperationsEndpoints
                 "Export a Layer as files with POST /api/v1/admin/exports.");
         }
 
-        return null;
+        return TileCacheExecutionSpecBuilder.IsKnownOperation(operation)
+            ? null
+            : ProblemDetailsHelpers.CreateAdminProblemDetails(
+                context,
+                StatusCodes.Status400BadRequest,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                TileCacheExecutionSpecBuilder.KnownOperationsMessage);
     }
 }
 

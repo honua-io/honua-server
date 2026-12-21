@@ -45,7 +45,6 @@
       "tests/dotnet/Shared/AlertUnitSupport/AlertEventTestFactories.cs",
       "tests/dotnet/Shared/AlertUnitSupport/AwsPublisherFakes.cs",
       "tests/dotnet/Shared/AlertUnitSupport/AzurePublisherFake.cs",
-      "tests/dotnet/Shared/ProtocolUnits/Ai/SpecGroundingTestSupport.cs",
       "tests/dotnet/Shared/SceneUnitSupport/CityGmlSceneFixtures.cs",
       "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
       "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",

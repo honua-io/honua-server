@@ -78,6 +78,38 @@ public sealed class FileGdbSourceSridTests
         result.ErrorCode.Should().Be(ImportValidationErrorCodes.SourceSridRequired, result.ErrorMessage);
     }
 
+    [UnitTest]
+    public async Task PreviewAndImport_FeatureClassThatCannotBeRead_WarnWithItsName()
+    {
+        const string fileName = "stateplane-parcels.gdb.zip";
+        const string warning = "File Geodatabase tables that could not be read are left out: parcels.";
+        var service = CreateService(new NoopCrsDetectionService());
+        var archive = await ArchiveWithCorruptFeatureClassAsync();
+
+        var preview = await service.PreviewFileAsync(new MemoryStream(archive), fileName);
+        var result = await service.ImportFileAsync(new ImportRequest
+        {
+            FileStream = new MemoryStream(archive),
+            FileName = fileName,
+            TableName = "stateplane_parcels",
+        });
+
+        preview.Warnings.Should().Contain(warning);
+        result.Success.Should().BeFalse();
+        result.Warnings.Should().Contain(warning);
+    }
+
+    private static async Task<byte[]> ArchiveWithCorruptFeatureClassAsync()
+    {
+        using var extracted = ExtractedGdb.Create();
+        var layer = FileGdbReader.DiscoverLayers(extracted.GdbPath).Single();
+        await File.WriteAllBytesAsync(Path.Join(extracted.GdbPath, $"a{layer.FileNumber:x8}.gdbtable"), [0, 1, 2, 3]);
+
+        using var archive = new MemoryStream();
+        await ZipFile.CreateFromDirectoryAsync(extracted.Root, archive);
+        return archive.ToArray();
+    }
+
     private static StreamingFileImportService CreateService(ICrsDetectionService crs)
         => new(
             new ThrowingConnectionProvider(),

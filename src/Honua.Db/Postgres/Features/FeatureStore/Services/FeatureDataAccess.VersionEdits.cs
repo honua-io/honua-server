@@ -28,7 +28,26 @@ internal sealed partial class FeatureDataAccess
     private const string VersionEditsTableName = "honua.version_edits";
     private const string VersionedRowSavepoint = "honua_version_edit_row";
 
-    private async Task<FeatureEditResult> ApplyVersionedEditsAsync(
+    private const int MaxVersionedEditAttempts = 3;
+
+    // A repeatable-read edit that waited for a post to finish replaying still holds a snapshot from before
+    // the post, so it starts again with a fresh one.
+    private async Task<FeatureEditResult> ApplyVersionedEditsWithFreshSnapshotAsync(
+        int layerId,
+        FeatureEditBatch editBatch,
+        CancellationToken cancellationToken)
+    {
+        var version = editBatch.VersionContext.GetValueOrDefault();
+        FeatureEditResult? result = null;
+        for (var attempt = 1; result is null && attempt <= MaxVersionedEditAttempts; attempt++)
+        {
+            result = await ApplyVersionedEditsAsync(layerId, editBatch, version, cancellationToken).ConfigureAwait(false);
+        }
+
+        return result ?? BuildVersionedFailureResult(editBatch, new VersionPostedDuringEditException());
+    }
+
+    private async Task<FeatureEditResult?> ApplyVersionedEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,
         VersionContext version,
@@ -68,6 +87,11 @@ internal sealed partial class FeatureDataAccess
         {
             await RollbackIfNeededAsync(transaction).ConfigureAwait(false);
             throw;
+        }
+        catch (VersionPostedDuringEditException)
+        {
+            await RollbackIfNeededAsync(transaction).ConfigureAwait(false);
+            return null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -133,7 +157,15 @@ internal sealed partial class FeatureDataAccess
             target.Connection,
             target.Transaction);
         command.Parameters.AddWithValue(target.VersionId);
-        _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure)
+        {
+            // A post rewrites the version row when it replays, so a snapshot taken before that commit fails here.
+            throw new VersionPostedDuringEditException(ex);
+        }
 
         await PostgresVersionManager.EnsureNoBlockingEditSessionAsync(new PostgresVersionManager.SessionGuard
         {
@@ -439,6 +471,19 @@ internal sealed partial class FeatureDataAccess
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             throw new ResourceConflictException("Versioned edit conflicted with existing overlay data.", ex);
+        }
+    }
+
+    private sealed class VersionPostedDuringEditException : Exception
+    {
+        public VersionPostedDuringEditException()
+            : base("The version was posted more than once while this edit waited. Submit the edit again.")
+        {
+        }
+
+        public VersionPostedDuringEditException(Exception innerException)
+            : base("The version was posted while this edit waited.", innerException)
+        {
         }
     }
 }

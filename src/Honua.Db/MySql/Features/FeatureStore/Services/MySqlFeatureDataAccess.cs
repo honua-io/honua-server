@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.IO;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.MySql;
@@ -20,6 +21,7 @@ namespace Honua.Db.MySql.Features.FeatureStore.Services;
 
 internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
 {
+    internal const int MaxWkbBytes = 64 * 1024 * 1024;
     public static readonly ActivitySource ActivitySource = new("Honua.MySql.FeatureDataAccess");
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
@@ -97,7 +99,11 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
             await using var cmd = CreateCommand(connection, query);
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false) || reader.IsDBNull(0))
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false)
+                || reader.IsDBNull(0)
+                || reader.IsDBNull(1)
+                || reader.IsDBNull(2)
+                || reader.IsDBNull(3))
             {
                 return null;
             }
@@ -284,9 +290,7 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         {
             using (stream)
             {
-                using var ms = new MemoryStream();
-                stream.CopyTo(ms);
-                return ms.ToArray();
+                return BoundedStreamReader.ReadToArray(stream, MaxWkbBytes);
             }
         }
     }
@@ -342,7 +346,7 @@ internal sealed class MySqlFeatureDataAccess : IFeatureDataAccess
         }
         catch (Exception ex) when (ShouldWrapException(ex))
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error);
             MySqlLog.QueryFailed(_logger, operationType, layerId, ex);
             throw CreateSafeException(layerId, operationType, ex);
         }

@@ -98,7 +98,7 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
         // When a non-empty page is smaller than the requested limit, the result is complete and
         // offset + page length is the total. When the page is full, or an empty page was returned
         // past offset > 0, issue a COUNT so numberMatched / totalCount is never fabricated.
-        var offset = query.Offset ?? 0;
+        var offset = Math.Max(0, query.Offset ?? 0);
         long totalCount;
         var hasMore = false;
         if ((query.Limit is int limit && limit >= 0 && features.Length >= limit)

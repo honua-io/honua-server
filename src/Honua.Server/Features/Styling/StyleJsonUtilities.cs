@@ -113,8 +113,9 @@ internal static class StyleJsonUtilities
         return CssNamedColors.TryGet(trimmed, out color);
     }
 
+    // An unreadable opacity leaves the color opaque, as for scene symbology.
     public static double ClampOpacity(double value)
-        => Math.Max(0d, Math.Min(1d, value));
+        => double.IsNaN(value) ? 1d : Math.Clamp(value, 0d, 1d);
 
     private static bool TryParseHexColor(string text, out StyleColor color)
     {
@@ -301,7 +302,8 @@ internal static class StyleJsonUtilities
                 trimmed.AsSpan(0, trimmed.Length - 1),
                 NumberStyles.Float,
                 CultureInfo.InvariantCulture,
-                out var parsed))
+                out var parsed)
+            || !double.IsFinite(parsed))
         {
             return false;
         }
@@ -426,7 +428,8 @@ internal static class StyleJsonUtilities
             trimmed = trimmed.TrimEnd('%');
         }
 
-        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            || !double.IsFinite(parsed))
         {
             return false;
         }
@@ -455,7 +458,8 @@ internal static class StyleJsonUtilities
             trimmed = trimmed.TrimEnd('%');
         }
 
-        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            || !double.IsFinite(parsed))
         {
             return false;
         }

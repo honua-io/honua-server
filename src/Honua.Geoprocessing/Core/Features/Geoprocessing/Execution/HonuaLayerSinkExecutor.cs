@@ -11,8 +11,6 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Validation;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
@@ -294,22 +292,21 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         // rather than trusting the caller-supplied text: two different (schema, table) pairs can
         // never be treated as the same target, and the SAME pair always resolves to the SAME
         // layer for the lifetime of this check.
-        if (FindExistingLayerId(snapshot, destination.Schema, destination.Table) is { } existingLayerId)
+        if (CatalogLayerWriteAccess.FindExistingLayerId(snapshot, destination.Schema, destination.Table) is { } existingLayerId)
         {
-            var evaluationContext = new DefaultHttpContext { RequestServices = services, User = principal };
-            foreach (var operation in RequiredOperations(destination.LoadMode))
-            {
-                var validation = await LayerValidationHelpers.ValidateLayerLoadAccessV2Async(
-                        evaluationContext, (existingLayerId, operation), cancellationToken)
-                    .ConfigureAwait(false);
-                if (!validation.IsValid)
+            var denied = await CatalogLayerWriteAccess.FindDeniedOperationAsync(
+                new LayerWriteRequest
                 {
-                    return $"loadMode '{destination.LoadMode.ToString().ToLowerInvariant()}' needs " +
-                        $"{operation.ToString().ToLowerInvariant()} permission on the catalog layer bound to this destination.";
-                }
-            }
-
-            return null;
+                    Services = services,
+                    Principal = principal,
+                    LayerId = existingLayerId,
+                    Operations = RequiredOperations(destination.LoadMode)
+                },
+                cancellationToken).ConfigureAwait(false);
+            return denied is { } operation
+                ? $"loadMode '{destination.LoadMode.ToString().ToLowerInvariant()}' needs " +
+                  $"{operation.ToString().ToLowerInvariant()} permission on the catalog layer bound to this destination."
+                : null;
         }
 
         // No existing catalog layer resolves to this destination: this is a request to CREATE a
@@ -333,43 +330,6 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         HonuaLayerLoadMode.Replace => [AuthorizationOperation.Insert, AuthorizationOperation.Delete],
         _ => [AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete],
     };
-
-    internal static int? FindExistingLayerId(MetadataV2GraphSnapshot snapshot, string schema, string table)
-    {
-        foreach (var binding in snapshot.Graph.StorageBindings)
-        {
-            if (binding.StorageType != MetadataV2StorageType.RelationalTable || binding.StorageLayerId is not { } layerId)
-            {
-                continue;
-            }
-
-            if (!snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var resource))
-            {
-                continue;
-            }
-
-            FeatureStorageMapping mapping;
-            try
-            {
-                mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-            }
-            catch (InvalidOperationException)
-            {
-                // Not usable as relational feature storage (validation failure inside
-                // FromMetadata) — cannot be the destination's existing layer.
-                continue;
-            }
-
-            var mappedSchema = string.IsNullOrEmpty(mapping.SchemaName) ? "public" : mapping.SchemaName;
-            if (string.Equals(mappedSchema, schema, StringComparison.Ordinal)
-                && string.Equals(mapping.TableName, table, StringComparison.Ordinal))
-            {
-                return layerId;
-            }
-        }
-
-        return null;
-    }
 
     private static HonuaLayerLoadMode ParseLoadMode(string raw) => raw.Trim().ToLowerInvariant() switch
     {

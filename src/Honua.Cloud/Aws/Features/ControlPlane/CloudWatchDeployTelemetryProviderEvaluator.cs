@@ -94,6 +94,13 @@ internal sealed partial class AwsSdkCloudWatchMetricClient : ICloudWatchMetricCl
         }
 
         var result = results[0];
+        // A PartialData, InternalError or Forbidden status is not a reliable reading, even when
+        // CloudWatch returns datapoints alongside it.
+        if (result.StatusCode is not null && result.StatusCode != StatusCode.Complete)
+        {
+            return CloudWatchSignalReading.Unavailable;
+        }
+
         if (result.Values is { Count: > 0 } values)
         {
             // ScanBy.TimestampDescending orders datapoints newest-first. Metric-math over an
@@ -104,11 +111,7 @@ internal sealed partial class AwsSdkCloudWatchMetricClient : ICloudWatchMetricCl
                 : CloudWatchSignalReading.Unavailable;
         }
 
-        // No datapoints is an empty series only when CloudWatch reports the result complete. A
-        // PartialData, InternalError or Forbidden status is a failed read, not proof of zero.
-        return result.StatusCode is null || result.StatusCode == StatusCode.Complete
-            ? CloudWatchSignalReading.Absent
-            : CloudWatchSignalReading.Unavailable;
+        return CloudWatchSignalReading.Absent;
     }
 
     // Visible for testing. Applies an opt-in, config-driven ServiceURL override (for example a

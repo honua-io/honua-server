@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -23,11 +22,6 @@ namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed partial class StreamingFileImportService
 {
-    // Reserve enough identifier space for the replace path's `__staging` suffix and
-    // its longest `idx_<table>__staging_properties` index name. PostgreSQL silently
-    // truncates longer identifiers, which can otherwise make the geometry and
-    // properties indexes collide with SQLSTATE 42P07.
-    private const int MaxImportTableNameLength = 40;
     private const int TypedColumnBackfillBatchSize = 50_000;
     private const string PromoteImportTypedColumnsSql =
         "SELECT column_name, postgres_type FROM honua.promote_import_typed_columns(@schema_name, @table_name, @columns::jsonb)";
@@ -46,16 +40,7 @@ internal sealed partial class StreamingFileImportService
     private static string GetAllowedTableName(string tableName)
     {
         ValidateTableName(tableName);
-        var sanitized = System.Text.RegularExpressions.Regex.Replace(tableName, @"[^a-zA-Z0-9_]", "_");
-        var physicalName = "imported_" + sanitized.ToLowerInvariant();
-        if (physicalName.Length <= MaxImportTableNameLength)
-        {
-            return physicalName;
-        }
-
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(physicalName)))[..12];
-        var prefixLength = MaxImportTableNameLength - hash.Length - 1;
-        return $"{physicalName[..prefixLength]}_{hash}";
+        return ImportedTableNames.Current(tableName);
     }
 
     private static async Task<string> ResolvePhysicalTableNameAsync(
@@ -65,9 +50,8 @@ internal sealed partial class StreamingFileImportService
         CancellationToken cancellationToken)
     {
         ValidateTableName(tableName);
-        var sanitized = System.Text.RegularExpressions.Regex.Replace(tableName, @"[^a-zA-Z0-9_]", "_");
-        var legacyName = "imported_" + sanitized.ToLowerInvariant();
-        if (legacyName.Length <= MaxImportTableNameLength)
+        var legacyName = ImportedTableNames.Legacy(tableName);
+        if (legacyName.Length <= ImportedTableNames.MaxLength)
         {
             return legacyName;
         }
@@ -76,7 +60,7 @@ internal sealed partial class StreamingFileImportService
         // fits in PostgreSQL. A longer identifier would have been truncated, and
         // distinct logical names with the same 63-character prefix are then
         // indistinguishable; existence alone cannot prove ownership.
-        if (legacyName.Length > 63)
+        if (legacyName.Length > ImportedTableNames.MaxIdentifierLength)
         {
             return GetAllowedTableName(tableName);
         }

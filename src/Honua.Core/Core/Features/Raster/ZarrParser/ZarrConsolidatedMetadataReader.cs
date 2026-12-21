@@ -223,7 +223,10 @@ internal static class ZarrConsolidatedMetadataReader
             Compressor: compressor,
             FillValue: fillValue,
             DimensionNames: dimNames,
-            ChunkKeyEncoding: new ZarrChunkKeyEncoding(dimensionSeparator, string.Empty, "0"));
+            ChunkKeyEncoding: new ZarrChunkKeyEncoding(dimensionSeparator, string.Empty, "0"))
+        {
+            Packing = ZarrCfPacking.Read(arrayAttrs, target.Name),
+        };
     }
 
     private static object? ParseV2FillValue(JsonElement fillElement, string dtype, string name)

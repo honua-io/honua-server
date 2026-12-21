@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Temporal.Domain;
 
@@ -50,6 +51,23 @@ public sealed record TemporalRollbackExecuteRequest(
     TemporalCheckpoint TargetCheckpoint,
     bool Approved,
     string? Reason);
+
+public sealed record TemporalRollbackSubmission
+{
+    public required string ServiceId { get; init; }
+
+    public required int LayerId { get; init; }
+
+    public required int StorageLayerId { get; init; }
+
+    public required MetadataV2Layer Publication { get; init; }
+
+    public required MetadataV2Object Resource { get; init; }
+
+    public required ResolvedTemporalCheckpoint Target { get; init; }
+
+    public string? Reason { get; init; }
+}
 
 public sealed record TemporalRollbackJobHandle(
     string JobId,

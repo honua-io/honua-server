@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Identity;
 using Honua.Server.Features.Identity.Scim;
 using Honua.TestKit.Attributes;
@@ -57,13 +58,78 @@ public sealed class ScimProvisioningOptionsTests
             .Which.Message.Should().Contain("Scim:BearerToken");
     }
 
-    private static ServiceProvider BuildProvider(Dictionary<string, string?> settings)
+    [UnitTest]
+    public void EnabledProvisioning_WithSamlSignIn_AcceptsTheSamlIdentityProviderIssuer()
+    {
+        using var provider = BuildSamlProvisioningProvider("saml:https://idp.example.com/metadata");
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        act.Should().NotThrow();
+    }
+
+    [UnitTest]
+    public void EnabledProvisioning_WithSamlAndOidcSignIn_AcceptsAnOidcIssuer()
+    {
+        using var provider = BuildSamlProvisioningProvider(
+            "https://issuer.example.com",
+            services => services.Configure<OidcAuthenticationOptions>(static options => options.Enabled = true));
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        act.Should().NotThrow();
+    }
+
+    [UnitTheory]
+    [InlineData("saml:https://other.example.com/metadata")]
+    [InlineData("https://issuer.example.com")]
+    public void EnabledProvisioning_WithOnlySamlSignIn_RejectsAnIssuerThatSignsNoUserIn(string issuer)
+    {
+        using var provider = BuildSamlProvisioningProvider(
+            issuer,
+            services => services.Configure<OidcAuthenticationOptions>(static options => options.Enabled = false));
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        act.Should().Throw<OptionsValidationException>().Which.Message.Should().Contain("Saml:IdpEntityId");
+    }
+
+    private static ServiceProvider BuildSamlProvisioningProvider(string issuer, Action<IServiceCollection>? configure = null)
+        => BuildProvider(
+            new Dictionary<string, string?>
+            {
+                ["Scim:BearerToken"] = "provisioning-secret-at-least-32-characters",
+                ["Scim:OidcIssuer"] = issuer,
+                ["Saml:Enabled"] = "true",
+                ["Saml:EntityId"] = "https://honua.example.com/sp",
+                ["Saml:IdpEntityId"] = "https://idp.example.com/metadata",
+                ["Saml:AssertionConsumerServiceUrl"] = "https://honua.example.com/sp/saml/acs",
+            },
+            configure ?? (static services => services.Configure<OidcAuthenticationOptions>(static options => options.Enabled = false)));
+
+    [UnitTest]
+    public void EnabledProvisioning_WithSamlIssuerWhileSamlIsDisabled_FailsValidation()
+    {
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            ["Scim:BearerToken"] = "provisioning-secret-at-least-32-characters",
+            ["Scim:OidcIssuer"] = "saml:https://idp.example.com/metadata",
+        });
+
+        var act = () => provider.GetRequiredService<IOptions<ScimProvisioningOptions>>().Value;
+
+        act.Should().Throw<OptionsValidationException>();
+    }
+
+    private static ServiceProvider BuildProvider(
+        Dictionary<string, string?> settings, Action<IServiceCollection>? configure = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(settings)
             .Build();
         var services = new ServiceCollection();
         services.AddEnterpriseIdentity(configuration);
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 }

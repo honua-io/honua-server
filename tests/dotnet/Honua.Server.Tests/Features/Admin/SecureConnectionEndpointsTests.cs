@@ -613,7 +613,7 @@ public partial class SecureConnectionEndpointsTests : IClassFixture<SecureConnec
         var driver = new CapturingConnectionDriver();
         var secrets = Substitute.For<IRequestSecretReferenceResolver>();
         secrets.Evaluate(Arg.Any<string>()).Returns(RequestSecretReferenceDecision.Permitted());
-        secrets.ResolveAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(resolvedString);
+        secrets.ResolveDataConnectionSecretAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(resolvedString);
         var localFixture = CreateAllowlistFixture(["localhost"], false, out var audit)
             .ConfigureServices(services =>
             {

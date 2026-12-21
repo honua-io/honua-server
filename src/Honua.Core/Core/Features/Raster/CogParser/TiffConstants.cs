@@ -31,6 +31,7 @@ internal static class TiffConstants
     public const ushort TagPlanarConfiguration = 284;
     public const ushort TagPredictor = 317;
     public const ushort TagSamplesPerPixel = 277;
+    public const ushort TagExtraSamples = 338;
     public const ushort TagTileWidth = 322;
     public const ushort TagTileLength = 323;
     public const ushort TagTileOffsets = 324;

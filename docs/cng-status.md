@@ -57,6 +57,19 @@ Run 44778578696 above is the first full lane execution after these repairs (22 o
 cells ran); it is a dispatched run, not a cut-candidate qualification. No candidate
 pins, row denominator, validator versions or release gates are changed by the audit.
 
+## Certification receipts
+
+A nightly certification dispatch may pass a governed requirements context
+(`honua.protocol-producer-context/v1`) with its dispatch id. The validator admits
+it before any cell runs: the context must name this exact candidate and producer
+source, and every row must match the lane's own assignment for its cell, so only
+`maturity` and `required_tier` come from the governed input. An unknown, altered
+or duplicated row stops the run. Each executed cell the context names then carries
+a `honua.certification-evidence-receipt/v2` receipt binding that context, the
+candidate, the cut time and the dispatched run, and its `evidence_digest` is the
+receipt's own digest. A run without a context keeps `evidence_receipt` null, and
+certification consumers reject such rows.
+
 ## Gated formats
 
 The lane fails CI if any validator exits non-zero against honua's real output.

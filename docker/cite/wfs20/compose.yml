@@ -142,6 +142,7 @@ services:
     volumes:
       - ../../../${HONUA_CITE_WFS20_RESULTS_DIR:-cite-wfs20-results}:/results
       - ../shared/scripts:/scripts:ro
+      - ../shared/teamengine-console-cache:/teamengine-console-cache
     networks:
       - cite-network
     command: ["/scripts/execute-wfs20-tests.sh"]

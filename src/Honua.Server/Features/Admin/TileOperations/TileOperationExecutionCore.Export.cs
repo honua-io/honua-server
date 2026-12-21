@@ -112,9 +112,9 @@ internal sealed partial class TileOperationExecutionCore
             Limits = services.GetRequiredService<IOptions<LimitsOptions>>().Value,
             FileMetadata = extensions
         }, cancellationToken).ConfigureAwait(false);
-        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes], UnbudgetedTileLimits())
+        var inputs = new PMTilesBuildInputs(extensions, [.. context.Fields.Hidden, .. capture.UndeclaredAttributes])
         {
-            OverviewLimits = _tileLimits,
+            CompleteAtDeepestZoom = true,
             TextProperty = context.Fields.IdentityIsObjectId ? context.Fields.IdentityField : null
         };
         var build = await BuildPMTilesArchiveAsync(
@@ -259,11 +259,12 @@ internal sealed partial class TileOperationExecutionCore
 
     // The per-tile budget may drop attributes or features to fit a size; a paired archive must hold every
     // captured feature with its attributes at its deepest zoom, so only maxTiles bounds that level. The
-    // overview zooms above it keep the standard budget, so one tile never encodes the whole layer.
-    private TileLimits UnbudgetedTileLimits() => new()
+    // overview zooms above it keep the standard budget, so one tile never encodes the whole layer. Tile
+    // providers thin dense points below MaxZoomLevel, so it names the archive's deepest zoom, not the server's.
+    private TileLimits UnbudgetedTileLimits(int deepestZoom) => new()
     {
         MaxTilesPerRequest = _tileLimits.MaxTilesPerRequest,
-        MaxZoomLevel = _tileLimits.MaxZoomLevel,
+        MaxZoomLevel = deepestZoom,
         MinZoomLevel = _tileLimits.MinZoomLevel,
         TileGenerationTimeout = _tileLimits.TileGenerationTimeout,
         MaxTileSize = long.MaxValue,

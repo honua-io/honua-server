@@ -119,7 +119,7 @@ public sealed class StagedImportMcpIntegrationTests
                 structured.GetProperty("status").GetString().Should().Be("Failed", root.GetRawText());
                 root.GetRawText().Should().NotContain("previewFingerprint");
                 structured.TryGetProperty("proposalId", out _).Should().BeFalse(root.GetRawText());
-                var text = result.GetProperty("content").EnumerateArray().Last().GetProperty("text").GetString()!;
+                var text = result.GetProperty("content")[1].GetProperty("text").GetString()!;
                 using var document = JsonDocument.Parse(text);
                 JsonElement.DeepEquals(document.RootElement, structured).Should().BeTrue();
             }

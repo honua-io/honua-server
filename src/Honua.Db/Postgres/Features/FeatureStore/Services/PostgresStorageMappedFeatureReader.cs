@@ -1207,7 +1207,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 row[fieldNames[i]] = reader.IsDBNull(i)
                     ? null
-                    : ConvertStatisticsValue(reader.GetValue(i));
+                    : StatisticsValueConverter.Convert(reader.GetValue(i));
             }
 
             rows.Add(row);
@@ -2007,7 +2007,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 var resolved = StoredSslModeApplier.Apply(
                     _connection,
-                    await _secretReferenceResolver.ResolveAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
+                    await _secretReferenceResolver.ResolveDataConnectionSecretAsync(_connection.SecretRef, cancellationToken).ConfigureAwait(false));
                 if (!string.IsNullOrWhiteSpace(resolved))
                 {
                     // The referenced value can change after registration, so it gets the same
@@ -2186,26 +2186,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         sql.BindTo(command.Parameters);
 
         return command;
-    }
-
-    private static object? ConvertStatisticsValue(object value)
-    {
-        return value switch
-        {
-            decimal decimalValue => Convert.ToDouble(decimalValue, CultureInfo.InvariantCulture),
-            long longValue => longValue,
-            int intValue => (long)intValue,
-            double doubleValue => doubleValue,
-            float floatValue => (double)floatValue,
-            string stringValue => stringValue,
-            DateOnly dateOnly => dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            DateTime dateTime => new DateTimeOffset(DateTime.SpecifyKind(
-                dateTime,
-                dateTime.Kind == DateTimeKind.Unspecified ? DateTimeKind.Utc : dateTime.Kind)),
-            DateTimeOffset dateTimeOffset => dateTimeOffset,
-            Array array => array,
-            _ => value.ToString()
-        };
     }
 
     private static string QuoteQualifiedTableName(FeatureStorageMapping mapping)

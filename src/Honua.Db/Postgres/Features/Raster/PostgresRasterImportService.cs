@@ -24,7 +24,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     private static readonly byte[] _bigTiffLittleEndian = [0x49, 0x49, 0x2B, 0x00];
     private static readonly byte[] _bigTiffBigEndian = [0x4D, 0x4D, 0x00, 0x2B];
     // PNG signature: 8-byte header
-    private static readonly byte[] _pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    internal static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     // JPEG SOI marker: 0xFF 0xD8
     private static readonly byte[] _jpegSoiMarker = [0xFF, 0xD8];
     // Stable namespace for PostgreSQL two-key advisory locks used by raster imports.
@@ -336,20 +336,6 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         // tile pre-generation at configured zoom levels provides the overview mechanism.
     }
 
-    internal static bool PngDeclaresGrayAlpha(ReadOnlySpan<byte> png)
-    {
-        if (png.Length < 26 || !png[..8].SequenceEqual(_pngSignature))
-        {
-            return false;
-        }
-
-        return png[12] == (byte)'I'
-            && png[13] == (byte)'H'
-            && png[14] == (byte)'D'
-            && png[15] == (byte)'R'
-            && png[25] == 4;
-    }
-
     private static void ValidateFileContent(byte[] fileBytes, RasterImportRequest request)
     {
         if (fileBytes.Length == 0)
@@ -378,7 +364,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             SupportedRasterFormat.GeoTiff or SupportedRasterFormat.CloudOptimizedGeoTiff =>
                 content.StartsWith(_tiffLittleEndian) || content.StartsWith(_tiffBigEndian)
                 || content.StartsWith(_bigTiffLittleEndian) || content.StartsWith(_bigTiffBigEndian),
-            SupportedRasterFormat.PngWorldFile => content.StartsWith(_pngSignature),
+            SupportedRasterFormat.PngWorldFile => content.StartsWith(PngSignature),
             SupportedRasterFormat.JpegWorldFile => content.StartsWith(_jpegSoiMarker),
             _ => true,
         };
@@ -520,10 +506,27 @@ internal sealed class PostgresRasterImportService : IRasterImportService
         command.AddParameter("@description", (object?)request.Description ?? DBNull.Value);
         command.AddParameter("@acquisitionDate", request.AcquisitionDate.HasValue ? (object)request.AcquisitionDate.Value : DBNull.Value);
         command.AddParameter("@rasterData", ingest.FileBytes);
-        command.AddParameter("@secondBandIsAlpha", PngDeclaresGrayAlpha(ingest.FileBytes));
+        command.AddParameter("@secondBandIsAlpha", RasterFileAlpha.SecondBandIsAlpha(ingest.FileBytes));
 
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return (long)result!;
+        var rasterId = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        if (RasterFileAlpha.FourthBandIsAlpha(ingest.FileBytes))
+        {
+            await RecordFourthBandAlphaAsync(transaction, rasterId, cancellationToken).ConfigureAwait(false);
+        }
+
+        return rasterId;
+    }
+
+    private async Task RecordFourthBandAlphaAsync(
+        DbTransaction transaction,
+        long rasterId,
+        CancellationToken cancellationToken)
+    {
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"UPDATE {_rasterDataTable} SET fourth_band_is_alpha = TRUE WHERE id = @rasterId";
+        command.AddParameter("@rasterId", rasterId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task TryRollbackAsync(DbTransaction transaction)
@@ -849,7 +852,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
             var framedRaster = RasterCorrectedNearestSql.SampleOverRaster("tile_source.pixels", grid, "r.convex_hull");
             var displayRaster = PostgresRasterStore.BuildTileDisplayRasterExpression(
                 framedRaster, grid, RasterFormat.PNG, stretchBounds,
-                $"SELECT second_band_is_alpha FROM {_rasterDataTable} WHERE id = @rasterId");
+                RecordedAlphaSql.For(_rasterDataTable, "id = @rasterId"));
             // Keep one encoded payload per tile for both the body and its digest. OFFSET 0
             // prevents expression flattening without materializing an entire zoom's tiles.
             var encodedTile = $"(SELECT ST_AsGDALRaster({displayRaster}, 'PNG') AS tile_data OFFSET 0)";

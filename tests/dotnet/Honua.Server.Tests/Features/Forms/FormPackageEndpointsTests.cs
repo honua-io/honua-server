@@ -55,6 +55,7 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
                 attachmentLimits: serviceProvider.GetService<IOptions<LimitsOptions>>()?.Value.Attachments
                     ?? new AttachmentLimits(),
                 migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!));
+            ObserveEditPipeline(services);
         });
         await _fixture.InitializeAsync();
         _fixture.Client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword);

@@ -1,12 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Reflection;
 using System.Security.Claims;
-using System.Text.Json;
-using System.Text.RegularExpressions;
 using Honua.Ai.AnalysisContent;
-using Honua.Ai.Grounding.Spec;
 using Honua.Core.Features.AnalysisContent;
 using Honua.Core.Features.AnalysisContent.Domain;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -19,7 +15,6 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Query;
 using Honua.Geoprocessing;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -78,59 +73,6 @@ public sealed class P2AiHardeningTests
 
         var single = Assert.Single(listed);
         Assert.Equal("active", single.ArtifactId);
-    }
-
-    [UnitTest]
-    public void ParseCanonicalSpec_DeeplyNestedWkt_ReturnsErrorInsteadOfThrowing()
-    {
-        var nestedWkt = new string('(', 128) + "0 0" + new string(')', 128);
-        using var document = JsonDocument.Parse(JsonSerializer.Serialize(new
-        {
-            version = "1.0",
-            sources = new[] { new { id = "s1", @ref = "catalog:layer:1" } },
-            outputs = new[]
-            {
-                new
-                {
-                    id = "o1",
-                    expr = new { type = "geometry", wkt = nestedWkt }
-                }
-            }
-        }));
-
-        var method = typeof(SpecGroundingEndpointExtensions).GetMethod(
-            "ParseCanonicalSpec",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-
-        var result = method!.Invoke(null, [document.RootElement, (ILogger?)NullLogger.Instance]);
-        Assert.NotNull(result);
-        var error = result!.GetType().GetProperty("Error")?.GetValue(result) as string;
-        Assert.Equal("spec could not be read.", error);
-    }
-
-    [UnitTest]
-    public void WithinPattern_HasBoundedMatchTimeout()
-    {
-        var method = typeof(SpecGroundingService).GetMethod(
-            "WithinPattern",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-
-        var regex = Assert.IsAssignableFrom<Regex>(method!.Invoke(null, null));
-        Assert.NotEqual(Regex.InfiniteMatchTimeout, regex.MatchTimeout);
-        Assert.True(regex.MatchTimeout <= TimeSpan.FromSeconds(1));
-    }
-
-    [UnitTest]
-    public void MatchWithin_RegexTimeout_ReturnsEmptyMatchWithoutThrowing()
-    {
-        var backtracking = new Regex("^(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(5));
-        var hostileInput = new string('a', 40) + "!";
-
-        var match = SpecGroundingService.MatchWithin(backtracking, hostileInput);
-
-        Assert.False(match.Success);
     }
 
     private static async Task SeedPackageAsync(InMemoryAnalysisContentStore store, string itemId)

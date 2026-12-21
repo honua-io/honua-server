@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
@@ -369,7 +370,7 @@ internal static partial class PrintingToolsEndpoints
         // Acquire a concurrency lease to bound Skia surface memory (parity with
         // RasterRenderCapacityLimiter on the MapServer export/tile paths).
         var concurrencyGate = context.RequestServices.GetRequiredService<PrintRenderConcurrencyGate>();
-        await using var renderLease = await concurrencyGate.TryAcquireAsync(cancellationToken);
+        await using var renderLease = concurrencyGate.TryAcquire();
         if (renderLease is null)
         {
             return StandardErrorHelpers.CreateServiceUnavailable(
@@ -537,9 +538,11 @@ internal static partial class PrintingToolsEndpoints
             tracker?.Track(jobId);
         }
 
-        // Attempt non-blocking enqueue; return 503 if queue is full
-        if (!channel.Writer.TryWrite(job))
+        // Attempt non-blocking enqueue; return 503 if the queue, or this caller's share of it, is full
+        var queueSlot = context.RequestServices.GetRequiredService<PrintQueueSlots>().TryReserve();
+        if (queueSlot is null || !channel.Writer.TryWrite(job with { Submitter = WorkCaller.Current, QueueSlot = queueSlot }))
         {
+            queueSlot?.Dispose();
             tracker?.Forget(jobId);
             await progressStore.DeleteProgressAsync(jobId, cancellationToken);
             return StandardErrorHelpers.CreateServiceUnavailable(context,

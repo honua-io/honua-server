@@ -484,13 +484,7 @@ internal sealed class NominatimGeocodeProvider : BaseGeocodeProvider
         // Start with base score that decreases with position
         var baseScore = Math.Max(100 - (resultIndex * 5), 20);
 
-        // Adjust based on importance if available
-        if (result.Importance.HasValue)
-        {
-            baseScore = (int)(baseScore * (0.3 + (result.Importance.Value * 0.7)));
-        }
-
-        return Math.Clamp(baseScore, 0, 100);
+        return GeocodeSearchScore.Scale(baseScore, result.Importance is { } importance ? 0.3 + (importance * 0.7) : 1.0);
     }
 
     private static string? GetAddressType(string? osmType)

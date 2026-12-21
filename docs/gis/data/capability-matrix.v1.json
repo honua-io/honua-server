@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 433,
-      "provingTestCount": 2283,
+      "provingTestCount": 2284,
       "maturity": {
         "implemented": 431,
         "experimental": 2
@@ -82,7 +82,7 @@
       "noSurface": {
         "capability": "ai.agent-operations",
         "reasonCode": "cross-cutting-gate",
-        "reason": "Validation-layer gate applied across several existing MCP/spec routes rather than a distinct route of its own; see ai.spec-apply and ai.grounding for the gated route surfaces.",
+        "reason": "Validation-layer gate applied across several existing MCP/spec routes rather than a distinct route of its own; see ai.spec-apply for the gated route surface.",
         "category": "Ai",
         "edition": "Pro"
       },
@@ -108,24 +108,6 @@
         "category": "Ai",
         "edition": "Enterprise"
       },
-      "cite": [],
-      "parity": [],
-      "geoservicesAssess": [],
-      "interop": [],
-      "geobench": []
-    },
-    {
-      "key": "ai.grounding",
-      "displayName": "Spec Grounding Mutations",
-      "category": "AI",
-      "edition": "Pro",
-      "status": null,
-      "entryCount": 2,
-      "provingTestCount": 20,
-      "maturity": {
-        "implemented": 2
-      },
-      "noSurface": null,
       "cite": [],
       "parity": [],
       "geoservicesAssess": [],
@@ -1163,7 +1145,7 @@
       "edition": "Enterprise",
       "status": null,
       "entryCount": 4,
-      "provingTestCount": 42,
+      "provingTestCount": 45,
       "maturity": {
         "implemented": 4
       },
@@ -1181,7 +1163,7 @@
       "edition": "Enterprise",
       "status": null,
       "entryCount": 17,
-      "provingTestCount": 40,
+      "provingTestCount": 42,
       "maturity": {
         "implemented": 17
       },
@@ -1603,7 +1585,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 34,
-      "provingTestCount": 134,
+      "provingTestCount": 143,
       "maturity": {
         "implemented": 34
       },
@@ -1645,7 +1627,7 @@
       "edition": "Community",
       "status": "experimental",
       "entryCount": 9,
-      "provingTestCount": 42,
+      "provingTestCount": 44,
       "maturity": {
         "deferred": 9
       },
@@ -1898,7 +1880,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 589,
+      "provingTestCount": 590,
       "maturity": {
         "implemented": 45,
         "preview": 2
