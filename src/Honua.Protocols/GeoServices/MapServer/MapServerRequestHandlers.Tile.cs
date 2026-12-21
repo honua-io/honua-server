@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -32,7 +33,10 @@ internal static partial class MapServerEndpoints
     internal sealed record TileLayerDescriptor(
         int PublicLayerId,
         int StorageLayerId,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource)
+    {
+        public MetadataV2ServiceLayerTriple? Source { get; init; }
+    }
 
     private static async Task<IResult> HandleTile(HttpContext context)
     {
@@ -119,7 +123,10 @@ internal static partial class MapServerEndpoints
                 .ToArray());
             var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
             var serviceSrid = ResolveTileServiceSrid(service, publishedLayers);
-            var storage = context.RequestServices.GetService<ICloudFileStorage>();
+            // A source table changes without advancing the key's metadata or change-log parts, so its tiles are not stored.
+            var storage = renderResources.Any(layer => StorageLayerFeatureReaders.IsSourceBacked(snapshot, layer.StorageLayerId))
+                ? null
+                : context.RequestServices.GetService<ICloudFileStorage>();
             var storageOptions = context.RequestServices.GetService<IOptions<CloudStorageOptions>>()?.Value;
             // The rendered PNG contains RLS-filtered feature geometry for the *current*
             // principal, so the cloud tile cache key MUST be partitioned by the effective
@@ -275,7 +282,14 @@ internal static partial class MapServerEndpoints
             var storageLayerId = snapshot.ResolveStorageLayerId(publication)
                 ?? snapshot.ResolveStorageLayerId(resource)
                 ?? publicLayerId;
-            descriptors.Add(new TileLayerDescriptor(publicLayerId, storageLayerId, resource));
+            descriptors.Add(new TileLayerDescriptor(publicLayerId, storageLayerId, resource)
+            {
+                Source = new MetadataV2ServiceLayerTriple(service, publication, resource)
+                {
+                    StorageLayerId = storageLayerId,
+                    Snapshot = snapshot
+                }
+            });
         }
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];
@@ -293,7 +307,7 @@ internal static partial class MapServerEndpoints
             geometryType,
             stableOrderField: primaryIdField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(layer.Resource),
             stableOrderFieldType: primaryIdField?.Type) with
-        { Resource = layer.Resource };
+        { Resource = layer.Resource, Source = layer.Source };
     }
 
     private static int ResolveTileServiceSrid(

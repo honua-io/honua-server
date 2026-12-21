@@ -138,6 +138,13 @@ internal sealed partial class TileExportJobService : ITileExportJobService
             throw new TileExportValidationException(exception.Message);
         }
 
+        var grid = TileExportGridPlanner.Create(plan);
+        if (grid.ExceededTransferLimit)
+        {
+            throw new TileExportValidationException(
+                TileExportGridPlanner.DescribeTransferLimit(grid.TotalTileCount, plan.MaxTiles));
+        }
+
         var jobStore = RequireJobStore();
         var principalId = JobOwnershipSecurity.ResolveOwner(principal)
             ?? throw new TileExportValidationException("A durable authenticated submitter identity is required for tile-export jobs.");
@@ -150,7 +157,7 @@ internal sealed partial class TileExportJobService : ITileExportJobService
         // lifecycle binding, so a keyed replay through another alias is rejected.
         var requestFingerprint = TileExportRequestIdentity.Compute(plan);
         var partitionKey = BuildPartitionKey(plan);
-        var costWeight = ComputeAdmissionCostWeight(plan);
+        var costWeight = ComputeAdmissionCostWeight(grid);
 
         // Idempotent fast-path: a keyed replay returns the existing job WITHOUT charging admission, so
         // a client retry after a timeout is never rejected (429/503) by the active job count, cost, or
@@ -422,8 +429,8 @@ internal sealed partial class TileExportJobService : ITileExportJobService
     // roughly limit x 1,000 concurrent tiles, so an enormous export is gated rather than every export
     // being denied under a step-count-scaled limit. The same value is pinned on the record so active
     // cost accounting is exact for subsequent submissions.
-    private static double ComputeAdmissionCostWeight(TileExportJobPlan plan)
-        => Math.Max(1d, Math.Ceiling(TileExportGridPlanner.Create(plan).SelectedTileCount / (double)AdmissionTilesPerCostUnit));
+    private static double ComputeAdmissionCostWeight(TileExportGridPlan grid)
+        => Math.Max(1d, Math.Ceiling(grid.SelectedTileCount / (double)AdmissionTilesPerCostUnit));
 
     private async Task EnsureAdmittedAsync(
         string partitionKey,
