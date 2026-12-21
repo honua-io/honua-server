@@ -89,28 +89,30 @@ internal sealed partial class OgcFeaturesGeometryServices
         return true;
     }
 
+    private static OgcGeometryType? ReadWkbType(ReadOnlySpan<byte> wkb)
+    {
+        if (wkb.Length < 5)
+        {
+            return null;
+        }
+
+        // Keep dimension and SRID flags intact so only plain 2D types match.
+        return wkb[0] switch
+        {
+            0 => (OgcGeometryType)BinaryPrimitives.ReadInt32BigEndian(wkb[1..]),
+            1 => (OgcGeometryType)BinaryPrimitives.ReadInt32LittleEndian(wkb[1..]),
+            _ => null
+        };
+    }
+
     private static WkbPoint2D? Read2DWkbPoint(ReadOnlySpan<byte> wkb)
     {
-        if (wkb.Length != 21)
+        if (wkb.Length != 21 || ReadWkbType(wkb) != OgcGeometryType.Point)
         {
             return null;
         }
 
-        var byteOrder = wkb[0];
-        if (byteOrder is not (0 or 1))
-        {
-            return null;
-        }
-
-        var isLittleEndian = byteOrder == 1;
-        var typeCode = isLittleEndian
-            ? BinaryPrimitives.ReadUInt32LittleEndian(wkb.Slice(1, 4))
-            : BinaryPrimitives.ReadUInt32BigEndian(wkb.Slice(1, 4));
-        if (typeCode != 1u)
-        {
-            return null;
-        }
-
+        var isLittleEndian = wkb[0] == 1;
         var x = isLittleEndian
             ? BinaryPrimitives.ReadDoubleLittleEndian(wkb.Slice(5, 8))
             : BinaryPrimitives.ReadDoubleBigEndian(wkb.Slice(5, 8));

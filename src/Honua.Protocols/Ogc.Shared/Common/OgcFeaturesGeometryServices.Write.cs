@@ -4,13 +4,32 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Shared.Models;
+using NetTopologySuite;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Implementation;
+using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Common;
 
 internal sealed partial class OgcFeaturesGeometryServices
 {
+    private WKBReader? _packedLineReader;
+
+    private WKBReader SelectShapeReader(ReadOnlySpan<byte> wkb)
+    {
+        if (_geometryLimits.SimplifyTolerance is > 0 ||
+            ReadWkbType(wkb) is not (OgcGeometryType.LineString or OgcGeometryType.MultiLineString))
+        {
+            return _wkbReader;
+        }
+
+        // Lines are read by index. Polygon orientation checks also access Coordinate objects.
+        var defaults = NtsGeometryServices.Instance;
+        return _packedLineReader ??= new WKBReader(new NtsGeometryServices(
+            PackedCoordinateSequenceFactory.DoubleFactory, defaults.DefaultPrecisionModel, defaults.DefaultSRID));
+    }
+
     internal void WriteWkbGeometry(
         Utf8JsonWriter writer,
         byte[]? wkb,
@@ -21,7 +40,7 @@ internal sealed partial class OgcFeaturesGeometryServices
             return;
         }
 
-        if (_wkbReader.Read(wkb!) is not { } source)
+        if (SelectShapeReader(wkb).Read(wkb!) is not { } source)
         {
             writer.WriteNullValue();
             return;

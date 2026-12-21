@@ -50,7 +50,12 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     [InlineData("POLYGON ((0.001 0.001,0.001 0.003,0.003 0.003,0.001 0.001))")]
     [InlineData("POLYGON ((1 1,2 2,3 3,1 1))")]
     [InlineData("POLYGON EMPTY")]
-    public void WriteGeometry_PlainPolygon_PreservesMaterializedGeoJsonBytes(string wkt)
+    [InlineData("LINESTRING (-0 1,1.125 2.125,3 4)")]
+    [InlineData("MULTILINESTRING ((1 2,3 4),(5 6,7 8,9 10))")]
+    [InlineData("MULTIPOLYGON (((0 0,3 0,3 2,0 0)),((8 5,9 6,9 5,8 5)))")]
+    [InlineData("MULTILINESTRING (EMPTY,(1 2,3 4))")]
+    [InlineData("LINESTRING (-0 0,0 -1,1000000 20000000,-9999999999999 9999999999999,10000000000000 -10000000000000)")]
+    public void WriteGeometry_PlainShapes_PreserveMaterializedGeoJsonBytes(string wkt)
     {
         var shape = new WKTReader().Read(wkt);
         foreach (var endian in new[] { ByteOrder.BigEndian, ByteOrder.LittleEndian })
@@ -91,6 +96,27 @@ public sealed partial class OgcFeaturesGeometryServicesTests
 
         var wkb = new WKBWriter().Write(new LineString(coordinates.ToArray()));
         VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits { MaxCoordinatePrecision = precision });
+    }
+
+    [UnitTest]
+    public void WriteGeometry_PlainMultiLineWithMeasuredChild_PreservesMaterializedGeoJsonBytes()
+    {
+        var line = new WKTReader().Read("LINESTRING ZM (1 2 3 4,5 6 7 8)");
+        var child = new WKBWriter(ByteOrder.BigEndian, false, true, true).Write(line);
+        byte[] wkb = [1, 5, 0, 0, 0, 1, 0, 0, 0, .. child];
+        VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
+        VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits());
+    }
+
+    [UnitTheory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void WriteGeometry_NonFiniteLine_PreservesMaterializedGeoJsonBytes(double ordinate)
+    {
+        var line = new LineString([new Coordinate(1, 2), new Coordinate(ordinate, 4), new Coordinate(5, 6)]);
+        var wkb = new WKBWriter().Write(line);
+        VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
+        VerifyShape(wkb, AxisOrder.NorthEast, new GeometryLimits());
     }
 
     [UnitTest]
@@ -182,12 +208,25 @@ public sealed partial class OgcFeaturesGeometryServicesTests
     public void WriteGeometry_LargePolygon_AvoidsIntermediateJsonCopies(PolygonWinding winding)
     {
         var shell = CreatePolygonShell(winding);
-        var wkb = new WKBWriter().Write(new Polygon(new LinearRing(shell)));
+        var bytes = MeasureGeometryAllocations(new Polygon(new LinearRing(shell)));
+        bytes.Should().BeLessThan(18_000, "writing either winding should require only one coordinate sequence");
+    }
+
+    [UnitTest]
+    public void WriteGeometry_LargeLine_AvoidsPerVertexObjects()
+    {
+        var line = new LineString(CreatePolygonShell(PolygonWinding.Clockwise)[..200]);
+        MeasureGeometryAllocations(line).Should().BeLessThan(5_000);
+    }
+
+    private long MeasureGeometryAllocations(Geometry shape)
+    {
+        var wkb = new WKBWriter().Write(shape);
         VerifyShape(wkb, AxisOrder.EastNorth, new GeometryLimits());
         var members = CreateMembers(CreateSut(), AxisOrder.EastNorth);
         var buffer = new ArrayBufferWriter<byte>(16_384);
         using var writer = new Utf8JsonWriter(buffer);
-        void WritePolygon()
+        void WriteShape()
         {
             buffer.ResetWrittenCount();
             writer.Reset(buffer);
@@ -197,19 +236,19 @@ public sealed partial class OgcFeaturesGeometryServicesTests
 
         for (var i = 0; i < 5; i++)
         {
-            WritePolygon();
+            WriteShape();
         }
 
         const int iterations = 32;
         var start = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < iterations; i++)
         {
-            WritePolygon();
+            WriteShape();
         }
 
         var bytes = (GC.GetAllocatedBytesForCurrentThread() - start) / iterations;
-        output.WriteLine($"Allocated {bytes} bytes per {shell.Length}-point polygon");
-        bytes.Should().BeLessThan(18_000, "writing either winding should require only one coordinate sequence");
+        output.WriteLine($"Allocated {bytes} bytes per {shape.NumPoints}-point {shape.GeometryType}");
+        return bytes;
     }
 
     private static Coordinate[] CreatePolygonShell(PolygonWinding winding)
