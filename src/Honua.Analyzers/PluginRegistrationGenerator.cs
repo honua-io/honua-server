@@ -26,7 +26,7 @@ public sealed class PluginRegistrationGenerator : IIncrementalGenerator
         var pluginTypeNames = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 PluginAttributeMetadataName,
-                predicate: static (node, _) => node is ClassDeclarationSyntax,
+                predicate: static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
                 transform: TransformPluginCandidate)
             .Where(static name => name is not null)
             .Select(static (name, _) => name!)

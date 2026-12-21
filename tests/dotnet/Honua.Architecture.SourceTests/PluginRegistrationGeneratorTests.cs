@@ -101,6 +101,39 @@ public sealed class PluginRegistrationGeneratorTests
     }
 
     [Fact]
+    public void PluginRegistrationGenerator_IncludesRecordClassesAndExcludesRecordStructs()
+    {
+        const string source = """
+            #nullable enable
+            using Honua.Plugins.Abstractions;
+
+            namespace SamplePlugins
+            {
+                [Plugin("record", "1.0.0")]
+                public sealed record RecordPlugin;
+
+                [Plugin("record-class", "1.0.0")]
+                public sealed record class RecordClassPlugin;
+
+                [Plugin("abstract-record", "1.0.0")]
+                public abstract record AbstractRecordPlugin;
+
+                [Plugin("record-struct", "1.0.0")]
+                public record struct RecordStructPlugin;
+            }
+            """;
+
+        var result = RunGenerator(PluginContractsSource, source);
+
+        var generated = Assert.Single(result.GeneratedTrees);
+        var text = generated.GetText().ToString();
+        Assert.Contains("builder.Add<global::SamplePlugins.RecordClassPlugin>();", text, StringComparison.Ordinal);
+        Assert.Contains("builder.Add<global::SamplePlugins.RecordPlugin>();", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("AbstractRecordPlugin", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("RecordStructPlugin", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PluginRegistrationGenerator_WithoutPluginBuilder_EmitsNothing()
     {
         const string source = """
