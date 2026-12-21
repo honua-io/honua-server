@@ -196,11 +196,11 @@ src/Honua.Protocols/OgcClassic/Wcs20/Wcs20Endpoints.cs MapGet "/ogc/wcs/{service
 src/Honua.Protocols/OgcClassic/Wcs20/Wcs20Endpoints.cs MapGet "/rest/services/{id:int}/ImageServer/WCS"
 src/Honua.Protocols/OgcClassic/Wcs20/Wcs20Endpoints.cs MapGet "/rest/services/{serviceId}/ImageServer/WCS"
 src/Honua.Protocols/OgcClassic/Wfs20/Wfs20DispatcherEndpoint.cs MapMethods "/wfs"
-src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet "/ogc/geovolumes"
-src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet "/ogc/geovolumes/collections"
-src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet "/ogc/geovolumes/collections/{collectionId}"
-src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet "/ogc/geovolumes/conformance"
-src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet "/ogc/geovolumes/openapi.json"
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet CollectionPath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet CollectionsPath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet ConformancePath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet OpenApiPath
+src/Honua.Protocols/Scene/GeoVolumes/GeoVolumesEndpoints.cs MapGet RootPath
 src/Honua.Protocols/Scene/I3s/I3sSceneServerEndpoints.cs MapGet "/rest/services/{sceneId}/SceneServer"
 src/Honua.Protocols/Scene/I3s/I3sSceneServerEndpoints.cs MapGet "/rest/services/{sceneId}/SceneServer/layers/{layerId:int}"
 src/Honua.Protocols/Scene/I3s/I3sSceneServerEndpoints.cs MapGet "/rest/services/{sceneId}/SceneServer/layers/{layerId:int}/nodepages/{pageId:int}"
