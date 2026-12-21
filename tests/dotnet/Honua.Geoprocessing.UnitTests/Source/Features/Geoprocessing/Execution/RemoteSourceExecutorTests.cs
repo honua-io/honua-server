@@ -11,6 +11,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
@@ -115,7 +116,7 @@ public sealed class RemoteSourceExecutorTests
     public async Task RemoteSource_PermittedPasswordSecretReference_PassesTheResolvedValueToTheSource()
     {
         var fake = new FakeDagFeatureSource("source.ogc-features", []);
-        var references = new StubRequestSecretReferenceResolver("HONUA_TEST_SOURCE_PASSWORD", "resolved-source-password");
+        var references = ResolverFor("HONUA_TEST_SOURCE_PASSWORD", "resolved-source-password");
         var executor = BuildExecutor(
             fake.SourceId,
             fake,
@@ -130,14 +131,54 @@ public sealed class RemoteSourceExecutorTests
             ("passwordSecretReference", "env:HONUA_TEST_SOURCE_PASSWORD"));
 
         status.Should().Be(ExecutionJobStatus.Succeeded);
-        fake.LastRequest!.Password.Should().Be("resolved-source-password");
+        fake.LastRequest!.Password!.RevealFor(new Uri("https://example.com/ogc/collections")).Should().Be("resolved-source-password");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("source.wfs", "typeName", "passwordSecretReference", "https://example.com", true)]
+    [InlineData("source.wfs", "typeName", "passwordSecretReference", "https://example.org", false)]
+    [InlineData("source.ogc-features", "collectionId", "passwordSecretReference", "https://example.com", true)]
+    [InlineData("source.ogc-features", "collectionId", "passwordSecretReference", "https://example.org", false)]
+    [InlineData("source.esri-featureserver", "esriLayerId", "passwordSecretReference", "https://example.com", true)]
+    [InlineData("source.esri-featureserver", "esriLayerId", "passwordSecretReference", "https://example.org", false)]
+    [InlineData("source.esri-featureserver", "esriLayerId", "tokenSecretReference", "https://example.com", true)]
+    [InlineData("source.esri-featureserver", "esriLayerId", "tokenSecretReference", "https://example.org", false)]
+    public async Task RemoteSource_PermittedReference_ReadsTheSourceOnlyAtItsBoundOrigin(
+        string processId, string selector, string referenceInput, string serviceOrigin, bool bound)
+    {
+        var fake = new FakeDagFeatureSource(processId, []);
+        var references = ResolverFor("HONUA_TEST_SOURCE_PASSWORD", "resolved-source-password");
+        var executor = BuildExecutor(
+            fake.SourceId,
+            fake,
+            services => services.AddSingleton<IRequestSecretReferenceResolver>(references));
+
+        var (status, _, _) = await RunExecutorAsync(
+            executor,
+            fake.SourceId,
+            ("serviceUrl", serviceOrigin + "/service/FeatureServer"),
+            (selector, "0"),
+            ("username", "reader"),
+            (referenceInput, "env:HONUA_TEST_SOURCE_PASSWORD"));
+
+        if (bound)
+        {
+            status.Should().Be(ExecutionJobStatus.Succeeded);
+            fake.LastRequest.Should().NotBeNull();
+        }
+        else
+        {
+            status.Should().Be(ExecutionJobStatus.Failed);
+            fake.LastRequest.Should().BeNull();
+        }
     }
 
     [UnitTest]
     public async Task RemoteSource_PasswordSecretReferenceOutsideThePolicy_FailsBeforeReadingTheSource()
     {
         var fake = new FakeDagFeatureSource("source.ogc-features", []);
-        var references = new StubRequestSecretReferenceResolver("HONUA_TEST_SOURCE_PASSWORD", "resolved-source-password");
+        var references = ResolverFor("HONUA_TEST_SOURCE_PASSWORD", "resolved-source-password");
         var executor = BuildExecutor(
             fake.SourceId,
             fake,
@@ -379,18 +420,19 @@ public sealed class RemoteSourceExecutorTests
         return new GeoJsonReader().Read<FeatureCollection>(json).ToList();
     }
 
-    private sealed class StubRequestSecretReferenceResolver(string permittedVariable, string value)
-        : IRequestSecretReferenceResolver
+    private static RequestSecretReferenceResolver ResolverFor(string variable, string value)
     {
-        public RequestSecretReferenceDecision Evaluate(string? reference)
-            => string.Equals(reference, $"env:{permittedVariable}", StringComparison.Ordinal)
-                ? RequestSecretReferenceDecision.Permitted()
-                : RequestSecretReferenceDecision.Refused(RequestSecretReferenceException.ClientSafeMessage);
-
-        public Task<string> ResolveAsync(string reference, CancellationToken cancellationToken = default)
-            => Evaluate(reference).IsPermitted
-                ? Task.FromResult(value)
-                : Task.FromException<string>(new RequestSecretReferenceException());
+        var provider = Substitute.For<IConnectionSecretResolver>();
+        provider.GetSupportedProviders().Returns(["env"]);
+        provider.ResolveSecretAsync($"env:{variable}", Arg.Any<CancellationToken>()).Returns(value);
+        return new RequestSecretReferenceResolver(
+            provider,
+            new RequestSecretReferenceOptions
+            {
+                AllowedEnvironmentVariables = [variable],
+                DestinationBindings = [new() { ReferencePrefix = $"env:{variable}", Destinations = ["https://example.com"] }]
+            },
+            NullLogger<RequestSecretReferenceResolver>.Instance);
     }
 
     private sealed class FakeDagFeatureSource : IDagFeatureSource

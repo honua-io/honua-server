@@ -51,7 +51,8 @@ public sealed class GeoservicesImportServiceAuthenticatedImportTests(PostgresFix
                 {
                     Mode = GeoservicesAuthenticationModes.Token,
                     AccessToken = accessToken,
-                    AccessTokenSecretReference = secretReference
+                    AccessTokenSecretReference = secretReference,
+                    ResolvedSecretOrigins = [new Uri("https://example.com")]
                 }
             });
 
@@ -108,7 +109,8 @@ public sealed class GeoservicesImportServiceAuthenticatedImportTests(PostgresFix
                 {
                     Mode = GeoservicesAuthenticationModes.Token,
                     AccessToken = accessToken,
-                    AccessTokenSecretReference = secretReference
+                    AccessTokenSecretReference = secretReference,
+                    ResolvedSecretOrigins = [new Uri("https://example.com")]
                 }
             });
 

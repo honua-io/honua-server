@@ -161,12 +161,24 @@ Imports, workflow source steps and registered connections can name a server-side
 | `Security__RequestSecretReferences__AllowedEnvironmentVariables__0..n` | Environment variable names a request may name as `env:NAME`. Exact, case-sensitive match. |
 | `Security__RequestSecretReferences__AllowedEnvironmentVariablePrefixes__0..n` | Name prefixes a request may name as `env:NAME`, for example `HONUA_IMPORT_`. A prefix never matches a name containing `__`, so variables that bind server configuration can only be permitted by an exact entry. |
 | `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__0..n` | Whole-reference prefixes for the other providers, including the provider segment, for example `aws:secretsmanager:honua/imports/` or `azure:keyvault:honua-imports:`. |
+| `Security__RequestSecretReferences__DestinationBindings__N__ReferencePrefix` | Whole-reference prefix that binding `N` covers, such as `env:HONUA_IMPORT_PARTNER_` or `aws:secretsmanager:honua/imports/partner/`. |
+| `Security__RequestSecretReferences__DestinationBindings__N__Destinations__0..n` | Origins (`https://host` or `https://host:port`, no path) that a secret covered by the binding may be sent to. |
+
+A secret sent to a remote service (an import's or workflow step's token, password or API key) needs both an allowlist entry and a destination binding for the origin of the service URL in the request: same scheme, host and port. Without one the reference is refused. A GeoServices sign-in that names a separate `tokenUrl` needs bindings for both the service and the token URL. A connection's `secretReference` needs no binding, because its value is a connection string that names its own host.
+
+For example, to let imports and workflow steps send one password to one GeoServer:
+
+```bash
+Security__RequestSecretReferences__AllowedEnvironmentVariables__0=HONUA_IMPORT_PARTNER_PASSWORD
+Security__RequestSecretReferences__DestinationBindings__0__ReferencePrefix=env:HONUA_IMPORT_PARTNER_PASSWORD
+Security__RequestSecretReferences__DestinationBindings__0__Destinations__0=https://geoserver.partner.example.com
+```
 
 A request-supplied reference must be the whole value, in the form `provider:identifier`. Placeholders such as `{env:NAME}` inside a longer string, surrounding whitespace, and literal connection strings are not references and are rejected. A refused or unresolvable reference is reported with one generic message; the server log records the provider and the reason.
 
 Give imports and connections their own variables or secret path rather than allowlisting the server's credentials (`HONUA_ADMIN_PASSWORD`, `ConnectionStrings__DefaultConnection`, cloud access keys).
 
-**Upgrading:** deployments that already use request-supplied references must add matching entries before upgrading. Until they do, affected imports and workflow steps fail, new connections that use `secretReference` are rejected, and existing registered connections that resolve their credentials through `secretReference` stop resolving. Connections stored with an encrypted password are unaffected.
+**Upgrading:** deployments that already use request-supplied references must add matching entries before upgrading, and a destination binding for each secret sent to a remote service. Until they do, affected imports and workflow steps fail, new connections that use `secretReference` are rejected, and existing registered connections that resolve their credentials through `secretReference` stop resolving. Connections stored with an encrypted password are unaffected.
 
 ## License renewal and source precedence
 

@@ -22,7 +22,7 @@ public sealed class RequestSecretReferenceResolverTests
 
         resolver.Evaluate("env:IMPORT_TOKEN").IsPermitted.Should().BeFalse();
         resolver.Evaluate("aws:secretsmanager:imports/token").IsPermitted.Should().BeFalse();
-        await FluentActions.Awaiting(() => resolver.ResolveAsync("env:IMPORT_TOKEN"))
+        await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync("env:IMPORT_TOKEN"))
             .Should().ThrowAsync<RequestSecretReferenceException>();
         inner.Requested.Should().BeEmpty();
     }
@@ -35,8 +35,8 @@ public sealed class RequestSecretReferenceResolverTests
             new RequestSecretReferenceOptions { AllowedEnvironmentVariables = ["IMPORT_TOKEN"] },
             inner);
 
-        (await resolver.ResolveAsync("env:IMPORT_TOKEN")).Should().Be(SecretValue);
-        (await resolver.ResolveAsync("ENV:IMPORT_TOKEN")).Should().Be(SecretValue);
+        (await resolver.ResolveDataConnectionSecretAsync("env:IMPORT_TOKEN")).Should().Be(SecretValue);
+        (await resolver.ResolveDataConnectionSecretAsync("ENV:IMPORT_TOKEN")).Should().Be(SecretValue);
         resolver.Evaluate("env:IMPORT_TOKEN_OTHER").IsPermitted.Should().BeFalse();
         resolver.Evaluate("env:import_token").IsPermitted.Should().BeFalse();
         inner.Requested.Should().Equal("env:IMPORT_TOKEN", "env:IMPORT_TOKEN");
@@ -111,7 +111,7 @@ public sealed class RequestSecretReferenceResolverTests
             inner);
 
         resolver.Evaluate(reference).IsPermitted.Should().BeFalse();
-        await FluentActions.Awaiting(() => resolver.ResolveAsync(reference!))
+        await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync(reference!))
             .Should().ThrowAsync<RequestSecretReferenceException>();
         inner.Requested.Should().BeEmpty();
     }
@@ -127,9 +127,9 @@ public sealed class RequestSecretReferenceResolverTests
             new RequestSecretReferenceOptions { AllowedEnvironmentVariables = ["IMPORT_TOKEN"] },
             inner);
 
-        var failed = await FluentActions.Awaiting(() => resolver.ResolveAsync("env:IMPORT_TOKEN"))
+        var failed = await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync("env:IMPORT_TOKEN"))
             .Should().ThrowAsync<RequestSecretReferenceException>();
-        var refused = await FluentActions.Awaiting(() => resolver.ResolveAsync("env:NOT_LISTED"))
+        var refused = await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync("env:NOT_LISTED"))
             .Should().ThrowAsync<RequestSecretReferenceException>();
 
         failed.Which.Message.Should().Be(refused.Which.Message);
@@ -144,7 +144,7 @@ public sealed class RequestSecretReferenceResolverTests
             new RequestSecretReferenceOptions { AllowedEnvironmentVariables = ["IMPORT_TOKEN"] },
             new RecordingSecretResolver { Value = " " });
 
-        await FluentActions.Awaiting(() => resolver.ResolveAsync("env:IMPORT_TOKEN"))
+        await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync("env:IMPORT_TOKEN"))
             .Should().ThrowAsync<RequestSecretReferenceException>();
     }
 
@@ -155,7 +155,7 @@ public sealed class RequestSecretReferenceResolverTests
             new RequestSecretReferenceOptions { AllowedEnvironmentVariables = ["IMPORT_TOKEN"] },
             new RecordingSecretResolver { Failure = new TaskCanceledException("provider timeout") });
 
-        await FluentActions.Awaiting(() => resolver.ResolveAsync("env:IMPORT_TOKEN"))
+        await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync("env:IMPORT_TOKEN"))
             .Should().ThrowAsync<RequestSecretReferenceException>()
             .WithMessage(RequestSecretReferenceException.ClientSafeMessage);
     }
@@ -169,7 +169,7 @@ public sealed class RequestSecretReferenceResolverTests
             new RequestSecretReferenceOptions { AllowedEnvironmentVariables = ["IMPORT_TOKEN"] },
             new RecordingSecretResolver { Failure = new OperationCanceledException() });
 
-        await FluentActions.Awaiting(() => resolver.ResolveAsync("env:IMPORT_TOKEN", cancellation.Token))
+        await FluentActions.Awaiting(() => resolver.ResolveDataConnectionSecretAsync("env:IMPORT_TOKEN", cancellation.Token))
             .Should().ThrowAsync<OperationCanceledException>();
     }
 
@@ -199,6 +199,94 @@ public sealed class RequestSecretReferenceResolverTests
         options.Validate().Should().HaveCount(2);
     }
 
+    [UnitTheory]
+    [InlineData("https://maps.example.com/wfs", true)]
+    [InlineData("https://MAPS.example.com:443/other", true)]
+    [InlineData("http://maps.example.com/wfs", false)]
+    [InlineData("https://maps.example.com:8443/wfs", false)]
+    [InlineData("https://maps.example.com.example.net/wfs", false)]
+    [InlineData("https://maps.example.com@example.net/wfs", false)]
+    [InlineData("https://other.example.com/wfs", false)]
+    public async Task ResolveForDestinationsAsync_ResolvesOnlyForABoundOrigin(string destination, bool permitted)
+    {
+        var inner = new RecordingSecretResolver();
+        var resolver = Create(BoundOptions("env:IMPORT_TOKEN", "https://maps.example.com"), inner);
+        var uri = new Uri(destination);
+
+        var resolve = () => resolver.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [uri]);
+
+        if (permitted)
+        {
+            (await resolve()).RevealFor(uri).Should().Be(SecretValue);
+        }
+        else
+        {
+            await resolve.Should().ThrowAsync<RequestSecretReferenceException>()
+                .WithMessage(RequestSecretReferenceException.ClientSafeMessage);
+            inner.Requested.Should().BeEmpty();
+        }
+    }
+
+    [UnitTest]
+    public async Task ResolveForDestinationsAsync_WithoutABindingForEveryDestination_IsRefusedWithoutResolution()
+    {
+        var inner = new RecordingSecretResolver();
+        var bound = new Uri("https://maps.example.com/wfs");
+        var unbound = Create(new RequestSecretReferenceOptions { AllowedEnvironmentVariables = ["IMPORT_TOKEN"] }, inner);
+        var otherReference = Create(BoundOptions("env:OTHER_", "https://maps.example.com"), inner);
+        var resolver = Create(BoundOptions("env:IMPORT_TOKEN", "https://maps.example.com"), inner);
+
+        foreach (var attempt in new Func<Task>[]
+        {
+            () => unbound.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [bound]),
+            () => otherReference.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [bound]),
+            () => resolver.ResolveForDestinationsAsync("env:IMPORT_TOKEN", []),
+            () => resolver.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [bound, new Uri("https://other.example.com")]),
+        })
+        {
+            await attempt.Should().ThrowAsync<RequestSecretReferenceException>();
+        }
+
+        inner.Requested.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void DestinationBoundSecret_IsRevealedOnlyForItsOrigins()
+    {
+        var secret = new DestinationBoundSecret(SecretValue, [new Uri("https://maps.example.com/wfs")]);
+
+        secret.RevealFor(new Uri("https://maps.example.com/page2")).Should().Be(SecretValue);
+        FluentActions.Invoking(() => secret.RevealFor(new Uri("https://other.example.com/wfs")))
+            .Should().Throw<RequestSecretReferenceException>();
+        FluentActions.Invoking(() => secret.RevealFor(null)).Should().Throw<RequestSecretReferenceException>();
+        secret.ToString().Should().NotContain(SecretValue);
+    }
+
+    [UnitTest]
+    public void Validate_WithMalformedDestinationBindings_ReportsEachWithoutEchoingValues()
+    {
+        var options = new RequestSecretReferenceOptions
+        {
+            DestinationBindings =
+            [
+                new() { ReferencePrefix = "IMPORT_TOKEN", Destinations = ["https://user:hidden@maps.example.com"] },
+                new() { ReferencePrefix = "env:IMPORT_", Destinations = ["https://maps.example.com/path", "ftp://maps.example.com"] },
+                new() { ReferencePrefix = "env:IMPORT_" },
+            ]
+        };
+
+        var errors = options.Validate();
+
+        errors.Should().HaveCount(5);
+        string.Join(' ', errors).Should().NotContain("hidden");
+    }
+
+    private static RequestSecretReferenceOptions BoundOptions(string referencePrefix, string destination) => new()
+    {
+        AllowedEnvironmentVariables = ["IMPORT_TOKEN"],
+        DestinationBindings = [new() { ReferencePrefix = referencePrefix, Destinations = [destination] }]
+    };
+
     [UnitTest]
     public void BindOptions_ReadsListsFromTheSecuritySection()
     {
@@ -208,7 +296,9 @@ public sealed class RequestSecretReferenceResolverTests
                 ["Security:RequestSecretReferences:AllowedEnvironmentVariables:0"] = "IMPORT_TOKEN",
                 ["Security:RequestSecretReferences:AllowedEnvironmentVariablePrefixes:0"] = " IMPORT_ ",
                 ["Security:RequestSecretReferences:AllowedSecretReferencePrefixes:0"] = "aws:secretsmanager:honua/imports/",
-                ["Security:RequestSecretReferences:AllowedSecretReferencePrefixes:1"] = " "
+                ["Security:RequestSecretReferences:AllowedSecretReferencePrefixes:1"] = " ",
+                ["Security:RequestSecretReferences:DestinationBindings:0:ReferencePrefix"] = " env:IMPORT_ ",
+                ["Security:RequestSecretReferences:DestinationBindings:0:Destinations:0"] = "https://maps.example.com"
             })
             .Build();
 
@@ -218,6 +308,9 @@ public sealed class RequestSecretReferenceResolverTests
         options.AllowedEnvironmentVariablePrefixes.Should().Equal("IMPORT_");
         options.AllowedSecretReferencePrefixes.Should().Equal("aws:secretsmanager:honua/imports/");
         options.HasEntries.Should().BeTrue();
+        var binding = options.DestinationBindings.Should().ContainSingle().Subject;
+        binding.ReferencePrefix.Should().Be("env:IMPORT_");
+        binding.Destinations.Should().Equal("https://maps.example.com");
         RequestSecretReferenceServiceCollectionExtensions
             .BindOptions(new ConfigurationBuilder().Build())
             .HasEntries.Should().BeFalse();

@@ -17,7 +17,6 @@ internal sealed class SamlIdentityProviderSource(IOptions<SamlAuthenticationOpti
             return [];
         }
 
-        var entityId = string.IsNullOrWhiteSpace(saml.IdpEntityId) ? "idp" : saml.IdpEntityId.Trim();
-        return [new ExternalIdentityProviderRegistration($"saml:{entityId}", "saml")];
+        return [new ExternalIdentityProviderRegistration(saml.SessionIssuer, "saml")];
     }
 }

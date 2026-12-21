@@ -9,7 +9,6 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
-using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Microsoft.Extensions.DependencyInjection;
@@ -238,15 +237,14 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         {
             "source.esri-featureserver" => request with
             {
-                GeoServicesCredentials = await ResolveEsriCredentialsAsync(inputs, services, cancellationToken).ConfigureAwait(false)
+                GeoServicesCredentials = await ResolveEsriCredentialsAsync(
+                    new SourceSecretContext(inputs, services, ServiceUrlDestination(serviceUrl)), cancellationToken).ConfigureAwait(false)
             },
             "source.ogc-features" or "source.wfs" => request with
             {
                 Username = inputs.TryGet("username", out var user) ? user : null,
-                // PA-195: reject inline plaintext passwords for OGC source types to prevent
-                // cleartext credentials being stored in the durable job spec. Only secret
-                // references are accepted; use 'passwordSecretReference' to name a stored secret.
-                Password = await ResolveSecretPasswordOnlyAsync(inputs, services, cancellationToken)
+                Password = await ResolveSecretPasswordOnlyAsync(
+                    new SourceSecretContext(inputs, services, ServiceUrlDestination(serviceUrl)), cancellationToken)
                     .ConfigureAwait(false)
             },
             "source.postgis" => await EnrichPostgisAsync(request, inputs, services, cancellationToken).ConfigureAwait(false),
@@ -268,95 +266,6 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
             PostgisTable = inputs.TryGet("table", out var table) ? table : null,
             PostgisGeometryColumn = inputs.TryGet("geometryColumn", out var geom) ? geom : "geom",
         };
-    }
-
-    private static async Task<GeoservicesCredentialDescriptor?> ResolveEsriCredentialsAsync(
-        StepInputReader inputs,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
-    {
-        var token = await ResolveSecretOrInlineAsync(inputs, services, "token", "tokenSecretReference", cancellationToken)
-            .ConfigureAwait(false);
-        var username = inputs.TryGet("username", out var user) ? user : null;
-        var password = await ResolveSecretOrInlineAsync(inputs, services, "password", "passwordSecretReference", cancellationToken)
-            .ConfigureAwait(false);
-
-        if (string.IsNullOrWhiteSpace(token) && string.IsNullOrWhiteSpace(username))
-        {
-            return null;
-        }
-
-        return new GeoservicesCredentialDescriptor
-        {
-            Mode = !string.IsNullOrWhiteSpace(token)
-                ? GeoservicesAuthenticationModes.Token
-                : GeoservicesAuthenticationModes.Basic,
-            AccessToken = token,
-            Username = username,
-            Password = password
-        };
-    }
-
-    private static async Task<string?> ResolveSecretOrInlineAsync(
-        StepInputReader inputs,
-        IServiceProvider services,
-        string inlineKey,
-        string secretRefKey,
-        CancellationToken cancellationToken)
-    {
-        if (inputs.TryGet(secretRefKey, out var secretReference) && !string.IsNullOrWhiteSpace(secretReference))
-        {
-            return await ResolveRequestSecretReferenceAsync(services, secretReference!, cancellationToken).ConfigureAwait(false);
-        }
-
-        return inputs.TryGet(inlineKey, out var inline) ? inline : null;
-    }
-
-    // A secret reference is required because an inline password would be stored in cleartext on the durable job spec.
-    private static async Task<string?> ResolveSecretPasswordOnlyAsync(
-        StepInputReader inputs,
-        IServiceProvider services,
-        CancellationToken cancellationToken)
-    {
-        // PA-195: reject the inline 'password' key for source types that persist the job spec
-        // durably. Callers must use 'passwordSecretReference' to reference a stored secret so
-        // credentials are never written to the job table in cleartext.
-        if (inputs.TryGet("password", out _))
-        {
-            throw new TransformInputException(
-                "inline 'password' is not accepted for this source type; " +
-                "use 'passwordSecretReference' to reference a stored secret.");
-        }
-
-        if (!inputs.TryGet("passwordSecretReference", out var secretReference) ||
-            string.IsNullOrWhiteSpace(secretReference))
-        {
-            return null;
-        }
-
-        return await ResolveRequestSecretReferenceAsync(services, secretReference!, cancellationToken).ConfigureAwait(false);
-    }
-
-    // Step inputs are caller-supplied, so their secret references resolve only through the operator policy.
-    private static async Task<string> ResolveRequestSecretReferenceAsync(
-        IServiceProvider services,
-        string secretReference,
-        CancellationToken cancellationToken)
-    {
-        var resolver = services.GetService<IRequestSecretReferenceResolver>();
-        if (resolver is null)
-        {
-            throw new TransformInputException("a secret reference was supplied but no secret resolver is configured.");
-        }
-
-        try
-        {
-            return await resolver.ResolveAsync(secretReference, cancellationToken).ConfigureAwait(false);
-        }
-        catch (RequestSecretReferenceException)
-        {
-            throw new TransformInputException("the secret reference is not permitted or could not be resolved.");
-        }
     }
 
     private static async Task<string?> ResolveSecureConnectionAsync(

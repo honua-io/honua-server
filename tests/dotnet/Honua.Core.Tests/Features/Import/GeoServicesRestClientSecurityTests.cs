@@ -7,6 +7,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
@@ -145,6 +146,36 @@ public sealed class GeoServicesRestClientSecurityTests
             "https://example.com/gis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
 
         result.ServiceName.Should().Be("Secured Service");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(GeoservicesAuthenticationModes.Token, "https://other.example.com", null)]
+    [InlineData(GeoservicesAuthenticationModes.Basic, "https://other.example.com", null)]
+    [InlineData(GeoservicesAuthenticationModes.Token, null, null)]
+    [InlineData(GeoservicesAuthenticationModes.GeneratedToken, "https://example.com", "https://tokens.example.net/generateToken")]
+    public async Task DiscoverServiceAsync_WithReferencedSecretBoundElsewhere_SendsNoRequest(
+        string mode, string? boundOrigin, string? tokenUrl)
+    {
+        using var handler = new DelegateHandler((_, _) => throw new InvalidOperationException("No request may be sent."));
+        var client = CreateClient(handler, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
+        var usesToken = mode == GeoservicesAuthenticationModes.Token;
+        var credentials = new GeoservicesCredentialDescriptor
+        {
+            Mode = mode,
+            AccessToken = usesToken ? "resolved-token" : null,
+            AccessTokenSecretReference = usesToken ? "env:ARCGIS_TOKEN" : null,
+            Username = usesToken ? null : "gis-editor",
+            Password = usesToken ? null : "resolved-password",
+            PasswordSecretReference = usesToken ? null : "env:ARCGIS_PASSWORD",
+            TokenUrl = tokenUrl,
+            ResolvedSecretOrigins = boundOrigin is null ? [] : [new Uri(boundOrigin)]
+        };
+
+        var act = () => client.DiscoverServiceAsync(
+            "https://example.com/arcgis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
+
+        await act.Should().ThrowAsync<RequestSecretReferenceException>();
     }
 
     private static DelegateHandler CreateGeneratedTokenHandler(
