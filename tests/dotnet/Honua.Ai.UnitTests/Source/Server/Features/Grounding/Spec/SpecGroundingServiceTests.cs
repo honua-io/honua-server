@@ -431,34 +431,38 @@ public sealed class SpecGroundingServiceTests
             .Should().OnlyContain(candidate => candidate.CandidateType == "crs");
     }
 
-    [Fact]
-    public async Task Mutate_WithNearPhrase_ReturnsChooseOpClarification()
+    [Theory]
+    [InlineData("schools near hospitals", "within")]
+    [InlineData("run zonal stats", "runs zonal_stats as")]
+    public async Task Mutate_WithClauseOutsideTheGrammar_ReturnsUnresolvableWithSupportedSyntax(string turn, string supportedSyntax)
     {
         using var harness = CreateHarness();
 
         var result = await harness.Service.MutateAsync(
             SpecGroundingTestSupport.CreateEmptySpecDocument(),
-            "schools near hospitals",
+            turn,
             context: null,
             clarificationAnswer: null,
             principal: null,
             CancellationToken.None);
 
-        result.Clarification.Should().NotBeNull();
-        result.Clarification!.Request.ReasonCodes.Should().Contain(ClarificationReasonCode.AmbiguousProcess);
-        result.Clarification.Request.Questions[0].QuestionId.Should().Be("operator.selection");
-        result.Clarification.CandidatesByQuestionId["operator.selection"]
-            .Should().OnlyContain(candidate => candidate.CandidateType == "operator");
+        result.ErrorKind.Should().Be(SpecGroundingErrorKind.Unresolvable);
+        result.Clarification.Should().BeNull();
+        result.ErrorMessage.Should().Contain(supportedSyntax);
     }
 
     [Fact]
     public async Task Mutate_WithHeavyOperation_ReturnsConfirmHeavyOpClarification()
     {
-        using var harness = CreateHarness();
+        using var harness = CreateHarness(SpecGroundingTestSupport.CreateLayer(1, "Parcels"));
 
         var result = await harness.Service.MutateAsync(
-            SpecGroundingTestSupport.CreateEmptySpecDocument(),
-            "run zonal stats",
+            harness.Parse(
+                """
+                grammar "v1.0"
+                source parcels { type = "layer", ref = "catalog:layer:1" }
+                """),
+            "runs zonal_stats as parcel_stats on input=@parcels",
             context: null,
             clarificationAnswer: null,
             principal: null,

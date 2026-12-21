@@ -465,7 +465,6 @@ internal static partial class SpecGroundingEndpointExtensions
         "value.selection" => "pick-value",
         "unit.selection" => "specify-unit",
         "crs.selection" => "specify-crs",
-        "operator.selection" => "choose-op",
         "heavy.confirm" => "confirm-heavy-op",
         _ => questionId
     };

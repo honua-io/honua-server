@@ -197,5 +197,8 @@ internal sealed class SpecGroundingHarness : IDisposable
 
     public string ToCanonicalJson(SpecDocument document) => Canonicalizer.ToJson(document);
 
+    public Task<SpecGroundingResult> MutateAsync(SpecDocument spec, string turn)
+        => Service.MutateAsync(spec, turn, context: null, clarificationAnswer: null, principal: null, CancellationToken.None);
+
     public void Dispose() => _services.Dispose();
 }
