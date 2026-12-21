@@ -17,9 +17,9 @@ Core branch versioning (Pro): named gdb versions, isolated edits, reconcile/post
 | Category | Editing |
 | Edition | Pro |
 | Status | experimental |
-| Surface maturity | 20 experimental |
-| Registry entries | 20 |
-| Proving tests | 98 |
+| Surface maturity | 23 experimental |
+| Registry entries | 23 |
+| Proving tests | 106 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

@@ -17,9 +17,9 @@ Serve published 3D Tiles scene layers through the SceneServer surface. Scene ing
 | Category | Serve |
 | Edition | Community |
 | Status | experimental |
-| Surface maturity | 15 experimental |
-| Registry entries | 15 |
-| Proving tests | 108 |
+| Surface maturity | 16 experimental |
+| Registry entries | 16 |
+| Proving tests | 140 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

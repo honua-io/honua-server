@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 558,
+    "operationCount": 568,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 487,
+      "admin-api": 497,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -20,7 +20,7 @@
       "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 321,
+      "admin.control-plane": 325,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -29,7 +29,7 @@
       "geocoding.forward": 4,
       "identity.mtls-client-certificate": 13,
       "identity.oidc": 8,
-      "import.file": 33,
+      "import.file": 38,
       "import.geoserver": 5,
       "import.geoservices": 10,
       "process.ogc-api-processes": 10,
@@ -39,7 +39,7 @@
       "scene.bim-ingest": 1,
       "scene.catalog": 6,
       "scene.pointcloud-ingest": 1,
-      "serve.3d-tiles-scene": 7,
+      "serve.3d-tiles-scene": 8,
       "serve.ogc-api-coverages": 8,
       "serve.ogc-api-features": 19,
       "serve.ogc-api-maps": 10,
@@ -2401,6 +2401,26 @@
     {
       "spec": "admin-api",
       "method": "GET",
+      "path": "/api/v1/admin/metadata/layers/{storageLayerId}/extrusion",
+      "operationId": "getAdminLayerExtrusion",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-metadata-layers-storagelayerid-extrusion"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/metadata/layers/{storageLayerId}/extrusion",
+      "operationId": "setAdminLayerExtrusion",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-metadata-layers-storagelayerid-extrusion"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
       "path": "/api/v1/admin/metadata/layers/{storageLayerId}/fields",
       "operationId": "getAdminLayerFields",
       "capability": "admin.control-plane",
@@ -2517,6 +2537,26 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "put-api-v1-admin-metadata-layers-storagelayerid-spatial"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/metadata/layers/{storageLayerId}/status",
+      "operationId": "getAdminLayerStatus",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-metadata-layers-storagelayerid-status"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/metadata/layers/{storageLayerId}/status",
+      "operationId": "setAdminLayerStatus",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-metadata-layers-storagelayerid-status"
     },
     {
       "spec": "admin-api",
@@ -4050,6 +4090,16 @@
     },
     {
       "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/scenes/usage",
+      "operationId": "getSceneUsage",
+      "capability": "serve.3d-tiles-scene",
+      "family": "Admin API",
+      "maturity": "experimental",
+      "catalogEntryId": "get-api-v1-admin-scenes-usage"
+    },
+    {
+      "spec": "admin-api",
       "method": "DELETE",
       "path": "/api/v1/admin/scenes/{id}",
       "operationId": "deactivateSceneDataset",
@@ -4777,6 +4827,56 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-tile-operations-jobs-jobid-retry"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/upload-sessions",
+      "operationId": "createUploadSession",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-upload-sessions"
+    },
+    {
+      "spec": "admin-api",
+      "method": "DELETE",
+      "path": "/api/v1/admin/upload-sessions/{sessionId}",
+      "operationId": "abortUploadSession",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "delete-api-v1-admin-upload-sessions-sessionid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
+      "path": "/api/v1/admin/upload-sessions/{sessionId}",
+      "operationId": "getUploadSession",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-upload-sessions-sessionid"
+    },
+    {
+      "spec": "admin-api",
+      "method": "POST",
+      "path": "/api/v1/admin/upload-sessions/{sessionId}/complete",
+      "operationId": "completeUploadSession",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "post-api-v1-admin-upload-sessions-sessionid-complete"
+    },
+    {
+      "spec": "admin-api",
+      "method": "PUT",
+      "path": "/api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}",
+      "operationId": "putUploadSessionPart",
+      "capability": "import.file",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "put-api-v1-admin-upload-sessions-sessionid-parts-partnumber"
     },
     {
       "spec": "admin-api",

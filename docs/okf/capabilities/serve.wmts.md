@@ -17,9 +17,9 @@ Serve pre-rendered tile pyramids through WMTS 1.0.
 | Category | Serve |
 | Edition | Community |
 | Status | preview |
-| Surface maturity | 1 preview |
-| Registry entries | 1 |
-| Proving tests | 19 |
+| Surface maturity | 2 preview |
+| Registry entries | 2 |
+| Proving tests | 23 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

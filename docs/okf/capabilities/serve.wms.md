@@ -17,9 +17,9 @@ Serve map images through WMS 1.3 (GetMap, GetFeatureInfo, GetCapabilities).
 | Category | Serve |
 | Edition | Community |
 | Status | ga |
-| Surface maturity | 1 implemented |
-| Registry entries | 1 |
-| Proving tests | 43 |
+| Surface maturity | 2 implemented |
+| Registry entries | 2 |
+| Proving tests | 46 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
