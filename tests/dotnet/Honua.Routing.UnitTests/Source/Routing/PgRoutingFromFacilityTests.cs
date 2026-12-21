@@ -54,6 +54,9 @@ public sealed class PgRoutingFromFacilityTests
 
     private sealed class DirectionSession : ScriptedRoutingSqlSession
     {
+        public override Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Unexpected routing SQL: " + sql);
+
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
             var args = parameters as IReadOnlyDictionary<string, object?>;

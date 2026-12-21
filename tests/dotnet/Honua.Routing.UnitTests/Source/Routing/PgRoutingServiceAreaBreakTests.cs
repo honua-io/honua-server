@@ -44,6 +44,9 @@ public sealed class PgRoutingServiceAreaBreakTests
 
     private sealed class ServiceAreaSession : ScriptedRoutingSqlSession
     {
+        public override Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Unexpected routing SQL: " + sql);
+
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
             // The concave-hull query joins ways_vertices_pgr, so match it before the snap.
@@ -57,7 +60,7 @@ public sealed class PgRoutingServiceAreaBreakTests
                 return [[1L, 0d]];
             }
 
-            return [];
+            throw new InvalidOperationException("Unexpected routing SQL: " + sql);
         }
     }
 }
