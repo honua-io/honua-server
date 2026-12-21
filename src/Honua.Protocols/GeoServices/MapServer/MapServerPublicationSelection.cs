@@ -16,22 +16,31 @@ internal static partial class MapServerEndpoints
     private sealed record MapServerPublicationSelection(
         MetadataV2Service Service, MetadataV2GraphSnapshot Snapshot, MapServerMetadataLayerDescriptor[] Layers);
 
+    private static Task<ServiceResourceValidationHelpers.ServiceValidationV2Result> ValidateMapServerServiceAsync(
+        HttpContext context, string serviceId, CancellationToken cancellationToken)
+        => ServiceResourceValidationHelpers.ValidateServiceV2Async(
+            context.RequestServices.GetRequiredService<IResourceValidator>(), serviceId, ServiceProtocols.MapServer,
+            context, cancellationToken: cancellationToken);
+
     private static async Task<(MapServerPublicationSelection? Selection, IResult? Error)> ResolveMapServerPublicationSelectionAsync(
         HttpContext context, string serviceId, CancellationToken cancellationToken)
     {
-        var validator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var result = await ServiceResourceValidationHelpers.ValidateServiceV2Async(
-            validator, serviceId, ServiceProtocols.MapServer, context,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var result = await ValidateMapServerServiceAsync(context, serviceId, cancellationToken).ConfigureAwait(false);
         if (!result.IsValid)
         {
             return (null, result.ErrorResult!);
         }
-        var provider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-        var snapshot = await provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var service = result.Service!;
-        return (new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context)), null);
+        var snapshot = await GetMapServerSnapshotAsync(context, cancellationToken).ConfigureAwait(false);
+        return (SelectMapServerPublications(context, result.Service!, snapshot), null);
     }
+
+    private static ValueTask<MetadataV2GraphSnapshot> GetMapServerSnapshotAsync(
+        HttpContext context, CancellationToken cancellationToken)
+        => context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken);
+
+    private static MapServerPublicationSelection SelectMapServerPublications(
+        HttpContext context, MetadataV2Service service, MetadataV2GraphSnapshot snapshot)
+        => new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context));
 
     private static async Task<(ResourceAccessSet Access, IResult? Error)> AuthorizeMapServerExportAsync(
         HttpContext context, MapServerPublicationSelection selection, CancellationToken cancellationToken)

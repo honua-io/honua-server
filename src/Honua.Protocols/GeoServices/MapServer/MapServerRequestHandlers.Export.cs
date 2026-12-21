@@ -56,10 +56,10 @@ internal static partial class MapServerEndpoints
 
         try
         {
-            var earlyServiceError = await TryValidateMapServerServiceAsync(serviceId, context);
-            if (earlyServiceError is not null)
+            var validation = await ValidateMapServerServiceAsync(context, serviceId, cancellationToken).ConfigureAwait(false);
+            if (!validation.IsValid)
             {
-                return earlyServiceError;
+                return validation.ErrorResult!;
             }
 
             var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
@@ -82,8 +82,11 @@ internal static partial class MapServerEndpoints
 
             var bboxValue = GetValue(values, "bbox");
 
-            var (selection, publicationSelectionError) = await ResolveMapServerPublicationSelectionAsync(
-                context, serviceId, cancellationToken).ConfigureAwait(false);
+            // GET reads only the query string. Revalidate after waiting for a request body on POST.
+            var (selection, publicationSelectionError) = HttpMethods.IsGet(context.Request.Method)
+                ? (SelectMapServerPublications(context, validation.Service!, validation.Snapshot ??
+                    await GetMapServerSnapshotAsync(context, cancellationToken).ConfigureAwait(false)), null)
+                : await ResolveMapServerPublicationSelectionAsync(context, serviceId, cancellationToken).ConfigureAwait(false);
             if (publicationSelectionError is not null)
             {
                 return publicationSelectionError;
@@ -218,14 +221,21 @@ internal static partial class MapServerEndpoints
                     layerTimeOptionsError ?? "Invalid layerTimeOptions parameter.");
             }
 
-            var dynamicLayerResolver = CreateDynamicLayerSourceResolver(
-                context,
-                snapshot,
-                publishedLayers.Select(static layer => new DynamicLayerCandidate(layer.PublicLayerId, layer.Resource)));
-            if (!TryParseDynamicLayers(GetValue(values, "dynamicLayers"), dynamicLayerResolver, queryValidator, out var dynamicLayers, out var dynamicLayersError))
+            IReadOnlyList<DynamicLayerDefinition> dynamicLayers = [];
+            var dynamicLayersValue = GetValue(values, "dynamicLayers");
+            if (!string.IsNullOrWhiteSpace(dynamicLayersValue))
             {
-                return CreateExportBadRequest(context, responseFormat,
-                    dynamicLayersError ?? "Invalid dynamicLayers parameter.");
+                var dynamicLayerResolver = CreateDynamicLayerSourceResolver(
+                    context,
+                    snapshot,
+                    publishedLayers.Select(static layer => new DynamicLayerCandidate(layer.PublicLayerId, layer.Resource)));
+                if (!TryParseDynamicLayers(dynamicLayersValue, dynamicLayerResolver, queryValidator, out var parsedLayers, out var dynamicLayersError))
+                {
+                    return CreateExportBadRequest(context, responseFormat,
+                        dynamicLayersError ?? "Invalid dynamicLayers parameter.");
+                }
+
+                dynamicLayers = parsedLayers;
             }
 
             var timeValue = GetValue(values, "time");
@@ -1241,7 +1251,6 @@ internal static partial class MapServerEndpoints
         HttpContext context,
         string responseFormat = "json")
     {
-        var layerLookup = publishedLayers.ToDictionary(static layer => layer.PublicLayerId);
         if (dynamicLayers.Count == 0)
         {
             var accessibleLayers = publishedLayers
@@ -1303,6 +1312,7 @@ internal static partial class MapServerEndpoints
                 .ToArray(), null);
         }
 
+        var layerLookup = publishedLayers.ToDictionary(static layer => layer.PublicLayerId);
         IEnumerable<DynamicLayerDefinition> selected = dynamicLayers;
         HashSet<int>? requestedIds = null;
 
