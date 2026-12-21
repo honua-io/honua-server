@@ -127,7 +127,7 @@ The service's clause planner (`SpecGroundingService.PlanClauseAsync`) recognises
 |---|---|---|
 | `use <dataset phrase>` / `add <dataset phrase> as <id>` | `use hospitals` | `add-source` after resolving the phrase against the layer catalog (or a `pick-dataset` clarification). |
 | `source <id> uses dataset <phrase>` | `source flood uses dataset Flood Zones` | Same as above, but with an explicit id. |
-| `only <tail>` | `only AE zones` | `add-scope-clause` resolving the target from `context.target_id`, the first source matched in `tail`, or the single source when one exists. Multi-field layers surface `pick-column`; `or`-separated values surface `pick-value`. |
+| `only <tail>` | `only AE zones` | `add-scope-clause` resolving the target from `context.target_id`, the first source id appearing in `tail` as a whole word, or the single source when one exists. Multi-field layers surface `pick-column`; `or`-separated values surface `pick-value`. |
 | `filters <target> where <predicate>` | `filters @hospitals where state = 'CA'` | `add-scope-clause` with the explicit predicate. |
 | `buffer <target> by <n><unit> [in epsg:<code>] [as <id>]` | `buffer flood by 500.m in epsg:3857` | `add-compute` with operator `buffer`. Missing unit or CRS surfaces `specify-unit` or `specify-crs`. |
 | `<left> within <n><unit> of <right> [in epsg:<code>]` | `hospitals within 500.m of flood` | Resolves both sides (adding `add-source` when needed), then emits an `add-compute(buffer)` + `add-compute(spatial_join)` pair. |
@@ -139,7 +139,7 @@ The service's clause planner (`SpecGroundingService.PlanClauseAsync`) recognises
 | `viewport center <lon> <lat> zoom <z>` | `viewport center -157.8 21.3 zoom 11` | `set-viewport`. |
 | `output <id> returns <expr>` | `output at_risk returns @spatial_join` | `set-output`, normalising to `@<id>` form. |
 
-An explicit id (`as <id>`, `source <id>`) is kept exactly as typed and is rejected with `invalid_mutation` when the spec already uses it. A generated source id is the dataset name in lowercase with every other character run replaced by `_` (`Flood Zones` becomes `flood_zones`), suffixed `_2`, `_3`, ... when taken.
+A dataset phrase binds to an existing source only when it equals the source id, contains the id as a whole word, or appears as whole words in the source title; `railroads` never binds to a source named `roads`. An explicit id (`as <id>`, `source <id>`) is kept exactly as typed and is rejected with `invalid_mutation` when the spec already uses it. A generated source id is the dataset name in lowercase with every other character run replaced by `_` (`Flood Zones` becomes `flood_zones`), suffixed `_2`, `_3`, ... when taken.
 
 Clauses containing `schedule`, `publish`, `deploy`, `dashboard`, or `app` short-circuit to `out_of_scope` before any planning runs. Clauses containing ` near ` without an explicit operator keyword (`buffer`, `spatial_join`) surface a `choose-op` clarification. Clauses mentioning `zonal_stats` / `zonal stats` / `zonal statistics` surface `confirm-heavy-op` before the mutation applies.
 

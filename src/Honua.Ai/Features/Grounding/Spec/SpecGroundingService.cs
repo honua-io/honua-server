@@ -958,7 +958,7 @@ internal sealed partial class SpecGroundingService
             return context.TargetId;
         }
 
-        var matchedSource = document.Sources.FirstOrDefault(source => tail.Contains(source.Id, StringComparison.OrdinalIgnoreCase));
+        var matchedSource = document.Sources.FirstOrDefault(source => ContainsWords(tail, source.Id));
         if (matchedSource is not null)
         {
             return matchedSource.Id;
@@ -999,20 +999,34 @@ internal sealed partial class SpecGroundingService
         foreach (var source in document.Sources)
         {
             if (string.Equals(source.Id, normalizedPhrase, StringComparison.OrdinalIgnoreCase) ||
-                sourcePhrase.Contains(source.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                return source;
-            }
-
-            var title = TryGetStringField(source.Properties, "title");
-            if (!string.IsNullOrWhiteSpace(title) &&
-                title.Contains(sourcePhrase, StringComparison.OrdinalIgnoreCase))
+                ContainsWords(sourcePhrase, source.Id) ||
+                ContainsWords(TryGetStringField(source.Properties, "title"), sourcePhrase))
             {
                 return source;
             }
         }
 
         return null;
+    }
+
+    private static bool ContainsWords(string text, string words)
+    {
+        var textWords = WordPattern().Matches(text).Select(static match => match.Value).ToArray();
+        var wanted = WordPattern().Matches(words).Select(static match => match.Value).ToArray();
+        if (wanted.Length == 0)
+        {
+            return false;
+        }
+
+        for (var start = 0; start + wanted.Length <= textWords.Length; start++)
+        {
+            if (textWords.AsSpan(start, wanted.Length).SequenceEqual(wanted, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string TryGetStringField(ObjectExpression properties, string key)
@@ -1935,6 +1949,9 @@ internal sealed partial class SpecGroundingService
 
     [GeneratedRegex(@"(?<=[A-Za-z0-9""])\.\s+|[\r\n;]+", RegexOptions.CultureInvariant)]
     private static partial Regex SentenceBreakPattern();
+
+    [GeneratedRegex(@"[A-Za-z0-9_]+", RegexOptions.CultureInvariant)]
+    private static partial Regex WordPattern();
 
     [GeneratedRegex(@"\b(?:schedule|publish|deploy|dashboard|app)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OutOfScopePattern();
