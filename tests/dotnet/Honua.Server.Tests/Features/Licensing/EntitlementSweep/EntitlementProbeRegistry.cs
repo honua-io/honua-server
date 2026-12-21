@@ -150,16 +150,11 @@ internal static class EntitlementProbeRegistry
 
             // AI — ai.spec-apply needs a plannable no-op document (ComputeNode "compute.noop",
             // mirrors SpecEndpointsTests) so the request reaches the final entitlement gate
-            // instead of failing plan validation first; ai.grounding needs a non-empty `turn`
-            // AND a `spec` field (an empty object is accepted as "start a new spec" —
-            // TryReadSpecDocument 400s on a missing/null spec before the gate runs). Both read
-            // the body manually and validate-then-gate, so a body that fails validation
-            // short-circuits before the 402 check. ADR-0076 retired
-            // ai.workflow-generation along with every server-side generation route it gated.
+            // instead of failing plan validation first: the route reads the body manually and
+            // validates before it gates, so a body that fails validation short-circuits before
+            // the 402 check.
             new(FeatureCatalog.AiSpecApplyKey, HttpMethod.Post, "/v1/spec/apply",
                 SpecApplyDocument, AsEventStream),
-            new(FeatureCatalog.AiGroundingKey, HttpMethod.Post, "/v1/grounding/spec/mutate",
-                """{"turn":"add a point layer","spec":{}}"""),
 
             // Scene ingest — Enterprise gate runs before any multipart-form parsing.
             new(FeatureCatalog.SceneBimIngestKey, HttpMethod.Post,

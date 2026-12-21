@@ -120,8 +120,6 @@ public static partial class EndpointRegistry
         // MCP operator surface — JSON-RPC dispatch over a single route.
         // Streamable-HTTP transport adds the SSE GET stream and the
         // session-termination DELETE alongside the POST dispatcher.
-        new("POST", "/v1/grounding/spec/mutate"),
-        new("POST", "/v1/grounding/spec/summarize"),
         new("POST", "/mcp"),
         new("GET", "/mcp"),
         new("DELETE", "/mcp"),

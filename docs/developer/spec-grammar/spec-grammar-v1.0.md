@@ -1,13 +1,13 @@
 ---
 type: index
 title: "Honua Spec Grammar v1.0"
-description: "The Honua declarative geospatial spec language is the shared surface between the admin workspace (Spec IDE), the CLIs (honua spec …), the grounding pipeline, and downstream plan/apply."
+description: "The Honua declarative geospatial spec language is the shared surface between the admin workspace (Spec IDE), the CLIs (honua spec …), and downstream plan/apply."
 ---
 # Honua Spec Grammar v1.0
 
 The Honua declarative geospatial spec language is the shared surface between
-the admin workspace (Spec IDE), the CLIs (`honua spec …`), the grounding
-pipeline, and downstream plan/apply. It gives users a single text form for
+the admin workspace (Spec IDE), the CLIs (`honua spec …`), and downstream
+plan/apply. It gives users a single text form for
 describing sources, compute pipelines, maps, and outputs, and guarantees a
 canonical JSON wire format that downstream services can consume without
 re-parsing the text.
@@ -233,10 +233,3 @@ wire up any other feature slice.
   and surface `UnsupportedGrammarVersion` for anything newer.
 - **Breaking change.** Bump the grammar major and publish a new directory
   (`v2.0/`). Keep the previous directory intact for back-compat reads.
-
-## Related surfaces
-
-- [Spec Grounding v1.0](../spec-grounding/spec-grounding-v1.0.md) — `/v1/grounding/spec/mutate`
-  and `/v1/grounding/spec/summarize` author, refine, and describe canonical
-  specs from natural-language turns while preserving unchanged sections
-  byte-for-byte.

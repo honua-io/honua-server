@@ -7,7 +7,6 @@ public sealed class ProtocolHarnessAssignmentDriftTests
 {
     private static readonly HashSet<string> ExpectedOperations = new(StringComparer.Ordinal)
     {
-        "ai.grounding|spec-grounding|POST /v1/grounding/spec/mutate",
         "alerts.evaluation|control-plane-admin|POST /api/v1/admin/alerts/rules/test",
         "analytics.buffer-aggregate|feature-server|POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryBufferAggregate",
         "analytics.clustering|feature-server|POST /rest/services/{serviceId}/FeatureServer/{layerId}/queryClusters",
