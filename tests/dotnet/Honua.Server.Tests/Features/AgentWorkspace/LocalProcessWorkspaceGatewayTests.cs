@@ -158,7 +158,7 @@ public sealed class LocalProcessWorkspaceGatewayTests
     [InlineData("http://user:password@127.0.0.1:7194/")]
     [InlineData("http://169.254.169.254/")]
     [InlineData("http://[::ffff:169.254.169.254]/")]
-    [InlineData("http://fe80::1/")]
+    [InlineData("http://[fe80::1]/")]
     [InlineData("http://100.64.0.1/")]
     [InlineData("http://0.0.0.1/")]
     public void Configuration_RejectsUnpinnedOrPublicEndpoints(string url)
