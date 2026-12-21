@@ -118,6 +118,11 @@ internal sealed class ImageServerCatalogFilterEvaluator
             return leftDate == rightDate;
         }
 
+        if (TryCompareWithLong(left, right) is { } longComparison)
+        {
+            return longComparison == 0;
+        }
+
         if (TryCoerceToDouble(left, out var leftDouble) && TryCoerceToDouble(right, out var rightDouble))
         {
             return leftDouble.Equals(rightDouble);
@@ -136,6 +141,11 @@ internal sealed class ImageServerCatalogFilterEvaluator
         if (TryNormalizeTemporal(left, out var leftDate) && TryNormalizeTemporal(right, out var rightDate))
         {
             return predicate(DateTime.Compare(leftDate, rightDate));
+        }
+
+        if (TryCompareWithLong(left, right) is { } longComparison)
+        {
+            return predicate(longComparison);
         }
 
         if (TryCoerceToDouble(left, out var leftDouble) && TryCoerceToDouble(right, out var rightDouble))
@@ -218,27 +228,81 @@ internal sealed class ImageServerCatalogFilterEvaluator
     private static bool MembershipEquals(object left, object right)
     {
         // Catalog OBJECTIDs are Int64: list membership must not round adjacent large IDs.
-        if (left is long leftId)
+        if (left is long leftId && CompareLongToValue(leftId, right) is { } comparison)
         {
-            return right switch
-            {
-                long rightId => leftId == rightId,
-                int rightId => leftId == rightId,
-                decimal number => leftId == number,
-                double number => ExactIntegerEquals(leftId, number),
-                float number => ExactIntegerEquals(leftId, number),
-                string text when decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
-                    => leftId == number,
-                _ => CompareEquality(left, right) == true
-            };
+            return comparison == 0;
         }
 
         return CompareEquality(left, right) == true;
     }
 
-    private static bool ExactIntegerEquals(long left, double right)
-        => double.IsFinite(right) && right >= long.MinValue && right < 9223372036854775808d
-            && Math.Truncate(right) == right && left == (long)right;
+    private static int? TryCompareWithLong(object left, object right)
+    {
+        if (left is long leftId)
+        {
+            return CompareLongToValue(leftId, right);
+        }
+
+        if (right is long rightId)
+        {
+            var reversed = CompareLongToValue(rightId, left);
+            return reversed.HasValue ? -reversed.Value : null;
+        }
+
+        return null;
+    }
+
+    private static int? CompareLongToValue(long leftId, object right)
+        => right switch
+        {
+            long rightId => leftId.CompareTo(rightId),
+            int rightId => leftId.CompareTo(rightId),
+            decimal number => ((decimal)leftId).CompareTo(number),
+            double number => CompareLongToDouble(leftId, number),
+            float number => CompareLongToDouble(leftId, number),
+            string text when decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+                => ((decimal)leftId).CompareTo(number),
+            _ => null,
+        };
+
+    private static int? CompareLongToDouble(long leftId, double right)
+    {
+        if (double.IsNaN(right))
+        {
+            return null;
+        }
+
+        if (!double.IsFinite(right))
+        {
+            return right > 0 ? -1 : 1;
+        }
+
+        // Values outside [long.MinValue, 2^63) cannot equal any Int64.
+        if (right < long.MinValue)
+        {
+            return 1;
+        }
+
+        if (right >= 9223372036854775808d)
+        {
+            return -1;
+        }
+
+        var truncated = Math.Truncate(right);
+        var comparison = leftId.CompareTo((long)truncated);
+        if (comparison != 0)
+        {
+            return comparison;
+        }
+
+        var remainder = right - truncated;
+        if (remainder > 0)
+        {
+            return -1;
+        }
+
+        return remainder < 0 ? 1 : 0;
+    }
 
     private static bool TryCoerceToDouble(object? value, out double result)
     {

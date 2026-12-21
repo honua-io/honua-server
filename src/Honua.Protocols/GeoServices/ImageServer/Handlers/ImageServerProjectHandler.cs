@@ -330,7 +330,8 @@ internal sealed class ImageServerProjectHandler
         value = 0;
         return root.TryGetProperty(propertyName, out var property) &&
                property.ValueKind == JsonValueKind.Number &&
-               property.TryGetDouble(out value);
+               property.TryGetDouble(out value) &&
+               double.IsFinite(value);
     }
 
     private async Task<JsonElement> ProjectGeometryAsync(
@@ -569,7 +570,9 @@ internal sealed class ImageServerProjectHandler
     private static bool TryGetDouble(JsonElement element, out double value)
     {
         value = 0;
-        return element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out value);
+        return element.ValueKind == JsonValueKind.Number &&
+               element.TryGetDouble(out value) &&
+               double.IsFinite(value);
     }
 
     private readonly record struct ProjectEnvelope(double XMin, double YMin, double XMax, double YMax);

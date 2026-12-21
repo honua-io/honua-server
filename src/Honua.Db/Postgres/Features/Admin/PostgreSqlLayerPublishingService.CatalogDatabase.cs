@@ -57,10 +57,21 @@ internal sealed partial class PostgreSqlLayerPublishingService
         public async Task<PublicationTransactions> BeginAsync(IsolationLevel isolationLevel, CancellationToken cancellationToken)
         {
             var catalog = await Catalog.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
-            var source = SourceIsCatalog
-                ? catalog
-                : await Source.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
-            return new PublicationTransactions(catalog, SourceIn(source));
+            if (SourceIsCatalog)
+            {
+                return new PublicationTransactions(catalog, SourceIn(catalog));
+            }
+
+            try
+            {
+                var source = await Source.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
+                return new PublicationTransactions(catalog, SourceIn(source));
+            }
+            catch
+            {
+                await catalog.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
         }
 
         public async ValueTask DisposeAsync()

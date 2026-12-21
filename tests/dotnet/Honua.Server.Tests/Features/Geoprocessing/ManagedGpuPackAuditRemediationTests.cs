@@ -603,6 +603,22 @@ public sealed class ManagedGpuPackAuditRemediationTests
         snapshots[0].TotalGpuSeconds.Should().BeApproximately(42.0, 0.5);
     }
 
+    [UnitTheory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void InMemoryTenantUsageMeter_NonFiniteWallSeconds_DoesNotPoisonTotals(double badWallSeconds)
+    {
+        var meter = new InMemoryTenantUsageMeter();
+        meter.RecordGpuCompute(new TenantGpuComputeUsage("tenant-a", "job-1", "gpu-pack", 1, 10.0, "Succeeded", 1));
+        meter.RecordGpuCompute(new TenantGpuComputeUsage("tenant-a", "job-2", "gpu-pack", 2, badWallSeconds, "Succeeded", 1));
+
+        var snapshot = meter.GpuSnapshot().Should().ContainSingle().Subject;
+        snapshot.JobCount.Should().Be(2);
+        double.IsFinite(snapshot.TotalGpuSeconds).Should().BeTrue();
+        snapshot.TotalGpuSeconds.Should().Be(10.0);
+    }
+
     [UnitTest]
     public async Task GeoprocessingJobService_EnforcesHeavyOperationConfirmation_WiresGpuCostWeight_AndRejectsGpuCountOnNonGpuJobs()
     {

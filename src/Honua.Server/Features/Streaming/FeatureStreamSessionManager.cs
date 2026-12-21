@@ -765,13 +765,15 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
 
     public void Dispose()
     {
-        foreach (var (_, entry) in _sessions)
+        foreach (var id in _sessions.Keys)
         {
-            entry.Cts.Cancel();
-            entry.Cts.Dispose();
+            if (_sessions.TryRemove(id, out var entry))
+            {
+                entry.Cts.Cancel();
+                entry.Cts.Dispose();
+            }
         }
 
-        _sessions.Clear();
         lock (_admissionLock)
         {
             _partitionSessionCounts.Clear();

@@ -549,6 +549,36 @@ public sealed class AuditWaveHostingSecurityTests
     }
 
     [UnitTest]
+    public async Task InMemoryOAuthClientStore_ValidateSecret_RetriesOnConcurrentTryUpdate()
+    {
+        var clock = new AdvancingTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
+        var store = new InMemoryOAuthClientStore(clock);
+        var created = await store.CreateAsync(
+            new OAuthClientRegistration(
+                Name: "Contended Client",
+                ClientType: OAuthClientType.Confidential,
+                AllowedGrantTypes: ["client_credentials"],
+                RedirectUris: [],
+                AllowedScopes: ["features:read"],
+                ExpiresAt: null,
+                CreatedBy: "admin"),
+            CancellationToken.None);
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, 64)
+            .Select(_ => Task.Run(async () =>
+            {
+                await start.Task;
+                return await store.ValidateSecretAsync(created.Record.ClientId, created.Secret!, CancellationToken.None);
+            }))
+            .ToArray();
+        start.SetResult();
+        var results = await Task.WhenAll(tasks);
+
+        results.Should().OnlyContain(static record => record != null);
+    }
+
+    [UnitTest]
     public async Task PortalJwtAccessTokenService_BlankConfiguredIssuer_StillEnforcesDefaultIssuerOnValidation()
     {
         const string signingKey = "test-signing-key-that-is-at-least-32-bytes-long";
@@ -589,6 +619,13 @@ public sealed class AuditWaveHostingSecurityTests
             Expires = DateTime.UtcNow.AddMinutes(5),
             SigningCredentials = credentials,
         });
+    }
+
+    private sealed class AdvancingTimeProvider(DateTimeOffset start) : TimeProvider
+    {
+        private long _ticks = start.UtcTicks;
+
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Increment(ref _ticks), TimeSpan.Zero);
     }
 
     private sealed class TestTimeProvider(DateTimeOffset start) : TimeProvider

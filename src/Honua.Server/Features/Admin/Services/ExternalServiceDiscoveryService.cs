@@ -1235,14 +1235,20 @@ internal sealed partial class ExternalServiceDiscoveryService(
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
         using var content = new FormUrlEncodedContent(form);
-        using var response = await client.PostAsync(uri, content, timeoutCts.Token).ConfigureAwait(false);
+        using var requestMessage = new HttpRequestMessage(HttpMethod.Post, uri) { Content = content };
+        using var response = await client
+            .SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+            .ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             throw new ExternalServiceDiscoveryRequestException(
                 $"Authentication token endpoint returned status {(int)response.StatusCode}.");
         }
 
-        var result = await response.Content.ReadFromJsonAsync(jsonTypeInfo, timeoutCts.Token).ConfigureAwait(false);
+        // ResponseHeadersRead bypasses HttpClient.MaxResponseContentBufferSize, so bound the body
+        // explicitly before deserializing, matching GetJsonAsync.
+        using var buffered = await ReadBoundedContentAsync(response.Content, timeoutCts.Token).ConfigureAwait(false);
+        var result = JsonSerializer.Deserialize(buffered, jsonTypeInfo);
         return result ?? throw new ExternalServiceDiscoveryRequestException(
             "Authentication token endpoint returned an empty response.");
     }
@@ -1383,6 +1389,12 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
     private static Uri AppendPathSegment(Uri baseUri, string segment)
     {
+        if (ContainsParentTraversal(segment))
+        {
+            throw new InvalidOperationException(
+                "External service path segment must not traverse parent directories.");
+        }
+
         var builder = new UriBuilder(baseUri)
         {
             Query = string.Empty,
@@ -1392,6 +1404,16 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
         return builder.Uri;
     }
+
+    private static bool ContainsParentTraversal(string segment)
+    {
+        var unescaped = Uri.UnescapeDataString(segment);
+        return HasDotDotSegment(segment) || HasDotDotSegment(unescaped);
+    }
+
+    private static bool HasDotDotSegment(string candidate)
+        => candidate.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(static part => part == "..");
 
     private static bool IsWfsDiscoveryRequest(string sourceUrl, Uri serviceUri)
     {

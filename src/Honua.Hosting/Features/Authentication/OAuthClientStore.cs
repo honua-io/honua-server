@@ -195,34 +195,34 @@ internal sealed class InMemoryOAuthClientStore(TimeProvider? timeProvider = null
         var providedHash = HashSecret(clientSecret);
         var now = _timeProvider.GetUtcNow();
 
-        foreach (var record in _clients.Values)
+        foreach (var candidate in _clients.Values)
         {
-            if (!string.Equals(record.ClientId, clientId, StringComparison.Ordinal))
+            var record = candidate;
+            while (record is not null && string.Equals(record.ClientId, clientId, StringComparison.Ordinal))
             {
-                continue;
-            }
+                // A public client carries no secret and therefore cannot authenticate
+                // via the secret-bearing client_credentials path.
+                if (record.SecretHash is null ||
+                    record.RevokedAt is not null ||
+                    (record.ExpiresAt.HasValue && record.ExpiresAt.Value <= now))
+                {
+                    return Task.FromResult<OAuthClientRecord?>(null);
+                }
 
-            // A public client carries no secret and therefore cannot authenticate
-            // via the secret-bearing client_credentials path.
-            if (record.SecretHash is null ||
-                record.RevokedAt is not null ||
-                (record.ExpiresAt.HasValue && record.ExpiresAt.Value <= now))
-            {
-                return Task.FromResult<OAuthClientRecord?>(null);
-            }
+                if (!CryptographicOperations.FixedTimeEquals(providedHash, record.SecretHash))
+                {
+                    return Task.FromResult<OAuthClientRecord?>(null);
+                }
 
-            if (!CryptographicOperations.FixedTimeEquals(providedHash, record.SecretHash))
-            {
-                return Task.FromResult<OAuthClientRecord?>(null);
-            }
+                var updated = record with { LastUsedAt = now, UpdatedAt = now };
+                if (_clients.TryUpdate(record.Id, updated, record))
+                {
+                    return Task.FromResult<OAuthClientRecord?>(updated);
+                }
 
-            var updated = record with { LastUsedAt = now, UpdatedAt = now };
-            if (_clients.TryUpdate(record.Id, updated, record))
-            {
-                return Task.FromResult<OAuthClientRecord?>(updated);
+                // Re-read on contention so a sibling auth request does not cause a false rejection.
+                record = _clients.TryGetValue(record.Id, out var current) ? current : null;
             }
-
-            continue;
         }
 
         return Task.FromResult<OAuthClientRecord?>(null);

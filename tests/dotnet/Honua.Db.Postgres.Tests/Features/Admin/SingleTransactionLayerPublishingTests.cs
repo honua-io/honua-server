@@ -283,6 +283,33 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
         (await ReadConfigurationGenerationAsync()).Should().Be(generationBefore);
     }
 
+    [IntegrationTest]
+    public async Task PublicationDatabases_BeginAsync_DisposesCatalogTransactionWhenSourceBeginFails()
+    {
+        await using var catalogConnection = await fixture.DataSource.OpenConnectionAsync();
+        await using var closedSource = new NpgsqlConnection(fixture.ConnectionString);
+
+        var foreignCatalogType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
+            "ForeignCatalog", System.Reflection.BindingFlags.NonPublic)!;
+        var pubDbType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
+            "PublicationDatabases", System.Reflection.BindingFlags.NonPublic)!;
+        var sourceOwnershipType = typeof(PostgreSqlLayerPublishingService).GetNestedType(
+            "SourceOwnership", System.Reflection.BindingFlags.NonPublic)!;
+
+        var foreignCatalog = Activator.CreateInstance(foreignCatalogType, Guid.NewGuid(), catalogConnection)!;
+        var borrowed = Enum.Parse(sourceOwnershipType, "Borrowed");
+        var databases = Activator.CreateInstance(pubDbType, closedSource, foreignCatalog, borrowed)!;
+
+        var beginAsync = pubDbType.GetMethod("BeginAsync")!;
+        var act = async () => await (Task)beginAsync.Invoke(
+            databases, [System.Data.IsolationLevel.ReadCommitted, CancellationToken.None])!;
+        await act.Should().ThrowAsync<InvalidOperationException>();
+
+        // If the catalog transaction leaked, starting a new transaction on the same connection throws.
+        await using var followUp = await catalogConnection.BeginTransactionAsync();
+        await followUp.RollbackAsync();
+    }
+
     private Task<long> CountFeatureRowsAsync(int layerId)
         => ReadScalarLongAsync(
             "SELECT COUNT(*) FROM honua.features WHERE layer_id = @layerId",
