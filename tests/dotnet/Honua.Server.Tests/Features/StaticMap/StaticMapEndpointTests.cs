@@ -225,15 +225,20 @@ public sealed class StaticMapEndpointTests(WebAppFixture fixture) : IClassFixtur
             }
 
             secondResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            var renewed = secondResponse.Headers.ETag;
-            renewed.Should().NotBe(etag, "a matching If-None-Match is answered 304 unless the representation changed");
-            WithoutGeneration(renewed!.Tag).Should().Be(WithoutGeneration(etag!.Tag), "the same map renders the same bytes");
+            var renewed = SplitGeneration(secondResponse.Headers.ETag!.Tag);
+            var sent = SplitGeneration(etag!.Tag);
+            renewed.Generation.Should().NotBe(sent.Generation, "a matching If-None-Match is answered 304 unless the representation changed");
+            renewed.Content.Should().Be(sent.Content, "the same map renders the same bytes");
             attempt.Should().BeLessThan(3, "the configuration generation settles once nothing writes");
         }
     }
 
     // The configuration generation is the ETag's last "-g<generation>" segment.
-    private static string WithoutGeneration(string etag) => etag[..etag.LastIndexOf("-g", StringComparison.Ordinal)];
+    private static (string Content, string Generation) SplitGeneration(string etag)
+    {
+        var separator = etag.LastIndexOf("-g", StringComparison.Ordinal);
+        return (etag[..separator], etag[separator..]);
+    }
 
     // --- Layers parameter ---
 
