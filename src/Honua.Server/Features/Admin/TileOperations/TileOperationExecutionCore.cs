@@ -798,8 +798,8 @@ internal sealed partial class TileOperationExecutionCore
         var tileQuery = inputs is null
             ? HiddenFieldMask(tileSources[layerId].Resource ?? resource)
             : new FeatureQuery { EnforcedMaskedFields = inputs.MaskedFields, EnforcedSqlFilter = inputs.Filter };
-        var tileLimits = inputs?.Limits ?? _tileLimits;
         var deepestZoom = tileCoordinates.Max(coordinate => coordinate.Z);
+        var deepestLimits = inputs?.CompleteAtDeepestZoom == true ? UnbudgetedTileLimits(deepestZoom) : _tileLimits;
 
         var writer = new PMTilesWriter(tileCompression: tileCompression);
         foreach (var coordinate in tileCoordinates)
@@ -814,7 +814,7 @@ internal sealed partial class TileOperationExecutionCore
                     coordinate.Z,
                     tileQuery,
                     _tileOptions,
-                    coordinate.Z < deepestZoom && inputs?.OverviewLimits is { } overviewLimits ? overviewLimits : tileLimits,
+                    coordinate.Z < deepestZoom ? _tileLimits : deepestLimits,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 if (tileData is { Length: > 0 } && inputs?.TextProperty is { } textProperty)
@@ -1153,7 +1153,7 @@ internal sealed partial class TileOperationExecutionCore
     // Every tile read uses the captured layer state, so a filter relaxed mid-build cannot widen the archive.
     private PMTilesBuildInputs? PinnedTo(ArchiveBuildScope scope)
         => scope.Query is { } query
-            ? new PMTilesBuildInputs(new Dictionary<string, string>(), query.EnforcedMaskedFields ?? [], _tileLimits)
+            ? new PMTilesBuildInputs(new Dictionary<string, string>(), query.EnforcedMaskedFields ?? [])
             {
                 Filter = query.EnforcedSqlFilter
             }
@@ -1289,14 +1289,13 @@ internal sealed partial class TileOperationExecutionCore
     // Overrides for a build whose archive must match a captured feature set exactly.
     private sealed record PMTilesBuildInputs(
         IReadOnlyDictionary<string, string> Extensions,
-        ImmutableArray<string> MaskedFields,
-        TileLimits Limits)
+        ImmutableArray<string> MaskedFields)
     {
         public SqlFragment? Filter { get; init; }
 
         public string? TextProperty { get; init; }
 
-        public TileLimits? OverviewLimits { get; init; }
+        public bool CompleteAtDeepestZoom { get; init; }
     }
 
     private sealed record PMTilesBuildResult

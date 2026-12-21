@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
 using Polly.CircuitBreaker;
 
 namespace Honua.Infrastructure.Models;
@@ -44,6 +45,7 @@ internal static partial class ExceptionMapper
     internal static int? GetRetryAfterSeconds(Exception exception) => exception switch
     {
         ServiceUnavailableException serviceEx => serviceEx.RetryAfterSeconds,
+        TemporaryStorageLimitExceededException storageFull => storageFull.RetryAfterSeconds,
         _ when IsTransientDatabaseFailure(exception) => DatabaseUnavailableRetryAfterSeconds,
         _ => null
     };

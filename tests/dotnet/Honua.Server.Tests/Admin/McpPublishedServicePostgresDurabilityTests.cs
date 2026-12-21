@@ -475,9 +475,9 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests : IAsyncL
         using var envelope = JsonDocument.Parse(body);
         envelope.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
         var contents = envelope.RootElement.GetProperty("result").GetProperty("contents");
-        contents.GetArrayLength().Should().Be(1);
-        contents[0].GetProperty("uri").GetString().Should().Be(uri);
-        using var payload = JsonDocument.Parse(contents[0].GetProperty("text").GetString()!);
+        contents.GetArrayLength().Should().Be(3);
+        contents[1].GetProperty("uri").GetString().Should().Be(uri);
+        using var payload = JsonDocument.Parse(contents[1].GetProperty("text").GetString()!);
         return payload.RootElement.Clone();
     }
 }

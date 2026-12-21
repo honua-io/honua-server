@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
 using Honua.Db.Redshift.Features.FeatureStore;
 using Honua.Db.Redshift.Features.FeatureStore.Services;
 using Honua.TestKit.Attributes;
@@ -40,6 +41,7 @@ public sealed class RedshiftFeatureDataAccessIntegrationTests : IAsyncLifetime
     private RedshiftFeatureDataAccess _dataAccess = null!;
     private RedshiftFeatureStore _store = null!;
     private RedshiftLayerMapping _mapping = null!;
+    private DataConnection _standInConnection = null!;
     private static readonly string[] _attributes = ["name", "area", "type"];
 
     public async Task InitializeAsync()
@@ -98,6 +100,15 @@ public sealed class RedshiftFeatureDataAccessIntegrationTests : IAsyncLifetime
                 await cmd.ExecuteNonQueryAsync();
             }
         }
+
+        _standInConnection = new DataConnection
+        {
+            ConnectionId = Guid.NewGuid(),
+            Name = StatisticsParcels.ConnectionName,
+            Provider = DataProviderNames.Redshift,
+            IsEncrypted = false,
+            ConnectionString = connectionString
+        };
 
         var options = Options.Create(new RedshiftOptions { ConnectionString = connectionString });
         var factory = new RedshiftConnectionFactory(options);
@@ -172,7 +183,8 @@ public sealed class RedshiftFeatureDataAccessIntegrationTests : IAsyncLifetime
                 "Redshift stand-in did not start. This test must execute the statistics query, not pass without a database.");
         }
 
-        var reader = _store.CreateReaderForBinding(CreateStatisticsBinding(_store));
+        // A bound layer reads only through its own connection; the store never falls back to the default one.
+        var reader = _store.CreateReaderForBinding(StatisticsParcels.CreateBinding(_store, _standInConnection));
         var grouped = new FeatureQuery
         {
             OutStatistics = ImmutableArray.Create(
@@ -221,9 +233,6 @@ public sealed class RedshiftFeatureDataAccessIntegrationTests : IAsyncLifetime
         Assert.Equal("residential", pagedRows[0]["type"]);
         Assert.Equal(5L, Convert.ToInt64(pagedRows[0]["n"], CultureInfo.InvariantCulture));
     }
-
-    private static FeatureProviderBinding CreateStatisticsBinding(RedshiftFeatureStore provider)
-        => StatisticsParcels.CreateBinding(provider, connection: null);
 }
 
 [Trait("Category", "RedshiftLive")]

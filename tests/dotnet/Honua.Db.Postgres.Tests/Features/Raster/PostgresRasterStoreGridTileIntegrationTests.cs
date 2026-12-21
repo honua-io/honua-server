@@ -966,6 +966,7 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
             command.Parameters.AddWithValue("layer", LayerId);
             command.Parameters.AddWithValue("bands", bands);
             var id = (long)(await command.ExecuteScalarAsync())!;
+            await fixture.ExecuteAsync("UPDATE raster_data SET fourth_band_is_alpha = band_count = 4", schemaName);
             var tile = await CreateStore(schemaName).GetImageTileAsync(LayerId, id,
                 new RasterTileWindow
                 {
@@ -1131,7 +1132,8 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests(Postgres
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ST_Value(ST_FromGDALRaster(@data), 1, ST_SetSRID(ST_MakePoint(@lon, @lat), 4326));
+            SELECT ST_Value(tile.rast, 1, ST_Transform(ST_SetSRID(ST_MakePoint(@lon, @lat), 4326), ST_SRID(tile.rast)))
+            FROM (SELECT ST_FromGDALRaster(@data) AS rast) AS tile;
             """;
         command.Parameters.AddWithValue("data", tile);
         command.Parameters.AddWithValue("lon", lon);

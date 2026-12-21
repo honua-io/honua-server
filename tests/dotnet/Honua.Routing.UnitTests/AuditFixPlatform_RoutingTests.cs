@@ -26,7 +26,7 @@ public sealed class AuditFixPlatform_RoutingTests
 
         var sql = PgRoutingProvider.ReversedEdgesSql(dataset, profile);
 
-        Assert.Contains("SELECT gid AS id, source, target, reverse_cost_min AS cost, cost_min AS reverse_cost FROM honua.network_edges", sql, StringComparison.Ordinal);
+        Assert.Contains("SELECT gid AS id, source, target, COALESCE(reverse_cost_min, -1) AS cost, COALESCE(cost_min, -1) AS reverse_cost FROM honua.network_edges", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("target AS source", sql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("source AS target", sql, StringComparison.OrdinalIgnoreCase);
     }

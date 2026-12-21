@@ -264,7 +264,7 @@ public sealed class ZarrPointSliceReader : IZarrPointSliceReader
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            var decoded = ZarrValueDecoder.DecodeWithFill(result.Data, result.DataType, array.FillValue);
+            var decoded = ZarrValueDecoder.DecodeWithFill(result.Data, result.DataType, array.ServedFillValue);
             if (!decoded.IsDecoded)
             {
                 return CreateResult(

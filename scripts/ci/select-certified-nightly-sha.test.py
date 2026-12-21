@@ -45,8 +45,17 @@ def sha(seed: str) -> str:
 class Recording:
     """A fake `gh api` answering the selector's reads from per-sha fixtures."""
 
-    def __init__(self, trunk: list[str]) -> None:
+    def __init__(self, trunk: list[str], merged: dict[str, list[str]] | None = None) -> None:
+        """`trunk` is the first-parent chain, newest first; `merged` maps a merge commit to its branch commits."""
         self.trunk = trunk
+        self.listing: list[dict] = []
+        for index, commit in enumerate(trunk):
+            mainline = [{"sha": parent} for parent in trunk[index + 1:index + 2]]
+            branch = (merged or {}).get(commit, [])
+            self.listing.append({"sha": commit, "parents": mainline + [{"sha": tip} for tip in branch[:1]]})
+            for position, branch_commit in enumerate(branch):
+                parent = branch[position + 1:position + 2] or trunk[index + 1:index + 2]
+                self.listing.append({"sha": branch_commit, "parents": [{"sha": parent_sha} for parent_sha in parent]})
         self.runs: dict[str, list[dict]] = {s: [] for s in trunk}
         self.checks: dict[str, list[dict]] = {s: [] for s in trunk}
         self.calls: list[str] = []
@@ -99,7 +108,7 @@ class Recording:
         params = dict(part.split("=", 1) for part in query.split("&") if part)
         page = int(params.get("page", "1"))
         if base == f"repos/{REPOSITORY}/commits":
-            return [{"sha": s} for s in self.trunk[(page - 1) * 100:page * 100]]
+            return self.listing[(page - 1) * 100:page * 100]
         if base.startswith(f"repos/{REPOSITORY}/actions/workflows/") and base.endswith("/runs"):
             name = base.split("/")[5]
             rows = [r for r in self.runs.get(params["head_sha"], []) if r["path"].rsplit("/", 1)[-1] == name]
@@ -348,6 +357,41 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(old)
         with self.assertRaisesRegex(MODULE.SelectionError, "missing lanes"):
             choose(recording)
+
+    def test_merged_branch_commits_do_not_spend_the_window(self) -> None:
+        # A certified sha a few merges back sits hundreds of listed commits back, because the listing
+        # interleaves every merge's branch commits; the window counts trunk's own commits only.
+        merges = [f"{index:040x}" for index in range(1, 4)]
+        certified = sha("b")
+        branches = {merge: [f"{index:02x}{merge[2:]}" for index in range(0xa0, 0xa0 + 60)] for merge in merges}
+        recording = Recording([*merges, certified], merged=branches)
+        run_id = recording.run(certified)
+        chosen, run, log = choose(recording, limit=4)
+        self.assertEqual((chosen, run["id"]), (certified, run_id))
+        self.assertTrue(any("Skipped 3 newer trunk commit(s)" in line for line in log), log)
+        branch_commits = {commit for commits in branches.values() for commit in commits}
+        self.assertFalse(any(commit in call for call in recording.calls for commit in branch_commits),
+                         "a commit trunk never pointed at has no trunk run to read")
+
+    def test_the_listing_is_not_read_past_the_window(self) -> None:
+        merge, older = sha("a"), sha("b")
+        branch = [f"{index:040x}" for index in range(1, 251)]
+        recording = Recording([merge, older], merged={merge: branch})
+        recording.run(merge, skipped={"Python Integration Tests"})
+        with self.assertRaises(MODULE.SelectionError):
+            choose(recording, limit=1)
+        listing_reads = [call for call in recording.calls if call.startswith(f"repos/{REPOSITORY}/commits?")]
+        self.assertEqual(len(listing_reads), 1, listing_reads)
+
+    def test_an_ancestor_listed_before_its_child_is_still_walked(self) -> None:
+        # The listing is ordered by commit date, so clock skew can list a grandparent first.
+        head, parent, grandparent = sha("a"), sha("b"), sha("c")
+        recording = Recording([head, parent, grandparent])
+        recording.listing = [recording.listing[0], recording.listing[2], recording.listing[1]]
+        run_id = recording.run(grandparent)
+        chosen, run, log = choose(recording)
+        self.assertEqual((chosen, run["id"]), (grandparent, run_id))
+        self.assertTrue(any("Skipped 2 newer trunk commit(s)" in line for line in log), log)
 
     def test_no_qualifying_commit_fails_loudly_naming_lanes(self) -> None:
         commits = [sha(c) for c in "789"]

@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Scene.Domain;
+using Honua.Scene.Assets;
+
 namespace Honua.Infrastructure.Scene;
 
 internal static class SceneTilesetStaging
@@ -55,6 +58,11 @@ internal static class SceneTilesetStaging
         if (!string.IsNullOrEmpty(parentDir))
         {
             Directory.CreateDirectory(parentDir);
+        }
+        if (SceneAssetHydration.IsDirectoryWithoutMarker(finalDirectory))
+        {
+            throw new SceneOutputUnwritableException(
+                new IOException("The scene output directory already exists and was not created by the server."));
         }
         if (Directory.Exists(finalDirectory))
         {

@@ -49,6 +49,43 @@ public sealed class AwsSqsPublisherRequestTests
         Assert.Empty(Assert.IsType<SendMessageRequest>(client.Captured).MessageAttributes);
     }
 
+    [UnitTheory]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    [InlineData((HttpStatusCode)0)]
+    public async Task SendMessageAsync_TransientStatusCode_IsRetryable(HttpStatusCode statusCode)
+    {
+        var result = await SendMessageAsyncWithStatusAsync(statusCode);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.Retryable);
+    }
+
+    [UnitTest]
+    public async Task SendMessageAsync_BadRequestStatusCode_IsNotRetryable()
+    {
+        var result = await SendMessageAsyncWithStatusAsync(HttpStatusCode.BadRequest);
+
+        Assert.False(result.Succeeded);
+        Assert.False(result.Retryable);
+    }
+
+    private static async Task<SqsPublishResult> SendMessageAsyncWithStatusAsync(HttpStatusCode statusCode)
+    {
+        using var client = new FixedStatusSqsClient(statusCode);
+        using var publisher = new AwsSqsPublisher(client);
+        return await publisher.SendMessageAsync(QueueUrl, "body", [], CancellationToken.None);
+    }
+
+    private sealed class FixedStatusSqsClient(HttpStatusCode statusCode)
+        : AmazonSQSClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)
+    {
+        public override Task<SendMessageResponse> SendMessageAsync(
+            SendMessageRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new SendMessageResponse { HttpStatusCode = statusCode });
+    }
+
     private sealed class CapturingSqsClient() : AmazonSQSClient(new AnonymousAWSCredentials(), RegionEndpoint.USEast1)
     {
         public SendMessageRequest? Captured { get; private set; }

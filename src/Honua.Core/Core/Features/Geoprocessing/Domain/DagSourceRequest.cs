@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Security;
 
 namespace Honua.Core.Features.Geoprocessing.Domain;
 
@@ -54,7 +55,7 @@ public sealed record DagSourceRequest
 
     public string? Username { get; init; }
 
-    public string? Password { get; init; }
+    public DestinationBoundSecret? Password { get; init; }
 
     public string? PostgisConnectionString { get; init; }
 

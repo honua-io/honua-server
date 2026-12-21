@@ -1159,7 +1159,7 @@ internal static class GeoParquetReader
         }
     }
 
-    private static bool TryParsePageHeader(ReadOnlySpan<byte> buffer, out ParsedPageHeader header)
+    internal static bool TryParsePageHeader(ReadOnlySpan<byte> buffer, out ParsedPageHeader header)
     {
         header = default;
         var reader = new PageHeaderThriftScanner(buffer);
@@ -1315,7 +1315,7 @@ internal static class GeoParquetReader
             $"GeoParquet row group {rowGroupIndex} {source} exceeds ImportLimits.MaxMemoryBytes ({maxMemoryBytes:N0}). "
             + "Split the file into smaller row groups or increase the configured memory limit.");
 
-    private readonly record struct ParsedPageHeader(
+    internal readonly record struct ParsedPageHeader(
         int PageType,
         int UncompressedPageSize,
         int CompressedPageSize,
@@ -1395,9 +1395,9 @@ internal static class GeoParquetReader
                 case 3:
                     return TrySkipBytes(1);
                 case 4 or 5:
-                    return TryReadVarUInt32(out _);
+                    return ReadVarUInt(32).HasValue;
                 case 6:
-                    return TryReadVarUInt64(out _);
+                    return ReadVarUInt(64).HasValue;
                 case 7:
                     return TrySkipBytes(8);
                 case 8:
@@ -1530,48 +1530,36 @@ internal static class GeoParquetReader
 
         private bool TryReadVarUInt32(out uint value)
         {
-            value = 0;
-            var shift = 0;
-            while (shift < 35)
-            {
-                if (!TryReadByte(out var current))
-                {
-                    return false;
-                }
-
-                value |= (uint)(current & 0x7F) << shift;
-                if ((current & 0x80) == 0)
-                {
-                    return true;
-                }
-
-                shift += 7;
-            }
-
-            throw new InvalidDataException("Malformed Parquet page header varint32.");
+            var raw = ReadVarUInt(32);
+            value = (uint)(raw ?? 0);
+            return raw.HasValue;
         }
 
-        private bool TryReadVarUInt64(out ulong value)
+        private ulong? ReadVarUInt(int bits)
         {
-            value = 0;
-            var shift = 0;
-            while (shift < 70)
+            ulong value = 0;
+            var lastShift = bits == 32 ? 28 : 63;
+            var maxLast = (1UL << (bits - lastShift)) - 1;
+            for (var shift = 0; shift <= lastShift; shift += 7)
             {
                 if (!TryReadByte(out var current))
                 {
-                    return false;
+                    return null;
+                }
+
+                if (shift == lastShift && current > maxLast)
+                {
+                    throw new InvalidDataException($"Malformed Parquet page header varint{bits}.");
                 }
 
                 value |= (ulong)(current & 0x7F) << shift;
                 if ((current & 0x80) == 0)
                 {
-                    return true;
+                    return value;
                 }
-
-                shift += 7;
             }
 
-            throw new InvalidDataException("Malformed Parquet page header varint64.");
+            throw new InvalidDataException($"Malformed Parquet page header varint{bits}.");
         }
     }
 

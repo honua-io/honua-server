@@ -12,6 +12,8 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Security;
+using Honua.Core.Features.Security.Abstractions;
 using Microsoft.Extensions.Logging;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
@@ -487,6 +489,7 @@ internal sealed partial class GeoServicesRestClient
         HttpRequestMessage request,
         GeoservicesCredentialDescriptor? credentials)
     {
+        EnsureSecretPermittedFor(request, credentials);
         var mode = credentials?.GetNormalizedMode();
         if (credentials is { } credential &&
             (mode == GeoservicesAuthenticationModes.Token || mode == GeoservicesAuthenticationModes.OAuth) &&
@@ -511,6 +514,19 @@ internal sealed partial class GeoServicesRestClient
 
         var encoded = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.Username}:{credentials.Password}"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
+    }
+
+    private static void EnsureSecretPermittedFor(HttpRequestMessage request, GeoservicesCredentialDescriptor? credentials)
+    {
+        var usesReference = !string.IsNullOrWhiteSpace(credentials?.AccessTokenSecretReference) ||
+                            !string.IsNullOrWhiteSpace(credentials?.PasswordSecretReference) ||
+                            credentials?.ResolvedSecretOrigins.Count > 0;
+        if (usesReference &&
+            credentials!.HasPlaintextSecret &&
+            !RequestSecretDestination.IsAmong(credentials.ResolvedSecretOrigins, request.RequestUri))
+        {
+            throw new RequestSecretReferenceException(RequestSecretReferenceException.UnboundDestinationMessage);
+        }
     }
 
     private static ResiliencePolicyOptions BuildHttpOptions(int maxRetries)

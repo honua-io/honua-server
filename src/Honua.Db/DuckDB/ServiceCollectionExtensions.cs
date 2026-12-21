@@ -347,12 +347,20 @@ internal static class ServiceCollectionExtensions
             var types = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             while (reader.Read())
             {
+                if (reader.IsDBNull(1))
+                {
+                    continue;
+                }
+
                 var columnName = reader.GetString(1);
                 if (!string.Equals(columnName, layerOpt.GeometryColumn, StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(columnName, layerOpt.ObjectIdColumn, StringComparison.OrdinalIgnoreCase))
                 {
                     columns.Add(columnName);
-                    types[columnName] = reader.GetString(2);
+                    if (!reader.IsDBNull(2))
+                    {
+                        types[columnName] = reader.GetString(2);
+                    }
                 }
             }
 

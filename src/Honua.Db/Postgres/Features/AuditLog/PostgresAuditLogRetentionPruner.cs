@@ -10,6 +10,10 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.AuditLog;
 
+internal sealed record AuditLogPruneOptions(
+    string? SchemaName = null,
+    int BatchSize = PostgresAuditLogRetentionPruner.DefaultBatchSize);
+
 internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
 {
     internal const int DefaultBatchSize = 5_000;
@@ -23,19 +27,22 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
     private readonly ILogger<PostgresAuditLogRetentionPruner> _logger;
     private readonly string _table;
     private readonly int _batchSize;
+    private readonly AuditRetentionChainRecorder _chainRecorder;
 
     internal LockBackoffOptions LockOptions { get; init; } = LockBackoffOptions.Default;
 
     public PostgresAuditLogRetentionPruner(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         ILogger<PostgresAuditLogRetentionPruner> logger,
-        string? schemaName = null,
-        int batchSize = DefaultBatchSize)
+        AuditRetentionChainRecorder chainRecorder,
+        AuditLogPruneOptions? options = null)
     {
+        options ??= new AuditLogPruneOptions();
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
-        _batchSize = batchSize > 0 ? batchSize : DefaultBatchSize;
+        _chainRecorder = chainRecorder ?? throw new ArgumentNullException(nameof(chainRecorder));
+        _table = SchemaSearchPath.QualifyTable("audit_log", options.SchemaName);
+        _batchSize = options.BatchSize > 0 ? options.BatchSize : DefaultBatchSize;
     }
 
     public async Task<int> PruneAsync(AuditRetentionPolicy policy, CancellationToken ct)
@@ -55,12 +62,17 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
 
         // Establish the head-prefix safety boundary once, in a short read. When a
         // still-retained row exists, only rows strictly before the smallest retained
-        // audit_id may go. When all visible rows are expired, cap deletion at the
-        // current MAX(audit_id) so rows inserted concurrently after this snapshot
+        // audit_id may go. When all visible rows are expired, the newest one stays as
+        // the row the chain resumes at, so rows inserted concurrently after this snapshot
         // (including backdated rows) can never be removed from the live hash chain.
-        var deleteThrough = await ReadDeleteThroughAsync(connection, cutoff, ct).ConfigureAwait(false);
-        if (!deleteThrough.HasValue)
+        if (await ReadKeepFromAsync(connection, cutoff, ct).ConfigureAwait(false) is not { } keepFrom)
         {
+            return 0;
+        }
+
+        if (!await _chainRecorder.RecordResumeAsync(new RetentionResumeQuery(connection, _table, keepFrom), ct).ConfigureAwait(false))
+        {
+            AuditRetentionPostgresLog.ChainNotRecorded(_logger, _table);
             return 0;
         }
 
@@ -70,7 +82,7 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
             ct.ThrowIfCancellationRequested();
 
             var deleted = await ExecuteWithLockBackoffAsync(
-                token => DeleteChunkAsync(connection, deleteThrough.Value, token),
+                token => DeleteChunkAsync(connection, keepFrom, token),
                 LockOptions,
                 ct).ConfigureAwait(false);
             if (!deleted.HasValue)
@@ -139,33 +151,28 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
         return TimeSpan.FromMilliseconds(Math.Max(0, baseDelay.TotalMilliseconds * multiplier));
     }
 
-    private async Task<long?> ReadDeleteThroughAsync(NpgsqlConnection connection, DateTimeOffset cutoff, CancellationToken ct)
+    // Null when no expired row precedes the first row to keep.
+    private async Task<long?> ReadKeepFromAsync(NpgsqlConnection connection, DateTimeOffset cutoff, CancellationToken ct)
     {
         var sql = $"""
-            SELECT
-                (SELECT MIN(audit_id) FROM {_table} WHERE timestamp >= @cutoff),
-                (SELECT MAX(audit_id) FROM {_table})
+            WITH boundary AS (
+                SELECT LEAST(
+                    COALESCE(
+                        (SELECT MIN(audit_id) FROM {_table} WHERE timestamp >= @cutoff),
+                        (SELECT MAX(audit_id) FROM {_table})),
+                    (SELECT MAX(audit_id) FROM {_table} WHERE entry_hash IS NOT NULL)) AS keep_from)
+            SELECT keep_from
+            FROM boundary
+            WHERE EXISTS (SELECT 1 FROM {_table} WHERE audit_id < keep_from)
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("cutoff", NpgsqlDbType.TimestampTz, cutoff);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        if (!reader.IsDBNull(0))
-        {
-            var firstRetained = reader.GetInt64(0);
-            return firstRetained == long.MinValue ? null : firstRetained - 1;
-        }
-
-        return reader.IsDBNull(1) ? null : reader.GetInt64(1);
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as long?;
     }
 
     private async Task<int> DeleteChunkAsync(
         NpgsqlConnection connection,
-        long deleteThrough,
+        long keepFrom,
         CancellationToken ct)
     {
         // Each batch runs in its own short transaction with a tight lock_timeout so
@@ -180,7 +187,7 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
             // _table is schema-validated by SchemaSearchPath; the rule name is a constant.
             await ExecuteAsync(tx, $"ALTER TABLE {_table} DISABLE RULE {NoDeleteRule}", ct).ConfigureAwait(false);
 
-            var deleted = await ExecuteDeleteBatchAsync(tx, deleteThrough, ct).ConfigureAwait(false);
+            var deleted = await ExecuteDeleteBatchAsync(tx, keepFrom, ct).ConfigureAwait(false);
 
             // Restore the append-only guard before committing this batch.
             await ExecuteAsync(tx, $"ALTER TABLE {_table} ENABLE RULE {NoDeleteRule}", ct).ConfigureAwait(false);
@@ -197,7 +204,7 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
 
     private async Task<int> ExecuteDeleteBatchAsync(
         PruneTransaction tx,
-        long deleteThrough,
+        long keepFrom,
         CancellationToken ct)
     {
         var deleteSql = $"""
@@ -205,14 +212,14 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
             WHERE ctid IN (
                 SELECT ctid
                 FROM {_table}
-                WHERE audit_id <= @deleteThrough
+                WHERE audit_id < @keepFrom
                 ORDER BY audit_id
                 LIMIT @batchSize
             )
             """;
 
         await using var command = new NpgsqlCommand(deleteSql, tx.Connection, tx.Transaction);
-        command.Parameters.AddWithValue("deleteThrough", NpgsqlDbType.Bigint, deleteThrough);
+        command.Parameters.AddWithValue("keepFrom", NpgsqlDbType.Bigint, keepFrom);
         command.Parameters.AddWithValue("batchSize", NpgsqlDbType.Integer, _batchSize);
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -255,4 +262,10 @@ internal static partial class AuditRetentionPostgresLog
         Level = LogLevel.Warning,
         Message = "Deferred remaining audit retention pruning on {Table} after repeated lock timeouts (deleted {DeletedCount} record(s) so far).")]
     public static partial void LockContentionDeferred(ILogger logger, string table, int deletedCount);
+
+    [LoggerMessage(
+        EventId = 7313,
+        Level = LogLevel.Warning,
+        Message = "Skipped audit retention pruning on {Table}: the audit chain did not verify or the retention record could not be written.")]
+    public static partial void ChainNotRecorded(ILogger logger, string table);
 }
