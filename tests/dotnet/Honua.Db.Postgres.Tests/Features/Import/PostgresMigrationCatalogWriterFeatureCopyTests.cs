@@ -22,40 +22,13 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
         var schemaName = await fixture.CreateIsolatedSchemaAsync("CopyGidKey");
         try
         {
-            await ExecuteAsync(schemaName, $"""
-                CREATE TABLE {schemaName}.parcels (
-                    gid SERIAL PRIMARY KEY,
-                    parcel_name TEXT NOT NULL,
-                    geom geometry(Point, 4326)
-                );
-                CREATE INDEX parcels_geom_idx ON {schemaName}.parcels USING GIST (geom);
-                INSERT INTO {schemaName}.parcels (parcel_name, geom) VALUES
-                    ('north', ST_SetSRID(ST_MakePoint(-157.8, 21.3), 4326)),
-                    ('south', ST_SetSRID(ST_MakePoint(-157.9, 21.2), 4326));
-                """);
+            await CreateGidKeyedParcelsAsync(schemaName);
 
-            var outcome = await _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
-            {
-                SourceSchema = schemaName,
-                SourceTable = "parcels",
-                TargetSchema = schemaName,
-                TargetTable = "parcels_copy"
-            });
+            var outcome = await CopyAsync(schemaName, "parcels", "parcels_copy");
 
             outcome.Status.Should().Be(MigrationFeatureCopyStatus.Copied);
-            (await ScalarAsync(schemaName, $"""
-                SELECT string_agg(a.attname, ',')
-                FROM pg_index i
-                JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-                WHERE i.indrelid = '{schemaName}.parcels_copy'::regclass AND i.indisprimary;
-                """)).Should().Be("gid");
-            (await ScalarAsync(schemaName, $"""
-                SELECT COUNT(*)::int
-                FROM pg_index i
-                JOIN pg_class c ON c.oid = i.indexrelid
-                JOIN pg_am am ON am.oid = c.relam
-                WHERE i.indrelid = '{schemaName}.parcels_copy'::regclass AND am.amname = 'gist';
-                """)).Should().Be(1);
+            (await PrimaryKeyColumnsAsync(schemaName, "parcels_copy")).Should().Be("gid");
+            (await GistIndexCountAsync(schemaName, "parcels_copy")).Should().Be(1);
             (await ScalarAsync(schemaName, $"INSERT INTO {schemaName}.parcels_copy (parcel_name) VALUES ('east') RETURNING gid;"))
                 .Should().Be(3);
             (await ScalarAsync(schemaName, $"INSERT INTO {schemaName}.parcels (parcel_name) VALUES ('west') RETURNING gid;"))
@@ -145,6 +118,36 @@ public sealed class PostgresMigrationCatalogWriterFeatureCopyTests(PostgresFixtu
             await DropAsync(schemaName);
         }
     }
+
+    private Task CreateGidKeyedParcelsAsync(string schemaName)
+        => ExecuteAsync(schemaName, $"""
+            CREATE TABLE {schemaName}.parcels (
+                gid SERIAL PRIMARY KEY,
+                parcel_name TEXT NOT NULL,
+                geom geometry(Point, 4326)
+            );
+            CREATE INDEX parcels_geom_idx ON {schemaName}.parcels USING GIST (geom);
+            INSERT INTO {schemaName}.parcels (parcel_name, geom) VALUES
+                ('north', ST_SetSRID(ST_MakePoint(-157.8, 21.3), 4326)),
+                ('south', ST_SetSRID(ST_MakePoint(-157.9, 21.2), 4326));
+            """);
+
+    private Task<object?> PrimaryKeyColumnsAsync(string schemaName, string table)
+        => ScalarAsync(schemaName, $"""
+            SELECT string_agg(a.attname, ',')
+            FROM pg_index i
+            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+            WHERE i.indrelid = '{schemaName}.{table}'::regclass AND i.indisprimary;
+            """);
+
+    private Task<object?> GistIndexCountAsync(string schemaName, string table)
+        => ScalarAsync(schemaName, $"""
+            SELECT COUNT(*)::int
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            JOIN pg_am am ON am.oid = c.relam
+            WHERE i.indrelid = '{schemaName}.{table}'::regclass AND am.amname = 'gist';
+            """);
 
     private Task<MigrationFeatureCopyOutcome> CopyAsync(string schemaName, string sourceTable, string targetTable)
         => _writer.CopyFeatureDataAsync(fixture.ConnectionString, new MigrationFeatureCopyRequest
