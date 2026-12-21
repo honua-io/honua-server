@@ -342,12 +342,10 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             writer.WriteStartArray("bands");
             foreach (var band in bandsElement.EnumerateArray())
             {
-                if (!band.TryGetProperty("band", out var bandIndexElement)
-                    || bandIndexElement.ValueKind != JsonValueKind.Number)
+                if (!TryReadBandIndex(band, out var bandIndex))
                 {
                     continue;
                 }
-                var bandIndex = bandIndexElement.GetInt32();
                 if (bandFilter is not null && !bandFilter.Contains(bandIndex))
                 {
                     continue;
@@ -360,7 +358,7 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
                     writer.WriteString("type", typeElement.GetString());
                 }
                 var countBand = countBands.EnumerateArray()
-                    .Single(b => b.GetProperty("band").GetInt32() == bandIndex);
+                    .Single(b => TryReadBandIndex(b, out var countIndex) && countIndex == bandIndex);
                 if (!countBand.TryGetProperty("validCount", out var countElement)
                     || countElement.ValueKind != JsonValueKind.Number
                     || !countElement.TryGetInt64(out var count) || count < 0)
@@ -412,12 +410,10 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
             writer.WriteStartArray("bands");
             foreach (var band in bandsElement.EnumerateArray())
             {
-                if (!band.TryGetProperty("band", out var bandIndexElement)
-                    || bandIndexElement.ValueKind != JsonValueKind.Number)
+                if (!TryReadBandIndex(band, out var bandIndex))
                 {
                     continue;
                 }
-                var bandIndex = bandIndexElement.GetInt32();
                 if (bandFilter is not null && !bandFilter.Contains(bandIndex))
                 {
                     continue;
@@ -444,6 +440,14 @@ internal sealed partial class GdalRasterStatisticsJobExecutor(
         }
 
         return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    internal static bool TryReadBandIndex(JsonElement band, out int bandIndex)
+    {
+        bandIndex = 0;
+        return band.TryGetProperty("band", out var element)
+            && element.ValueKind == JsonValueKind.Number
+            && element.TryGetInt32(out bandIndex);
     }
 
     private static void WriteStatistic(JsonElement band, string displayName,

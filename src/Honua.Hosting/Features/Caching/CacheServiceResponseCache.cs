@@ -24,6 +24,9 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
     private static readonly TimeSpan VersionLocalCacheTtl = TimeSpan.FromSeconds(30);
     private readonly ConcurrentDictionary<string, (string Version, DateTimeOffset Expiry)> _localVersionCache
         = new(StringComparer.Ordinal);
+
+    // A version fetched before an invalidation finished may be stale, so it is not kept locally.
+    private long _invalidationGeneration;
     private static readonly Regex FeatureServerKeyPattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex FeatureServerLayerPattern = new("^(?:response:)?query:featureserver:service:\\*:layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex FeatureServerServiceLayerPattern = new("^(?:response:)?query:featureserver:service:(?<service>[^:]+):layer:(?<layer>\\d+):\\*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -183,7 +186,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
 
         if (missIndices is { Count: > 0 })
         {
-            // Fetch missing namespace versions concurrently rather than sequentially.
+            var generationBeforeFetch = Interlocked.Read(ref _invalidationGeneration);
             var fetchTasks = new Task<string?>[missIndices.Count];
             for (var j = 0; j < missIndices.Count; j++)
             {
@@ -191,13 +194,17 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
             }
 
             var versions = await Task.WhenAll(fetchTasks).ConfigureAwait(false);
+            var keepLocally = Interlocked.Read(ref _invalidationGeneration) == generationBeforeFetch;
 
             for (var j = 0; j < missIndices.Count; j++)
             {
                 var i = missIndices[j];
                 var version = string.IsNullOrWhiteSpace(versions[j]) ? "0" : versions[j]!;
                 resolved[i] = version;
-                _localVersionCache[scopePrefix + namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
+                if (keepLocally)
+                {
+                    _localVersionCache[scopePrefix + namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
+                }
             }
         }
 
@@ -222,6 +229,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
                     cancellationToken)))
                 .ConfigureAwait(false);
 
+            Interlocked.Increment(ref _invalidationGeneration);
             var scopePrefix = CurrentScopePrefix();
             foreach (var ns in namespaces)
             {
