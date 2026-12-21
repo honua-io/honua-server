@@ -67,20 +67,10 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
     [IntegrationTest]
     public async Task QueryAsync_ShortSpatialPage_PreservesBoundaryAndSecurityWithOneDatabaseRead()
     {
-        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
+        RestrictToTenantA();
         _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(ImmutableArray.Create("secret"));
-        var query = new FeatureQuery
-        {
-            Limit = 100,
-            SpatialFilter = new SpatialFilter
-            {
-                Geometry = new WKTReader().Read("POLYGON((0 0,0 2,2 2,2 0,0 0))").AsBinary(),
-                Srid = 4326,
-                SpatialRelationship = SpatialRelationship.Intersects
-            }
-        };
+        var query = new FeatureQuery { Limit = 100, SpatialFilter = TenantViewport() };
 
         using var observer = ObserveSelectCommands();
         var result = await CreateReader().QueryAsync(1, query);
@@ -209,6 +199,37 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
     [IntegrationTheory]
     [InlineData(0)]
     [InlineData(1)]
+    [InlineData(2)]
+    public async Task QueryAsync_FullFinalSpatialPageAfterInserts_ProbesOnlyAuthorizedMatches(int inserted)
+    {
+        RestrictToTenantA();
+        _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray.Create("secret"));
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () => fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.points (id, geom, tenant) VALUES
+                (5, ST_SetSRID(ST_MakePoint(1,1),4326), 'b'),
+                (6, ST_SetSRID(ST_MakePoint(3,3),4326), 'a');
+            INSERT INTO {{_schema}}.points (id, geom, tenant)
+            SELECT id + 6, ST_SetSRID(ST_MakePoint(2,2),4326), 'a' FROM generate_series(1, {{inserted}}) AS id;
+            """).GetAwaiter().GetResult());
+        var query = new FeatureQuery { Offset = 1, Limit = 1, SpatialFilter = TenantViewport() };
+        var pool = CreateObservedPool();
+
+        var result = await CreateReader(pool).QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.Items[0].Attributes.Should().NotContainKey("secret");
+        result.TotalCount.Should().Be(2 + inserted);
+        result.HasMoreResults.Should().Be(inserted > 0);
+        observer.Count.Should().Be(inserted > 0 ? 3 : 2);
+        pool.Received(1).Get();
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
     public async Task QueryAsync_LaterPageDisappearsAfterCount_RechecksAuthorizedTotal(int remaining)
     {
         RestrictToTenantA();
@@ -228,6 +249,13 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
         observer.Count.Should().Be(3);
     }
+
+    private static SpatialFilter TenantViewport() => new()
+    {
+        Geometry = new WKTReader().Read("POLYGON((0 0,0 2,2 2,2 0,0 0))").AsBinary(),
+        Srid = 4326,
+        SpatialRelationship = SpatialRelationship.Intersects
+    };
 
     private void RestrictToTenantA() =>
         _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
@@ -252,14 +280,21 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
     }
 
-    [IntegrationTest]
-    public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead()
+    [IntegrationTheory]
+    [InlineData(0, 100)]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead(int offset, int limit)
     {
         using var observer = ObserveSelectCommands();
-        var reader = CreateReader();
+        var pool = CreateObservedPool();
+        var reader = CreateReader(pool);
         var query = new FeatureQuery
         {
-            Limit = 100,
+            Offset = offset,
+            Limit = limit,
             SpatialFilter = new SpatialFilter
             {
                 Geometry = new WKTReader().Read("POINT(0 0)").AsBinary(),
@@ -271,9 +306,10 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         var result = await reader.QueryAsync(1, query);
 
         reader.ReturnsExactEmptyPageTotal(query with { Offset = 1 }).Should().BeFalse();
-        result.TotalCount.Should().Be(2);
-        result.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
-        result.HasMoreResults.Should().BeFalse();
+        result.TotalCount.Should().Be(result.Items.Length);
+        result.Items.Select(feature => feature.Id).Should().Equal(new long[] { 1, 2 }.Skip(offset).Take(limit));
+        result.HasMoreResults.Should().Be(offset + limit < 2);
+        pool.Received(result.Items.Length).Get();
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         observer.Count.Should().Be(1);
     }
@@ -297,9 +333,16 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
     private SelectCommandObserver ObserveSelectCommands(Action? onFirstCommandStopped = null)
         => new(_schema, onFirstCommandStopped);
 
-    private PostgresStorageMappedFeatureReader CreateReader() => new(
+    private static ObjectPool<Dictionary<string, object?>> CreateObservedPool()
+    {
+        var pool = Substitute.For<ObjectPool<Dictionary<string, object?>>>();
+        pool.Get().Returns(_ => new Dictionary<string, object?>());
+        return pool;
+    }
+
+    private PostgresStorageMappedFeatureReader CreateReader(ObjectPool<Dictionary<string, object?>>? pool = null) => new(
         _provider,
-        new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
+        pool ?? new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         new MetadataV2Object
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "first-page", Name = "points" },

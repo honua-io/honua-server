@@ -203,19 +203,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
-        var probe = query.NearestNeighborCountExceedsLimit();
-        var nearestItems = probe
-            ? await ExecuteFeatureQueryWithMaxServedAsync(query with { Limit = query.Limit + 1 }, query.Limit!.Value, cancellationToken).ConfigureAwait(false)
-            : await ExecuteFeatureQueryAsync(query, cancellationToken).ConfigureAwait(false);
-        var hasMoreNearest = probe && nearestItems.Length > query.Limit;
-        if (hasMoreNearest)
-        {
-            nearestItems = nearestItems.RemoveAt(nearestItems.Length - 1);
-        }
-
-        return nearestItems.Length == 0 && !hasMoreNearest
-            ? QueryResult<Feature>.Empty()
-            : QueryResult<Feature>.Create(nearestItems.Length, nearestItems, hasMoreNearest);
+        var paging = query.NearestNeighborCountExceedsLimit()
+            ? FeatureReadPagingMode.ProbeNextPage
+            : FeatureReadPagingMode.Exact;
+        var options = new FeatureReadOpenOptions(paging, FeatureReadPlanMode.AllowSerial);
+        var page = await ReadBufferedPageAsync(query, options, cancellationToken).ConfigureAwait(false);
+        return QueryResult<Feature>.Create(page.Items.Length, page.Items, page.HasMoreResults);
     }
 
     // Only public entry points resolve security. Nested count/page operations use
@@ -257,28 +250,29 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return QueryResult<Feature>.Create(totalCount, ImmutableArray<Feature>.Empty, validPage && totalCount > offset);
         }
 
-        var items = await ExecuteFeatureQueryAsync(query, cancellationToken, connection).ConfigureAwait(false);
-        if (items.IsEmpty && offset > 0)
+        var options = CountedPageOptions(query, totalCount, connection);
+        var page = await ReadBufferedPageAsync(query, options, cancellationToken).ConfigureAwait(false);
+        if (page.Items.IsEmpty && offset > 0)
         {
             // An empty later page cannot tell how many earlier rows survived a concurrent delete.
             var remaining = await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false);
-            return QueryResult<Feature>.Create(remaining, items, hasMoreResults: false);
+            return QueryResult<Feature>.Create(remaining, page.Items, hasMoreResults: false);
         }
 
-        var end = (long)offset + items.Length;
-        if (query.Limit is not int pageLimit || items.Length < pageLimit)
+        var end = (long)offset + page.Items.Length;
+        if (query.Limit is not int pageLimit || page.Items.Length < pageLimit)
         {
-            return QueryResult<Feature>.Create(end, items, hasMoreResults: false);
+            return QueryResult<Feature>.Create(end, page.Items, hasMoreResults: false);
         }
 
         // Recount once after inserts, preserving at least the rows already observed.
-        if (end > totalCount)
+        var observed = page.HasMoreResults ? end + 1 : end;
+        if (observed > totalCount)
         {
-            totalCount = Math.Max(end,
-                await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false));
+            totalCount = Math.Max(observed, await ExecuteCountOnConnectionAsync(connection, query, countOptions).ConfigureAwait(false));
         }
 
-        return QueryResult<Feature>.Create(totalCount, items, end < totalCount);
+        return QueryResult<Feature>.Create(totalCount, page.Items, end < totalCount);
     }
 
     private async Task<QueryResult<Feature>> ReadFirstPageThenCountAsync(
@@ -574,20 +568,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return PagedQueryResult<Feature>.Create(result.Items, result.HasMoreResults, result.TotalCount);
         }
 
-        await using var session = await OpenFeatureReadSessionAsync(
-            query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.ProbeNextPage, FeatureReadPlanMode.AllowSerial),
-            cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, query.Limit.Value, cancellationToken).ConfigureAwait(false);
-        ReportOmittedGeometries(session.OmittedGeometryCount, query);
-        if (rows.Count == 0)
-        {
-            return PagedQueryResult<Feature>.Empty();
-        }
-
-        var hasMoreResults = rows.Count > query.Limit.Value;
-        var items = rows.ToImmutable(hasMoreResults ? rows.Count - 1 : rows.Count);
-        return PagedQueryResult<Feature>.Create(items, hasMoreResults);
+        var options = new FeatureReadOpenOptions(FeatureReadPagingMode.ProbeNextPage, FeatureReadPlanMode.AllowSerial);
+        return await ReadBufferedPageAsync(query, options, cancellationToken).ConfigureAwait(false);
     }
 
     public IAsyncEnumerable<Feature> StreamFeaturesAsync(
@@ -708,9 +690,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             var rowContext = CreateRowContext(session);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (rows.Count == maxServedRows)
+                {
+                    // Preserve key validation. The extra row only signals that another page exists.
+                    _ = ReadKey(reader);
+                    session.HasProbeRow = true;
+                    continue;
+                }
+
                 ReadMatchedTotal(session, reader);
                 var row = ReadFeatureRow(reader, rowContext);
-                if (row.GeometryOmitted && (!maxServedRows.HasValue || rows.Count < maxServedRows.Value))
+                if (row.GeometryOmitted)
                 {
                     omittedGeometryCount++;
                 }

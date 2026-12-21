@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Infrastructure.Monitoring;
@@ -88,18 +87,4 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         DistanceOrdinal = ResolveDistanceOrdinal(session.Reader!, session.NativeAttributes),
         IsDistinctRow = session.ReadsDistinctRows
     };
-
-    private async Task<ImmutableArray<Feature>> ExecuteFeatureQueryWithMaxServedAsync(
-        FeatureQuery query,
-        int maxServedRows,
-        CancellationToken cancellationToken)
-    {
-        await using var session = await OpenFeatureReadSessionAsync(
-            query,
-            new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.AllowSerial),
-            cancellationToken).ConfigureAwait(false);
-        using var rows = await ReadFeatureRowsAsync(session, maxServedRows, cancellationToken).ConfigureAwait(false);
-        ReportOmittedGeometries(session.OmittedGeometryCount, query);
-        return rows.ToImmutable(rows.Count);
-    }
 }

@@ -316,6 +316,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public long? MatchedTotal { get; set; }
 
         public long OmittedGeometryCount { get; set; }
+        public bool HasProbeRow { get; set; }
         public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()

@@ -90,6 +90,25 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     }
 
     [IntegrationTest]
+    public async Task QueryPageAsync_MissingKeyOnUnservedRow_ReportsDriftAndReleasesReader()
+    {
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.points DROP CONSTRAINT points_pkey;
+            ALTER TABLE {_schema}.points ALTER COLUMN id DROP NOT NULL;
+            UPDATE {_schema}.points SET id = NULL WHERE id = 2;
+            """);
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = Viewport(1, 0) with { Limit = 1 };
+
+        // The first point has a valid key. Only the row checked for the next page has a missing key.
+        var read = () => reader.QueryPageAsync(1, query);
+
+        var drift = (await read.Should().ThrowAsync<SourceSchemaDriftException>()).Which;
+        drift.Columns.Should().Equal("id");
+        await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
     public async Task QueryAsync_PhysicalColumnNamedLikeTheTotal_PreservesTheAttribute()
     {
         await fixture.ExecuteAsync($"ALTER TABLE {_schema}.points ADD __honua_matched_total text NOT NULL DEFAULT 'source'");

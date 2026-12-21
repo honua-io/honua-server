@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Db.Postgres.Features.Infrastructure;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
@@ -12,6 +13,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // Only pay for the catalog check and a second index descent on deep, bounded pages.
     private const int MinKeySeekOffset = 10_000;
     private const int MaxKeySeekPageSize = 1_000;
+
+    // At READ COMMITTED a full page ending at the earlier count can hide newly inserted matches.
+    // Keep caller-managed transactions and budgeted reads on their original statement shape.
+    private static FeatureReadOpenOptions CountedPageOptions(FeatureQuery query, long totalCount, NpgsqlConnectionLease connection)
+    {
+        var probe = query.Offset is > 0 && query.Limit is > 0 and < int.MaxValue &&
+            (long)query.Offset.Value + query.Limit.Value == totalCount &&
+            !query.Distinct && !query.IncludeReadStateToken && query.StatementBudget is null &&
+            connection.Transaction is null && System.Transactions.Transaction.Current is null;
+        var paging = probe ? FeatureReadPagingMode.ProbeNextPage : FeatureReadPagingMode.Exact;
+        return new FeatureReadOpenOptions(paging, FeatureReadPlanMode.AllowSerial, connection);
+    }
+
+    private async Task<PagedQueryResult<Feature>> ReadBufferedPageAsync(
+        FeatureQuery query,
+        FeatureReadOpenOptions options,
+        CancellationToken cancellationToken)
+    {
+        var limit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage ? query.Limit : null;
+        await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+        using var rows = await ReadFeatureRowsAsync(session, limit, cancellationToken).ConfigureAwait(false);
+        ReportOmittedGeometries(session.OmittedGeometryCount, query);
+        return PagedQueryResult<Feature>.Create(rows.ToImmutable(rows.Count), session.HasProbeRow);
+    }
 
     private void AppendPagedFeatureSource(SqlBuilder sql, FeatureQuery query, bool probeLimit)
     {
