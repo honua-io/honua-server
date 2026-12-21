@@ -13,6 +13,8 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using SkiaSharp;
 
 namespace Honua.Protocols.Ogc.Classic;
@@ -47,9 +49,22 @@ internal static partial class OgcClassicRasterSupport
         public required ConcurrentDictionary<CogTileRead, byte[]> Tiles { get; init; }
     }
 
-    private readonly record struct CogTileReadTarget(
-        ICogTileResolver Resolver,
-        ConcurrentDictionary<CogTileRead, byte[]> Tiles);
+    private sealed class CogTileReadTarget(ICogTileResolver resolver, ILogger logger)
+    {
+        private int _failedReads;
+
+        public ICogTileResolver Resolver => resolver;
+
+        public ConcurrentDictionary<CogTileRead, byte[]> Tiles { get; } = new();
+
+        public bool EveryReadFailed(int readCount) => Volatile.Read(ref _failedReads) == readCount;
+
+        public void RecordFailure(CogTileRead read, Exception exception)
+        {
+            Interlocked.Increment(ref _failedReads);
+            OgcClassicLog.CogMapTileReadFailed(logger, read.Registration!.Id, read.Tile.Z, read.Tile.Y, read.Tile.X, exception);
+        }
+    }
 
     private static async Task<RasterMapRenderResult> TryRenderCogMapLayerAsync(
         HttpContext context,
@@ -170,15 +185,24 @@ internal static partial class OgcClassicRasterSupport
                 $"The map needs more than {MaxCogMapTiles} COG tile reads; request a smaller extent."));
         }
 
-        var tiles = await ReadRegisteredCogTilesAsync(plan.Resolver, reads, cancellationToken).ConfigureAwait(false);
-        return tiles.IsEmpty
+        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(OgcClassicRasterSupport))
+            ?? NullLogger.Instance;
+        var target = new CogTileReadTarget(plan.Resolver, logger);
+        await ReadRegisteredCogTilesAsync(target, reads, cancellationToken).ConfigureAwait(false);
+        if (target.EveryReadFailed(reads.Length))
+        {
+            return new RasterMapRenderResult(null, StandardErrorHelpers.CreateServiceUnavailable(
+                context, "The layer's COG imagery could not be read."));
+        }
+
+        return target.Tiles.IsEmpty
             ? default
             : new RasterMapRenderResult(ComposeCogMapPng(new CogMapComposeInput
             {
                 MercatorExtent = plan.Extent,
                 RenderInput = plan.Input,
                 Reads = reads,
-                Tiles = tiles
+                Tiles = target.Tiles
             }), null);
     }
 
@@ -281,13 +305,11 @@ internal static partial class OgcClassicRasterSupport
             : null;
     }
 
-    private static async Task<ConcurrentDictionary<CogTileRead, byte[]>> ReadRegisteredCogTilesAsync(
-        ICogTileResolver resolver,
+    private static async Task ReadRegisteredCogTilesAsync(
+        CogTileReadTarget target,
         CogTileRead[] reads,
         CancellationToken cancellationToken)
     {
-        var tiles = new ConcurrentDictionary<CogTileRead, byte[]>();
-        var target = new CogTileReadTarget(resolver, tiles);
         var firsts = reads.GroupBy(static read => read.Order).Select(static group => group.First()).ToArray();
         foreach (var first in firsts)
         {
@@ -299,7 +321,6 @@ internal static partial class OgcClassicRasterSupport
             new ParallelOptions { MaxDegreeOfParallelism = MaxCogParallelReads, CancellationToken = cancellationToken },
             (read, token) => new ValueTask(ReadSingleRegisteredTileAsync(target, read, token)))
             .ConfigureAwait(false);
-        return tiles;
     }
 
     private static async Task ReadSingleRegisteredTileAsync(
@@ -324,7 +345,7 @@ internal static partial class OgcClassicRasterSupport
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
-            _ = ex;
+            target.RecordFailure(read, ex);
         }
     }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
@@ -12,7 +13,9 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
@@ -29,6 +32,7 @@ public sealed class WmsCogMapRenderTests
     };
 
     private readonly ICogTileResolver _resolver = Substitute.For<ICogTileResolver>();
+    private readonly ConcurrentQueue<string> _warnings = new();
 
     [UnitTest]
     public async Task RenderFromRegisteredCogsAsync_MoreTileReadsThanTheLimit_ReturnsServiceExceptionWithoutReading()
@@ -44,6 +48,27 @@ public sealed class WmsCogMapRenderTests
         BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code).Should().BeTrue();
         code.Should().Be(StatusCodes.Status413PayloadTooLarge);
         await _resolver.DidNotReceiveWithAnyArgs().GetTileAsync(default!, default, default, default, default, default);
+    }
+
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_EveryTileReadFails_ReturnsUncachedServiceExceptionAndLogsEachRegistration()
+    {
+        _resolver.GetTileAsync(Arg.Any<CogRegistration>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
+                Arg.Any<RasterFormat>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new IOException("storage unreachable"));
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [Registration(41), Registration(42)]);
+
+        result.ImageBytes.Should().BeNull();
+        result.ErrorResult.Should().NotBeNull("unreadable imagery must not answer with a blank image");
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+        BypassOutputCacheOnErrorEnvelopePolicy.TryGetErrorEnvelopeCode(context, out var code)
+            .Should().BeTrue("a storage outage must not be replayed from the cache");
+        code.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        _warnings.Should().HaveCount(2);
+        _warnings.Should().Contain(message => message.Contains("41", StringComparison.Ordinal));
+        _warnings.Should().Contain(message => message.Contains("42", StringComparison.Ordinal));
     }
 
     private static async Task<string> ExecuteServiceExceptionAsync(
@@ -81,10 +106,10 @@ public sealed class WmsCogMapRenderTests
             context, (_resolver, registrations, extent, input), CancellationToken.None);
     }
 
-    private static DefaultHttpContext CreateContext()
+    private DefaultHttpContext CreateContext()
     {
         var services = new ServiceCollection()
-            .AddLogging()
+            .AddLogging(logging => logging.AddProvider(new CapturingLoggerProvider(_warnings)))
             .BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Path = "/rest/services/test/MapServer/WMS";
@@ -107,4 +132,34 @@ public sealed class WmsCogMapRenderTests
     };
 
     private static CogOverviewLevel Overview(int width) => new(0, width, width, 0, [], []);
+
+    private sealed class CapturingLoggerProvider(ConcurrentQueue<string> warnings) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(warnings);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CapturingLogger(ConcurrentQueue<string> warnings) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel == LogLevel.Warning)
+                {
+                    warnings.Enqueue(formatter(state, exception));
+                }
+            }
+        }
+    }
 }

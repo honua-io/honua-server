@@ -56,4 +56,10 @@ internal static partial class OgcClassicLog
         Level = LogLevel.Warning,
         Message = "WMS FILTER translation failed for dataset {DatasetId}: {Reason}")]
     public static partial void WmsFilterTranslationFailed(ILogger logger, string datasetId, string reason);
+
+    [LoggerMessage(
+        EventId = 5648,
+        Level = LogLevel.Warning,
+        Message = "WMS COG tile read failed for registration {RegistrationId} at z{Zoom} row {Row} col {Column}")]
+    public static partial void CogMapTileReadFailed(ILogger logger, long registrationId, int zoom, int row, int column, Exception exception);
 }
