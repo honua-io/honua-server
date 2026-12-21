@@ -213,7 +213,7 @@ internal static class GeoServicesJsonFormatReader
             return coordinates.Length == 0 ? null : context.Factory.CreateMultiPointFromCoords(coordinates);
         }
 
-        if (geometry.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Array)
+        if (TryGetPartArray(geometry, "paths", "curvePaths", out var paths))
         {
             var lines = ReadPartsAsLineStrings(paths, context.Factory, context.MaxVertices, hasZ, hasM);
             return lines.Length switch
@@ -224,7 +224,7 @@ internal static class GeoServicesJsonFormatReader
             };
         }
 
-        if (geometry.TryGetProperty("rings", out var rings) && rings.ValueKind == JsonValueKind.Array)
+        if (TryGetPartArray(geometry, "rings", "curveRings", out var rings))
         {
             var ringContext = context with { HasZ = hasZ, HasM = hasM };
             return ParsePolygon(rings, ringContext);
@@ -232,6 +232,10 @@ internal static class GeoServicesJsonFormatReader
 
         return null;
     }
+
+    private static bool TryGetPartArray(JsonElement geometry, string linearName, string trueCurveName, out JsonElement parts)
+        => (geometry.TryGetProperty(linearName, out parts) && parts.ValueKind == JsonValueKind.Array)
+            || (geometry.TryGetProperty(trueCurveName, out parts) && parts.ValueKind == JsonValueKind.Array);
 
     private static NtsGeometry? ParsePolygon(JsonElement rings, GeometryParseContext context)
     {
@@ -452,6 +456,11 @@ internal static class GeoServicesJsonFormatReader
 
     private static Coordinate[] ReadCoordinates(JsonElement coordinateArray, int maxVertices, bool? hasZ, bool? hasM)
     {
+        if (coordinateArray.EnumerateArray().Any(static element => element.ValueKind == JsonValueKind.Object))
+        {
+            return ReadTrueCurveCoordinates(coordinateArray, maxVertices, hasZ, hasM);
+        }
+
         var coordinates = new List<Coordinate>();
         foreach (var pair in coordinateArray.EnumerateArray())
         {
@@ -491,7 +500,7 @@ internal static class GeoServicesJsonFormatReader
                 }
                 else if (TryGetDouble(thirdElement, out var v3))
                 {
-                    if (hasM == true && hasZ != true)
+                    if (ThirdOrdinateIsMeasure(hasZ, hasM))
                     {
                         m = v3;
                     }
@@ -512,6 +521,32 @@ internal static class GeoServicesJsonFormatReader
 
         return coordinates.ToArray();
     }
+
+    private static Coordinate[] ReadTrueCurveCoordinates(JsonElement part, int maxVertices, bool? hasZ, bool? hasM)
+    {
+        double[][] densified;
+        try
+        {
+            densified = CurveGeometryConverter.Densify(part.EnumerateArray().ToArray(), Math.Max(0, maxVertices));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidDataException($"GeoServices JSON true-curve geometry cannot be read: {ex.Message}", ex);
+        }
+
+        return densified.Select(vertex => CreateCoordinate(vertex, hasZ, hasM)).ToArray();
+    }
+
+    private static Coordinate CreateCoordinate(double[] ordinates, bool? hasZ, bool? hasM)
+        => ordinates.Length switch
+        {
+            2 => new Coordinate(ordinates[0], ordinates[1]),
+            3 when ThirdOrdinateIsMeasure(hasZ, hasM) => CreateCoordinate(ordinates[0], ordinates[1], null, ordinates[2]),
+            3 => CreateCoordinate(ordinates[0], ordinates[1], ordinates[2], null),
+            _ => CreateCoordinate(ordinates[0], ordinates[1], ordinates[2], ordinates[3])
+        };
+
+    private static bool ThirdOrdinateIsMeasure(bool? hasZ, bool? hasM) => hasM == true && hasZ != true;
 
     private static Coordinate CreateCoordinate(double x, double y, double? z, double? m)
         => (z, m) switch
