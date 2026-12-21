@@ -13,6 +13,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Protocols.GeoServices.ImageServer.Services;
+using Honua.Protocols.GeoServices.Soap;
 using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -498,7 +499,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                 <?xml version="1.0" encoding="utf-8"?>
                 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
                   <soap:Body>
-                    <{operation} xmlns="http://www.esri.com/schemas/ArcGIS/10.8" />
+                    <{operation} xmlns="{GeoServicesSoapNamespaces.Current}" />
                   </soap:Body>
                 </soap:Envelope>
                 """;
@@ -1877,7 +1878,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                 fixture.Client,
                 $"/services/{WebAppFixture.TestServiceId}/ImageServer",
                 $"""
-                <{operation} xmlns="http://www.esri.com/schemas/ArcGIS/10.8">
+                <{operation} xmlns="{GeoServicesSoapNamespaces.Current}">
                   <ImageDescription>
                     <Extent><XMin>-180</XMin><YMin>-90</YMin><XMax>180</XMax><YMax>90</YMax></Extent>
                     <Width>16</Width><Height>8</Height>
