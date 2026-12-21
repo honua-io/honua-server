@@ -69,7 +69,7 @@ public sealed class OpsHealthRollupSamplerTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public void SamplerCapture_FromTelemetry_HasBoundedOverhead()
+    public void SamplerCapture_FromTelemetry_PreservesBoundedReservoirInvariants()
     {
         const int capacity = 4096;
         const int totalRecorded = 5000;
@@ -82,7 +82,7 @@ public sealed class OpsHealthRollupSamplerTests
         RecordSamples(aggregator, totalRecorded);
 
         var snapshot = aggregator.GetSnapshot();
-        var latency = ShapeLatencyPoints(snapshot);
+        var latency = OpsHealthRollupSampler.BuildLatencyPoints(snapshot);
 
         snapshot.IdleProtocols.Should().BeEmpty();
         var protocolSnapshot = snapshot.Protocols.Should().ContainSingle(
@@ -112,19 +112,4 @@ public sealed class OpsHealthRollupSamplerTests
                 statusCode: i % 50 == 0 ? 500 : 200);
         }
     }
-
-    private static List<OpsHealthLatencyPoint> ShapeLatencyPoints(ServingLatencySnapshot snapshot) =>
-        snapshot.Protocols
-            .Select(p => new OpsHealthLatencyPoint
-            {
-                Protocol = p.Protocol,
-                RequestCount = p.RequestCount,
-                ErrorCount = p.ErrorCount,
-                P50Ms = p.P50Ms,
-                P95Ms = p.P95Ms,
-                P99Ms = p.P99Ms,
-                MaxMs = p.MaxMs,
-                Distribution = p.Distribution,
-            })
-            .ToList();
 }
