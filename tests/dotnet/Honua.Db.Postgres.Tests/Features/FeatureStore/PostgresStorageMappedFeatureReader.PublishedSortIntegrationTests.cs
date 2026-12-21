@@ -39,6 +39,31 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
     [IntegrationTest]
     [Operation(Operations.Query)]
+    public async Task QueryPageAsync_SortColumnDiffersFromKeyOnlyByCase_BreaksTiesByPrimaryKey()
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ADD COLUMN "OBJECTID" integer DEFAULT 2;
+            INSERT INTO {_schema}.cities (objectid, "OBJECTID") VALUES (4, 1), (3, 1);
+            """);
+        var reader = CreateReader(additionalFields:
+        [
+            new() { Name = "priority", SourceColumn = "OBJECTID", Type = MetadataV2FieldType.Integer }
+        ]);
+        var query = new FeatureQuery
+        {
+            Limit = 1,
+            OrderBy = [OrderByClause.Asc("priority")]
+        };
+
+        var first = await reader.QueryPageAsync(1, query);
+        var second = await reader.QueryPageAsync(1, query with { Offset = 1 });
+
+        first.Items.Should().ContainSingle().Which.Id.Should().Be(3L);
+        second.Items.Should().ContainSingle().Which.Id.Should().Be(4L);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
     public async Task QueryPageAsync_ShadowedSortName_RejectsMaskedPublishedField()
     {
         var reader = await CreateShadowedSortReaderAsync();

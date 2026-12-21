@@ -1651,7 +1651,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             foreach (var clause in query.OrderBy.Value)
             {
                 var column = ResolveSortColumnExpression(clause.Field, sql);
-                ordersByPrimaryKey |= column.Equals(_primaryKeyColumn, StringComparison.OrdinalIgnoreCase);
+                ordersByPrimaryKey |= column.Equals(_primaryKeyColumn, StringComparison.Ordinal);
                 yield return (column,
                     $" {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
             }
