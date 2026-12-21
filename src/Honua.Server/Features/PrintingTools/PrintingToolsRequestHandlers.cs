@@ -293,6 +293,7 @@ internal static partial class PrintingToolsRequestHandlers
         CancellationToken cancellationToken)
     {
         var layers = new List<ResolvedLayer>();
+        var styleSources = new RasterStyleSources(styleCatalog, authorizationServices?.GetService<IGeoServicesStyleConverter>());
         var snapshot = await metadataGraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         await foreach (var resolved in ResolveVisibleLayersAsync(
             webMap,
@@ -303,10 +304,10 @@ internal static partial class PrintingToolsRequestHandlers
             tenantId,
             cancellationToken))
         {
-            // Pre-fetch and parse style so both render and legend paths share the result
-            var style = await styleCatalog.GetLayerStyleAsync(resolved.StorageLayerId, cancellationToken);
-            var styleLayers = StyleTranslator.ParseStyleLayers(style?.MapLibreStyleJson);
-            layers.Add(resolved with { StyleLayers = styleLayers });
+            // The map frame and the legend draw the same style, as MapServer export and legend do.
+            var stylePlan = await RasterMapRenderingPipeline.GetRasterStylePlanAsync(
+                styleSources, resolved.Resource, resolved.StorageLayerId, cancellationToken).ConfigureAwait(false);
+            layers.Add(resolved with { StyleLayers = stylePlan.StyleLayers });
         }
         return layers;
     }
