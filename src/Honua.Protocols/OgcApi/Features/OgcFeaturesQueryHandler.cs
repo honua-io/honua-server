@@ -370,23 +370,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (omitExactNumberMatched && useNativeGeoJson && featureReader is IPagedGeoJsonFeatureStore pagedGeoJsonFeatureStore)
             {
                 pagedEncodedResult = await pagedGeoJsonFeatureStore.QueryGeoJsonPageAsync(layerId, query, cancellationToken);
-                features = pagedEncodedResult.Value.Items
-                    .Select(feature =>
-                    {
-                        ImmutableArray<Link>? links = linkTemplate?.Build(
-                            OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
-                        return ToOgcFeature(feature, new OgcFeatureProjection
-                        {
-                            Resource = resource,
-                            AxisOrder = outputAxisOrder,
-                            GeometryServices = _geometryServices,
-                            ProjectedProperties = projectedProperties,
-                            Links = links,
-                            Schema = featureSchema ??= new GeoJsonFeatureBaseBuilder.PreparedSchema(resource, false),
-                            ExposedFields = exposedFields
-                        });
-                    })
-                    .ToArray();
             }
             else if (omitExactNumberMatched && featureReader is IPagedFeatureReader pagedFeatureReader)
             {
@@ -395,7 +378,21 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else if (useNativeGeoJson && featureReader is IGeoJsonFeatureStore geoJsonFeatureStore)
             {
                 encodedResult = await geoJsonFeatureStore.QueryGeoJsonAsync(layerId, query, cancellationToken);
-                features = encodedResult.Value.Items
+            }
+            else
+            {
+                featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
+                if (featureResult is { TotalCount: 0, HasMoreResults: false, Items.IsEmpty: true } &&
+                    featureReader is ICountedFeatureStreamReader counted && counted.ReturnsExactEmptyPageTotal(query))
+                {
+                    exhaustedTotal = 0;
+                }
+            }
+
+            var encodedItems = pagedEncodedResult?.Items ?? encodedResult?.Items;
+            if (encodedItems.HasValue)
+            {
+                features = encodedItems.Value
                     .Select(feature =>
                     {
                         ImmutableArray<Link>? links = linkTemplate?.Build(
@@ -412,10 +409,6 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         });
                     })
                     .ToArray();
-            }
-            else
-            {
-                featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
             }
 
             var featureItems = pagedFeatureResult?.Items ?? featureResult?.Items;
@@ -457,7 +450,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 queryHasMoreResults = gmlResult.Value.HasMoreResults;
             }
 
-            // SQL Server, Oracle, Redshift, and Snowflake report the page length as TotalCount.
+            // Some readers report the page length as TotalCount.
             // numberMatched must be the match count or be omitted, never the page size.
             if (exhaustedTotal is null && queryTotalCount is long reportedTotal
                 && IsPageSizedTotal(reportedTotal, numberReturned, queryHasMoreResults, effectiveOffset))

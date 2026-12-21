@@ -15,6 +15,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         query.Offset is > 0 && query.Limit is > 0 && !query.IncludeReadStateToken &&
         CanUseScopedViewportPlan(query) && HasDefaultPlannerOrder(query);
 
+    // ReadCountThenPageAsync counts before paging and recounts if the page
+    // disappears. Nearest-neighbor results only report the number returned.
+    public bool ReturnsExactEmptyPageTotal(FeatureQuery query) =>
+        query.Offset is > 0 && query.Limit is > 0 && !query.IncludeReadStateToken &&
+        !IsNearestNeighborQuery(query);
+
     public async ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
         int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {

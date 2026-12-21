@@ -110,6 +110,27 @@ public sealed class OgcFeaturesRegisteredReadTests : IAsyncLifetime
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("-5,-5,5,5", 0)]
+    [InlineData("-122.391,37.779,-122.389,37.781", 1)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_ExhaustedBufferedViewport_ResolvesSourceOnce(string bbox, int matches)
+    {
+        BindSource("test");
+        using var client = _fixture.CreateClient();
+        using var listener = CaptureRoundTrips();
+        var body = await client.GetStringAsync(
+            $"/ogc/features/collections/1/items?f=json&limit=100&offset=100&sortby=objectid&bbox={bbox}");
+        using var json = JsonDocument.Parse(body);
+        var root = json.RootElement;
+        root.GetProperty("numberMatched").GetInt64().Should().Be(matches);
+        root.GetProperty("numberReturned").GetInt32().Should().Be(0);
+        root.GetProperty("features").GetArrayLength().Should().Be(0);
+        var relations = root.GetProperty("links").EnumerateArray().Select(link => link.GetProperty("rel").GetString());
+        relations.Should().Contain("prev").And.NotContain("next");
+        _roundTrips.Should().ContainSingle(sql => sql.Contains(RowPolicyTable, StringComparison.Ordinal));
+    }
+
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_InactiveSource_ValidatesQueryBeforeRejectingRegistration()

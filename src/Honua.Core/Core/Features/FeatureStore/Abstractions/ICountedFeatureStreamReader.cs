@@ -13,6 +13,10 @@ public interface ICountedFeatureStreamReader
     // empty page without skipping any validation normally performed by QueryAsync.
     bool CanResolveEmptyPageFromCount(FeatureQuery query) => false;
 
+    // Independently of preflight support, can a zero from QueryAsync on an empty
+    // offset page be trusted as an authorized match count, even after deletes?
+    bool ReturnsExactEmptyPageTotal(FeatureQuery query) => false;
+
     ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
         int layerId,
         FeatureQuery query,

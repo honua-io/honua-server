@@ -234,10 +234,30 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
             .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
 
     [IntegrationTest]
+    public async Task QueryAsync_OffsetPageFilteredOutByPolicy_ReportsExactZeroWithOneRead()
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands();
+        var reader = CreateReader();
+        var query = new FeatureQuery { Limit = 10, Offset = 1, Where = "id > 2" };
+
+        var result = await reader.QueryAsync(1, query);
+
+        result.TotalCount.Should().Be(0);
+        result.Items.Should().BeEmpty();
+        result.HasMoreResults.Should().BeFalse();
+        reader.ReturnsExactEmptyPageTotal(query).Should().BeTrue();
+        reader.ReturnsExactEmptyPageTotal(query with { IncludeReadStateToken = true }).Should().BeFalse();
+        observer.Count.Should().Be(1);
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTest]
     public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead()
     {
         using var observer = ObserveSelectCommands();
-        var result = await CreateReader().QueryAsync(1, new FeatureQuery
+        var reader = CreateReader();
+        var query = new FeatureQuery
         {
             Limit = 100,
             SpatialFilter = new SpatialFilter
@@ -247,8 +267,10 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
                 SpatialRelationship = SpatialRelationship.NearestNeighbor,
                 NearestCount = 2
             }
-        });
+        };
+        var result = await reader.QueryAsync(1, query);
 
+        reader.ReturnsExactEmptyPageTotal(query with { Offset = 1 }).Should().BeFalse();
         result.TotalCount.Should().Be(2);
         result.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
         result.HasMoreResults.Should().BeFalse();
