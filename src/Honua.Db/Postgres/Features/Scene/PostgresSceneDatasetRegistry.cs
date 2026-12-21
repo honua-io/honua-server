@@ -79,6 +79,9 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
         asset_storage_prefix, serving_format, content_kind, extent_zmin, extent_zmax
         """;
 
+    // Raised by the scene_datasets trigger that guards storage the reclaim sweep has claimed.
+    private const string ReclaimedStorageState = "HS409";
+
     private readonly IPrimaryDatabaseConnectionProvider _connectionProvider;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<PostgresSceneDatasetRegistry> _logger;
@@ -171,6 +174,10 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             _logRegisterDuplicate(_logger, dbRecord.Id, ex);
             throw new SceneDatasetAlreadyExistsException(
                 $"A scene dataset with this id or name already exists.", ex);
+        }
+        catch (PostgresException ex) when (ex.SqlState == ReclaimedStorageState)
+        {
+            throw ReclaimedStorage(ex);
         }
         catch (SceneDatasetAlreadyExistsException)
         {
@@ -324,6 +331,10 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             _logUpdated(_logger, record.DatasetId, newRevision, null);
             return record with { Revision = newRevision, UpdatedAt = DateTimeOffset.UtcNow };
         }
+        catch (PostgresException ex) when (ex.SqlState == ReclaimedStorageState)
+        {
+            throw ReclaimedStorage(ex);
+        }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             throw new SceneDatasetAlreadyExistsException(
@@ -336,6 +347,9 @@ internal sealed class PostgresSceneDatasetRegistry : ISceneDatasetRegistry, ISce
             throw;
         }
     }
+
+    private static SceneStorageReclaimedException ReclaimedStorage(PostgresException exception)
+        => new("The stored output this scene names has been deleted; publish the scene again.", exception);
 
     public async Task<bool> DeactivateAsync(Guid datasetId, CancellationToken cancellationToken = default)
     {

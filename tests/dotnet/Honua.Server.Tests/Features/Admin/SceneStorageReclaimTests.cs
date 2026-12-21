@@ -164,8 +164,115 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
         (await GetUsageAsync()).Storage.Reclaimed.Jobs.Should().Be(1);
     }
 
-    private SceneStorageReclaimer CreateReclaimer()
-        => new(Ledger, TimeProvider.System, NullLogger<SceneStorageReclaimer>.Instance, Storage) { Grace = TimeSpan.Zero };
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_ReclaimedStorage_IsRefusedToEveryLaterScene()
+    {
+        var reservation = await StoreCompensatedFailureAsync("reclaimed");
+
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(1);
+
+        var reactivate = async () => await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Active);
+        await reactivate.Should().ThrowAsync<SceneStorageReclaimedException>();
+        var reuse = async () => await RegisterAsync(Reservation(), "reclaimed-again", ScenePrefix(reservation, "reclaimed"));
+        await reuse.Should().ThrowAsync<SceneStorageReclaimedException>();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Claim_SceneRegisteredAfterTheOutputWasListed_KeepsItsObjects()
+    {
+        var reservation = Reservation();
+        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
+        var prefix = await StoreOutputAsync(reservation, "late-register");
+        await Ledger.CloseAsync(new SceneJobClosure(reservation.JobId, SceneJobOutcome.Failed, RunTime: null), CancellationToken.None);
+        (await Ledger.ListReclaimableOutputAsync(TimeSpan.Zero, maxRows: 10, CancellationToken.None))
+            .Should().ContainSingle(output => output.JobId == reservation.JobId);
+
+        await RegisterAsync(reservation, "late-register", prefix);
+
+        (await Ledger.TryClaimUnservedOutputAsync(reservation.JobId, TimeSpan.Zero, CancellationToken.None)).Should().BeFalse();
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await ListAsync(prefix)).Should().NotBeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_OutputUnservedOnlyRecently_WaitsForTheGraceFromWhenItStoppedBeingServed()
+    {
+        var reservation = await StoreCompensatedFailureAsync("recent");
+        var prefix = ScenePrefix(reservation, "recent");
+        await ExecuteSqlAsync(
+            "UPDATE honua.scene_job_ledger SET closed_at = clock_timestamp() - interval '3 days' WHERE job_id = @job_id",
+            reservation.JobId);
+
+        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await ListAsync(prefix)).Should().NotBeEmpty();
+
+        await ExecuteSqlAsync(
+            "UPDATE honua.scene_job_ledger SET unserved_since = clock_timestamp() - interval '2 hours' WHERE job_id = @job_id",
+            reservation.JobId);
+        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(1);
+        (await ListAsync(prefix)).Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_OutputServedAgain_RestartsItsGrace()
+    {
+        var reservation = await StoreCompensatedFailureAsync("served-again");
+        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeTrue();
+
+        await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Active);
+        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
+
+        (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeFalse();
+    }
+
+    private SceneStorageReclaimer CreateReclaimer(TimeSpan? grace = null)
+        => new(Ledger, TimeProvider.System, NullLogger<SceneStorageReclaimer>.Instance, Storage) { Grace = grace ?? TimeSpan.Zero };
+
+    private static string ScenePrefix(SceneJobReservation reservation, string sceneId)
+        => $"scenes/{sceneId}/{reservation.DatasetId:N}";
+
+    // A job whose registration committed, was rolled back by deactivating the scene, and then failed.
+    private async Task<SceneJobReservation> StoreCompensatedFailureAsync(string sceneId)
+    {
+        var reservation = Reservation();
+        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
+        var prefix = await StoreOutputAsync(reservation, sceneId);
+        await RegisterAsync(reservation, sceneId, prefix);
+        await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Inactive);
+        await Ledger.CloseAsync(new SceneJobClosure(reservation.JobId, SceneJobOutcome.Failed, RunTime: null), CancellationToken.None);
+        return reservation;
+    }
+
+    private async Task UpdateStatusAsync(Guid datasetId, SceneDatasetStatus status)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var registry = scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>();
+        var record = await registry.GetAsync(datasetId);
+        await registry.UpdateAsync(record! with { Status = status });
+    }
+
+    private async Task<object?> ExecuteSqlAsync(string sql, Guid jobId)
+    {
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        await using var connection = await scope.ServiceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>()
+            .OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = "job_id";
+        parameter.Value = jobId;
+        command.Parameters.Add(parameter);
+        return await command.ExecuteScalarAsync();
+    }
+
+    private async Task<bool> IsTrackedAsUnservedAsync(Guid jobId)
+        => (bool)(await ExecuteSqlAsync(
+            "SELECT unserved_since IS NOT NULL FROM honua.scene_job_ledger WHERE job_id = @job_id", jobId))!;
 
     private static SceneJobReservation Reservation()
         => new(Guid.NewGuid(), Guid.NewGuid(), SceneSourceKind.Model, SourceBytes: 1);

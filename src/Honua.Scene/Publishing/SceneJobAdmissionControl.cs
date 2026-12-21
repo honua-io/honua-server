@@ -97,7 +97,7 @@ internal sealed partial class SceneJobAdmissionControl(
         try
         {
             using var timeout = new CancellationTokenSource(ClosureTimeout);
-            if (await ledger.IsOutputServedAsync(jobId, timeout.Token).ConfigureAwait(false))
+            if (!await ledger.TryClaimRolledBackOutputAsync(jobId, timeout.Token).ConfigureAwait(false))
             {
                 return null;
             }

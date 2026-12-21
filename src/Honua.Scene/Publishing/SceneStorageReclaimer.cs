@@ -24,7 +24,7 @@ internal sealed partial class SceneStorageReclaimer(
 
     private const int ObjectsPerPage = 1000;
 
-    // Readers that resolved a scene just before it was replaced finish within this time.
+    // Readers that resolved a scene just before it stopped being served finish within this time.
     public TimeSpan Grace { get; init; } = TimeSpan.FromHours(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -58,7 +58,7 @@ internal sealed partial class SceneStorageReclaimer(
         IReadOnlyList<SceneStoredOutput> outputs;
         try
         {
-            outputs = await ledger.ListUnservedOutputAsync(Grace, OutputsPerSweep, cancellationToken).ConfigureAwait(false);
+            outputs = await ledger.ListReclaimableOutputAsync(Grace, OutputsPerSweep, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
@@ -85,6 +85,11 @@ internal sealed partial class SceneStorageReclaimer(
     {
         try
         {
+            if (!await ledger.TryClaimUnservedOutputAsync(output.JobId, Grace, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
             if (!await DeletePrefixAsync(objects, output.StoragePrefix, cancellationToken).ConfigureAwait(false))
             {
                 LogObjectsRemain(logger, output.JobId);

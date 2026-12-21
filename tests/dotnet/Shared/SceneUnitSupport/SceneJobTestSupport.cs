@@ -70,12 +70,15 @@ internal sealed class RecordingSceneJobLedger : ISceneJobLedger
     public Task<SceneUsage> ReadUsageAsync(CancellationToken cancellationToken)
         => Failure is null ? Task.FromResult(Usage) : Task.FromException<SceneUsage>(Failure);
 
-    public Task<bool> IsOutputServedAsync(Guid jobId, CancellationToken cancellationToken)
-        => ServedCheckFailure is null ? Task.FromResult(OutputServed) : Task.FromException<bool>(ServedCheckFailure);
+    public Task<bool> TryClaimRolledBackOutputAsync(Guid jobId, CancellationToken cancellationToken)
+        => ServedCheckFailure is null ? Task.FromResult(!OutputServed) : Task.FromException<bool>(ServedCheckFailure);
 
-    public Task<IReadOnlyList<SceneStoredOutput>> ListUnservedOutputAsync(
+    public Task<IReadOnlyList<SceneStoredOutput>> ListReclaimableOutputAsync(
         TimeSpan grace, int maxRows, CancellationToken cancellationToken)
         => Task.FromResult<IReadOnlyList<SceneStoredOutput>>([]);
+
+    public Task<bool> TryClaimUnservedOutputAsync(Guid jobId, TimeSpan grace, CancellationToken cancellationToken)
+        => Task.FromResult(false);
 
     public Task MarkReclaimedAsync(Guid jobId, CancellationToken cancellationToken) => Task.CompletedTask;
 }

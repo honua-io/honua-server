@@ -32,3 +32,12 @@ public sealed class SceneDatasetAlreadyExistsException : Exception
     {
     }
 }
+
+// The scene names stored output that has been reclaimed, so it can no longer be served.
+public sealed class SceneStorageReclaimedException : Exception
+{
+    public SceneStorageReclaimedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}

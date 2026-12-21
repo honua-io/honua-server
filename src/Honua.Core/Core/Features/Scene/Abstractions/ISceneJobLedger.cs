@@ -26,15 +26,19 @@ public interface ISceneJobLedger
 
     Task<SceneUsage> ReadUsageAsync(CancellationToken cancellationToken);
 
-    // True while an active scene serves the objects this job stored.
-    Task<bool> IsOutputServedAsync(Guid jobId, CancellationToken cancellationToken);
+    // Claims the output of a job that did not publish so it can be deleted; false while an active scene
+    // serves it. Once claimed, no scene can name that storage again.
+    Task<bool> TryClaimRolledBackOutputAsync(Guid jobId, CancellationToken cancellationToken);
 
-    // Stored output no scene can serve any more, from jobs that closed or expired at least the grace
-    // period ago, oldest first.
-    Task<IReadOnlyList<SceneStoredOutput>> ListUnservedOutputAsync(
+    // Stored output that no scene has served for at least the grace period, or that was claimed but not
+    // yet deleted, oldest first.
+    Task<IReadOnlyList<SceneStoredOutput>> ListReclaimableOutputAsync(
         TimeSpan grace,
         int maxRows,
         CancellationToken cancellationToken);
+
+    // Claims listed output so it can be deleted; false when a scene serves it again.
+    Task<bool> TryClaimUnservedOutputAsync(Guid jobId, TimeSpan grace, CancellationToken cancellationToken);
 
     Task MarkReclaimedAsync(Guid jobId, CancellationToken cancellationToken);
 }

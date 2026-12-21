@@ -170,6 +170,11 @@ internal static partial class SceneDatasetEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
                 "A scene dataset with this id or name is already registered.");
         }
+        catch (SceneStorageReclaimedException ex)
+        {
+            SceneDatasetEndpointsLog.SceneRegistrationConflict(logger, request.Id, ex.Message);
+            return ReclaimedStorageProblem(context);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all request-handling boundary: logs and returns a generic
@@ -278,6 +283,11 @@ internal static partial class SceneDatasetEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
                 "Another scene dataset with this name already exists.");
         }
+        catch (SceneStorageReclaimedException ex)
+        {
+            SceneDatasetEndpointsLog.SceneUpdateConflict(logger, existing.Id, ex.Message);
+            return ReclaimedStorageProblem(context);
+        }
         catch (InvalidOperationException ex)
         {
             SceneDatasetEndpointsLog.OperationFailed(logger, "update", ex);
@@ -326,6 +336,10 @@ internal static partial class SceneDatasetEndpoints
                 "Failed to deactivate scene dataset.");
         }
     }
+
+    private static IResult ReclaimedStorageProblem(HttpContext context)
+        => ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
+            "The stored output this scene names has been deleted; publish the scene again.");
 
     private static async Task InvalidateSceneCacheAsync(HttpContext context, string? sceneId, CancellationToken cancellationToken)
     {
