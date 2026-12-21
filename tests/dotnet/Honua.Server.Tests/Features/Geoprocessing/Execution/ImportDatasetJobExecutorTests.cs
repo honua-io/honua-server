@@ -166,6 +166,31 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         context.Artifacts.Should().BeEmpty();
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_SecondRun_ReplacesTheRowsAndRefreshesTheLayerItPublished()
+    {
+        var executor = _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>();
+        var first = await executor.ExecuteAsync(BuildJobRecord(), new RecordingJobExecutionContext("import-first"), CancellationToken.None);
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        var layerId = await ReadPublishedLayerIdAsync();
+        await File.WriteAllTextAsync(_stagedFilePath, """
+            {"type":"FeatureCollection","features":[
+            {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"id":9,"name":"Delta"}}]}
+            """);
+
+        var second = await executor.ExecuteAsync(BuildJobRecord(), new RecordingJobExecutionContext("import-second"), CancellationToken.None);
+
+        second.Status.Should().Be(ExecutionJobStatus.Succeeded, second.ErrorMessage);
+        (await ReadPublishedLayerIdAsync()).Should().Be(layerId);
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId";
+        command.Parameters.AddWithValue("layerId", layerId);
+        (await command.ExecuteScalarAsync()).Should().Be(1L, "the layer's snapshot follows the replaced rows");
+    }
+
     private ExecutionJobRecord BuildJobRecord(Dictionary<string, string>? parameters = null) =>
         new()
         {
