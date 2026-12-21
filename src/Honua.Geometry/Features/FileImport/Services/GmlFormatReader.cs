@@ -8,6 +8,7 @@ using System.Text;
 using System.Xml;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Operation.Union;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Shared.Models;
@@ -415,7 +416,8 @@ internal static class GmlFormatReader
             "Point" => await ParsePointAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
             "LineString" or "Curve" => await ParseLineStringAsync(context, cancellationToken),
             "LinearRing" => await ParseLinearRingAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
-            "Polygon" or "Surface" => await ParsePolygonAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
+            "Polygon" => await ParsePolygonAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
+            "Surface" => await ParseSurfaceAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
             "MultiPoint" => await ParseMultiPointAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
             "MultiLineString" or "MultiCurve" => await ParseMultiLineStringAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
             "MultiPolygon" or "MultiSurface" => await ParseMultiPolygonAsync(context.Reader, context.Factory, context.InheritedSrs, cancellationToken),
@@ -491,29 +493,100 @@ internal static class GmlFormatReader
         return point;
     }
 
-    private static async Task<LineString?> ParseLineStringAsync(
+    // Reads every position of a line or ring in document order: one posList or coordinates list, a run of
+    // pos elements, or the posLists of each LineStringSegment of a Curve joined end to start.
+    private static async Task<(Coordinate[] Coordinates, GmlSrs ElementSrs)> ReadLinePositionsAsync(
+        XmlReader reader,
+        GmlSrs inheritedSrs,
+        CancellationToken cancellationToken)
+    {
+        var elementLocalName = reader.LocalName;
+        if (reader.IsEmptyElement)
+        {
+            throw new UnreadableGeometryException($"the {elementLocalName} element is empty");
+        }
+
+        var depth = reader.Depth;
+        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var coordinates = new List<Coordinate>();
+
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (reader.NodeType == XmlNodeType.EndElement &&
+                reader.LocalName == elementLocalName &&
+                reader.Depth == depth)
+            {
+                break;
+            }
+
+            if (reader.NodeType != XmlNodeType.Element)
+            {
+                continue;
+            }
+
+            if (IsNonLinearCurveSegment(reader.LocalName))
+            {
+                throw new UnreadableGeometryException($"the {reader.LocalName} curve segment is not supported");
+            }
+
+            if (reader.LocalName is "posList" or "coordinates" or "pos")
+            {
+                await AppendPositionsAsync(reader, coordinates, srs.SrsDimension, cancellationToken);
+            }
+        }
+
+        if (srs.SwapAxes)
+        {
+            coordinates.ForEach(SwapXy);
+        }
+
+        return (coordinates.ToArray(), srs);
+    }
+
+    private static async Task AppendPositionsAsync(
+        XmlReader reader,
+        List<Coordinate> coordinates,
+        int? inheritedDimension,
+        CancellationToken cancellationToken)
+    {
+        var isSinglePosition = reader.LocalName == "pos";
+        var dimension = ParseSrsDimension(reader.GetAttribute("srsDimension") ?? reader.GetAttribute("dimension")) ?? inheritedDimension;
+        var text = await BoundedXmlCoordinateTextReader.ReadElementTextAsync(reader, FormatLabel, cancellationToken);
+        if (isSinglePosition)
+        {
+            coordinates.Add(ParsePos(text, dimension)
+                ?? throw new UnreadableGeometryException("a position is not a list of numbers"));
+        }
+        else
+        {
+            var segment = ParsePosList(text, dimension);
+            var joinsPreviousSegment = coordinates.Count > 0 && segment.Length > 0 && coordinates[^1].Equals2D(segment[0]);
+            coordinates.AddRange(joinsPreviousSegment ? segment.Skip(1) : segment);
+        }
+
+        BoundedXmlCoordinateTextReader.EnsureVertexCount(coordinates.Count, FormatLabel);
+    }
+
+    private static bool IsNonLinearCurveSegment(string localName)
+        => localName is "Arc" or "ArcString" or "ArcByBulge" or "ArcByCenterPoint" or "ArcStringByBulge"
+            or "Bezier" or "BSpline" or "Clothoid" or "Circle" or "CircleByCenterPoint" or "CubicSpline"
+            or "Geodesic" or "GeodesicString" or "OffsetCurve";
+
+    private static async Task<LineString> ParseLineStringAsync(
         GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
-        var payload = await ReadGeometryCoordinatesAsync(context.Reader, new GmlCoordinateQuery(context.InheritedSrs, "posList"), cancellationToken);
-        if (payload is null)
-        {
-            return null;
-        }
-
-        var coordinates = ParsePosList(payload.Value.Text, payload.Value.Dimension);
+        var (coordinates, elementSrs) = await ReadLinePositionsAsync(context.Reader, context.InheritedSrs, cancellationToken);
         if (coordinates.Length < 2)
         {
             throw new UnreadableGeometryException("the line has fewer than 2 positions");
         }
 
-        if (payload.Value.ElementSrs.SwapAxes)
-        {
-            SwapXy(coordinates);
-        }
-
         var line = context.Factory.CreateLineString(coordinates);
-        if (payload.Value.ElementSrs.Srid is { } srid)
+        if (elementSrs.Srid is { } srid)
         {
             line.SRID = srid;
         }
@@ -521,37 +594,21 @@ internal static class GmlFormatReader
         return line;
     }
 
-    private static async Task<LinearRing?> ParseLinearRingAsync(
+    private static async Task<LinearRing> ParseLinearRingAsync(
         XmlReader reader,
         GeometryFactory factory,
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
-        var payload = await ReadGeometryCoordinatesAsync(reader, new GmlCoordinateQuery(inheritedSrs, "posList"), cancellationToken);
-        if (payload is null)
-        {
-            return null;
-        }
-
-        var coordinates = ParsePosList(payload.Value.Text, payload.Value.Dimension);
-        if (coordinates.Length < 3)
-        {
-            throw new UnreadableGeometryException("a ring has fewer than 3 positions");
-        }
-
-        if (payload.Value.ElementSrs.SwapAxes)
-        {
-            SwapXy(coordinates);
-        }
-
+        var (coordinates, elementSrs) = await ReadLinePositionsAsync(reader, inheritedSrs, cancellationToken);
         coordinates = EnsureClosedRing(coordinates);
         if (coordinates.Length < 4)
         {
-            return null;
+            throw new UnreadableGeometryException("a ring has fewer than 3 distinct positions");
         }
 
         var ring = factory.CreateLinearRing(coordinates);
-        if (payload.Value.ElementSrs.Srid is { } srid)
+        if (elementSrs.Srid is { } srid)
         {
             ring.SRID = srid;
         }
@@ -559,7 +616,7 @@ internal static class GmlFormatReader
         return ring;
     }
 
-    private static async Task<Polygon?> ParsePolygonAsync(
+    private static async Task<Polygon> ParsePolygonAsync(
         XmlReader reader,
         GeometryFactory factory,
         GmlSrs inheritedSrs,
@@ -567,7 +624,7 @@ internal static class GmlFormatReader
     {
         if (reader.IsEmptyElement)
         {
-            return null;
+            throw new UnreadableGeometryException($"the {reader.LocalName} element is empty");
         }
 
         var elementLocalName = reader.LocalName;
@@ -598,11 +655,7 @@ internal static class GmlFormatReader
             // GML 3: <exterior>/<interior> containing <LinearRing>
             if (reader.LocalName is "outerBoundaryIs" or "exterior")
             {
-                var ring = await ParseRingMemberAsync(reader, factory, srs, cancellationToken);
-                if (ring != null)
-                {
-                    outerRing = ring;
-                }
+                outerRing = await ParseRingMemberAsync(reader, factory, srs, cancellationToken);
             }
             else if (reader.LocalName is "innerBoundaryIs" or "interior")
             {
@@ -612,26 +665,19 @@ internal static class GmlFormatReader
                         $"GML polygon interior ring count exceeds the maximum of {BoundedXmlCoordinateTextReader.MaxPolygonRings:N0}.");
                 }
 
-                var ring = await ParseRingMemberAsync(reader, factory, srs, cancellationToken);
-                if (ring != null)
-                {
-                    innerRings.Add(ring);
-                }
+                innerRings.Add(await ParseRingMemberAsync(reader, factory, srs, cancellationToken));
             }
             else if (reader.LocalName == "LinearRing")
             {
                 // GML 2 may nest LinearRing directly under Polygon
                 var ring = await ParseLinearRingAsync(reader, factory, srs, cancellationToken);
-                if (ring != null && outerRing == null)
-                {
-                    outerRing = ring;
-                }
+                outerRing ??= ring;
             }
         }
 
         if (outerRing == null)
         {
-            return null;
+            throw new UnreadableGeometryException($"the {elementLocalName} has no exterior ring");
         }
 
         var polygon = factory.CreatePolygon(outerRing, innerRings.Count > 0 ? innerRings.ToArray() : null);
@@ -643,18 +689,18 @@ internal static class GmlFormatReader
         return polygon;
     }
 
-    private static async Task<LinearRing?> ParseRingMemberAsync(
+    private static async Task<LinearRing> ParseRingMemberAsync(
         XmlReader reader,
         GeometryFactory factory,
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        var memberLocalName = reader.LocalName;
         if (reader.IsEmptyElement)
         {
-            return null;
+            throw new UnreadableGeometryException($"the {memberLocalName} element is empty");
         }
 
-        var memberLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
 
@@ -676,8 +722,65 @@ internal static class GmlFormatReader
             }
         }
 
-        return null;
+        throw new UnreadableGeometryException($"the {memberLocalName} has no LinearRing");
     }
+
+    // A Surface is the union of its patches, as WFS transactions read it, so adjacent patches merge into one polygon.
+    private static async Task<NtsGeometry> ParseSurfaceAsync(
+        XmlReader reader,
+        GeometryFactory factory,
+        GmlSrs inheritedSrs,
+        CancellationToken cancellationToken)
+    {
+        var elementLocalName = reader.LocalName;
+        if (reader.IsEmptyElement)
+        {
+            throw new UnreadableGeometryException($"the {elementLocalName} element is empty");
+        }
+
+        var depth = reader.Depth;
+        var srs = ResolveElementSrs(reader, inheritedSrs);
+        var patches = new List<Polygon>();
+
+        while (await reader.ReadAsync())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
+
+            if (reader.NodeType == XmlNodeType.EndElement &&
+                reader.LocalName == elementLocalName &&
+                reader.Depth == depth)
+            {
+                break;
+            }
+
+            if (reader.NodeType == XmlNodeType.Element && reader.LocalName is "PolygonPatch" or "Triangle" or "Rectangle")
+            {
+                patches.Add(await ParsePolygonAsync(reader, factory, srs, cancellationToken));
+            }
+        }
+
+        var surface = patches.Count switch
+        {
+            0 => throw new UnreadableGeometryException($"the {elementLocalName} has no polygon patch"),
+            1 => patches[0],
+            _ => UnaryUnionOp.Union(patches, factory)
+        };
+        if (surface is not (Polygon or MultiPolygon))
+        {
+            throw new UnreadableGeometryException($"the {elementLocalName} patches do not form a polygonal surface");
+        }
+
+        if (srs.Srid is { } srid)
+        {
+            surface.SRID = srid;
+        }
+
+        return surface;
+    }
+
+    private static IEnumerable<Polygon> PolygonsOf(NtsGeometry polygonal)
+        => Enumerable.Range(0, polygonal.NumGeometries).Select(index => (Polygon)polygonal.GetGeometryN(index));
 
     private static async Task<MultiPoint?> ParseMultiPointAsync(
         XmlReader reader,
@@ -770,11 +873,7 @@ internal static class GmlFormatReader
                     continue;
                 }
 
-                var line = await ParseLineStringAsync(new GmlGeometryContext(reader, factory, srs), cancellationToken);
-                if (line != null)
-                {
-                    lines.Add(line);
-                }
+                lines.Add(await ParseLineStringAsync(new GmlGeometryContext(reader, factory, srs), cancellationToken));
             }
         }
 
@@ -830,10 +929,13 @@ internal static class GmlFormatReader
                     continue;
                 }
 
-                var polygon = await ParsePolygonAsync(reader, factory, srs, cancellationToken);
-                if (polygon != null)
+                if (reader.LocalName == "Surface")
                 {
-                    polygons.Add(polygon);
+                    polygons.AddRange(PolygonsOf(await ParseSurfaceAsync(reader, factory, srs, cancellationToken)));
+                }
+                else
+                {
+                    polygons.Add(await ParsePolygonAsync(reader, factory, srs, cancellationToken));
                 }
             }
         }
