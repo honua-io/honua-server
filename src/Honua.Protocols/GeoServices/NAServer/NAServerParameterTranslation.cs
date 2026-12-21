@@ -504,13 +504,8 @@ internal static class NAServerParameterTranslation
                     var demand = new List<DemandPoint>();
                     foreach (var feature in features.EnumerateArray())
                     {
-                        if (feature.ValueKind != JsonValueKind.Object ||
-                            !feature.TryGetProperty("geometry", out var geometry) ||
-                            !TryReadXy(geometry, out var point))
-                        {
-                            continue;
-                        }
-
+                        var point = ReadFeaturePoint(feature)
+                            ?? throw MissingPointGeometry("demandPoints", demand.Count);
                         var weight = 1.0;
                         if (feature.TryGetProperty("attributes", out var attrs) &&
                             attrs.ValueKind == JsonValueKind.Object &&
@@ -698,15 +693,17 @@ internal static class NAServerParameterTranslation
                 root.TryGetProperty("features", out var features) &&
                 features.ValueKind == JsonValueKind.Array)
             {
-                foreach (var geometry in features.EnumerateArray()
-                             .Select(feature =>
-                                 feature.ValueKind == JsonValueKind.Object &&
-                                 feature.TryGetProperty("geometry", out var geometry)
-                                     ? (JsonElement?)geometry
-                                     : null)
-                             .Where(geometry => geometry.HasValue)
-                             .Select(geometry => geometry.GetValueOrDefault()))
+                var featureIndex = 0;
+                foreach (var feature in features.EnumerateArray())
                 {
+                    if (feature.ValueKind != JsonValueKind.Object ||
+                        !feature.TryGetProperty("geometry", out var geometry))
+                    {
+                        throw new NAServerParameterException(
+                            $"'{parameterName}' feature {featureIndex} has no geometry; every barrier feature must be located.");
+                    }
+
+                    featureIndex++;
                     if (sink.Count >= caps.MaxBarriers)
                     {
                         throw new NAServerParameterException(
@@ -1194,24 +1191,13 @@ internal static class NAServerParameterTranslation
         using (doc)
         {
             var root = doc.RootElement;
-            var points = new List<RoutePoint>();
 
             // FeatureSet: { "features": [ { "geometry": { "x", "y" } }, ... ] }
             if (root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("features", out var features) &&
                 features.ValueKind == JsonValueKind.Array)
             {
-                points.AddRange(features.EnumerateArray()
-                    .Select(feature =>
-                        feature.ValueKind == JsonValueKind.Object &&
-                        feature.TryGetProperty("geometry", out var geometry) &&
-                        TryReadXy(geometry, out var point)
-                            ? (RoutePoint?)point
-                            : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(features, parameterName, ReadFeaturePoint);
             }
 
             // Geometry collection: { "geometries": [ { "x", "y" }, ... ] }
@@ -1219,12 +1205,7 @@ internal static class NAServerParameterTranslation
                 root.TryGetProperty("geometries", out var geometries) &&
                 geometries.ValueKind == JsonValueKind.Array)
             {
-                points.AddRange(geometries.EnumerateArray()
-                    .Select(geometry => TryReadXy(geometry, out var point) ? (RoutePoint?)point : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(geometries, parameterName, ReadXyPoint);
             }
 
             // Multipoint: { "points": [ [x, y], ... ] }
@@ -1232,22 +1213,13 @@ internal static class NAServerParameterTranslation
                 root.TryGetProperty("points", out var multipoint) &&
                 multipoint.ValueKind == JsonValueKind.Array)
             {
-                points.AddRange(multipoint.EnumerateArray()
-                    .Select(coordinate =>
-                        TryReadCoordinatePair(coordinate, out var point)
-                            ? (RoutePoint?)point
-                            : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(multipoint, parameterName, ReadCoordinatePairPoint);
             }
 
             // Bare single point: { "x", "y" }
             if (TryReadXy(root, out var single))
             {
-                points.Add(single);
-                return points;
+                return [single];
             }
 
             // Bare coordinate array: [ [x, y], ... ] or [x, y]
@@ -1255,25 +1227,45 @@ internal static class NAServerParameterTranslation
             {
                 if (TryReadCoordinatePair(root, out var bare))
                 {
-                    points.Add(bare);
-                    return points;
+                    return [bare];
                 }
 
-                points.AddRange(root.EnumerateArray()
-                    .Select(coordinate =>
-                        TryReadCoordinatePair(coordinate, out var point)
-                            ? (RoutePoint?)point
-                            : null)
-                    .Where(point => point.HasValue)
-                    .Select(point => point.GetValueOrDefault()));
-
-                return points;
+                return ReadOnePointPerEntry(root, parameterName, ReadCoordinatePairPoint);
             }
 
             throw new NAServerParameterException(
                 $"'{parameterName}' JSON did not contain any recognizable points.");
         }
     }
+
+    private static List<RoutePoint> ReadOnePointPerEntry(
+        JsonElement entries,
+        string parameterName,
+        Func<JsonElement, RoutePoint?> readPoint)
+    {
+        var points = new List<RoutePoint>(entries.GetArrayLength());
+        foreach (var entry in entries.EnumerateArray())
+        {
+            points.Add(readPoint(entry) ?? throw MissingPointGeometry(parameterName, points.Count));
+        }
+
+        return points;
+    }
+
+    private static NAServerParameterException MissingPointGeometry(string parameterName, int entryIndex)
+        => new($"'{parameterName}' entry {entryIndex} does not have a point geometry with numeric 'x' and 'y'; " +
+               "every entry must be located so result IDs match input order.");
+
+    private static RoutePoint? ReadFeaturePoint(JsonElement feature)
+        => feature.ValueKind == JsonValueKind.Object && feature.TryGetProperty("geometry", out var geometry)
+            ? ReadXyPoint(geometry)
+            : null;
+
+    private static RoutePoint? ReadXyPoint(JsonElement geometry)
+        => TryReadXy(geometry, out var point) ? point : null;
+
+    private static RoutePoint? ReadCoordinatePairPoint(JsonElement coordinate)
+        => TryReadCoordinatePair(coordinate, out var point) ? point : null;
 
     private static bool TryReadXy(JsonElement element, out RoutePoint point)
     {
