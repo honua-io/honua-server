@@ -77,6 +77,15 @@ internal static class CdnCacheTags
 
     internal static string[] InvalidationsForEditedStorageLayer(int layerId) => InvalidationsForEditedLayer([layerId], []);
 
+    // A scene's assets and its GeoServices SceneServer, under either address, and the services directory that lists it.
+    internal static string[] InvalidationsForScene(string sceneId)
+        =>
+        [
+            InvalidationPrefix + SceneScope(Name(sceneId)),
+            InvalidationPrefix + ServicesScope(Name(sceneId)),
+            InvalidationPrefix + ServicesDirectoryScope,
+        ];
+
     internal static string[] InvalidationsForOgcSurface => [InvalidationPrefix + OgcScope];
 
     internal static bool IsTagInvalidation(string item) => item.StartsWith(InvalidationPrefix, StringComparison.Ordinal);
@@ -84,6 +93,10 @@ internal static class CdnCacheTags
     private const string StacScope = Prefix + "scope:stac";
 
     private const string OgcScope = Prefix + "scope:ogc";
+
+    private const string ServicesDirectoryScope = Prefix + "scope:rest/services";
+
+    private static string SceneScope(string scene) => $"{Prefix}scope:scenes/{scene}";
 
     private static string TilesScope(string layer) => $"{Prefix}scope:tiles/{layer}";
 
@@ -129,9 +142,19 @@ internal static class CdnCacheTags
             return TilesScope(layerId.ToString(CultureInfo.InvariantCulture));
         }
 
-        return isRestServices && ranges.Length >= 3
+        if (ranges.Length >= 2 && first.Equals("scenes", StringComparison.OrdinalIgnoreCase))
+        {
+            return SceneScope(Name(pathSpan[ranges[1]].ToString()));
+        }
+
+        if (!isRestServices)
+        {
+            return null;
+        }
+
+        return ranges.Length >= 3
             ? ServicesScope(Name(pathSpan[ranges[2]].ToString()))
-            : null;
+            : ServicesDirectoryScope;
     }
 
     private static int? ParseTileLayerId(ReadOnlySpan<char> segment)

@@ -28,13 +28,15 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
     private readonly ISceneDatasetRegistry _registry;
     private readonly ILogger<HonuaTileGrpcService> _logger;
     private readonly IConfiguration? _configuration;
+    private readonly ISceneAssetHydrator? _hydrator;
 
     private readonly long _maxTileContentBytes;
 
     public HonuaTileGrpcService(
         ISceneDatasetRegistry registry,
         ILogger<HonuaTileGrpcService> logger,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        ISceneAssetHydrator? hydrator = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(logger);
@@ -42,6 +44,7 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
         _registry = registry;
         _logger = logger;
         _configuration = configuration;
+        _hydrator = hydrator;
 
         // Clamp the tile pre-read size check to the actual gRPC send budget so
         // the FileInfo guard rejects tiles that the gRPC layer would reject
@@ -212,6 +215,11 @@ internal sealed partial class HonuaTileGrpcService : Proto.TileService.TileServi
             var scene = await SceneCanonicalPolicy
                 .AuthorizeTileDeliveryAsync(sceneId, new ScenePolicyContext(context, _registry, _configuration))
                 .ConfigureAwait(false);
+            if (_hydrator is not null)
+            {
+                await _hydrator.EnsureLocalAsync(scene, context.CancellationToken).ConfigureAwait(false);
+            }
+
             return new SceneLocation(scene.AssetRoot, scene.TilesetFileName);
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.NotFound)

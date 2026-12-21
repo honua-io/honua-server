@@ -11,6 +11,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Middleware;
 using Honua.Protocols.Scene;
+using Honua.Protocols.Scene.I3s;
 using Honua.TestKit.Hosting;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -66,7 +67,8 @@ public sealed class SceneComponentTests
     }
 
     internal static Task<ComponentTestHost> StartAsync(string? assetRoot = null, string sceneId = "public",
-        IConfigurationGenerationSource? generations = null, bool responseCompression = false)
+        IConfigurationGenerationSource? generations = null, bool responseCompression = false,
+        Action<WebApplicationBuilder>? configure = null)
     {
         var root = assetRoot ?? FindFixture();
         return ComponentTestHost.StartAsync(builder =>
@@ -81,6 +83,7 @@ public sealed class SceneComponentTests
                 ["Scenes:Datasets:1:AssetRoot"] = root,
                 ["Scenes:Datasets:1:AccessPolicy:AllowAnonymous"] = "false"
             });
+            configure?.Invoke(builder);
             builder.Services.AddScene(builder.Configuration);
             // Scene asset revalidation calls IETagService directly. Production registers it with observability.
             builder.Services.AddETags();
@@ -111,6 +114,8 @@ public sealed class SceneComponentTests
             app.UseWhen(context => OutputCachingRegistration.HasLiveOutputCacheEntitlements(context.RequestServices),
                 static entitled => entitled.UseOutputCache());
             app.MapSceneEndpoints();
+            app.MapI3sSceneServerEndpoints();
+            app.MapSceneDiscoveryEndpoints();
         });
     }
 

@@ -49,21 +49,65 @@ internal sealed class AzureBlobRangeReader : ICloudRangeReader
         string? expectedETag,
         CancellationToken cancellationToken)
     {
-        var range = ValidateRange(offset, length);
-        var blobClient = _serviceClient.GetBlobContainerClient(bucket).GetBlobClient(key);
+        using var download = await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken)
+            .ConfigureAwait(false);
+        var options = new BoundedRangeReadOptions(length, download.Details.ContentLength, "Azure blob");
+        using var ms = await CloudRangeReadHelper
+            .ReadBoundedAsync(download.Content, options, cancellationToken)
+            .ConfigureAwait(false);
+        return ms.ToArray();
+    }
 
-        Azure.Response<BlobDownloadStreamingResult> response;
+    public Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
+        => ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag: null, cancellationToken);
+
+    public Task<Stream> ReadRangeStreamAsync(
+        string bucket,
+        string key,
+        long offset,
+        int length,
+        string expectedETag,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedETag);
+        return ReadRangeStreamCoreAsync(bucket, key, offset, length, expectedETag, cancellationToken);
+    }
+
+    private async Task<Stream> ReadRangeStreamCoreAsync(
+        string bucket,
+        string key,
+        long offset,
+        int length,
+        string? expectedETag,
+        CancellationToken cancellationToken)
+    {
+        // Disposing the content stream alone does not release the HTTP response held by the download result.
+        return new BlobDownloadStream(
+            await OpenRangeAsync(bucket, key, offset, length, expectedETag, cancellationToken).ConfigureAwait(false));
+    }
+
+    private async Task<BlobDownloadStreamingResult> OpenRangeAsync(
+        string bucket,
+        string key,
+        long offset,
+        int length,
+        string? expectedETag,
+        CancellationToken cancellationToken)
+    {
+        CloudRangeReadHelper.ValidateRange(offset, length);
+        var blobClient = _serviceClient.GetBlobContainerClient(bucket).GetBlobClient(key);
+        var options = new BlobDownloadOptions
+        {
+            Range = new HttpRange(offset, length),
+            Conditions = expectedETag is null
+                ? null
+                : new BlobRequestConditions { IfMatch = new ETag(expectedETag) },
+        };
+
         try
         {
-            response = await blobClient.DownloadStreamingAsync(
-                new BlobDownloadOptions
-                {
-                    Range = range,
-                    Conditions = string.IsNullOrWhiteSpace(expectedETag)
-                        ? null
-                        : new BlobRequestConditions { IfMatch = new ETag(expectedETag) },
-                },
-                cancellationToken).ConfigureAwait(false);
+            var response = await blobClient.DownloadStreamingAsync(options, cancellationToken).ConfigureAwait(false);
+            return response.Value;
         }
         catch (RequestFailedException ex) when (ex.Status == 404)
         {
@@ -72,40 +116,6 @@ internal sealed class AzureBlobRangeReader : ICloudRangeReader
         catch (RequestFailedException ex) when (ex.Status == 412)
         {
             throw new CloudFileRevisionChangedException();
-        }
-        using var download = response.Value;
-        var options = new BoundedRangeReadOptions(length, download.Details.ContentLength, "Azure blob");
-        using var ms = await CloudRangeReadHelper
-            .ReadBoundedAsync(download.Content, options, cancellationToken)
-            .ConfigureAwait(false);
-        return ms.ToArray();
-    }
-
-    private static HttpRange ValidateRange(long offset, int length)
-    {
-        CloudRangeReadHelper.ValidateRange(offset, length);
-        return new HttpRange(offset, length);
-    }
-
-    public async Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default)
-    {
-        var range = ValidateRange(offset, length);
-        var blobClient = _serviceClient.GetBlobContainerClient(bucket).GetBlobClient(key);
-
-        try
-        {
-            var response = await blobClient.DownloadStreamingAsync(
-                new BlobDownloadOptions { Range = range },
-                cancellationToken).ConfigureAwait(false);
-
-            // Wrap the streaming result so disposing the returned stream also disposes the
-            // owning BlobDownloadStreamingResult. Disposing the content stream alone does NOT
-            // release the underlying HTTP response/network resources held by the result.
-            return new BlobDownloadStream(response.Value);
-        }
-        catch (RequestFailedException ex) when (ex.Status == 404)
-        {
-            throw new FileNotFoundException($"Azure blob '{key}' was not found in container '{bucket}'.", ex);
         }
     }
 

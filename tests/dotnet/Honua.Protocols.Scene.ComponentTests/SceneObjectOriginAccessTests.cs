@@ -1,0 +1,207 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Net;
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Server.Tests.Features.Infrastructure.Scene;
+using Honua.Server.Tests.Features.Protocols.Scene;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+using Xunit;
+
+namespace Honua.Protocols.Scene.ComponentTests;
+
+[Protocol(ProtocolNames.Scene)]
+public sealed class SceneObjectOriginAccessTests : IAsyncLifetime
+{
+    private const string Asset = "/scenes/vault/tiles/0.b3dm";
+    private const string StoredKey = "scenes/vault/tiles/0.b3dm";
+    private SceneObjectOriginHost _host = null!;
+
+    public async Task InitializeAsync()
+    {
+        _host = await SceneObjectOriginHost.StartAsync();
+        _host.Store.Put(StoredKey, [1, 2, 3, 4]);
+    }
+
+    public Task DisposeAsync() => _host.DisposeAsync().AsTask();
+
+    [IntegrationTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
+    public async Task GetSceneAsset_ValidEnvelope_IsProxiedAndNeverShared(bool byHeader)
+    {
+        var token = await IssueTokenAsync("vault");
+
+        using var full = await GetAssetAsync(token, byHeader);
+        using var range = await GetAssetAsync(token, byHeader, range: "bytes=0-1");
+
+        full.StatusCode.Should().Be(HttpStatusCode.OK);
+        range.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        foreach (var response in new[] { full, range })
+        {
+            response.Headers.Location.Should().BeNull();
+            response.Headers.CacheControl!.Public.Should().BeFalse();
+            response.Headers.CacheControl.Private.Should().BeTrue();
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
+    public async Task GetSceneAsset_UnusableEnvelope_NeverReachesTheStore(bool byHeader)
+    {
+        var expired = await IssueTokenAsync("vault");
+        _host.Clock.Advance(TimeSpan.FromHours(1));
+        var refreshed = await IssueTokenAsync("vault");
+        var otherScene = await IssueTokenAsync("annex");
+
+        (await StatusOfAsync(token: null, byHeader)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(expired, byHeader)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(refreshed[..^1] + (refreshed[^1] == '0' ? '1' : '0'), byHeader)).Should().Be(HttpStatusCode.Unauthorized);
+        (await StatusOfAsync(otherScene, byHeader)).Should().Be(HttpStatusCode.Forbidden);
+        _host.Store.MetadataReads.Should().BeEmpty();
+
+        (await StatusOfAsync(refreshed, byHeader)).Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTileMetadata)]
+    [Endpoint("POST /scenes/{sceneId}/access-envelope")]
+    public async Task IssueAccessEnvelope_SpoofedHostHeaders_KeepTheConfiguredScope()
+    {
+        using var envelope = await IssueEnvelopeAsync("vault", spoofHost: true);
+
+        var scope = envelope.RootElement.GetProperty("assetScopes").EnumerateArray().Should().ContainSingle().Subject;
+        scope.GetProperty("host").GetString().Should().Be("gis.example.test");
+        envelope.RootElement.GetRawText().Should().NotContain("attacker");
+
+        Permits(scope, "https://gis.example.test/scenes/vault/tiles/0.b3dm").Should().BeTrue();
+        Permits(scope, "https://attacker.example.test/scenes/vault/tiles/0.b3dm").Should().BeFalse("another origin");
+        Permits(scope, "https://gis.example.test/scenes/vault-public/0.b3dm").Should().BeFalse("a sibling scene");
+        Permits(scope, "https://gis.example.test/scenes/vault/../annex/0.b3dm").Should().BeFalse("a path that leaves the scene");
+        Permits(scope, "http://gis.example.test/scenes/vault/0.b3dm").Should().BeFalse("a downgraded scheme");
+        Permits(scope, "https://gis.example.test:8443/scenes/vault/0.b3dm").Should().BeFalse("another port");
+        Permits(scope, "https://user@gis.example.test/scenes/vault/0.b3dm").Should().BeFalse("user information");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTileMetadata)]
+    [Endpoint("GET /api/scenes/{sceneId}/resolve")]
+    public async Task ResolveScene_SpoofedHostHeaders_KeepTheConfiguredOrigin()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/scenes/city/resolve");
+        SpoofHost(request);
+
+        using var response = await _host.Client.SendAsync(request);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        body.Should().Contain("https://gis.example.test/scenes/city/tileset.json").And.NotContain("attacker");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /scenes/{sceneId}/{*assetPath}")]
+    public async Task GetSceneAsset_SuccessMissingAndFailedReads_DiscloseNoCredentialOrBucket()
+    {
+        var token = await IssueTokenAsync("vault");
+        (await StatusOfAsync(token, byHeader: false)).Should().Be(HttpStatusCode.OK);
+        (await StatusOfAsync(token + "x", byHeader: false)).Should().Be(HttpStatusCode.Unauthorized);
+        using var missing = await _host.Client.GetAsync($"/scenes/vault/none.b3dm?token={Uri.EscapeDataString(token)}");
+        _host.Store.ReadFailure = new IOException("SlowDown");
+        using var failed = await GetAssetAsync(token, byHeader: false);
+
+        missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        failed.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        failed.Headers.ETag.Should().BeNull();
+        (failed.Headers.CacheControl?.Public ?? false).Should().BeFalse();
+
+        _host.Telemetry.Should().NotBeEmpty();
+        var disclosed = string.Join('\n', _host.Telemetry)
+            + await missing.Content.ReadAsStringAsync()
+            + await failed.Content.ReadAsStringAsync();
+        disclosed.Should().NotContain(token)
+            .And.NotContain(SceneObjectOriginHost.SigningKey)
+            .And.NotContain(SceneObjectOriginHost.AdminKey)
+            .And.NotContain(PinnedSceneObjectStore.Bucket)
+            .And.NotContainEquivalentOf("X-Amz-");
+    }
+
+    [UnitTest]
+    public void SceneFixtures_HoldNoCredentialOrSignedAddress()
+    {
+        var scenes = Directory.GetParent(SceneFixturePaths.ResolveFixtureRoot())!.FullName;
+        foreach (var file in Directory.EnumerateFiles(scenes, "*.json", SearchOption.AllDirectories))
+        {
+            File.ReadAllText(file).Should()
+                .NotMatchRegex("(?i)x-amz-|AKIA[0-9A-Z]{16}|\\.s3[.-][a-z0-9.-]*amazonaws|[?&]sig=", file);
+        }
+    }
+
+    // What a client must check before it attaches the token, for the first request and again for every redirect target.
+    private static bool Permits(JsonElement scope, string target)
+    {
+        var uri = new Uri(target);
+        return uri.Scheme == scope.GetProperty("scheme").GetString()
+            && uri.IdnHost == scope.GetProperty("host").GetString()
+            && uri.Port == scope.GetProperty("port").GetInt32()
+            && uri.UserInfo.Length == 0
+            && uri.AbsolutePath.StartsWith(scope.GetProperty("pathPrefix").GetString()!, StringComparison.Ordinal);
+    }
+
+    private static void SpoofHost(HttpRequestMessage request)
+    {
+        request.Headers.Host = "attacker.example.test";
+        request.Headers.Add("X-Forwarded-Host", "attacker.example.test");
+    }
+
+    private async Task<HttpStatusCode> StatusOfAsync(string? token, bool byHeader)
+    {
+        using var response = await GetAssetAsync(token, byHeader);
+        return response.StatusCode;
+    }
+
+    private async Task<HttpResponseMessage> GetAssetAsync(string? token, bool byHeader, string? range = null)
+    {
+        var query = token is not null && !byHeader ? $"?token={Uri.EscapeDataString(token)}" : string.Empty;
+        using var request = new HttpRequestMessage(HttpMethod.Get, Asset + query);
+        if (token is not null && byHeader)
+        {
+            request.Headers.Add("X-Honua-Token", token);
+        }
+
+        if (range is not null)
+        {
+            request.Headers.Add("Range", range);
+        }
+
+        return await _host.Client.SendAsync(request);
+    }
+
+    private async Task<string> IssueTokenAsync(string sceneId)
+    {
+        using var envelope = await IssueEnvelopeAsync(sceneId);
+        return envelope.RootElement.GetProperty("token").GetString()!;
+    }
+
+    private async Task<JsonDocument> IssueEnvelopeAsync(string sceneId, bool spoofHost = false)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/scenes/{sceneId}/access-envelope");
+        request.Headers.Add("X-API-Key", SceneObjectOriginHost.AdminKey);
+        if (spoofHost)
+        {
+            SpoofHost(request);
+        }
+
+        using var response = await _host.Client.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return JsonDocument.Parse(body);
+    }
+}

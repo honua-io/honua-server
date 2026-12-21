@@ -41,6 +41,9 @@ public sealed record SceneObjectAssetMetadata
     public required DateTimeOffset LastModifiedUtc { get; init; }
 
     public bool FromObjectStorage { get; init; }
+
+    // The provider's own validator, which pins the body read to the revision this metadata describes.
+    public string? StorageETag { get; init; }
 }
 
 public enum SceneObjectAssetReadStatus
@@ -55,7 +58,9 @@ public enum SceneObjectAssetReadStatus
 
     ByteBudgetExceeded = 4,
 
-    RangeUnsatisfiable = 5
+    RangeUnsatisfiable = 5,
+
+    RevisionChanged = 6
 }
 
 public sealed record SceneObjectAssetReadResult : IAsyncDisposable, IDisposable
@@ -110,6 +115,9 @@ public sealed record SceneObjectAssetReadResult : IAsyncDisposable, IDisposable
             Metadata = metadata,
             ErrorDetail = detail
         };
+
+    public static SceneObjectAssetReadResult RevisionChanged()
+        => new() { Status = SceneObjectAssetReadStatus.RevisionChanged };
 
     public ValueTask DisposeAsync()
         => Content is null ? ValueTask.CompletedTask : Content.DisposeAsync();

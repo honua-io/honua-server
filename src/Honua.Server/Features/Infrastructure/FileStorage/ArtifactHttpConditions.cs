@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Infrastructure.Caching;
 using Microsoft.Net.Http.Headers;
 
 namespace Honua.Server.Features.Infrastructure.FileStorage;
@@ -21,31 +22,9 @@ internal static class ArtifactHttpConditions
         context.Response.Headers[HeaderNames.AcceptRanges] = "bytes";
 
         var headers = context.Request.Headers;
-        // RFC 9110 section 13.2.2: entity-tag preconditions supersede their date counterpart.
-        if (headers.TryGetValue(HeaderNames.IfMatch, out var ifMatch))
+        if (RepresentationConditions.Evaluate(headers, etag, lastModified) is { } statusCode)
         {
-            if (TryParseTags(ifMatch.ToString(), out var tags) &&
-                !tags.Any(candidate => candidate.Tag == "*" || candidate.Compare(etag, useStrongComparison: true)))
-            {
-                return new(StatusCodes.Status412PreconditionFailed, null);
-            }
-        }
-        else if (TryReadDate(headers[HeaderNames.IfUnmodifiedSince].ToString(), out var unmodified) && lastModified > unmodified)
-        {
-            return new(StatusCodes.Status412PreconditionFailed, null);
-        }
-
-        if (headers.TryGetValue(HeaderNames.IfNoneMatch, out var ifNoneMatch))
-        {
-            if (TryParseTags(ifNoneMatch.ToString(), out var tags) &&
-                tags.Any(candidate => candidate.Tag == "*" || candidate.Compare(etag, useStrongComparison: false)))
-            {
-                return new(StatusCodes.Status304NotModified, null);
-            }
-        }
-        else if (TryReadDate(headers[HeaderNames.IfModifiedSince].ToString(), out var modified) && lastModified <= modified)
-        {
-            return new(StatusCodes.Status304NotModified, null);
+            return new(statusCode, null);
         }
 
         if (HttpMethods.IsHead(context.Request.Method))
@@ -54,17 +33,7 @@ internal static class ArtifactHttpConditions
         }
 
         var range = headers[HeaderNames.Range].ToString();
-        // Last-Modified cannot be proven strong: mutable objects may change twice within
-        // its one-second precision. Date/weak/invalid If-Range therefore requires a full
-        // response. A strong matching entity tag is the only safe range resume validator.
-        if (!string.IsNullOrWhiteSpace(range) && headers.TryGetValue(HeaderNames.IfRange, out var ifRange) &&
-            (!EntityTagHeaderValue.TryParse(ifRange.ToString(), out var candidate) ||
-             candidate.Tag == "*" || !candidate.Compare(etag, useStrongComparison: true)))
-        {
-            range = null;
-        }
-
-        return new(null, range);
+        return new(null, RepresentationConditions.RangeApplies(headers, etag) ? range : null);
     }
 
     internal static IResult ReadFailure(HttpContext context, ArtifactRangeOutcome outcome)
@@ -101,12 +70,6 @@ internal static class ArtifactHttpConditions
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return new EntityTagHeaderValue($"\"{hash}\"", isWeak: !hasContentHash && !hasRevision);
     }
-
-    private static bool TryParseTags(string value, out IList<EntityTagHeaderValue> tags)
-        => EntityTagHeaderValue.TryParseList([value], out tags!);
-
-    private static bool TryReadDate(string value, out DateTimeOffset result)
-        => HeaderUtilities.TryParseDate(value, out result);
 }
 
 internal readonly record struct ArtifactHttpDecision(int? StatusCode, string? RangeHeader);

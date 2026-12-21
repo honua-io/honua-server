@@ -8,8 +8,7 @@ namespace Honua.Core.Features.Scene.Abstractions;
 // A record with no object-store prefix is served from local disk and is not hydrated.
 public interface ISceneAssetHydrator
 {
-    Task EnsureLocalAsync(
-        SceneDatasetRecord record,
-        string localAssetRoot,
-        CancellationToken cancellationToken = default);
+    // For consumers that read the scene's files from its local asset root. Call it only after the caller is authorized:
+    // the first call on a replica downloads the whole scene.
+    Task EnsureLocalAsync(SceneDataset scene, CancellationToken cancellationToken = default);
 }

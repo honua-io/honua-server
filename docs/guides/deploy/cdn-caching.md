@@ -32,7 +32,8 @@ A request counts as credentialed when it carries any of: the `Authorization`, `X
 | Change | What is invalidated | When |
 | --- | --- | --- |
 | A new release starts, or a release is rolled back | Everything | When the first task of that release starts |
-| A layer, service or scene is published, unpublished, enabled, disabled, secured or made public | Everything | Before the admin request returns |
+| A layer or service is published, unpublished, enabled, disabled, secured or made public | Everything | Before the admin request returns |
+| A scene is published, replaced, unpublished, secured or made public | With cache tags, that scene's assets, its SceneServer and the GeoServices directory; without them, everything | Before the admin request returns |
 | A style or a read policy changes | Everything | Before the admin request returns |
 | An operator invalidates the cache | Everything | Before the admin request returns |
 | Data is edited through Honua | That layer's tiles, the OGC API surfaces, and the GeoServices responses of its service | At once for the first edit, then at most once every 30 seconds across all tasks (5 seconds while an emergency setting is on) |

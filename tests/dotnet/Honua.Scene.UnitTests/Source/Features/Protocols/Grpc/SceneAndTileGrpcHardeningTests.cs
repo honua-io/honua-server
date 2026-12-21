@@ -85,6 +85,61 @@ public sealed class SceneAndTileGrpcHardeningTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StreamTiles_FreshReplica_HydratesOnlyAfterAuthorization(bool allowAnonymous)
+    {
+        var assetRoot = Path.Join(Path.GetTempPath(), "honua-grpc-hydrate-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dataset = CreatePublicDataset("scene-fresh", "Fresh Scene", assetRoot) with
+            {
+                AccessPolicy = new AccessPolicy { AllowAnonymous = allowAnonymous }
+            };
+            var hydrator = new SampleTilesetHydrator();
+            var service = new HonuaTileGrpcService(
+                new DictionarySceneRegistry(new Dictionary<string, SceneDataset>(StringComparer.Ordinal) { ["scene-fresh"] = dataset }),
+                NullLogger<HonuaTileGrpcService>.Instance,
+                hydrator: hydrator);
+            var writer = new RecordingStreamWriter();
+
+            var stream = () => service.StreamTiles(
+                new Proto.StreamTilesRequest { SceneId = "scene-fresh" }, writer, CreateCallContext(CancellationToken.None));
+
+            if (allowAnonymous)
+            {
+                await stream();
+                writer.WrittenCount.Should().Be(1);
+            }
+            else
+            {
+                await stream.Should().ThrowAsync<RpcException>();
+            }
+
+            hydrator.Hydrated.Should().Be(allowAnonymous);
+        }
+        finally
+        {
+            if (Directory.Exists(assetRoot))
+            {
+                Directory.Delete(assetRoot, recursive: true);
+            }
+        }
+    }
+
+    private sealed class SampleTilesetHydrator : ISceneAssetHydrator
+    {
+        public bool Hydrated { get; private set; }
+
+        public Task EnsureLocalAsync(SceneDataset scene, CancellationToken cancellationToken = default)
+        {
+            Hydrated = true;
+            Directory.CreateDirectory(scene.AssetRoot);
+            return WriteSampleTilesetAsync(scene.AssetRoot);
+        }
+    }
+
     private static SceneDataset CreatePublicDataset(string id, string name, string assetRoot) => new()
     {
         Id = id,
