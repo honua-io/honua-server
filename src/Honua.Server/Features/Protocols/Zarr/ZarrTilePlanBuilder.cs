@@ -97,48 +97,35 @@ internal static class ZarrTilePlanBuilder
         {
             var refusal = input.StoreResolution.Refusal
                 ?? new ZarrPlanRefusalReason { Code = "not_found", Message = "No servable Zarr coverage is registered for this layer." };
-            return BuildRefusal(new ZarrPlanRefusalInput
-            {
-                Request = input.Request,
-                StoreSelection = input.StoreResolution.Selection,
-                Code = refusal.Code,
-                Message = refusal.Message,
-            });
+            return RefuseFor(input, refusal.Code, refusal.Message);
         }
 
         if (input.RequestedSrid != metadata.Srid)
         {
-            return BuildRefusal(new ZarrPlanRefusalInput
-            {
-                Request = input.Request,
-                StoreSelection = input.StoreResolution.Selection,
-                Code = "crs_mismatch",
-                Message = $"Requested CRS EPSG:{input.RequestedSrid.ToString(CultureInfo.InvariantCulture)} does not match coverage CRS EPSG:{metadata.Srid.ToString(CultureInfo.InvariantCulture)}.",
-            });
+            return RefuseFor(
+                input,
+                "crs_mismatch",
+                $"Requested CRS EPSG:{input.RequestedSrid.ToString(CultureInfo.InvariantCulture)} does not match coverage CRS EPSG:{metadata.Srid.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         if (!ZarrTileSlicePlanner.TryPlan(
-                metadata,
-                input.Request.Variable,
-                input.Bounds,
-                input.Datetime,
-                input.VerticalIndex,
-                input.MaxOutputBytes,
-                out var slice,
-                out var error))
+                metadata, input.Request.Variable, input.Bounds, input.Datetime, input.VerticalIndex, input.MaxOutputBytes, out var slice, out var error))
         {
             var (code, message) = ClassifyPlanError(error);
-            return BuildRefusal(new ZarrPlanRefusalInput
-            {
-                Request = input.Request,
-                StoreSelection = input.StoreResolution.Selection,
-                Code = code,
-                Message = message,
-            });
+            return RefuseFor(input, code, message);
         }
 
         return BuildFromSlice(input.Request, input.StoreResolution.Selection, slice!);
     }
+
+    private static ZarrTilePlanResponse RefuseFor(ZarrPlanSliceInput input, string code, string message)
+        => BuildRefusal(new ZarrPlanRefusalInput
+        {
+            Request = input.Request,
+            StoreSelection = input.StoreResolution.Selection,
+            Code = code,
+            Message = message,
+        });
 
     private readonly record struct ChunkComputation
     {
