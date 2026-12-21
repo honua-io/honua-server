@@ -353,7 +353,8 @@ internal static partial class FeatureStreamEndpoints
     }
 
     // Backstop for a policy that changed after the filter was validated against the caller's view of the
-    // layer. It names no field, so it cannot reveal one the caller did not send.
+    // layer, and for the system field names that validation always accepts. It names no field, so it
+    // cannot reveal one the caller did not send.
     private static string? DescribeMaskedFilterField(StreamSubscriptionFilter filter)
         => filter.FindMaskedFilterField() is null
             ? null
