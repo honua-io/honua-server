@@ -88,7 +88,7 @@ public sealed class AuditChainHeadTests
     public void HeadRemoved_CoveredByKeyedRetentionRecord_Verifies()
     {
         var rows = Chain(3);
-        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[2], keyed: true);
+        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[2], KeyedHash);
 
         var report = Walk(new AuditChainVerificationContext { RetentionMarkers = [marker] }, rows[1], rows[2], markerRow);
 
@@ -100,7 +100,7 @@ public sealed class AuditChainHeadTests
     public void RetentionStoppedPartWay_BeforeTheRecordedRow_Verifies()
     {
         var rows = Chain(4);
-        var (marker, markerRow) = RetentionRecord(resume: rows[2], after: rows[3], keyed: true);
+        var (marker, markerRow) = RetentionRecord(resume: rows[2], after: rows[3], KeyedHash);
 
         var report = Walk(new AuditChainVerificationContext { RetentionMarkers = [marker] }, rows[1], rows[2], rows[3], markerRow);
 
@@ -111,7 +111,7 @@ public sealed class AuditChainHeadTests
     public void RowsRemovedPastTheRecordedRow_DoNotVerify()
     {
         var rows = Chain(4);
-        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[3], keyed: true);
+        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[3], KeyedHash);
 
         var report = Walk(new AuditChainVerificationContext { RetentionMarkers = [marker] }, rows[2], rows[3], markerRow);
 
@@ -123,7 +123,7 @@ public sealed class AuditChainHeadTests
     public void RetentionRecord_WithLegacyDigest_DoesNotCoverRemovedRows()
     {
         var rows = Chain(3);
-        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[2], keyed: false);
+        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[2], UnkeyedHash);
 
         var report = Walk(new AuditChainVerificationContext { RetentionMarkers = [marker] }, rows[1], rows[2], markerRow);
 
@@ -134,7 +134,7 @@ public sealed class AuditChainHeadTests
     public void RecordedRow_WithAnotherDigest_DoesNotVerify()
     {
         var rows = Chain(3);
-        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[2], keyed: true);
+        var (marker, markerRow) = RetentionRecord(resume: rows[1], after: rows[2], KeyedHash);
         var misnamed = marker with { ResumeEntryHash = new string('f', 64) };
 
         var report = Walk(new AuditChainVerificationContext { RetentionMarkers = [misnamed] }, rows[1], rows[2], markerRow);
@@ -146,8 +146,8 @@ public sealed class AuditChainHeadTests
     [Fact]
     public void UnnumberedChain_WithoutItsFirstRow_DoesNotVerify()
     {
-        var first = Row(1, sequence: null, previous: null);
-        var second = Row(2, sequence: null, first.EntryHash);
+        var first = Row(1, sequence: null, Input(previous: null));
+        var second = Row(2, sequence: null, Input(first.EntryHash));
 
         var report = Walk(new AuditChainVerificationContext(), second);
 
@@ -158,9 +158,9 @@ public sealed class AuditChainHeadTests
     [Fact]
     public void RelinkedChain_WithSequenceGap_DoesNotVerify()
     {
-        var first = Row(1, 1, previous: null);
-        var second = Row(2, 2, first.EntryHash);
-        var relinked = Row(3, 4, second.EntryHash);
+        var first = Row(1, 1, Input(previous: null));
+        var second = Row(2, 2, Input(first.EntryHash));
+        var relinked = Row(3, 4, Input(second.EntryHash));
 
         var report = Walk(new AuditChainVerificationContext(), first, second, relinked);
 
@@ -171,7 +171,7 @@ public sealed class AuditChainHeadTests
     [Fact]
     public void GenesisRow_NotNumberedOne_DoesNotVerify()
     {
-        var report = Walk(new AuditChainVerificationContext(), Row(5, 5, previous: null));
+        var report = Walk(new AuditChainVerificationContext(), Row(5, 5, Input(previous: null)));
 
         report.Verified.Should().BeFalse();
         report.FailureReason.Should().Contain("does not start the chain");
@@ -180,8 +180,8 @@ public sealed class AuditChainHeadTests
     [Fact]
     public void UnnumberedRow_AfterNumberedRows_DoesNotVerify()
     {
-        var first = Row(1, 1, previous: null);
-        var unnumbered = Row(2, sequence: null, first.EntryHash);
+        var first = Row(1, 1, Input(previous: null));
+        var unnumbered = Row(2, sequence: null, Input(first.EntryHash));
 
         var report = Walk(new AuditChainVerificationContext(), first, unnumbered);
 
@@ -235,7 +235,7 @@ public sealed class AuditChainHeadTests
         string? previous = null;
         for (var i = 0; i < count; i++)
         {
-            rows[i] = Row(i + 1, i + 1, previous, action);
+            rows[i] = Row(i + 1, i + 1, Input(previous, action));
             previous = rows[i].EntryHash;
         }
 
@@ -246,7 +246,7 @@ public sealed class AuditChainHeadTests
         => AuditChainAnchor.Sign(Key, new AuditChainHead(row.ChainSequence!.Value, row.AuditId, row.EntryHash!), When);
 
     private static (AuditChainRetentionMarker Marker, AuditChainLink Row) RetentionRecord(
-        AuditChainLink resume, AuditChainLink after, bool keyed)
+        AuditChainLink resume, AuditChainLink after, Func<AuditEntryHashInput, string> hash)
     {
         var markerAuditId = after.AuditId + 1;
         var marker = new AuditChainRetentionMarker
@@ -267,15 +267,19 @@ public sealed class AuditChainHeadTests
             Details = marker.ToDetails(),
             ChainSequence = after.ChainSequence + 1,
         };
-        return (marker, ToLink(markerAuditId, input, keyed));
+        return (marker, ToLink(markerAuditId, input, hash));
     }
 
-    private static AuditChainLink Row(long id, long? sequence, string? previous, string action = "auth.failure")
-        => ToLink(id, Input(previous, action) with
+    private static AuditChainLink Row(long id, long? sequence, AuditEntryHashInput input)
+        => ToLink(id, input with
         {
             ChainSequence = sequence,
             CorrelationId = "corr-" + id.ToString(CultureInfo.InvariantCulture),
-        }, keyed: true);
+        }, KeyedHash);
+
+    private static string KeyedHash(AuditEntryHashInput input) => AuditEntryHasher.ComputeEntryMac(Key, input);
+
+    private static string UnkeyedHash(AuditEntryHashInput input) => AuditEntryHasher.ComputeEntryHash(input);
 
     private static AuditEntryHashInput Input(string? previous, string action = "auth.failure") => new()
     {
@@ -294,7 +298,7 @@ public sealed class AuditChainHeadTests
         Details = "{}",
     };
 
-    private static AuditChainLink ToLink(long id, AuditEntryHashInput input, bool keyed) => new()
+    private static AuditChainLink ToLink(long id, AuditEntryHashInput input, Func<AuditEntryHashInput, string> hash) => new()
     {
         AuditId = id,
         Timestamp = input.Timestamp,
@@ -311,6 +315,6 @@ public sealed class AuditChainHeadTests
         Details = input.Details,
         PreviousHash = input.PreviousHash,
         ChainSequence = input.ChainSequence,
-        EntryHash = keyed ? AuditEntryHasher.ComputeEntryMac(Key, input) : AuditEntryHasher.ComputeEntryHash(input),
+        EntryHash = hash(input),
     };
 }

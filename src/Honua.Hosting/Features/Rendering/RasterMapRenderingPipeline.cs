@@ -376,7 +376,7 @@ internal static partial class RasterMapRenderingPipeline
         }
     }
 
-    private static readonly WorkCaller TileExportCaller = new("tile-export", IsSignedIn: true);
+    private static readonly WorkCaller TileExportCaller = WorkCaller.SignedIn("tile-export");
 
     internal static async Task<byte[]> RenderRasterTileForExportAsync(
         IServiceProvider services,

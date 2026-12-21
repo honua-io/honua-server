@@ -10,6 +10,10 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.AuditLog;
 
+internal sealed record AuditLogPruneOptions(
+    string? SchemaName = null,
+    int BatchSize = PostgresAuditLogRetentionPruner.DefaultBatchSize);
+
 internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
 {
     internal const int DefaultBatchSize = 5_000;
@@ -31,14 +35,14 @@ internal sealed class PostgresAuditLogRetentionPruner : IAuditRetentionPruner
         IAdoNetDatabaseConnectionProvider connectionProvider,
         ILogger<PostgresAuditLogRetentionPruner> logger,
         AuditRetentionChainRecorder chainRecorder,
-        string? schemaName = null,
-        int batchSize = DefaultBatchSize)
+        AuditLogPruneOptions? options = null)
     {
+        options ??= new AuditLogPruneOptions();
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _chainRecorder = chainRecorder ?? throw new ArgumentNullException(nameof(chainRecorder));
-        _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
-        _batchSize = batchSize > 0 ? batchSize : DefaultBatchSize;
+        _table = SchemaSearchPath.QualifyTable("audit_log", options.SchemaName);
+        _batchSize = options.BatchSize > 0 ? options.BatchSize : DefaultBatchSize;
     }
 
     public async Task<int> PruneAsync(AuditRetentionPolicy policy, CancellationToken ct)

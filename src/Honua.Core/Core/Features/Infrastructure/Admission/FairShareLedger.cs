@@ -16,7 +16,13 @@ public sealed class FairShareLedger
     public long HeldBy(WorkCaller? caller) => caller is null ? 0 : _held.GetValueOrDefault(caller);
 
     public FairShareUsage UsageFor(WorkCaller? caller, long capacity)
-        => new(capacity, Used, _usedByAnonymous, HeldBy(caller));
+        => new()
+        {
+            Capacity = capacity,
+            Used = Used,
+            UsedByAnonymous = _usedByAnonymous,
+            HeldByCaller = HeldBy(caller),
+        };
 
     public void Take(WorkCaller? caller, long amount) => Add(caller, amount);
 

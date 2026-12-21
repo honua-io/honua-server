@@ -200,31 +200,34 @@ public sealed class RequestSecretReferenceResolverTests
     }
 
     [UnitTheory]
-    [InlineData("https://maps.example.com/wfs", true)]
-    [InlineData("https://MAPS.example.com:443/other", true)]
-    [InlineData("http://maps.example.com/wfs", false)]
-    [InlineData("https://maps.example.com:8443/wfs", false)]
-    [InlineData("https://maps.example.com.example.net/wfs", false)]
-    [InlineData("https://maps.example.com@example.net/wfs", false)]
-    [InlineData("https://other.example.com/wfs", false)]
-    public async Task ResolveForDestinationsAsync_ResolvesOnlyForABoundOrigin(string destination, bool permitted)
+    [InlineData("https://maps.example.com/wfs")]
+    [InlineData("https://MAPS.example.com:443/other")]
+    public async Task ResolveForDestinationsAsync_ForTheBoundOrigin_ResolvesTheSecret(string destination)
+    {
+        var resolver = Create(BoundOptions("env:IMPORT_TOKEN", "https://maps.example.com"), new RecordingSecretResolver());
+        var uri = new Uri(destination);
+
+        var secret = await resolver.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [uri]);
+
+        secret.RevealFor(uri).Should().Be(SecretValue);
+    }
+
+    [UnitTheory]
+    [InlineData("http://maps.example.com/wfs")]
+    [InlineData("https://maps.example.com:8443/wfs")]
+    [InlineData("https://maps.example.com.example.net/wfs")]
+    [InlineData("https://maps.example.com@example.net/wfs")]
+    [InlineData("https://other.example.com/wfs")]
+    public async Task ResolveForDestinationsAsync_ForAnotherOrigin_IsRefusedWithoutResolution(string destination)
     {
         var inner = new RecordingSecretResolver();
         var resolver = Create(BoundOptions("env:IMPORT_TOKEN", "https://maps.example.com"), inner);
-        var uri = new Uri(destination);
 
-        var resolve = () => resolver.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [uri]);
+        var resolve = () => resolver.ResolveForDestinationsAsync("env:IMPORT_TOKEN", [new Uri(destination)]);
 
-        if (permitted)
-        {
-            (await resolve()).RevealFor(uri).Should().Be(SecretValue);
-        }
-        else
-        {
-            await resolve.Should().ThrowAsync<RequestSecretReferenceException>()
-                .WithMessage(RequestSecretReferenceException.ClientSafeMessage);
-            inner.Requested.Should().BeEmpty();
-        }
+        await resolve.Should().ThrowAsync<RequestSecretReferenceException>()
+            .WithMessage(RequestSecretReferenceException.ClientSafeMessage);
+        inner.Requested.Should().BeEmpty();
     }
 
     [UnitTest]

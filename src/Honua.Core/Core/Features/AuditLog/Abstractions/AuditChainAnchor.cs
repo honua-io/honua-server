@@ -84,14 +84,14 @@ public sealed record AuditChainAnchor
             using var document = JsonDocument.Parse(json.ToArray());
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
-                || !AuditChainJson.TryGetString(root, "schema", out var schema)
+                || AuditChainJson.GetString(root, "schema") is not { } schema
                 || !string.Equals(schema, Schema, StringComparison.Ordinal)
-                || !AuditChainJson.TryGetInt64(root, "sequence", out var sequence)
-                || !AuditChainJson.TryGetInt64(root, "auditId", out var auditId)
-                || !AuditChainJson.TryGetString(root, "entryHash", out var entryHash)
-                || !AuditChainJson.TryGetString(root, "recordedAt", out var recordedAtText)
+                || AuditChainJson.GetInt64(root, "sequence") is not { } sequence
+                || AuditChainJson.GetInt64(root, "auditId") is not { } auditId
+                || AuditChainJson.GetString(root, "entryHash") is not { } entryHash
+                || AuditChainJson.GetString(root, "recordedAt") is not { } recordedAtText
                 || !DateTimeOffset.TryParse(recordedAtText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var recordedAt)
-                || !AuditChainJson.TryGetString(root, "mac", out var mac)
+                || AuditChainJson.GetString(root, "mac") is not { } mac
                 || sequence < 1)
             {
                 return null;

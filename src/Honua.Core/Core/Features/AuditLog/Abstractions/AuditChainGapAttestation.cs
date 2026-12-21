@@ -92,11 +92,11 @@ public sealed record AuditChainGapAttestation
     private static AuditChainGapAttestation? ParseElement(long attestationAuditId, JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object
-            || !AuditChainJson.TryGetString(root, "schema", out var schema)
+            || AuditChainJson.GetString(root, "schema") is not { } schema
             || !string.Equals(schema, Schema, StringComparison.Ordinal)
-            || !AuditChainJson.TryGetString(root, "anchorEntryHash", out var anchorEntryHash)
+            || AuditChainJson.GetString(root, "anchorEntryHash") is not { } anchorEntryHash
             || !root.TryGetProperty("resumePreviousHash", out var resumePrevious)
-            || !AuditChainJson.TryGetString(root, "reason", out var reason)
+            || AuditChainJson.GetString(root, "reason") is not { } reason
             || ParseGapBounds(root) is not { } bounds)
         {
             return null;
@@ -126,11 +126,11 @@ public sealed record AuditChainGapAttestation
     }
 
     private static GapBounds? ParseGapBounds(JsonElement root)
-        => AuditChainJson.TryGetInt64(root, "anchorAuditId", out var anchorAuditId)
-           && AuditChainJson.TryGetInt64(root, "gapFirstAuditId", out var gapFirst)
-           && AuditChainJson.TryGetInt64(root, "gapLastAuditId", out var gapLast)
-           && AuditChainJson.TryGetInt64(root, "gapRowCount", out var gapRowCount)
-           && AuditChainJson.TryGetInt64(root, "resumeAuditId", out var resumeAuditId)
+        => AuditChainJson.GetInt64(root, "anchorAuditId") is { } anchorAuditId
+           && AuditChainJson.GetInt64(root, "gapFirstAuditId") is { } gapFirst
+           && AuditChainJson.GetInt64(root, "gapLastAuditId") is { } gapLast
+           && AuditChainJson.GetInt64(root, "gapRowCount") is { } gapRowCount
+           && AuditChainJson.GetInt64(root, "resumeAuditId") is { } resumeAuditId
             ? new GapBounds
             {
                 AnchorAuditId = anchorAuditId,

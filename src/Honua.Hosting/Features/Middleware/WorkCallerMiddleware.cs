@@ -19,6 +19,6 @@ internal sealed class WorkCallerMiddleware(RequestDelegate next)
 
     internal static WorkCaller Resolve(HttpContext context)
         => context.User.Identities.Any(static identity => identity.IsAuthenticated)
-            ? new WorkCaller(OwnerIdentityScope.TryResolvePrincipalBindingKey(context.User) ?? Unidentified, IsSignedIn: true)
-            : new WorkCaller(ClientAddressPartition.From(context.Connection.RemoteIpAddress) ?? Unidentified, IsSignedIn: false);
+            ? WorkCaller.SignedIn(OwnerIdentityScope.TryResolvePrincipalBindingKey(context.User) ?? Unidentified)
+            : WorkCaller.Anonymous(ClientAddressPartition.From(context.Connection.RemoteIpAddress) ?? Unidentified);
 }

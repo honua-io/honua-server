@@ -125,8 +125,17 @@ public sealed class SamlManagedUserSessionTests : IAsyncLifetime
                 .Select(static claim => claim.GetProperty("value").GetString()!)
                 .ToArray()
             : [];
-        return new SessionView(body.RootElement.GetProperty("isAuthenticated").GetBoolean(), roles);
+        return new SessionView
+        {
+            IsAuthenticated = body.RootElement.GetProperty("isAuthenticated").GetBoolean(),
+            Roles = roles,
+        };
     }
 
-    private sealed record SessionView(bool IsAuthenticated, string[] Roles);
+    private sealed record SessionView
+    {
+        public bool IsAuthenticated { get; init; }
+
+        public string[] Roles { get; init; } = [];
+    }
 }

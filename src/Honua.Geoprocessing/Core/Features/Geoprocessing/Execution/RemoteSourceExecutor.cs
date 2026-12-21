@@ -21,6 +21,9 @@ namespace Honua.Geoprocessing.Execution;
 
 internal sealed partial class RemoteSourceExecutor : IProcessExecutor
 {
+    internal const string FeatureServiceSourceId = "source.esri-featureserver";
+    internal const string FeatureServiceLayerInput = "esriLayerId";
+
     private const int Wgs84Srid = 4326;
     private const int UnknownSrid = 0;
 
@@ -183,7 +186,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         await context.ReportProgressAsync(80, "Encoding source artifact", cancellationToken).ConfigureAwait(false);
 
         var payload = FeatureCollectionArtifact.WriteFeatureCollection(features, _processId,
-            (_processId is "source.honua-layer" or "source.esri-featureserver")
+            (_processId is "source.honua-layer" or FeatureServiceSourceId)
                 && request.OutputSrid is { } outputSrid ? [("srid", outputSrid)] : null);
         if (payload.Length > maxBytes)
         {
@@ -230,14 +233,14 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
                 : inputs.TryGet("typeName", out var typeName) ? typeName : null,
             ServiceUrl = inputs.TryGet("serviceUrl", out var serviceUrl) ? serviceUrl : null,
             LayerId = TryGetInt(inputs, "layerId"),
-            GeoServicesLayerId = TryGetInt(inputs, "esriLayerId"),
+            GeoServicesLayerId = TryGetInt(inputs, FeatureServiceLayerInput),
         };
 
         return _processId switch
         {
-            "source.esri-featureserver" => request with
+            FeatureServiceSourceId => request with
             {
-                GeoServicesCredentials = await ResolveEsriCredentialsAsync(
+                GeoServicesCredentials = await ResolveFeatureServiceCredentialsAsync(
                     new SourceSecretContext(inputs, services, ServiceUrlDestination(serviceUrl)), cancellationToken).ConfigureAwait(false)
             },
             "source.ogc-features" or "source.wfs" => request with

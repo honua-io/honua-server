@@ -182,29 +182,58 @@ public sealed class AuditChainVerificationTests
     }
 
     [UnitTheory]
-    [InlineData(null, true, false)]
-    [InlineData("Local", true, false)]
-    [InlineData("AwsS3", true, true)]
-    [InlineData("AwsS3", false, false)]
-    public void AddAuditChainVerification_RegistersAnAnchorOnlyForObjectStorage(string? provider, bool enabled, bool expected)
+    [InlineData(null)]
+    [InlineData("Local")]
+    public void AddAuditChainVerification_WithoutObjectStorage_RegistersNoAnchor(string? provider)
+    {
+        using var services = ChainVerificationServices(provider, anchorEnabled: "true");
+
+        AssertNoAnchor(services);
+    }
+
+    [UnitTest]
+    public void AddAuditChainVerification_WithTheAnchorDisabled_RegistersNoAnchor()
+    {
+        using var services = ChainVerificationServices("AwsS3", anchorEnabled: "false");
+
+        AssertNoAnchor(services);
+    }
+
+    [UnitTest]
+    public void AddAuditChainVerification_WithObjectStorage_RegistersAnAnchorInAProtectedFolder()
+    {
+        using var services = ChainVerificationServices("AwsS3", anchorEnabled: "true");
+
+        services.GetService<IAuditChainAnchorStore>().Should().NotBeNull();
+        services.GetRequiredService<AuditChainAnchorPublisher>().Should().NotBeNull();
+        DeleteProtectedFolders(services).Should().Contain("audit-chain");
+    }
+
+    private static void AssertNoAnchor(ServiceProvider services)
+    {
+        services.GetService<IAuditChainAnchorStore>().Should().BeNull();
+        services.GetRequiredService<AuditChainAnchorPublisher>().Should().NotBeNull();
+        DeleteProtectedFolders(services).Should().NotContain("audit-chain");
+    }
+
+    private static ServiceProvider ChainVerificationServices(string? provider, string anchorEnabled)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["FileStorage:Provider"] = provider ?? string.Empty,
-            ["AuditLog:ChainVerification:AnchorEnabled"] = enabled.ToString(),
+            ["AuditLog:ChainVerification:AnchorEnabled"] = anchorEnabled,
         }).Build();
 
-        using var services = new ServiceCollection()
+        return new ServiceCollection()
             .AddLogging()
             .AddSingleton(NSubstitute.Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>())
             .AddAuditChainVerification(configuration)
             .BuildServiceProvider();
-
-        (services.GetService<IAuditChainAnchorStore>() is not null).Should().Be(expected);
-        services.GetRequiredService<AuditChainAnchorPublisher>().Should().NotBeNull();
-        services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Honua.Core.Features.Infrastructure.Domain.CloudStorageOptions>>()
-            .Value.DeleteProtectedFolders.Contains("audit-chain").Should().Be(expected);
     }
+
+    private static IEnumerable<string> DeleteProtectedFolders(ServiceProvider services)
+        => services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Honua.Core.Features.Infrastructure.Domain.CloudStorageOptions>>()
+            .Value.DeleteProtectedFolders;
 
     private static AuditChainVerificationBackgroundService CreateService(
         IAuditLogIntegrityVerifier verifier,

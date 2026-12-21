@@ -167,49 +167,63 @@ public sealed class GeoservicesCredentialResolutionTests
     }
 
     [UnitTheory]
-    [InlineData(null, new[] { "https://services.example.com" }, true)]
-    [InlineData(null, new[] { "https://portal.example.com" }, false)]
-    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com", "https://portal.example.com" }, true)]
-    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com" }, false)]
-    [InlineData("https://portal.example.com/tokens", new[] { "https://portal.example.com" }, false)]
-    public async Task ResolveSecretReferencesAsync_RequiresABindingForTheServiceAndTheTokenUrl(
-        string? tokenUrl, string[] destinations, bool permitted)
+    [InlineData(null, new[] { "https://services.example.com" })]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com", "https://portal.example.com" })]
+    public async Task ResolveSecretReferencesAsync_WithBindingsForTheServiceAndTheTokenUrl_ResolvesTheSecret(
+        string? tokenUrl, string[] destinations)
     {
-        const string variable = "HONUA_FIXTURE_BOUND_PASSWORD";
-        var previous = Environment.GetEnvironmentVariable(variable);
-        Environment.SetEnvironmentVariable(variable, "bound-value");
-        try
-        {
-            using var services = CreateServices(variable, destinations);
-            var request = new GeoservicesDiscoveryRequest
+        using var variable = BoundPasswordVariable.Set();
+        using var services = CreateServices(BoundPasswordVariable.Name, destinations);
+
+        var resolved = (await ResolveGeneratedTokenRequestAsync(services, tokenUrl)).Credentials!;
+
+        resolved.Password.Should().Be(BoundPasswordVariable.Value);
+        resolved.ResolvedSecretOrigins.Should().Equal(destinations.Select(static origin => new Uri(origin)));
+    }
+
+    [UnitTheory]
+    [InlineData(null, new[] { "https://portal.example.com" })]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://services.example.com" })]
+    [InlineData("https://portal.example.com/tokens", new[] { "https://portal.example.com" })]
+    public async Task ResolveSecretReferencesAsync_WithoutABindingForTheServiceOrTheTokenUrl_IsRefused(
+        string? tokenUrl, string[] destinations)
+    {
+        using var variable = BoundPasswordVariable.Set();
+        using var services = CreateServices(BoundPasswordVariable.Name, destinations);
+
+        var act = () => ResolveGeneratedTokenRequestAsync(services, tokenUrl);
+
+        (await act.Should().ThrowAsync<SecretNotFoundException>()).Which.Message.Should().NotContain(BoundPasswordVariable.Value);
+    }
+
+    private static Task<GeoservicesDiscoveryRequest> ResolveGeneratedTokenRequestAsync(IServiceProvider services, string? tokenUrl)
+        => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(
+            new GeoservicesDiscoveryRequest
             {
-                ServiceUrl = "https://services.example.com/arcgis/rest/services/Parcels/FeatureServer",
+                ServiceUrl = "https://services.example.com/server/rest/services/Parcels/FeatureServer",
                 Credentials = new GeoservicesCredentialDescriptor
                 {
                     Mode = GeoservicesAuthenticationModes.GeneratedToken,
                     Username = "reader",
-                    PasswordSecretReference = $"env:{variable}",
+                    PasswordSecretReference = $"env:{BoundPasswordVariable.Name}",
                     TokenUrl = tokenUrl
                 }
-            };
+            },
+            services,
+            CancellationToken.None);
 
-            var act = () => GeoservicesCredentialResolution.ResolveSecretReferencesAsync(request, services, CancellationToken.None);
+    private sealed class BoundPasswordVariable : IDisposable
+    {
+        public const string Name = "HONUA_FIXTURE_BOUND_PASSWORD";
+        public const string Value = "bound-value";
 
-            if (permitted)
-            {
-                var resolved = (await act()).Credentials!;
-                resolved.Password.Should().Be("bound-value");
-                resolved.ResolvedSecretOrigins.Should().Equal(destinations.Select(static origin => new Uri(origin)));
-            }
-            else
-            {
-                (await act.Should().ThrowAsync<SecretNotFoundException>()).Which.Message.Should().NotContain("bound-value");
-            }
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(variable, previous);
-        }
+        private readonly string? _previous = Environment.GetEnvironmentVariable(Name);
+
+        private BoundPasswordVariable() => Environment.SetEnvironmentVariable(Name, Value);
+
+        public static BoundPasswordVariable Set() => new();
+
+        public void Dispose() => Environment.SetEnvironmentVariable(Name, _previous);
     }
 
     [UnitTest]

@@ -164,16 +164,16 @@ public sealed class GeoServicesRestClientSecurityTests
         {
             Mode = mode,
             AccessToken = usesToken ? "resolved-token" : null,
-            AccessTokenSecretReference = usesToken ? "env:ARCGIS_TOKEN" : null,
+            AccessTokenSecretReference = usesToken ? "env:SERVICE_TOKEN" : null,
             Username = usesToken ? null : "gis-editor",
             Password = usesToken ? null : "resolved-password",
-            PasswordSecretReference = usesToken ? null : "env:ARCGIS_PASSWORD",
+            PasswordSecretReference = usesToken ? null : "env:SERVICE_PASSWORD",
             TokenUrl = tokenUrl,
             ResolvedSecretOrigins = boundOrigin is null ? [] : [new Uri(boundOrigin)]
         };
 
         var act = () => client.DiscoverServiceAsync(
-            "https://example.com/arcgis/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
+            "https://example.com/server/rest/services/Secured/FeatureServer", 5, 0, CancellationToken.None, credentials);
 
         await act.Should().ThrowAsync<RequestSecretReferenceException>();
     }

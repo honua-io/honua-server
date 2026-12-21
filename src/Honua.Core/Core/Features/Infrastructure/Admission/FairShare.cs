@@ -3,7 +3,16 @@
 
 namespace Honua.Core.Features.Infrastructure.Admission;
 
-public readonly record struct FairShareUsage(long Capacity, long Used, long UsedByAnonymous, long HeldByCaller);
+public readonly record struct FairShareUsage
+{
+    public required long Capacity { get; init; }
+
+    public long Used { get; init; }
+
+    public long UsedByAnonymous { get; init; }
+
+    public long HeldByCaller { get; init; }
+}
 
 // Splits one bounded resource between its callers. Anonymous callers together hold at most half and
 // never the last of it, so a pool of one is kept for signed-in callers and server work. Within its class

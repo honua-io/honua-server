@@ -403,11 +403,11 @@ public sealed class HeavyWorkAdmissionGateTests
         using var gate = new HeavyWorkAdmissionGate(options, new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB));
         for (var source = 1; source <= 8; source++)
         {
-            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
             await gate.TryAcquireAsync("imageserver.tile");
         }
 
-        using var signedIn = WorkCaller.Begin(new WorkCaller("reader", IsSignedIn: true));
+        using var signedIn = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
         using var decision = await gate.TryAcquireAsync("imageserver.tile");
 
         decision.IsAdmitted.Should().BeTrue();
@@ -419,7 +419,7 @@ public sealed class HeavyWorkAdmissionGateTests
         using var gate = new HeavyWorkAdmissionGate(
             new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2 },
             new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB));
-        using var caller = WorkCaller.Begin(new WorkCaller("203.0.113.1", IsSignedIn: false));
+        using var caller = WorkCaller.Begin(WorkCaller.Anonymous("203.0.113.1"));
         var first = await gate.TryAcquireAsync("imageserver.tile");
 
         var second = gate.TryAcquireAsync("imageserver.tile").AsTask();

@@ -7,23 +7,17 @@ namespace Honua.Core.Features.AuditLog.Abstractions;
 
 internal static class AuditChainJson
 {
-    public static bool TryGetString(JsonElement root, string name, out string value)
-    {
-        value = string.Empty;
-        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
+    public static string? GetString(JsonElement root, string name)
+        => root.TryGetProperty(name, out var element)
+           && element.ValueKind == JsonValueKind.String
+           && element.GetString() is { Length: > 0 } value
+            ? value
+            : null;
 
-        value = element.GetString() ?? string.Empty;
-        return value.Length > 0;
-    }
-
-    public static bool TryGetInt64(JsonElement root, string name, out long value)
-    {
-        value = 0;
-        return root.TryGetProperty(name, out var element)
-               && element.ValueKind == JsonValueKind.Number
-               && element.TryGetInt64(out value);
-    }
+    public static long? GetInt64(JsonElement root, string name)
+        => root.TryGetProperty(name, out var element)
+           && element.ValueKind == JsonValueKind.Number
+           && element.TryGetInt64(out var value)
+            ? value
+            : null;
 }

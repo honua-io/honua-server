@@ -17,14 +17,24 @@ internal sealed class AuditRetentionChainRecorder
 
     private readonly IAuditLog _auditLog;
     private readonly IAuditLogIntegrityVerifier _verifier;
-    private readonly bool _chainIsKeyed;
+    private readonly Func<AuditIntegrityReport, bool> _canPrune;
 
-    public AuditRetentionChainRecorder(IAuditLog auditLog, IAuditLogIntegrityVerifier verifier, bool chainIsKeyed)
+    private AuditRetentionChainRecorder(
+        IAuditLog auditLog,
+        IAuditLogIntegrityVerifier verifier,
+        Func<AuditIntegrityReport, bool> canPrune)
     {
         _auditLog = auditLog ?? throw new ArgumentNullException(nameof(auditLog));
         _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
-        _chainIsKeyed = chainIsKeyed;
+        _canPrune = canPrune;
     }
+
+    public static AuditRetentionChainRecorder ForKeyedChain(IAuditLog auditLog, IAuditLogIntegrityVerifier verifier)
+        => new(auditLog, verifier, static report => report.Verified);
+
+    // An unkeyed chain never reports Verified, so only a broken row stops its retention.
+    public static AuditRetentionChainRecorder ForUnkeyedChain(IAuditLog auditLog, IAuditLogIntegrityVerifier verifier)
+        => new(auditLog, verifier, static report => report.Verified || report.FirstBrokenAuditId is null);
 
     public async Task<bool> RecordResumeAsync(RetentionResumeQuery query, CancellationToken cancellationToken)
     {
@@ -35,7 +45,7 @@ internal sealed class AuditRetentionChainRecorder
         }
 
         var report = await _verifier.VerifyAsync(cancellationToken).ConfigureAwait(false);
-        if (!CanPrune(report))
+        if (!_canPrune(report))
         {
             return false;
         }
@@ -43,10 +53,6 @@ internal sealed class AuditRetentionChainRecorder
         var marker = new AuditChainRetentionMarker { ResumeAuditId = row.AuditId, ResumeEntryHash = row.EntryHash };
         return await _auditLog.RecordAsync(MarkerEvent(marker), cancellationToken).ConfigureAwait(false) is not null;
     }
-
-    // An unkeyed chain never reports Verified, so only a broken row stops its retention.
-    private bool CanPrune(AuditIntegrityReport report)
-        => report.Verified || (!_chainIsKeyed && report.FirstBrokenAuditId is null);
 
     private static AuditEvent MarkerEvent(AuditChainRetentionMarker marker) => new()
     {
@@ -65,7 +71,7 @@ internal sealed class AuditRetentionChainRecorder
     private static async Task<ResumeRow?> ReadResumeRowAsync(RetentionResumeQuery query, CancellationToken cancellationToken)
     {
         var sql = $"""
-            SELECT audit_id, entry_hash, prev_hash IS NULL
+            SELECT audit_id, entry_hash, prev_hash
             FROM {query.Table}
             WHERE audit_id >= @keep_from AND entry_hash IS NOT NULL
             ORDER BY audit_id
@@ -75,9 +81,12 @@ internal sealed class AuditRetentionChainRecorder
         command.Parameters.AddWithValue("keep_from", NpgsqlDbType.Bigint, query.KeepFrom);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-            ? new ResumeRow(reader.GetInt64(0), reader.GetString(1).Trim(), reader.GetBoolean(2))
+            ? new ResumeRow(reader.GetInt64(0), reader.GetString(1).Trim(), reader.IsDBNull(2) ? null : reader.GetString(2))
             : null;
     }
 
-    private readonly record struct ResumeRow(long AuditId, string EntryHash, bool StartsChain);
+    private readonly record struct ResumeRow(long AuditId, string EntryHash, string? PreviousHash)
+    {
+        public bool StartsChain => PreviousHash is null;
+    }
 }

@@ -93,6 +93,18 @@ internal sealed class AuditChainVerificationCursor
             return Incomplete(headBreak.Reason, headBreak.AuditId);
         }
 
+        return CheckChainKeys(keys) ?? new AuditIntegrityReport
+        {
+            Verified = true,
+            RowsChecked = _rowsChecked,
+            UnhashedRows = _unhashedRows,
+            AttestedGapRows = _attestedGapRows,
+            Head = _head.Head,
+        };
+    }
+
+    private AuditIntegrityReport? CheckChainKeys(AuditChainKeySet keys)
+    {
         if (_chainStarted && !keys.HasCurrent)
         {
             return Incomplete("audit chain key is not configured.");
@@ -103,19 +115,9 @@ internal sealed class AuditChainVerificationCursor
             return Incomplete("audit chain has no keyed row.");
         }
 
-        if (_rowsChecked > 0 && !_chainStarted && keys.HasCurrent)
-        {
-            return Incomplete("audit log has no hashed rows while an audit chain key is configured.", _firstUnhashedAuditId);
-        }
-
-        return new AuditIntegrityReport
-        {
-            Verified = true,
-            RowsChecked = _rowsChecked,
-            UnhashedRows = _unhashedRows,
-            AttestedGapRows = _attestedGapRows,
-            Head = _head.Head,
-        };
+        return _rowsChecked > 0 && !_chainStarted && keys.HasCurrent
+            ? Incomplete("audit log has no hashed rows while an audit chain key is configured.", _firstUnhashedAuditId)
+            : null;
     }
 
     private AuditIntegrityReport? ObserveNullEntryHash(long auditId)

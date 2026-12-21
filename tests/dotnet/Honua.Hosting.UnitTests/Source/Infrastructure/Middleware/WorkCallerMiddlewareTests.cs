@@ -23,7 +23,7 @@ public sealed class WorkCallerMiddlewareTests
 
         signedIn!.IsSignedIn.Should().BeTrue();
         otherSignedIn.Should().NotBe(signedIn);
-        anonymous.Should().Be(new WorkCaller("203.0.113.9", IsSignedIn: false));
+        anonymous.Should().Be(WorkCaller.Anonymous("203.0.113.9"));
     }
 
     [UnitTest]

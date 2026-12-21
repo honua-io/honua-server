@@ -26,7 +26,7 @@ internal readonly record struct AuditChainObservedRow(AuditChainLink Link, strin
     public bool InOpenGap { get; init; }
 }
 
-// Row links prove that no row between two survivors was removed. Numbered rows, retention markers and the anchor
+// Row links prove that every row between two survivors is still present. Numbered rows, retention markers and the anchor
 // extend that to the oldest rows, the newest rows and the table as a whole.
 internal sealed class AuditChainHeadTracker
 {

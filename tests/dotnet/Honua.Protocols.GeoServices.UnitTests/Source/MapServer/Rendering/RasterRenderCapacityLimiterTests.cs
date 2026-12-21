@@ -55,11 +55,11 @@ public sealed class RasterRenderCapacityLimiterTests
         var limiter = new RasterRenderCapacityLimiter();
         for (var source = 1; source <= 8; source++)
         {
-            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
             await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
         }
 
-        using var signedIn = WorkCaller.Begin(new WorkCaller("reader", IsSignedIn: true));
+        using var signedIn = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
         await using var lease = await limiter.TryAcquireAsync(4096, 4096, CancellationToken.None);
 
         lease.Should().NotBeNull();

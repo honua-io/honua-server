@@ -335,7 +335,7 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
             .ListFilesAsync(TemporaryFolder, int.MaxValue, includeMetadata: false, cancellationToken)
             .ConfigureAwait(false);
         var listedIds = listed.Select(static file => file.FileId).ToHashSet(StringComparer.Ordinal);
-        await RememberStoredFilesAsync(listedIds, cancellationToken).ConfigureAwait(false);
+        await RememberStoredFilesAsync(listed, cancellationToken).ConfigureAwait(false);
 
         var now = DateTimeOffset.UtcNow;
         var liveFiles = new List<CloudFile>(listedIds.Count);
@@ -355,9 +355,18 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
         return liveFiles;
     }
 
-    private Task RememberStoredFilesAsync(IEnumerable<string> fileIds, CancellationToken cancellationToken)
-        => Parallel.ForEachAsync(
-            fileIds.Where(fileId => !_storedFiles.ContainsKey(fileId)),
+    // A listing that already carries the stored expiry (and with it the stored metadata) is
+    // remembered as listed; only entries listed without it are read one by one.
+    private Task RememberStoredFilesAsync(IReadOnlyList<CloudFile> listed, CancellationToken cancellationToken)
+    {
+        var unknown = listed.Where(file => !_storedFiles.ContainsKey(file.FileId)).ToList();
+        foreach (var file in unknown.Where(static file => file.ExpiresAt is not null))
+        {
+            _storedFiles[file.FileId] = file;
+        }
+
+        return Parallel.ForEachAsync(
+            unknown.Where(static file => file.ExpiresAt is null).Select(static file => file.FileId),
             new ParallelOptions { MaxDegreeOfParallelism = MaxParallelMetadataReads, CancellationToken = cancellationToken },
             async (fileId, token) =>
             {
@@ -366,6 +375,7 @@ internal sealed class CloudBackedTemporaryFileService : ITemporaryFileService, I
                     _storedFiles[fileId] = file;
                 }
             });
+    }
 
     private async Task<bool> TryDeleteExpiredAsync(string fileId, CancellationToken cancellationToken)
     {

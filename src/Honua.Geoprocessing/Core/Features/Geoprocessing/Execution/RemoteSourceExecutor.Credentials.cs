@@ -15,7 +15,7 @@ internal sealed partial class RemoteSourceExecutor
     private static Uri? ServiceUrlDestination(string? serviceUrl)
         => Uri.TryCreate(serviceUrl, UriKind.Absolute, out var destination) ? destination : null;
 
-    private static async Task<GeoservicesCredentialDescriptor?> ResolveEsriCredentialsAsync(
+    private static async Task<GeoservicesCredentialDescriptor?> ResolveFeatureServiceCredentialsAsync(
         SourceSecretContext context,
         CancellationToken cancellationToken)
     {

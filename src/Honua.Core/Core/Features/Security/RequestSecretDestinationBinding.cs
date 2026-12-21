@@ -17,7 +17,7 @@ public sealed class RequestSecretDestinationBinding
 
     internal bool Permits(Uri destination)
         => Destinations.Any(entry =>
-            RequestSecretDestination.TryParseOrigin(entry, out var origin)
+            RequestSecretDestination.ParseOrigin(entry) is { } origin
             && RequestSecretDestination.IsAmong([origin], destination));
 
     internal IEnumerable<string> Validate(string path)
@@ -34,7 +34,7 @@ public sealed class RequestSecretDestinationBinding
 
         for (var index = 0; index < Destinations.Count; index++)
         {
-            if (!RequestSecretDestination.TryParseOrigin(Destinations[index], out _))
+            if (RequestSecretDestination.ParseOrigin(Destinations[index]) is null)
             {
                 yield return $"{path}:Destinations:{index} must be an absolute http or https origin with no path, query or credentials.";
             }

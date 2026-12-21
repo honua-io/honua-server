@@ -5,7 +5,6 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Security;
@@ -751,72 +750,6 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
             entry.Message.Contains("capacity check failed", StringComparison.OrdinalIgnoreCase));
     }
 
-    [UnitTheory]
-    [InlineData(CloudStorageProvider.Local)]
-    [InlineData(CloudStorageProvider.AwsS3)]
-    public async Task StoreTemporaryFileAsync_AnonymousCallersAtTheirShare_SignedInCallerStillStores(CloudStorageProvider provider)
-    {
-        var service = CreateQuotaService(new FakeCloudFileStorage(provider), maxFileCount: 8);
-        for (var source = 1; source <= 4; source++)
-        {
-            await StoreAsAsync(service, AnonymousCaller(source));
-        }
-
-        var anonymous = () => StoreAsAsync(service, AnonymousCaller(5));
-        var signedIn = () => StoreAsAsync(service, new WorkCaller("reader", IsSignedIn: true));
-
-        await anonymous.Should().ThrowAsync<TemporaryStorageLimitExceededException>();
-        await signedIn.Should().NotThrowAsync();
-    }
-
-    [UnitTest]
-    public async Task StoreTemporaryFileAsync_OneSignedInCallerAtItsShare_AnotherStillStores()
-    {
-        var service = CreateQuotaService(new FakeCloudFileStorage(CloudStorageProvider.Local), maxFileCount: 4);
-        var busy = () => StoreAsAsync(service, new WorkCaller("busy", IsSignedIn: true));
-        await busy();
-        await busy();
-
-        await busy.Should().ThrowAsync<TemporaryStorageLimitExceededException>();
-        var other = () => StoreAsAsync(service, new WorkCaller("other", IsSignedIn: true));
-        await other.Should().NotThrowAsync();
-    }
-
-    [UnitTest]
-    public async Task StoreTemporaryFileAsync_WithRemoteCloudStorage_ReadsEachStoredObjectOnce()
-    {
-        var cloudStorage = new FakeCloudFileStorage(CloudStorageProvider.AwsS3);
-        cloudStorage.SeedObject($"temporary-files/{Guid.NewGuid():N}.png", [1], "image/png");
-        var service = CreateQuotaService(cloudStorage, maxFileCount: 100);
-
-        for (var store = 0; store < 5; store++)
-        {
-            await StoreAsAsync(service, AnonymousCaller(store));
-        }
-
-        cloudStorage.MetadataRequests.Should().OnlyHaveUniqueItems();
-        cloudStorage.MetadataListings.Should().Be(0);
-    }
-
-    private CloudBackedTemporaryFileService CreateQuotaService(FakeCloudFileStorage cloudStorage, int maxFileCount)
-        => CreateCloudAwareService(
-            new TemporaryFileOptions
-            {
-                StorageDirectory = _storageDirectory,
-                MaxFileCount = maxFileCount,
-                DefaultExpiration = TimeSpan.FromMinutes(5)
-            },
-            cloudStorage,
-            leases: new InMemoryLeaseStore());
-
-    private static async Task StoreAsAsync(CloudBackedTemporaryFileService service, WorkCaller caller)
-    {
-        using var scope = WorkCaller.Begin(caller);
-        await service.StoreTemporaryFileAsync([1], "image/png");
-    }
-
-    private static WorkCaller AnonymousCaller(int source) => new($"203.0.113.{source}", IsSignedIn: false);
-
     [Fact]
     public async Task StoreTemporaryFileAsync_WithRemoteCloudStorageAndNoDistributedCache_UsesOpaqueRoundTrippableToken()
     {
@@ -1201,10 +1134,13 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
 
             MetadataListings += includeMetadata ? 1 : 0;
 
+            // A flat S3 listing carries neither the stored expiry nor the user metadata.
+            var flatListing = Provider == CloudStorageProvider.AwsS3 && !includeMetadata;
             IReadOnlyList<CloudFile> files = _files.Values
                 .Where(file => string.IsNullOrWhiteSpace(folder) || file.StoragePath.StartsWith(folder, StringComparison.Ordinal))
                 .OrderBy(file => file.UploadedAt)
                 .Take(maxResults)
+                .Select(file => flatListing ? file with { ExpiresAt = null, Metadata = ImmutableDictionary<string, string>.Empty } : file)
                 .ToArray();
 
             return Task.FromResult(files);

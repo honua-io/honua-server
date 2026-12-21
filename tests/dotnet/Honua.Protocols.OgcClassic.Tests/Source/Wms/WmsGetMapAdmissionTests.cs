@@ -110,7 +110,7 @@ public sealed class WmsGetMapAdmissionTests
         var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
         for (var source = 1; source <= 4; source++)
         {
-            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
             await gate.TryAcquireAsync("wms.getmap");
         }
 

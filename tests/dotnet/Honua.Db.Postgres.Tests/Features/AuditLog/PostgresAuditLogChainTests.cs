@@ -156,8 +156,8 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
     // was activated.
     private async Task WriteDowngradeHistoryAsync(string schema)
     {
-        var first = await InsertUnnumberedRowAsync(schema, "corr-1", new DateTimeOffset(2026, 7, 5, 22, 0, 0, TimeSpan.Zero), previous: null);
-        await InsertUnnumberedRowAsync(schema, "corr-2", new DateTimeOffset(2026, 7, 5, 22, 1, 0, TimeSpan.Zero), first);
+        var first = await InsertUnnumberedRowAsync(schema, new UnnumberedRow("corr-1", new DateTimeOffset(2026, 7, 5, 22, 0, 0, TimeSpan.Zero), Previous: null));
+        await InsertUnnumberedRowAsync(schema, new UnnumberedRow("corr-2", new DateTimeOffset(2026, 7, 5, 22, 1, 0, TimeSpan.Zero), first));
 
         // The pre-hash-chain writer's INSERT names no hash columns.
         for (var i = 3; i <= 4; i++)
@@ -173,14 +173,17 @@ public sealed partial class PostgresAuditLogChainTests(PostgresFixture fixture)
         }
 
         // The returning legacy writer read the unhashed tail and started a new chain.
-        await InsertUnnumberedRowAsync(schema, "corr-5", new DateTimeOffset(2026, 7, 5, 23, 1, 0, TimeSpan.Zero), previous: null);
+        await InsertUnnumberedRowAsync(schema, new UnnumberedRow("corr-5", new DateTimeOffset(2026, 7, 5, 23, 1, 0, TimeSpan.Zero), Previous: null));
 
         await KeyedSink(schema).RecordAsync(Event("corr-6", "auth.success"));
     }
 
+    private sealed record UnnumberedRow(string CorrelationId, DateTimeOffset At, string? Previous);
+
     // Rows from a release that hashed rows but did not number them.
-    private async Task<string> InsertUnnumberedRowAsync(string schema, string correlationId, DateTimeOffset at, string? previous)
+    private async Task<string> InsertUnnumberedRowAsync(string schema, UnnumberedRow row)
     {
+        var (correlationId, at, previous) = row;
         var hash = AuditEntryHasher.ComputeEntryHash(
             previous, at, AuditEventType.Authentication, "user-1", AuditActorType.UserId, "http",
             "/api/v1/admin/x", "auth.success", AuditOutcome.Success, correlationId, "10.0.0.1", "agent/1.0", "{}");

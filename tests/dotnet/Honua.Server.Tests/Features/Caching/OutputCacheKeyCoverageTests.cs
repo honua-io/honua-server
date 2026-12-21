@@ -37,14 +37,15 @@ public sealed partial class OutputCacheKeyCoverageTests
         return data;
     }
 
-    private static readonly (string Stored, string Later, string? StoredCookie)[] DistinctRequests =
+    private static readonly DistinctRequest[] DistinctRequests =
     [
-        ("?f=json&extra=1", "?f=json&extra=2", null),
-        ("?f=json&size=10&size=40", "?f=json&size=40&size=10", null),
-        ("?f=json&token=", "?f=json", null),
-        ("?F=json", "?f=json", null),
-        ("?f=json&&", "?f=json", null),
-        ("?f=json", "?f=json", "honua_cache_bypass=1"),
+        new(Path + "?f=json&extra=1", Path + "?f=json&extra=2"),
+        new(Path + "?f=json&size=10&size=40", Path + "?f=json&size=40&size=10"),
+        new(Path + "?f=json&token=", Path + "?f=json"),
+        new(Path + "?F=json", Path + "?f=json"),
+        new(Path + "?f=json&&", Path + "?f=json"),
+        new(Path + "?f=json", Path + "?f=json", StoredCookie: "honua_cache_bypass=1"),
+        new("/OGC/Features/Collections?f=json", Path + "?f=json"),
     ];
 
     [Theory]
@@ -52,12 +53,10 @@ public sealed partial class OutputCacheKeyCoverageTests
     public async Task RegisteredPolicy_NeverServesAnEntryStoredForADifferentRequest(string policyName)
     {
         await AssertCachesIdenticalRequestsAsync(policyName);
-        foreach (var (stored, later, storedCookie) in DistinctRequests)
+        foreach (var requests in DistinctRequests)
         {
-            await AssertDistinctAsync(policyName, Path + stored, Path + later, storedCookie);
+            await AssertDistinctAsync(policyName, requests);
         }
-
-        await AssertDistinctAsync(policyName, "/OGC/Features/Collections?f=json", Path + "?f=json", storedCookie: null);
     }
 
     [Fact]
@@ -94,8 +93,11 @@ public sealed partial class OutputCacheKeyCoverageTests
         second.Body.Should().Be(first.Body, $"policy {policyName} must cache an identical anonymous request in this host");
     }
 
-    private static async Task AssertDistinctAsync(string policyName, string storedRequest, string laterRequest, string? storedCookie)
+    private sealed record DistinctRequest(string Stored, string Later, string? StoredCookie = null);
+
+    private static async Task AssertDistinctAsync(string policyName, DistinctRequest requests)
     {
+        var (storedRequest, laterRequest, storedCookie) = requests;
         using var host = await StartHostAsync(policyName);
         using var client = host.GetTestClient();
 

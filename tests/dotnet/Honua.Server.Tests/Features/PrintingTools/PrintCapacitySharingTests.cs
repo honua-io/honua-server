@@ -19,12 +19,12 @@ public sealed class PrintCapacitySharingTests
         var renders = new PrintRenderConcurrencyGate();
         for (var source = 0; source < PrintQueueSlots.Capacity; source++)
         {
-            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
             queue.TryReserve();
             renders.TryAcquire();
         }
 
-        using var signedIn = WorkCaller.Begin(new WorkCaller("reader", IsSignedIn: true));
+        using var signedIn = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
 
         queue.TryReserve().Should().NotBeNull();
         renders.TryAcquire().Should().NotBeNull();
@@ -33,14 +33,14 @@ public sealed class PrintCapacitySharingTests
     [UnitTest]
     public void TakeNext_CallerWithFewestQueuedJobsGoesFirst_SignedInBeforeAnonymousOnTies()
     {
-        var busy = new WorkCaller("busy", IsSignedIn: true);
+        var busy = WorkCaller.SignedIn("busy");
         var pending = new List<PrintJob>
         {
             Job("busy-1", busy),
             Job("busy-2", busy),
             Job("busy-3", busy),
-            Job("anonymous-1", new WorkCaller("203.0.113.1", IsSignedIn: false)),
-            Job("reader-1", new WorkCaller("reader", IsSignedIn: true)),
+            Job("anonymous-1", WorkCaller.Anonymous("203.0.113.1")),
+            Job("reader-1", WorkCaller.SignedIn("reader")),
         };
 
         var order = Enumerable.Range(0, pending.Count).Select(_ => PrintJobOrder.TakeNext(pending).JobId).ToList();

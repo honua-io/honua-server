@@ -258,16 +258,18 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         if (!string.IsNullOrWhiteSpace(request.PasswordSecretReference))
         {
             resolvedPassword = await ResolveSecretForAsync(
-                new Uri(request.GeoServerRestUrl, UriKind.Absolute), request.PasswordSecretReference, "GeoServer password")
-                .ConfigureAwait(false);
+                serviceProvider,
+                new RequiredRequestSecret(request.PasswordSecretReference, "GeoServer password", [new Uri(request.GeoServerRestUrl, UriKind.Absolute)]),
+                cancellationToken).ConfigureAwait(false);
         }
 
         var resolvedHonuaApiKey = request.HonuaApiKey;
         if (!string.IsNullOrWhiteSpace(request.HonuaApiKeySecretReference))
         {
             resolvedHonuaApiKey = await ResolveSecretForAsync(
-                new Uri(request.TargetHonuaUrl, UriKind.Absolute), request.HonuaApiKeySecretReference, "Honua API key")
-                .ConfigureAwait(false);
+                serviceProvider,
+                new RequiredRequestSecret(request.HonuaApiKeySecretReference, "Honua API key", [new Uri(request.TargetHonuaUrl, UriKind.Absolute)]),
+                cancellationToken).ConfigureAwait(false);
         }
 
         return request with
@@ -275,15 +277,16 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
             Password = resolvedPassword,
             HonuaApiKey = resolvedHonuaApiKey
         };
+    }
 
-        async Task<string> ResolveSecretForAsync(Uri destination, string reference, string description)
-        {
-            var secret = await RequestSecretReferenceValidation.ResolveRequiredAsync(
-                serviceProvider,
-                new RequiredRequestSecret(reference, description, [destination]),
-                cancellationToken).ConfigureAwait(false);
-            return secret.RevealFor(destination);
-        }
+    private static async Task<string> ResolveSecretForAsync(
+        IServiceProvider serviceProvider,
+        RequiredRequestSecret required,
+        CancellationToken cancellationToken)
+    {
+        var secret = await RequestSecretReferenceValidation.ResolveRequiredAsync(serviceProvider, required, cancellationToken)
+            .ConfigureAwait(false);
+        return secret.RevealFor(required.Destinations[0]);
     }
 
     private static partial class Log

@@ -79,7 +79,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             // batchSize = 2 -> the 5 expired rows are removed over three short
             // transactions (2 + 2 + 1) rather than one table-locking sweep.
             var pruner = new PostgresAuditLogRetentionPruner(
-                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), schema, batchSize: 2);
+                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema, BatchSize: 2));
 
             var removed = await pruner.PruneAsync(
                 new AuditRetentionPolicy { RetentionWindow = TimeSpan.FromDays(90) },
@@ -119,7 +119,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
             await sink.RecordAsync(Event("b") with { Timestamp = DateTimeOffset.UtcNow.AddYears(-5) });
 
             var pruner = new PostgresAuditLogRetentionPruner(
-                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), schema);
+                Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema));
 
             var removed = await pruner.PruneAsync(
                 new AuditRetentionPolicy { RetentionWindow = TimeSpan.Zero },
@@ -322,17 +322,17 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
     }
 
     private PostgresAuditLogRetentionPruner KeyedPruner(string schema)
-        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), schema);
+        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema));
 
     private AuditRetentionChainRecorder ChainRecorder(string schema)
-        => new(KeyedSink(schema), KeyedVerifier(schema), chainIsKeyed: true);
+        => AuditRetentionChainRecorder.ForKeyedChain(KeyedSink(schema), KeyedVerifier(schema));
 
     private PostgresAuditLogRetentionPruner UnkeyedPruner(string schema)
         => new(
             Provider(schema),
             NullLogger<PostgresAuditLogRetentionPruner>.Instance,
-            new AuditRetentionChainRecorder(UnkeyedSink(schema), UnkeyedVerifier(schema), chainIsKeyed: false),
-            schema);
+            AuditRetentionChainRecorder.ForUnkeyedChain(UnkeyedSink(schema), UnkeyedVerifier(schema)),
+            new AuditLogPruneOptions(schema));
 
     private PostgresAuditLog UnkeyedSink(string schema)
         => new(Provider(schema), NullLogger<PostgresAuditLog>.Instance, schema);
@@ -342,7 +342,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
     private PostgresAuditLogRetentionPruner CreateInjectingBackoffPruner(
         string schema,
         Func<CancellationToken, Task> onRetryDelay)
-        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), schema)
+        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema))
         {
             LockOptions = new PostgresAuditLogRetentionPruner.LockBackoffOptions
             {
@@ -354,7 +354,7 @@ public sealed class PostgresAuditLogRetentionPrunerTests(PostgresFixture fixture
         };
 
     private PostgresAuditLogRetentionPruner CreateFastBackoffPruner(string schema)
-        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), schema)
+        => new(Provider(schema), NullLogger<PostgresAuditLogRetentionPruner>.Instance, ChainRecorder(schema), new AuditLogPruneOptions(schema))
         {
             LockOptions = new PostgresAuditLogRetentionPruner.LockBackoffOptions
             {

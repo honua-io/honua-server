@@ -95,36 +95,39 @@ public sealed class StorageAuditChainAnchorStoreTests
                     ? new CloudFile { FileId = call.Arg<string>(), FileName = "head.json", StoragePath = call.Arg<string>(), ContentType = "application/json", SizeBytes = stored.Content.Length, UploadedAt = DateTimeOffset.UtcNow, ETag = stored.ETag, Provider = CloudStorageProvider.AwsS3 }
                     : null);
             Storage.DownloadIfMatchAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(call =>
-                {
-                    if (!_objects.TryGetValue(call.ArgAt<string>(0), out var stored))
-                    {
-                        return (Stream?)null;
-                    }
-
-                    return stored.ETag == call.ArgAt<string>(1)
-                        ? new MemoryStream(stored.Content)
-                        : throw new CloudFileRevisionChangedException();
-                });
+                .Returns(call => DownloadIfMatch(call.ArgAt<string>(0), call.ArgAt<string>(1)));
             Storage.UploadIfMatchAsync(Arg.Any<FileUploadRequest>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
-                .Returns(call =>
-                {
-                    var interleaved = BeforeNextUpload;
-                    BeforeNextUpload = null;
-                    interleaved?.Invoke();
-                    var request = call.Arg<FileUploadRequest>();
-                    var key = request.ObjectKeyOverride!;
-                    var current = _objects.TryGetValue(key, out var stored) ? stored.ETag : null;
-                    if (current != call.ArgAt<string?>(1))
-                    {
-                        return UploadResult.CreateFailure("precondition failed");
-                    }
+                .Returns(call => UploadIfMatch(call.Arg<FileUploadRequest>(), call.ArgAt<string?>(1)));
+        }
 
-                    using var copy = new MemoryStream();
-                    request.Content.CopyTo(copy);
-                    Put(key, copy.ToArray());
-                    return new UploadResult { Success = true };
-                });
+        private MemoryStream? DownloadIfMatch(string key, string expectedETag)
+        {
+            if (!_objects.TryGetValue(key, out var stored))
+            {
+                return null;
+            }
+
+            return stored.ETag == expectedETag
+                ? new MemoryStream(stored.Content)
+                : throw new CloudFileRevisionChangedException();
+        }
+
+        private UploadResult UploadIfMatch(FileUploadRequest request, string? expectedETag)
+        {
+            var interleaved = BeforeNextUpload;
+            BeforeNextUpload = null;
+            interleaved?.Invoke();
+            var key = request.ObjectKeyOverride!;
+            var current = _objects.TryGetValue(key, out var stored) ? stored.ETag : null;
+            if (current != expectedETag)
+            {
+                return UploadResult.CreateFailure("precondition failed");
+            }
+
+            using var copy = new MemoryStream();
+            request.Content.CopyTo(copy);
+            Put(key, copy.ToArray());
+            return new UploadResult { Success = true };
         }
 
         public ICloudFileStorage Storage { get; }

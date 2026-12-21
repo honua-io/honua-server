@@ -136,18 +136,42 @@ public sealed class RemoteSourceExecutorTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData("source.wfs", "typeName", "passwordSecretReference", "https://example.com", true)]
-    [InlineData("source.wfs", "typeName", "passwordSecretReference", "https://example.org", false)]
-    [InlineData("source.ogc-features", "collectionId", "passwordSecretReference", "https://example.com", true)]
-    [InlineData("source.ogc-features", "collectionId", "passwordSecretReference", "https://example.org", false)]
-    [InlineData("source.esri-featureserver", "esriLayerId", "passwordSecretReference", "https://example.com", true)]
-    [InlineData("source.esri-featureserver", "esriLayerId", "passwordSecretReference", "https://example.org", false)]
-    [InlineData("source.esri-featureserver", "esriLayerId", "tokenSecretReference", "https://example.com", true)]
-    [InlineData("source.esri-featureserver", "esriLayerId", "tokenSecretReference", "https://example.org", false)]
-    public async Task RemoteSource_PermittedReference_ReadsTheSourceOnlyAtItsBoundOrigin(
-        string processId, string selector, string referenceInput, string serviceOrigin, bool bound)
+    [InlineData("source.wfs", "typeName", "passwordSecretReference")]
+    [InlineData("source.ogc-features", "collectionId", "passwordSecretReference")]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId, RemoteSourceExecutor.FeatureServiceLayerInput, "passwordSecretReference")]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId, RemoteSourceExecutor.FeatureServiceLayerInput, "tokenSecretReference")]
+    public async Task RemoteSource_PermittedReference_ReadsTheSourceAtItsBoundOrigin(
+        string processId, string selector, string referenceInput)
     {
-        var fake = new FakeDagFeatureSource(processId, []);
+        var (status, fake) = await RunWithBoundReferenceAsync(
+            new SecretSourceCase(processId, selector, referenceInput), "https://example.com");
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        fake.LastRequest.Should().NotBeNull();
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("source.wfs", "typeName", "passwordSecretReference")]
+    [InlineData("source.ogc-features", "collectionId", "passwordSecretReference")]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId, RemoteSourceExecutor.FeatureServiceLayerInput, "passwordSecretReference")]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId, RemoteSourceExecutor.FeatureServiceLayerInput, "tokenSecretReference")]
+    public async Task RemoteSource_PermittedReference_FailsBeforeReadingAnUnboundOrigin(
+        string processId, string selector, string referenceInput)
+    {
+        var (status, fake) = await RunWithBoundReferenceAsync(
+            new SecretSourceCase(processId, selector, referenceInput), "https://example.org");
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        fake.LastRequest.Should().BeNull();
+    }
+
+    private sealed record SecretSourceCase(string ProcessId, string Selector, string ReferenceInput);
+
+    private static async Task<(ExecutionJobStatus Status, FakeDagFeatureSource Source)> RunWithBoundReferenceAsync(
+        SecretSourceCase source, string serviceOrigin)
+    {
+        var fake = new FakeDagFeatureSource(source.ProcessId, []);
         var references = ResolverFor("HONUA_TEST_SOURCE_PASSWORD", "resolved-source-password");
         var executor = BuildExecutor(
             fake.SourceId,
@@ -158,20 +182,10 @@ public sealed class RemoteSourceExecutorTests
             executor,
             fake.SourceId,
             ("serviceUrl", serviceOrigin + "/service/FeatureServer"),
-            (selector, "0"),
+            (source.Selector, "0"),
             ("username", "reader"),
-            (referenceInput, "env:HONUA_TEST_SOURCE_PASSWORD"));
-
-        if (bound)
-        {
-            status.Should().Be(ExecutionJobStatus.Succeeded);
-            fake.LastRequest.Should().NotBeNull();
-        }
-        else
-        {
-            status.Should().Be(ExecutionJobStatus.Failed);
-            fake.LastRequest.Should().BeNull();
-        }
+            (source.ReferenceInput, "env:HONUA_TEST_SOURCE_PASSWORD"));
+        return (status, fake);
     }
 
     [UnitTest]

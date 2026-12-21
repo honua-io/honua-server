@@ -174,7 +174,7 @@ public sealed class FairShareGateTests
         return gate.EnterAsync(0, wait ?? LongWait, CancellationToken.None).AsTask();
     }
 
-    private static WorkCaller Anonymous(int source) => new($"203.0.113.{source}", IsSignedIn: false);
+    private static WorkCaller Anonymous(int source) => WorkCaller.Anonymous($"203.0.113.{source}");
 
-    private static WorkCaller SignedIn(int user) => new($"user-{user}", IsSignedIn: true);
+    private static WorkCaller SignedIn(int user) => WorkCaller.SignedIn($"user-{user}");
 }

@@ -61,7 +61,12 @@ internal static class TemporaryFileQuota
     private static long LimitOrUnbounded(long limit) => limit > 0 ? limit : long.MaxValue;
 
     private static WorkCaller? ParseOwner(string? owner)
-        => owner is null ? null : new WorkCaller(owner, owner.StartsWith(SignedInPrefix, StringComparison.Ordinal));
+        => owner switch
+        {
+            null => null,
+            _ when owner.StartsWith(SignedInPrefix, StringComparison.Ordinal) => WorkCaller.SignedIn(owner),
+            _ => WorkCaller.Anonymous(owner),
+        };
 
     private static TemporaryStorageLimitExceededException Full(string message, TemporaryFileOptions options)
         => new(message, options.StorageFullRetryAfterSeconds);

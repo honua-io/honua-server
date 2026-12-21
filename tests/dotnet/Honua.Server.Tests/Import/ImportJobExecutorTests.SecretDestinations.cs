@@ -19,12 +19,31 @@ public sealed partial class ImportJobExecutorTests
     private const string GeoServerOrigin = "https://8.8.8.8";
     private const string HonuaOrigin = "https://honua.example.com";
 
+    [UnitTest]
+    public async Task GeoServerJobExecutor_WithEachSecretBoundToItsOwnDestination_Imports()
+    {
+        var importer = await RunWithBoundSecretsAsync(passwordOrigin: GeoServerOrigin, apiKeyOrigin: HonuaOrigin);
+
+        await importer.Received(1).ImportConfigurationAsync(
+            Arg.Is<GeoServerImportRequest>(resolved =>
+                resolved.Password == "GEOSERVER_PASSWORD-value" && resolved.HonuaApiKey == "HONUA_TARGET_KEY-value"),
+            Arg.Any<IProgress<GeoServerImportProgress>?>(),
+            Arg.Any<CancellationToken>());
+        importer.ReceivedCalls().Should().HaveCount(1);
+    }
+
     [UnitTheory]
-    [InlineData(GeoServerOrigin, HonuaOrigin, true)]
-    [InlineData(HonuaOrigin, HonuaOrigin, false)]
-    [InlineData(GeoServerOrigin, GeoServerOrigin, false)]
-    public async Task GeoServerJobExecutor_ResolvesEachSecretOnlyForItsOwnDestination(
-        string passwordOrigin, string apiKeyOrigin, bool imports)
+    [InlineData(HonuaOrigin, HonuaOrigin)]
+    [InlineData(GeoServerOrigin, GeoServerOrigin)]
+    public async Task GeoServerJobExecutor_WithASecretBoundToTheOtherDestination_ImportsNothing(
+        string passwordOrigin, string apiKeyOrigin)
+    {
+        var importer = await RunWithBoundSecretsAsync(passwordOrigin, apiKeyOrigin);
+
+        importer.ReceivedCalls().Should().BeEmpty();
+    }
+
+    private static async Task<IGeoServerImportService> RunWithBoundSecretsAsync(string passwordOrigin, string apiKeyOrigin)
     {
         var importer = Substitute.For<IGeoServerImportService>();
         using var provider = CreateGeoServerProvider(importer, BoundSecrets(passwordOrigin, apiKeyOrigin));
@@ -42,13 +61,7 @@ public sealed partial class ImportJobExecutorTests
 
         await executor.ExecuteAsync(
             (await jobs.GetAsync(request.JobId!))!, Substitute.For<IJobExecutionContext>(), CancellationToken.None);
-
-        await importer.Received(imports ? 1 : 0).ImportConfigurationAsync(
-            Arg.Is<GeoServerImportRequest>(resolved =>
-                resolved.Password == "GEOSERVER_PASSWORD-value" && resolved.HonuaApiKey == "HONUA_TARGET_KEY-value"),
-            Arg.Any<IProgress<GeoServerImportProgress>?>(),
-            Arg.Any<CancellationToken>());
-        importer.ReceivedCalls().Should().HaveCount(imports ? 1 : 0);
+        return importer;
     }
 
     private static RequestSecretReferenceResolver BoundSecrets(string passwordOrigin, string apiKeyOrigin)

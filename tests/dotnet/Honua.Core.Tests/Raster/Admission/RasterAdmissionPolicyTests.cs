@@ -20,11 +20,11 @@ public sealed class RasterAdmissionPolicyTests
         var estimate = new RasterWorkEstimate { Surface = RasterSurface.ImageServer, Operation = "tile" };
         for (var source = 1; source <= 8; source++)
         {
-            using var anonymous = WorkCaller.Begin(new WorkCaller($"203.0.113.{source}", IsSignedIn: false));
+            using var anonymous = WorkCaller.Begin(WorkCaller.Anonymous($"203.0.113.{source}"));
             policy.Admit(estimate);
         }
 
-        using var signedIn = WorkCaller.Begin(new WorkCaller("reader", IsSignedIn: true));
+        using var signedIn = WorkCaller.Begin(WorkCaller.SignedIn("reader"));
         using var decision = policy.Admit(estimate);
 
         decision.IsAdmitted.Should().BeTrue();

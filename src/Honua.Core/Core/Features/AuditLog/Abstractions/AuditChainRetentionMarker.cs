@@ -62,10 +62,10 @@ public sealed record AuditChainRetentionMarker
 
     private static AuditChainRetentionMarker? ParseElement(long markerAuditId, JsonElement root)
         => root.ValueKind == JsonValueKind.Object
-           && AuditChainJson.TryGetString(root, "schema", out var schema)
+           && AuditChainJson.GetString(root, "schema") is { } schema
            && string.Equals(schema, Schema, StringComparison.Ordinal)
-           && AuditChainJson.TryGetInt64(root, "resumeAuditId", out var resumeAuditId)
-           && AuditChainJson.TryGetString(root, "resumeEntryHash", out var resumeEntryHash)
+           && AuditChainJson.GetInt64(root, "resumeAuditId") is { } resumeAuditId
+           && AuditChainJson.GetString(root, "resumeEntryHash") is { } resumeEntryHash
            && resumeAuditId < markerAuditId
             ? new AuditChainRetentionMarker
             {

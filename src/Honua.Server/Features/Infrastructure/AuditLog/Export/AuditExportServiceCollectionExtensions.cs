@@ -60,12 +60,8 @@ internal static class AuditExportServiceCollectionExtensions
                 return new PostgresAuditLogRetentionPruner(
                     connectionProvider,
                     sp.GetRequiredService<ILogger<PostgresAuditLogRetentionPruner>>(),
-                    new AuditRetentionChainRecorder(
-                        sp.GetRequiredService<IAuditLog>(),
-                        sp.GetRequiredService<IAuditLogIntegrityVerifier>(),
-                        AuditChainKeyMaterial.IsConfigured(sp.GetService<AuditChainKeySnapshot>()?.Key ?? default)),
-                    schemaName: null,
-                    batchSize: pruneBatchSize);
+                    CreateChainRecorder(sp),
+                    new AuditLogPruneOptions(BatchSize: pruneBatchSize));
             });
 
             services.AddHostedService<AuditRetentionPruneService>();
@@ -118,6 +114,15 @@ internal static class AuditExportServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    private static AuditRetentionChainRecorder CreateChainRecorder(IServiceProvider sp)
+    {
+        var auditLog = sp.GetRequiredService<IAuditLog>();
+        var verifier = sp.GetRequiredService<IAuditLogIntegrityVerifier>();
+        return AuditChainKeyMaterial.IsConfigured(sp.GetService<AuditChainKeySnapshot>()?.Key ?? default)
+            ? AuditRetentionChainRecorder.ForKeyedChain(auditLog, verifier)
+            : AuditRetentionChainRecorder.ForUnkeyedChain(auditLog, verifier);
     }
 
     // Redirects are disabled so 3xx responses cannot replay Authorization headers or audit payloads to another host.
