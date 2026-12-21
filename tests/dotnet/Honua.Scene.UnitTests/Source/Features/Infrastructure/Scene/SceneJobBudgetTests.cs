@@ -205,6 +205,36 @@ public sealed class SceneJobBudgetTests
     }
 
     [UnitTest]
+    public async Task WaitForSlotAsync_QueuedPastTheRenewalInterval_RenewsTheLedgerLease()
+    {
+        var lease = await SceneJobTestSupport.AdmitAsync(ledger: _ledger);
+        using var slots = new SemaphoreSlim(0, 1);
+        var waiting = lease.WaitForSlotAsync(slots, TimeSpan.FromMilliseconds(10), CancellationToken.None);
+
+        while (_ledger.Reservations.Count < 3)
+        {
+            await Task.Delay(5);
+        }
+
+        slots.Release();
+        await waiting;
+        _ledger.Reservations.Select(reservation => reservation.JobId).Distinct().Should().ContainSingle();
+        lease.QueueRenewalInterval.Should().Be(new SceneBudgetOptions().ToLedgerLimits().JobLease / 2);
+    }
+
+    [UnitTest]
+    public async Task WaitForSlotAsync_RenewalRefused_StopsWaitingWithTheLimit()
+    {
+        var lease = await SceneJobTestSupport.AdmitAsync(ledger: _ledger);
+        _ledger.CapacityRefusal = new SceneLimitDiagnostic(SceneLimit.DeploymentJobs, Maximum: 1, Requested: null);
+        using var slots = new SemaphoreSlim(0, 1);
+
+        var refusal = await Refusal(() => lease.WaitForSlotAsync(slots, TimeSpan.FromMilliseconds(1), CancellationToken.None));
+
+        refusal.Limit.Should().Be(SceneLimit.DeploymentJobs);
+    }
+
+    [UnitTest]
     public void IsValid_InconsistentLimits_IsFalse()
     {
         new SceneBudgetOptions().IsValid().Should().BeTrue();

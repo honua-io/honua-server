@@ -164,7 +164,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         var acquired = false;
         try
         {
-            await _concurrencyGate.WaitAsync(token).ConfigureAwait(false);
+            await lease.WaitForSlotAsync(_concurrencyGate, lease.QueueRenewalInterval, token).ConfigureAwait(false);
             acquired = true;
 
             entry.MarkRunning();

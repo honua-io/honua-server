@@ -46,6 +46,20 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         await control.ReserveDeploymentCapacityAsync(this, source, cancellationToken).ConfigureAwait(false);
     }
 
+    // Half the ledger lease, so a waiting job renews well before its capacity could lapse.
+    public TimeSpan QueueRenewalInterval => control.Budgets.ToLedgerLimits().JobLease / 2;
+
+    // A job holds deployment capacity only until its ledger lease expires, so one that waits for a run
+    // slot longer than that renews the lease while it waits.
+    public async Task WaitForSlotAsync(SemaphoreSlim slots, TimeSpan renewEvery, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(slots);
+        while (!await slots.WaitAsync(renewEvery, cancellationToken).ConfigureAwait(false))
+        {
+            await control.ReserveDeploymentCapacityAsync(this, _source, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public void Start()
     {
         _startedAt = Stopwatch.GetTimestamp();
