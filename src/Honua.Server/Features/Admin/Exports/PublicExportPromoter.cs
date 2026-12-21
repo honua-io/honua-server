@@ -81,9 +81,32 @@ internal sealed class PublicExportPromoter(
             return ineligible;
         }
 
-        if (!await deps.Revocation.TryCompletePendingAsync(input.Descriptor.ExportId, cancellationToken).ConfigureAwait(false))
+        if (await CopyInPublicationTurnAsync(input, cancellationToken).ConfigureAwait(false) is not { } copy)
         {
             return StaysSignedIn(RevocationPendingReason);
+        }
+
+        var lateCheck = await EvaluateCurrentSnapshotAsync(input, cancellationToken).ConfigureAwait(false);
+        if (!lateCheck.IsEligible)
+        {
+            return await RevokeAfterLateIneligibilityAsync(input.Descriptor.ExportId, lateCheck.Reason, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return await VerifyCanaryAsync(copy.Record, copy.CollectionUrl, cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record PromotedCopy(PromotedExportRecord Record, Uri CollectionUrl);
+
+    private async Task<PromotedCopy?> CopyInPublicationTurnAsync(
+        PublicExportPromotionInput input,
+        CancellationToken cancellationToken)
+    {
+        var exportId = input.Descriptor.ExportId;
+        using var turn = await PublicExportPublicationTurn.EnterAsync(exportId, cancellationToken).ConfigureAwait(false);
+        if (!await deps!.Revocation.TryCompletePendingAsync(exportId, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
         }
 
         var provenance = new PublicPublicationProvenance(
@@ -95,15 +118,7 @@ internal sealed class PublicExportPromoter(
         await deps.StateStore.SavePromotedAsync(record, cancellationToken).ConfigureAwait(false);
         var allPromoted = await deps.StateStore.ListPromotedAsync(cancellationToken).ConfigureAwait(false);
         await WriteRootCatalogAsync(allPromoted, cancellationToken).ConfigureAwait(false);
-
-        var lateCheck = await EvaluateCurrentSnapshotAsync(input, cancellationToken).ConfigureAwait(false);
-        if (!lateCheck.IsEligible)
-        {
-            return await RevokeAfterLateIneligibilityAsync(input.Descriptor.ExportId, lateCheck.Reason, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return await VerifyCanaryAsync(record, collectionUrl, cancellationToken).ConfigureAwait(false);
+        return new PromotedCopy(record, collectionUrl);
     }
 
     private async Task<PublicExportDeliveryStatus?> CheckPreCopyEligibilityAsync(

@@ -73,14 +73,12 @@ public sealed class PortalTokenFormLimitTests
         await using var services = CreateServices();
         var issued = await IssueAsync(services);
         var payload = EditForm("token=" + Uri.EscapeDataString(issued.Token));
-        using var body = new CountingNonSeekableStream(payload);
-        var context = CreateEditContext(services, body);
+        var context = CreateEditContext(services, payload);
         context.Request.ContentLength = declaredContentLength(payload);
 
         var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
 
         result.Succeeded.Should().BeTrue();
-        body.BytesRead.Should().BeLessThanOrEqualTo(PreAuthenticationCeilingBytes + 1);
         using var replayed = new MemoryStream();
         await context.Request.Body.CopyToAsync(replayed);
         replayed.ToArray().Should().Equal(payload);
@@ -111,7 +109,7 @@ public sealed class PortalTokenFormLimitTests
 
         result.Succeeded.Should().BeFalse();
         result.Failure.Should().BeNull();
-        body.BytesRead.Should().BeLessThanOrEqualTo(PreAuthenticationCeilingBytes + 1);
+        body.BytesRead.Should().BeLessThanOrEqualTo(PreAuthenticationCeilingBytes);
     }
 
     [UnitTest]
@@ -134,16 +132,41 @@ public sealed class PortalTokenFormLimitTests
     }
 
     [UnitTest]
-    public async Task AuthenticateAsync_TokenEndingExactlyAtThePreAuthenticationCeiling_IsRead()
+    public async Task AuthenticateAsync_TokenEndingJustInsideThePreAuthenticationCeiling_IsRead()
     {
         await using var services = CreateServices();
         var issued = await IssueAsync(services);
         const string Prefix = "f=json&adds=";
         var tokenField = "&token=" + issued.Token;
-        var filler = PreAuthenticationCeilingBytes - Prefix.Length - tokenField.Length;
+        var filler = PreAuthenticationCeilingBytes - 1 - Prefix.Length - tokenField.Length;
         var payload = Encoding.UTF8.GetBytes(Prefix + new string('a', filler) + tokenField);
-        payload.Length.Should().Be(PreAuthenticationCeilingBytes);
-        var context = CreateEditContext(services, new CountingNonSeekableStream(payload));
+        var context = CreateEditContext(services, payload);
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_DifferentTokenPastThePreAuthenticationCeiling_IsRefused()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var context = CreateEditContext(services, EditForm("token=" + Uri.EscapeDataString(issued.Token), "&token=other"));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failure!.Message.Should().Contain("Conflicting");
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_SameTokenRepeatedPastThePreAuthenticationCeiling_IsAccepted()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+        var token = "token=" + Uri.EscapeDataString(issued.Token);
+        var context = CreateEditContext(services, EditForm(token, "&" + token));
 
         var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
 
@@ -177,8 +200,8 @@ public sealed class PortalTokenFormLimitTests
         result.Succeeded.Should().BeTrue();
     }
 
-    private static byte[] EditForm(string tokenFields)
-        => Encoding.UTF8.GetBytes("f=json&" + tokenFields + "&adds=" + new string('a', 1_500_000));
+    private static byte[] EditForm(string tokenFields, string fieldsAfterTheEdits = "")
+        => Encoding.UTF8.GetBytes("f=json&" + tokenFields + "&adds=" + new string('a', 1_500_000) + fieldsAfterTheEdits);
 
     private static DefaultHttpContext CreateEditContext(IServiceProvider services, byte[] payload)
         => CreateEditContext(services, new CountingNonSeekableStream(payload));

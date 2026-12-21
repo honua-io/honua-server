@@ -149,7 +149,8 @@ internal sealed partial class PublicExportRevocationService(
     }
 
     // A promotion goes ahead only once no earlier revocation of the same export is pending: resumed
-    // after the copy, its delete step would remove the new public copy.
+    // after the copy, its delete step would remove the new public copy. The promotion holds the
+    // publication's turn from this call until its copy is recorded.
     public async Task<bool> TryCompletePendingAsync(string publicationId, CancellationToken cancellationToken)
     {
         var pending = deps.Destination is null
@@ -161,7 +162,7 @@ internal sealed partial class PublicExportRevocationService(
         }
 
         return !IsBackingOff(pending, _timeProvider.GetUtcNow())
-            && (await AdvanceAsync(pending, cancellationToken).ConfigureAwait(false)).State == PublicExportRevocationState.Completed;
+            && (await AdvanceInTurnAsync(pending, cancellationToken).ConfigureAwait(false)).State == PublicExportRevocationState.Completed;
     }
 
     private async Task<PublicExportRevocationRecord?> FindPendingAsync(string publicationId, CancellationToken cancellationToken)
@@ -210,6 +211,14 @@ internal sealed partial class PublicExportRevocationService(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
+        using var turn = await PublicExportPublicationTurn.EnterAsync(record.PublicationId, cancellationToken).ConfigureAwait(false);
+        return await AdvanceInTurnAsync(record, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<PublicExportRevocationRecord> AdvanceInTurnAsync(
+        PublicExportRevocationRecord record,
+        CancellationToken cancellationToken)
+    {
         if (deps.Destination is null || record.State == PublicExportRevocationState.Completed)
         {
             return record;

@@ -77,6 +77,29 @@ public sealed class PublicExportRevocationRetryTests
         (await harness.StateStore.GetPromotedAsync("parcels", CancellationToken.None))!.Version.Should().Be("v2");
     }
 
+    [UnitTest]
+    public async Task Advance_WhileAPromotionHoldsThePublication_WaitsAndThenLeavesTheNewPromotionInPlace()
+    {
+        var harness = RevocationHarness.Create(new RevocationScenario { AnonymousAllowed = false });
+        var stale = StalledRecord(PublicExportRevocationState.Requested);
+        await harness.StateStore.SaveRevocationAsync(stale, CancellationToken.None);
+
+        Task<PublicExportRevocationRecord> sweep;
+        using (await PublicExportPublicationTurn.EnterAsync("parcels", CancellationToken.None))
+        {
+            sweep = harness.Service.AdvanceAsync(stale, CancellationToken.None);
+            sweep.IsCompleted.Should().BeFalse();
+            (await harness.Service.TryCompletePendingAsync("parcels", CancellationToken.None)).Should().BeTrue();
+            var promotedAgain = harness.StateStore.Promoted["roads"] with { PublicationId = "parcels", Version = "v2" };
+            await harness.StateStore.SavePromotedAsync(promotedAgain, CancellationToken.None);
+            harness.PublicStorage.Objects["data/publications/parcels/v2/collection.json"] = [5];
+        }
+
+        (await sweep).State.Should().Be(PublicExportRevocationState.Completed);
+        harness.PublicStorage.Objects.Keys.Should().Contain("data/publications/parcels/v2/collection.json");
+        (await harness.StateStore.GetPromotedAsync("parcels", CancellationToken.None))!.Version.Should().Be("v2");
+    }
+
     private static PublicExportRevocationRecord StalledRecord(PublicExportRevocationState state) => new()
     {
         RevocationId = "rev-stalled",
